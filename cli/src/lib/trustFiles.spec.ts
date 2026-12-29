@@ -28,6 +28,7 @@ describe('unreadableTrustLines', () => {
     const files = {
       [join(E2E, 'paired.json')]: TORN,
       [join(ACCOUNT, 'group.json')]: '{"members":["a"',
+      [join(ACCOUNT, 'machinePeers-former.json')]: '[{"machineId":"',
       [join(E2E, 'group.json')]: JSON.stringify({ members: [], removed: [] }),
       [join(ACCOUNT, 'paired.json')]: '[]',
     }
@@ -37,6 +38,7 @@ describe('unreadableTrustLines', () => {
     expect(unreadableTrustLines()).toEqual([
       `  ! ${join(E2E, 'paired.json')} cannot be read (not valid JSON) · move it aside to start over`,
       `  ! ${join(ACCOUNT, 'group.json')} cannot be read (not valid JSON) · move it aside to start over`,
+      `  ! ${join(ACCOUNT, 'machinePeers-former.json')} cannot be read (not valid JSON) · move it aside to start over`,
     ])
     for (const spy of said) expect(spy).not.toHaveBeenCalled()
     for (const [file, text] of Object.entries(files)) expect(readFileSync(file, 'utf8')).toBe(text)

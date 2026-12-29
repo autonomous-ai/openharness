@@ -49,3 +49,7 @@ export const CURSOR_HOOK_SETTINGS = {
     ]
   }
 } as const satisfies import('../kit/nativeHookSettings.js').NativeHookSettings
+
+/** The person's prompt is the transcript's own row, written as the turn begins. So the core surely sees its turns, and
+ *  a Stop presses its key once a turn, never with none open (submissionPolicies.ts, #6216). */
+export const TURNS_SEEN = true

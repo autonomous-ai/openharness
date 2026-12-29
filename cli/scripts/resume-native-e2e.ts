@@ -167,13 +167,13 @@ try {
           await new Promise(r => setTimeout(r, 200))
         }
         assert(trusted, 'Codex must trust fixture hooks through its native review UI')
-        await backend.kill(bootstrap.runtime)
+        await backend.kill(bootstrap.runtime, undefined, bootstrap.server)
       }
     }
     const jobs = new AgentRestartCoordinator()
     const stopJobs = new Map<string, Promise<void>>()
     const stopAgent = createStopAgentService({
-      registry, stoppedAgents, restartJobs: jobs, stopJobs, backendFor: () => backend,
+      registry, stoppedAgents, restartJobs: jobs, stopJobs, backendFor: () => backend, serverOf: async () => (await tmux('display-message', '-p', '#{pid}:#{start_time}')).trim(),
       agentReconciler: { suppress: () => {}, holdRoute: () => {}, releaseRoute: () => {}, nudge: () => {} },
       forgetSession: async (id, options) => {
         const publication = await registry.confirmEngineExit(id, 'remove', options?.authority)
@@ -198,7 +198,7 @@ try {
           for (const line of raw) lineToEvents(line, state)
           if (raw.length) turnOpen = state.turnOpen
         }
-        return inspectCloseActivity(row, await readInlineScreen(row, screen), turnOpen, false)
+        return { activity: inspectCloseActivity(row, await readInlineScreen(row, screen), turnOpen, false), dialog: null }
       },
       checkpoint: async (row, phase) => sessionCheckpoints.save(row, {
         screen: phase === 'before' ? await tmux('capture-pane', '-p', '-S', '-2000', '-t', row.tmuxPane) : null,
@@ -249,7 +249,9 @@ try {
           historyVisible ||= screen.includes(marker)
           writeFileSync(join(root, `${engine}-screen.txt`), screen)
           if (/Hooks need review/.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Down', 'Enter')
-          if (/trust this folder|trust the files|Yes, I trust|confirm.*API key/i.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Enter')
+          // Claude Code marks `No, exit` first (#6250).
+          if (/No, exit\s+Yes, I trust/.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Down', 'Enter')
+          else if (/trust this folder|trust the files|confirm.*API key/i.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Enter')
           // Codex 0.154 defers SessionStart until the next submitted turn. First prove
           // that opening alone restored visible history, then simulate user input so
           // the real hook can confirm the receipt. Production never submits a prompt.

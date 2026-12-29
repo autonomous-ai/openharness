@@ -68,7 +68,7 @@ describe('harness send --file on one account, end to end', () => {
     other = await create(a.daemon, onA, 'other')
     builder = await create(b.daemon, onB, 'builder')
     backend.agentMessages = { revision: 1, machines: [{ machineId: a.machineId, name: a.name }, { machineId: b.machineId, name: b.name }],
-      tabs: [{ id: 'app', name: 'app', leader: { machineId: a.machineId, agentId: lead.id },
+      tabs: [{ id: 'app', name: 'app',
         panes: [{ machineId: a.machineId, agentId: lead.id }, { machineId: a.machineId, agentId: other.id }, { machineId: b.machineId, agentId: builder.id }] }] }
     await until('the lead\'s roster to name the builder', async () => {
       const answer = await onA.request('agent_messages', { action: 'send', pane: lead.tmuxPane }, 40_000)

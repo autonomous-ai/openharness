@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { limitedBy, type Usage, usageOf } from './parse.js'
+import { limitedBy, resetsOf, type Usage, usageOf } from './parse.js'
 
 // Grading is judgement, so the judge is Opus; low effort keeps a two-line rubric cheap.
 export const JUDGE_MODEL = 'claude-opus-5-5'
@@ -80,7 +80,7 @@ export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; ti
     const model = models.join(',')
     const usage = usageOf(result.usage)
     // Worded without "rate limit", which the runner retries: an account limit lasts hours.
-    if (limitedBy(result)) throw Object.assign(new Error('the Claude account limit is reached'), { failure_class: 'account_limited', judge_model: model, judge_usage: usage })
+    if (limitedBy(result)) throw Object.assign(new Error(`the Claude account limit is reached${resetsOf(result)}`), { failure_class: 'account_limited', judge_model: model, judge_usage: usage })
     // Grading is Opus's judgement: a verdict any other model took part in is not one.
     if (models.some((key) => !key.startsWith(cfg.model ?? JUDGE_MODEL))) {
       throw Object.assign(new Error(`judge served by ${model}, not ${cfg.model ?? JUDGE_MODEL}`), { failure_class: 'serving_substitution', judge_model: model, judge_usage: usage })

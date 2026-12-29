@@ -1,0 +1,8 @@
+[
+  { "name": "Wick Linen Mill", "sells": "cloth", "weeks": 4 },
+  { "name": "Harrow Street Tannery", "sells": "leather", "weeks": 6 },
+  { "name": "Dunmere Paper", "sells": "paper", "weeks": 2 },
+  { "name": "Abbot and Daughter", "sells": "tools", "weeks": 3 },
+  { "name": "Silverlea Threads", "sells": "thread", "weeks": 1 },
+  { "name": "Marbling by Ottoline", "sells": "paper", "weeks": 8 }
+]

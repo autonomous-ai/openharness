@@ -259,10 +259,10 @@ String _page(String title) {
   final back = Platform.isAndroid
       ? '<p style="margin:2em 0 1em"><a href="$signInReturnUrl" style="display:inline-block;'
             'padding:14px 32px;border-radius:10px;background:#111;color:#fff;'
-            'text-decoration:none;font-weight:600">Back to Harness</a></p>'
+            'text-decoration:none;font-weight:600">Back to Tim</a></p>'
             '<p style="color:#666;font-size:14px">or close this page</p>'
             '<script>location.replace("$signInReturnUrl")</script>'
-      : '<p>Close this page to go back to Harness.</p>'
+      : '<p>Close this page to go back to Tim.</p>'
             '<script>location.replace("$signInReturnUrl")</script>';
   return '<!doctype html><meta charset="utf-8">'
       '<meta name="viewport" content="width=device-width,initial-scale=1">'

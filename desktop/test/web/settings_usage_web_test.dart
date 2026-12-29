@@ -9,12 +9,10 @@ import 'package:harness/settings/sections/usage_section.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/widgets/empty_state.dart';
 import 'package:harness/usage/models_menu_controller.dart';
-import 'package:harness/usage/usage_controller.dart';
 
 /// The account's subscriptions as the computers answered, without asking any.
 class _Subscriptions extends ModelsMenuController {
-  _Subscriptions(this.answer)
-    : super(usage: UsageController(autoStart: false, sources: const []));
+  _Subscriptions(this.answer);
 
   final List<Map<String, Object?>> answer;
   var refreshes = 0;
@@ -26,14 +24,14 @@ class _Subscriptions extends ModelsMenuController {
   Future<void> refresh() async => refreshes++;
 }
 
-Map<String, Object?> _claude({required num left}) => {
+Map<String, Object?> _claude({required num used}) => {
   'title': 'Claude',
   'account': 'sam@example.com',
   'accountKey': 'k1',
   'local': false,
   'machines': ['Studio Mac'],
-  'status': '$left% remaining',
-  'remainingPercent': left,
+  'status': '$used% used',
+  'usedPercent': used,
   'details': ['Resets in 3 hours'],
   'engine': 'claude',
 };
@@ -54,10 +52,10 @@ void main() {
     return subscriptions;
   }
 
-  testWidgets('shows each subscription with what is left and where', (
+  testWidgets('shows each subscription with what is used and where', (
     tester,
   ) async {
-    final subscriptions = await mount(tester, [_claude(left: 62)]);
+    final subscriptions = await mount(tester, [_claude(used: 62)]);
     expect(subscriptions.refreshes, 1);
     expect(find.text('Claude Code'), findsOneWidget);
     // The figure once, at the row's end; the detail keeps only what it adds.
@@ -71,14 +69,13 @@ void main() {
   testWidgets('running low says so beside the figure, without repeating it', (
     tester,
   ) async {
-    await mount(tester, [_claude(left: 14)]);
-    expect(find.textContaining('14%'), findsOneWidget);
+    await mount(tester, [_claude(used: 86)]);
+    expect(find.textContaining('86%'), findsOneWidget);
     expect(find.textContaining('Running low'), findsOneWidget);
+    expect(find.textContaining('remaining'), findsNothing);
   });
 
-  testWidgets('with none yet, says so instead of an empty box', (
-    tester,
-  ) async {
+  testWidgets('with none yet, says so instead of an empty box', (tester) async {
     await mount(tester, const []);
     expect(
       find.widgetWithText(EmptyState, 'No subscriptions yet'),

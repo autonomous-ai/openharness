@@ -58,7 +58,7 @@ export class WindowSelection {
     const focus = this.wiring.focus()
     if (!focus || focus.agentId !== command.agentId) {
       this.cancel()
-      return { ok: false, error: 'Select that pane in Harness first.' }
+      return { ok: false, error: 'Select that pane in Tim first.' }
     }
     if (command.op === 'begin') {
       if (command.selectionId !== undefined && !/^[a-zA-Z0-9-]{1,48}$/.test(command.selectionId)) {
@@ -89,7 +89,7 @@ export class WindowSelection {
     return new Promise(resolve => {
       const timer = setTimeout(() => {
         if (this.pending?.requestId !== requestId) return
-        this.finish({ ok: false, error: 'The app did not answer. Update or reopen Harness.' })
+        this.finish({ ok: false, error: 'The app did not answer. Update or reopen Tim.' })
         this.cancel()
       }, this.wiring.timeoutMs ?? 2000)
       this.pending = { selection, requestId, revision, op: command.op, resolve, timer }
@@ -101,7 +101,7 @@ export class WindowSelection {
         ...(command.op === 'search' ? { query: command.query } : {}),
       })
       if (!sent) {
-        this.finish({ ok: false, error: 'Open Harness on this computer.' })
+        this.finish({ ok: false, error: 'Open Tim on this computer.' })
         this.cancel()
       }
     })

@@ -7,7 +7,8 @@
  * OS owns (the profile, AppData, the temporary folder, PATH) is not a Harness setting: never refused here (#5070).
  *
  * The same rule is in cli/hook/notify.mjs, cli/hook/statusline.mjs and pty/src/local_path.rs; all read
- * __fixtures__/local-path-vectors.json in their tests.
+ * __fixtures__/local-path-vectors.json in their tests. plainPath, a hook's `\\?\X:\…` path in its plain form, is in
+ * cli/hook/notify.mjs too; both read __fixtures__/plain-path-vectors.json (#6111).
  */
 import { delimiter, posix } from 'node:path'
 
@@ -16,6 +17,26 @@ export function refusedPath(value: string, platform: NodeJS.Platform = process.p
   if (platform !== 'win32') return false
   const path = value.replace(/^[\s\u0085]+/, '')
   return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[^\\/]:(?![\\/])/.test(path)
+}
+
+/** A DOS device name, which Windows maps to its device in any folder, with an extension or spaces before it too. */
+const DOS_DEVICE = /^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$) *(?:\.|$)/i
+
+/** Whether Windows names the same file by [part] with or without `\\?\`: not empty, `.` or `..`, no trailing dot or
+ *  space, no character a name cannot hold, no stream, no device. */
+const sameWithoutPrefix = (part: string) =>
+  part !== '' && !/[. ]$/.test(part) && !/[\u0000-\u001f/:*?"<>|]/.test(part) && !DOS_DEVICE.test(part)
+
+/**
+ * [path] in its plain form when it is `\\?\X:\…`, else [path] itself. Real Codex 0.177.4 names a resumed rollout
+ * `\\?\C:\…`, which the admission refused (#6111). The prefix turns off Windows' cleaning of a path (`/`, doubled
+ * separators, `.` and `..`, a part's trailing dots and spaces, DOS device names, `:` as a stream), so a part that
+ * cleaning would touch names another file, or a device, once the prefix is off: such a path is kept as written, and
+ * refused where it is refused today. `\\?\UNC\…` names another computer and is kept too. Text only: nothing is opened.
+ */
+export function plainPath(path: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== 'win32' || !/^\\\\\?\\[A-Za-z]:\\/.test(path)) return path
+  return path.slice(7).split('\\').every(sameWithoutPrefix) ? path.slice(4) : path
 }
 
 /** A setting or flag Harness does not take: the message names it, never its value, which may name a host or a person. */

@@ -77,7 +77,8 @@ let probes = 0
  *  child that never started is no answer at all: null. */
 interface ProbeOutput { code: number; stdout: string; stderr: string }
 /** Slots follow actual subprocess settlement, including deadline and output-limit kills. */
-async function read(executable: string, args: readonly string[], environment: Readonly<Record<string, string>>): Promise<ProbeOutput | null> {
+async function read(executable: string, args: readonly string[], environment: Readonly<Record<string, string>>,
+  late: () => void = () => {}): Promise<ProbeOutput | null> {
   if (probes >= 8) return null
   probes++
   return new Promise(done => {
@@ -106,7 +107,8 @@ async function read(executable: string, args: readonly string[], environment: Re
     if (!settled) cancelDeadline = patientDeadline(5_000, () => {
       // An exited wrapper may leave a descendant holding its pipes. Signal
       // only our still-live child, then close our pipe ends after a short drain.
-      try { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') } catch { /* The reply still holds. */ }
+      // Only a child still running at its deadline is late: one that exited, its pipes held, answered nothing to ask again.
+      try { if (child.exitCode === null && child.signalCode === null) { late(); child.kill('SIGKILL') } } catch { /* The reply still holds. */ }
       drain = setTimeout(() => {
         child.stdin?.destroy(); child.stdout?.destroy(); child.stderr?.destroy()
         // An uninterruptible child retains its slot until the actual callback.
@@ -128,13 +130,39 @@ const helps = new Map<string, { help: Promise<ProbeOutput | null>; at: number }>
 const HELP_LIFE_MS = 60_000
 /** At most this many installs, each under the PATH it runs with; beyond it the oldest goes. */
 const HELP_LIMIT = 32
-function helpOf(executable: NativeExecutableSnapshot, environment: Readonly<Record<string, string>>,
+/** A file's first run can wait on macOS's check of a program it has not seen: 2.2 s for a fresh 110 MB program on an
+ *  idle Mac, 5 to 10 s on a busy one, past the probe's deadline, and the first agent after an engine's update was refused.
+ *  Killed, that check still ends, and the next run answers at once (measured, 2026-12-24). So an ask whose child still ran
+ *  at its deadline is asked once more, at once, under the same bound, once for each file: its later asks (Windows'
+ *  `--help` after `--version`, OpenCode's after its version) are not, so a launch waits about 16 s at most, under the
+ *  apps' 20 s, never unbounded (#5677). An ask that answered, or failed before its deadline, is never asked again (#6090). */
+const askedAgain = new Set<string>()
+async function askedTwice(engine: AgentEngine, file: string, executable: string, args: readonly string[],
+  environment: Readonly<Record<string, string>>): Promise<ProbeOutput | null> {
+  const started = performance.now()
+  let late = false
+  const first = await read(executable, args, environment, () => { late = true })
+  if (first || !late || askedAgain.has(file)) return first
+  askedAgain.add(file)
+  if (askedAgain.size > HELP_LIMIT) askedAgain.delete(askedAgain.values().next().value!)
+  const again = performance.now()
+  const second = await read(executable, args, environment)
+  console.warn(`[launch] ${engine} asked again after its deadline · first ${Math.round(again - started)} ms · `
+    + `second ${Math.round(performance.now() - again)} ms · ${second ? 'answered' : 'no answer'}`)
+  return second
+}
+
+/** An installed file under the PATH it runs with: what macOS checks once, and what its help is kept by. */
+const fileOf = (executable: NativeExecutableSnapshot, environment: Readonly<Record<string, string>>): string =>
+  `${executable.identity}\0${environment.PATH ?? ''}`
+
+function helpOf(engine: AgentEngine, executable: NativeExecutableSnapshot, environment: Readonly<Record<string, string>>,
   args: readonly string[] = ['--help']): Promise<ProbeOutput | null> {
-  const key = `${executable.identity}\0${environment.PATH ?? ''}\0${args.join(' ')}`, at = performance.now()
+  const file = fileOf(executable, environment), key = `${file}\0${args.join(' ')}`, at = performance.now()
   const known = helps.get(key)
   if (known && at - known.at < HELP_LIFE_MS) return known.help
   helps.delete(key)
-  const help = read(executable.command, args, environment)
+  const help = askedTwice(engine, file, executable.command, args, environment)
   if (helps.size >= HELP_LIMIT) helps.delete(helps.keys().next().value!)
   helps.set(key, { help, at })
   void help.then(output => {
@@ -198,7 +226,8 @@ export async function inspectNativeLaunch(engine: AgentEngine, source: NativeLau
   const implicitHome = engine === 'claude' && !source.claudeHome
     && initialHomes.CLAUDE_PROJECTS_DIR === join(initialHomes.CLAUDE_HOME, 'projects') ? initialHomes.CLAUDE_HOME
     : engine === 'codex' && !source.codexHome ? initialHomes.CODEX_HOME : null
-  const output = engine === 'opencode' ? await read(executable.command, OPENCODE_VERSION.args, environment) : null
+  // Asked at every launch, not kept as help is; its first run waits on the same check of a new file (askedTwice).
+  const output = engine === 'opencode' ? await askedTwice(engine, fileOf(executable, environment), executable.command, OPENCODE_VERSION.args, environment) : null
   // The version is read from standard output only, as it always was; help below reads both streams.
   const opencodeMajor = output?.code !== 0 ? null : parseMajor(OPENCODE_VERSION, output.stdout)
   if (output && output.code !== 0 && executable.current()) return cannotRun(engine, failureReason(`${output.stderr}\n${output.stdout}`, `it exited with status ${output.code}`))
@@ -220,7 +249,7 @@ export async function inspectNativeLaunch(engine: AgentEngine, source: NativeLau
   // never exiting: every launch then held at "permission flags" for good (a customer, 2026-11-10; reproduced on
   // Windows 11, 2026-11-11). Claude Code says `2.1.322 (Claude Code)`. No answer is no evidence: the launch goes on.
   if (engine === 'claude' && process.platform === 'win32') {
-    const version = await helpOf(executable, environment, ['--version'])
+    const version = await helpOf(engine, executable, environment, ['--version'])
     const said = `${version?.stdout ?? ''}\n${version?.stderr ?? ''}`
     if (version?.code === 0 && said.trim() && !said.includes('Claude Code') && executable.current()) {
       return { ...waiting(notClaudeCode(executable.command, said)), refusal: 'ENGINE_CANNOT_RUN' }
@@ -231,7 +260,7 @@ export async function inspectNativeLaunch(engine: AgentEngine, source: NativeLau
   const owned = process.platform === 'win32' ? startupOwnedFlag(launchContract(engine)) : null
   let startupArgs: readonly string[] | undefined
   if (owned) {
-    const help = await helpOf(executable, environment)
+    const help = await helpOf(engine, executable, environment)
     if (help && help.code !== 0 && executable.current()) return cannotRun(engine, failureReason(`${help.stderr}\n${help.stdout}`, `it exited with status ${help.code}`))
     if (!help || help.code !== 0 || !`${help.stdout}${help.stderr}`.trim()) return waiting('Waiting to confirm the selected executable’s startup options.')
     startupArgs = Object.freeze(helpLists(`${help.stdout}\n${help.stderr}`, owned.flag) ? [owned.flag] : [])
@@ -306,7 +335,7 @@ export async function inspectNativeLaunch(engine: AgentEngine, source: NativeLau
       if (!current()) return 'unknown'
       const observedRevision = revision
       failed = null
-      const probe = await helpOf(executable, selectedEnvironment)
+      const probe = await helpOf(engine, executable, selectedEnvironment)
       if (!probe || !current() || observedRevision !== revision) return 'unknown'
       if (probe.code !== 0) { failed = failureReason(`${probe.stderr}\n${probe.stdout}`, `it exited with status ${probe.code}`); return 'unknown' }
       // Help on either stream, as the shell probe reads it (`2>&1`, lib/engineLaunch.ts). OpenCode

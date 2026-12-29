@@ -125,6 +125,9 @@ void main() {
   var changes = 0;
   var refusedNotices = 0;
 
+  /// Every pick handed on to be kept, in order (null = All).
+  final picks = <String?>[];
+
   PhoneDesk deskOver(
     _Backend backend, {
     Duration? poll,
@@ -134,10 +137,10 @@ void main() {
     read: backend.read,
     write: backend.write,
     onChanged: () => changes++,
+    onPicked: picks.add,
     onRefused: () => refusedNotices++,
-    // Fifteen seconds is the shipped beat; a test that waited one out would be
-    // fifteen seconds long.
-    pollInterval: poll ?? const Duration(seconds: 15),
+    // The shipped net: a test that reads on the clock runs it in fake time.
+    pollInterval: poll ?? PhoneDesk.safetyNetInterval,
     writeMaxBytes: writeMaxBytes,
     now: now,
   );
@@ -145,6 +148,7 @@ void main() {
   setUp(() {
     changes = 0;
     refusedNotices = 0;
+    picks.clear();
     before = appLog;
     appLog = log = _Log();
     addTearDown(() => appLog = before);
@@ -202,6 +206,47 @@ void main() {
 
       expect(settledAtNotice.last, isTrue, reason: 'offline: $offline');
     }
+  });
+
+  test('a tab in List keeps its panes in the desk\'s order', () async {
+    // The Desktop's List stores `list` for every count 2..20; the phone reads
+    // no layout, so it shows the tab's panes in the desk's order and writes
+    // nothing back.
+    var revision = 0;
+    var order = ['a3', 'a1', 'a0', 'a2'];
+    Map<String, dynamic> doc() => {
+      'revision': revision,
+      'tabs': [
+        {
+          ..._tab('list', 'Team', order).toJson(),
+          'layout': {
+            'presets': {for (var n = 2; n <= 20; n++) '$n': 'list'},
+          },
+        },
+      ],
+    };
+    final writes = <List<Map<String, dynamic>>>[];
+    final listed = PhoneDesk(
+      read: () async => doc(),
+      write: (ops) async {
+        writes.add(ops);
+        return doc();
+      },
+      onChanged: () {},
+    );
+    addTearDown(listed.dispose);
+
+    listed.ensure();
+    await pumpEventQueue();
+    expect(_agentsOf(listed, 'list'), ['a3', 'a1', 'a0', 'a2']);
+
+    // A row moved in List on a computer is a pane.move: the phone follows it.
+    order = ['a0', 'a3', 'a1', 'a2'];
+    revision = 1;
+    listed.noticeRevision(1);
+    await pumpEventQueue();
+    expect(_agentsOf(listed, 'list'), ['a0', 'a3', 'a1', 'a2']);
+    expect(writes, isEmpty);
   });
 
   test(
@@ -272,17 +317,18 @@ void main() {
   // ⚠️ The regression this is here for: Find narrowed to Docker, New Harness tapped over an agent
   // of Desktop — and the new agent landed in Desktop, the tab of the agent on screen.
   test(
-    'an agent made for a tab picked by hand joins that tab, and the phone is in it',
+    'an agent made for a tab handed in joins that tab, and the pick stays',
     () async {
       await join();
-      // The tab of the agent on screen, which the home screen records.
       desk.note('t1');
+      picks.clear();
 
       desk.adopt((machineId: 'm', agentId: 'new'), tabId: 't2');
 
       expect(_agentsOf(desk, 't1'), ['a', 'b']);
       expect(_agentsOf(desk, 't2'), ['c', 'new']);
-      expect(desk.activeTabId, 't2');
+      expect(desk.activeTabId, 't1');
+      expect(picks, isEmpty);
       await pumpEventQueue();
       expect(backend.received, [
         {'op': 'pane.add', 'tabId': 't2', 'machineId': 'm', 'agentId': 'new'},
@@ -317,36 +363,29 @@ void main() {
   }
 
   // Find's `+` after the last tab chip: the desktop's New Tab.
-  test(
-    'an agent made from the + after the tabs opens a tab of its own, and the phone is in it',
-    () async {
-      await join();
-      desk.note('t1');
+  test('an agent made from the + after the tabs opens a tab of its own, and the phone is in it', () async {
+    await join();
+    desk.note('t1');
 
-      desk.adopt(
-        (machineId: 'm', agentId: 'new'),
-        name: 'Fix login',
-        newTab: true,
-      );
+    desk.adopt(
+      (machineId: 'm', agentId: 'new'),
+      name: 'Fix login',
+      newTab: true,
+    );
 
-      expect([for (final tab in desk.tabs) tab.name], [
-        'Desktop',
-        'Docker',
-        'Fix login',
-      ]);
-      final made = desk.tabs.last;
-      expect(_agentsOf(desk, made.id), ['new']);
-      expect(made.nameIsCustom, isFalse);
-      expect(_agentsOf(desk, 't1'), ['a', 'b']);
-      expect(desk.activeTabId, made.id);
-      await pumpEventQueue();
-      expect(backend.received.map((op) => op['op']), [
-        'tab.create',
-        'pane.add',
-      ]);
-      expect(backend.received.last['agentId'], 'new');
-    },
-  );
+    expect(
+      [for (final tab in desk.tabs) tab.name],
+      ['Desktop', 'Docker', 'Fix login'],
+    );
+    final made = desk.tabs.last;
+    expect(_agentsOf(desk, made.id), ['new']);
+    expect(made.nameIsCustom, isFalse);
+    expect(_agentsOf(desk, 't1'), ['a', 'b']);
+    expect(desk.activeTabId, made.id);
+    await pumpEventQueue();
+    expect(backend.received.map((op) => op['op']), ['tab.create', 'pane.add']);
+    expect(backend.received.last['agentId'], 'new');
+  });
 
   test('a tab of its own wins over a tab picked by hand', () async {
     await join();
@@ -385,38 +424,39 @@ void main() {
     expect(backend.received, isEmpty);
   });
 
-  test('a tab picked by hand counts with the phone in no tab too', () async {
-    await join();
-    desk.note(null);
-
-    desk.adopt((machineId: 'm', agentId: 'new'), tabId: 't2');
-    await pumpEventQueue();
-
-    expect(_agentsOf(desk, 't2'), ['c', 'new']);
-    expect(desk.activeTabId, 't2');
-    expect(backend.received.map((op) => op['tabId']), ['t2']);
-  });
-
   test(
-    'a picked tab closed on another computer meanwhile leaves the agent in the tab the phone is in',
+    'a tab handed to a new harness counts on All too, and moves no pick',
     () async {
       await join();
-      desk.note('t1');
-      backend.edit([
-        {'op': 'tab.close', 'id': 't2'},
-      ]);
-      await desk.refresh();
+      desk.note(null);
 
       desk.adopt((machineId: 'm', agentId: 'new'), tabId: 't2');
       await pumpEventQueue();
 
-      expect(_agentsOf(desk, 't1'), ['a', 'b', 'new']);
-      expect(desk.activeTabId, 't1');
-      expect(backend.received, [
-        {'op': 'pane.add', 'tabId': 't1', 'machineId': 'm', 'agentId': 'new'},
-      ]);
+      expect(_agentsOf(desk, 't2'), ['c', 'new']);
+      expect(desk.activeTabId, isNull);
+      expect(picks, isEmpty);
+      expect(backend.received.map((op) => op['tabId']), ['t2']);
     },
   );
+
+  test('a picked tab closed on another computer meanwhile leaves the agent in the tab the phone is in', () async {
+    await join();
+    desk.note('t1');
+    backend.edit([
+      {'op': 'tab.close', 'id': 't2'},
+    ]);
+    await desk.refresh();
+
+    desk.adopt((machineId: 'm', agentId: 'new'), tabId: 't2');
+    await pumpEventQueue();
+
+    expect(_agentsOf(desk, 't1'), ['a', 'b', 'new']);
+    expect(desk.activeTabId, 't1');
+    expect(backend.received, [
+      {'op': 'pane.add', 'tabId': 't1', 'machineId': 'm', 'agentId': 'new'},
+    ]);
+  });
 
   test('an agent deleted on the phone leaves every tab that held it', () async {
     backend = _Backend(
@@ -464,6 +504,66 @@ void main() {
 
     expect([for (final tab in desk.tabs) tab.id], ['t1']);
     expect(desk.activeTabId, 't1');
+  });
+
+  test('every change of the pick is handed on to be kept, All included, and nothing else is', () async {
+    await join();
+
+    desk.select('t2');
+    desk.note('t1');
+    desk.select('t1');
+    desk.select(null);
+
+    expect(picks, ['t2', 't1', null]);
+  });
+
+  test('a tab made here becomes the pick', () async {
+    await join();
+
+    final id = desk.createTabFor((machineId: 'm', agentId: 'new'));
+
+    expect(id, isNotNull);
+    expect(desk.activeTabId, id);
+    expect(picks.last, id);
+  });
+
+  test(
+    'closing the picked tab makes All the pick; closing another leaves it',
+    () async {
+      await join();
+      desk.select('t1');
+
+      desk.closeTab('t2');
+      expect(picks, ['t1']);
+
+      desk.closeTab('t1');
+      expect(picks, ['t1', null]);
+    },
+  );
+
+  test('the pick read back at launch is taken only while nothing is picked, and is not handed on', () async {
+    await join();
+    final drawn = changes;
+
+    desk.restore('t2');
+
+    expect(desk.activeTabId, 't2');
+    expect(picks, isEmpty);
+    expect(changes, drawn);
+
+    desk.select('t1');
+    desk.restore('t2');
+
+    expect(desk.activeTabId, 't1');
+  });
+
+  test('signing out makes All the pick', () async {
+    await join();
+    desk.note('t1');
+
+    desk.reset();
+
+    expect(picks.last, isNull);
   });
 
   test('closing a tab that is gone, or with no desk, writes nothing', () async {
@@ -576,11 +676,10 @@ void main() {
     ]);
     await Future<void>.delayed(const Duration(milliseconds: 40));
 
-    expect([for (final tab in desk.tabs) tab.name], [
-      'Desktop',
-      'Docker',
-      'test',
-    ]);
+    expect(
+      [for (final tab in desk.tabs) tab.name],
+      ['Desktop', 'Docker', 'test'],
+    );
 
     // And nothing while the app is in somebody's pocket.
     desk.pause();
@@ -591,6 +690,111 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 40));
     expect(backend.reads, reads);
     expect(desk.tabs, hasLength(3));
+  });
+
+  group('the safety net', () {
+    /// To [time] since the test began.
+    void at(FakeAsync async, Duration time) =>
+        async.elapse(time - async.elapsed);
+
+    Duration minutes(int m, [int s = 0]) => Duration(minutes: m, seconds: s);
+
+    test("the desk's own read is a 15-minute safety net", () {
+      fakeAsync((async) {
+        expect(PhoneDesk.safetyNetInterval, const Duration(minutes: 15));
+        final backend = _Backend(tabs: [_tab('t1', 'Desktop', [])]);
+        // The constructor's own default, not the fixture's.
+        final desk = PhoneDesk(
+          read: backend.read,
+          write: backend.write,
+          onChanged: () {},
+        );
+        desk.ensure();
+        async.flushMicrotasks();
+        expect(backend.reads, 1);
+
+        at(async, minutes(14, 59));
+        expect(backend.reads, 1);
+        at(async, minutes(15));
+        expect(backend.reads, 2);
+        at(async, minutes(30));
+        expect(backend.reads, 3);
+        desk.dispose();
+      });
+    });
+
+    test("a desk_changed reads a newer revision at once, between the safety "
+        "net's reads", () {
+      fakeAsync((async) {
+        final backend = _Backend(tabs: [_tab('t1', 'Desktop', [])]);
+        final desk = deskOver(backend);
+        desk.ensure();
+        async.flushMicrotasks();
+
+        at(async, minutes(1));
+        expect(backend.reads, 1);
+        backend.edit([
+          {'op': 'tab.create', 'id': 't2', 'name': 'Docker', 'index': 1},
+        ]);
+        desk.noticeRevision(backend._revision);
+        async.flushMicrotasks();
+        expect(backend.reads, 2);
+        expect(desk.tabs, hasLength(2));
+
+        // Another machine's socket carrying the same frame: nothing to fetch.
+        desk.noticeRevision(backend._revision);
+        async.flushMicrotasks();
+        expect(backend.reads, 2);
+        desk.dispose();
+      });
+    });
+
+    test('in a pocket a push reads the desk but arms nothing; the return '
+        'reads and arms the net', () {
+      fakeAsync((async) {
+        final backend = _Backend(tabs: [_tab('t1', 'Desktop', [])]);
+        final desk = deskOver(backend);
+        desk.ensure();
+        async.flushMicrotasks();
+        expect(backend.reads, 1);
+
+        desk.pause();
+        backend.edit([
+          {'op': 'tab.create', 'id': 't2', 'name': 'Docker', 'index': 1},
+        ]);
+        desk.noticeRevision(backend._revision);
+        async.flushMicrotasks();
+        expect(backend.reads, 2);
+
+        at(async, const Duration(hours: 1));
+        expect(backend.reads, 2);
+
+        unawaited(desk.resume());
+        async.flushMicrotasks();
+        expect(backend.reads, 3);
+        async.elapse(const Duration(minutes: 15));
+        expect(backend.reads, 4);
+        desk.dispose();
+      });
+    });
+
+    test('a sign-in after a sign-out arms the net again', () {
+      fakeAsync((async) {
+        final backend = _Backend(tabs: [_tab('t1', 'Desktop', [])]);
+        final desk = deskOver(backend);
+        desk.ensure();
+        async.flushMicrotasks();
+
+        desk.reset();
+        desk.ensure();
+        async.flushMicrotasks();
+        expect(backend.reads, 2);
+
+        async.elapse(const Duration(minutes: 15));
+        expect(backend.reads, 3);
+        desk.dispose();
+      });
+    });
   });
 
   test('a tab picked by hand is remembered', () async {
@@ -791,34 +995,31 @@ void main() {
     );
   });
 
-  test(
-    'two refusals within a minute say so once; one after a minute says so again',
-    () async {
-      var at = DateTime(2026, 12, 9, 9);
-      desk = deskOver(backend, now: () => at);
-      await join();
-      backend.refusals.addAll([400, 400]);
+  test('two refusals within a minute say so once; one after a minute says so again', () async {
+    var at = DateTime(2026, 12, 9, 9);
+    desk = deskOver(backend, now: () => at);
+    await join();
+    backend.refusals.addAll([400, 400]);
 
-      desk.renameTab('t1', 'One');
-      await pumpEventQueue();
-      at = at.add(const Duration(seconds: 30));
-      desk.renameTab('t1', 'Two');
-      await pumpEventQueue();
+    desk.renameTab('t1', 'One');
+    await pumpEventQueue();
+    at = at.add(const Duration(seconds: 30));
+    desk.renameTab('t1', 'Two');
+    await pumpEventQueue();
 
-      // Each refusal is logged; the person is told once.
-      expect(log.deskWarnings, hasLength(2));
-      expect(refusedNotices, 1);
+    // Each refusal is logged; the person is told once.
+    expect(log.deskWarnings, hasLength(2));
+    expect(refusedNotices, 1);
 
-      // A minute after the one shown, though not after the one kept quiet.
-      at = at.add(const Duration(seconds: 31));
-      backend.refusals.add(400);
-      desk.renameTab('t1', 'Three');
-      await pumpEventQueue();
+    // A minute after the one shown, though not after the one kept quiet.
+    at = at.add(const Duration(seconds: 31));
+    backend.refusals.add(400);
+    desk.renameTab('t1', 'Three');
+    await pumpEventQueue();
 
-      expect(log.deskWarnings, hasLength(3));
-      expect(refusedNotices, 2);
-    },
-  );
+    expect(log.deskWarnings, hasLength(3));
+    expect(refusedNotices, 2);
+  });
 
   test('a clock set back does not keep the line quiet', () async {
     var at = DateTime(2026, 12, 9, 9);

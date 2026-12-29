@@ -652,6 +652,17 @@ class _BlockingIo implements PipeIo {
 
   @override
   ({Uint8List bytes, int error}) read(int handle, int max) {
+    // An error here ends the reader as a bare failure: the events say which, for a test that
+    // misses what it waits for (#6047).
+    try {
+      return _read();
+    } catch (error) {
+      events.send('read threw: $error');
+      rethrow;
+    }
+  }
+
+  ({Uint8List bytes, int error}) _read() {
     marker('reader-active').writeAsStringSync('yes');
     events.send('reading');
     while (!marker('cancel').existsSync() &&

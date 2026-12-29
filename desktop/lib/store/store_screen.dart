@@ -1580,7 +1580,7 @@ class _ProductPageState extends State<_ProductPage> {
                         child: local == null
                             ? Text(
                                 storeRunsNoHarness(context)
-                                    ? 'Get it in the Harness app on a computer.'
+                                    ? 'Get it in the Tim app on a computer.'
                                     : 'Connecting to this computer…',
                                 style: grid.AppType.body(
                                   color: grid.AppPalette.textFaint,

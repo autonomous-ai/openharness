@@ -6,16 +6,15 @@
 // menus; whether it is open, and its width (220–480, 280 at first), are
 // remembered per tab on this computer.
 //
-// Harnesses come from `tab_activity` on this computer's daemon: the leader
-// first with `Leader`, then each with a state mark (● working, ○ idle, ⚠ its
-// computer away: "waiting for <owner>'s computer", or "computer away" for this
-// account's), its name, its owner in a shared tab, the one-line summary (or,
-// without one, its state) and the issue number of its task. A summary from
-// another account is plain text on one line, cut with an ellipsis, never wider
-// than the row. While the first read is pending the rows are skeletons, and
-// "No harnesses in this tab." is never drawn for them. A tab the daemon does
-// not know yet (NOT_A_TAB) lists its panes instead and asks again on the next
-// read, never an error.
+// Harnesses come from `tab_activity` on this computer's daemon, each with a
+// state mark (● working, ○ idle, ⚠ its computer away: "waiting for <owner>'s
+// computer", or "computer away" for this account's), its name, its owner in a
+// shared tab, the one-line summary (or, without one, its state) and the issue
+// number of its task. A summary from another account is plain text on one
+// line, cut with an ellipsis, never wider than the row. While the first read
+// is pending the rows are skeletons, and "No harnesses in this tab." is never
+// drawn for them. A tab the daemon does not know yet (NOT_A_TAB) lists its
+// panes instead and asks again on the next read, never an error.
 //
 // Tasks come from `share_tasks`, ordered by step (working, building, waiting
 // for review, merging, merged); a merged task leaves after 24 hours. A row
@@ -30,8 +29,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/agent_messages/tab_settings.dart'
-    show AgentMessageLeader;
 import 'package:harness/agent_messages/shared_tabs_model.dart'
     show memberDeskTabId;
 import 'package:harness/agent_messages/tab_activity_sidebar.dart';
@@ -46,6 +43,7 @@ import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'harness_activity_test.dart' show agentFrame;
 import 'support/agent_messages_api.dart';
 import 'swarm_interactions_test.dart' show chord;
 import 'swarm_screen_test.dart' show mount;
@@ -452,6 +450,68 @@ void main() {
       expect(tester.widget<Text>(_key('tab-activity-state:m2/b0')).data, '⚠');
     });
 
+    // Commands left running after a turn (#6127).
+    testWidgets(
+      'background for an agent of your own, with idle\'s mark; today\'s word '
+      'for another account\'s',
+      (tester) async {
+        final (app, d, tab) = await _started(
+          tester,
+          panes: ['m/a0', 'm/a1', 'm2/b0', 'ma/c0', 'ma/c1'],
+        );
+        d.harnesses = [
+          _row('m', 'a0'),
+          _row('m', 'a1', summary: 'built it'),
+          _row('m2', 'b0', state: 'working'),
+          _row('ma', 'c0'),
+          _row('ma', 'c1', state: 'working'),
+        ];
+        const waits = {'count': 1, 'waits': true};
+        app.machineStates['m']!.agents = [
+          for (final id in ['a0', 'a1'])
+            agentFrame(id, background: {'count': 1}),
+        ];
+        app.machineStates['m2']!
+          ..agents = [agentFrame('b0', background: waits)]
+          ..processingAgentIds.add('b0');
+        app.machineStates['ma']!
+          ..agents = [
+            for (final id in ['c0', 'c1']) agentFrame(id, background: waits),
+          ]
+          ..processingAgentIds.add('c1');
+        await _pump(tester, app, tab, width: 480);
+        void says(String harness, String mark, String line) {
+          expect(
+            tester.widget<Text>(_key('tab-activity-state:$harness')).data,
+            mark,
+            reason: harness,
+          );
+          expect(
+            find.descendant(
+              of: _key('tab-activity-harness:$harness'),
+              matching: find.text(line),
+            ),
+            findsOneWidget,
+            reason: harness,
+          );
+        }
+
+        says('m/a0', '○', 'background');
+        says('m/a1', '○', 'background · built it');
+        says('m2/b0', '○', 'background');
+        says('ma/c0', '○', 'idle');
+        says('ma/c1', '●', 'working');
+        // It works again, a command beside it.
+        app.machineStates['m2']!.agents = [
+          agentFrame('b0', background: {'count': 1}),
+        ];
+        app.notifyListeners();
+        await tester.pump();
+        says('m2/b0', '●', 'working');
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
     testWidgets('Review Focus 4: a 500-character summary with markup and a bidi override is one ellipsized line '
         'no wider than the row', (tester) async {
       final (app, d, tab) = await _started(tester, panes: ['ma/c0']);
@@ -508,21 +568,6 @@ void main() {
         expect(_key('tab-activity-harness:ma/c0'), findsOneWidget);
       },
     );
-
-    testWidgets('the leader is first, with Leader', (tester) async {
-      final (app, d, tab) = await _started(tester, panes: ['m/a0', 'm/a1']);
-      app.agentMessages.applyTabSetting(
-        tab,
-        const AgentMessageLeader('m', 'a1'),
-      );
-      d.harnesses = [_row('m', 'a0'), _row('m', 'a1')];
-      await _pump(tester, app, tab);
-      final first = tester.getTopLeft(_key('tab-activity-harness:m/a1')).dy;
-      final second = tester.getTopLeft(_key('tab-activity-harness:m/a0')).dy;
-      expect(first, lessThan(second));
-      expect(_key('tab-activity-leader:m/a1'), findsOneWidget);
-      expect(find.text('Leader'), findsOneWidget);
-    });
 
     testWidgets(
       'the summary switch off on the other account: no summary, the state still shown',
@@ -1003,6 +1048,89 @@ void main() {
       );
       await tester.pump();
     }
+
+    // #6228: agents wrote for 75 minutes to one that Tab Activity called idle.
+    testWidgets(
+      'an agent whose turn fails is failed in Tab Activity and in People, also '
+      'with a command running, until its next turn starts',
+      (tester) async {
+        final (app, d, tab) = await _started(tester, panes: ['m/a0', 'm2/b0']);
+        d.harnesses = [_row('m', 'a0', summary: 'built it'), _row('m2', 'b0')];
+        app.machineStates['m2']!.agents = [
+          agentFrame('b0', background: {'count': 1}),
+        ];
+        await mount(tester, app);
+        await tester.tap(_key('swarm-tab-activity-button'));
+        await tester.pump();
+        await tester.pump();
+        void says(String harness, String mark, String line) {
+          expect(
+            tester.widget<Text>(_key('tab-activity-state:$harness')).data,
+            mark,
+            reason: harness,
+          );
+          expect(
+            find.descendant(
+              of: _key('tab-activity-harness:$harness'),
+              matching: find.text(line),
+            ),
+            findsOneWidget,
+            reason: harness,
+          );
+        }
+
+        Future<void> turn(String type, {bool error = false}) async {
+          for (final (machine, agent) in [('m', 'a0'), ('m2', 'b0')]) {
+            await app.handleEventForTest(machine, {
+              'type': type,
+              'agentId': agent,
+              'payload': {if (error) 'error': true},
+            });
+          }
+          await tester.pump();
+          await tester.pump();
+        }
+
+        says('m/a0', '○', 'idle · built it');
+        says('m2/b0', '○', 'background');
+        await turn('turn_started');
+        await turn('turn_ended', error: true);
+        says('m/a0', '○', 'failed · built it');
+        says('m2/b0', '○', 'failed');
+
+        // The same tab's People, from its log.
+        await search(tester, '> show agent messages');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(_key('agent-messages-tab:people'));
+        await tester.pump();
+        await tester.pump();
+        for (final harness in ['m/a0', 'm2/b0']) {
+          expect(
+            find.descendant(
+              of: _key('people-harness:$harness'),
+              matching: find.textContaining(RegExp(r' · failed$')),
+            ),
+            findsOneWidget,
+            reason: harness,
+          );
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await turn('turn_started');
+        says('m/a0', '●', 'built it');
+        says('m2/b0', '●', 'working');
+        await turn('turn_ended');
+        says('m/a0', '○', 'idle · built it');
+        says('m2/b0', '○', 'background');
+        await tester.pumpWidget(const SizedBox());
+        // The turns' previews are told 80 ms later.
+        await tester.pump(const Duration(milliseconds: 100));
+      },
+    );
 
     // Final review I1: support alone is not the account's switch.
     testWidgets(

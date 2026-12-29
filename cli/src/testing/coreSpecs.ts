@@ -2,12 +2,13 @@
  * The specs that guard the core's files (#4903): the gate runs them and measures coverage over every listed file, so
  * it measures what it guards. A spec guards a listed file when it sits beside it or imports it directly for its code;
  * the set is generated into src/architecture.coreSpecs.txt (scripts/gen-core-specs.ts), which local-checks.py also
- * reads to know that a change to one of these specs needs the gate's receipt.
+ * reads to know that a change to one of these specs needs the gate's receipt. The gate checks the file is current
+ * as vitest starts it (vitest.core.config.ts), and so does coreSpecs.spec.ts, which PR CI runs.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
-import { CORE_SPECS } from './coreGate.js'
+import { CORE_FILES, CORE_SPECS, readPathList } from './coreGate.js'
 
 const SPEC = /\.(spec|test)\.ts$/
 /** A spec's own name, and one more part in it (`backendSocket.dsh.spec.ts` guards `backendSocket.ts`), as measured. */
@@ -41,10 +42,22 @@ export function renderCoreSpecs(specs: readonly string[]): string {
     `# ${CORE_SPECS}: every spec that guards a file the core's process loads (architecture.coreFiles.txt), one a line,`,
     '# relative to cli/src: the specs beside each listed file and those that import one directly for its code.',
     '# The core\'s gate (npm run test:core) runs them. Generated: run `npx tsx scripts/gen-core-specs.ts` in cli/;',
-    '# src/testing/coreSpecs.spec.ts fails while it is out of date.',
+    '# the gate and src/testing/coreSpecs.spec.ts fail while it is out of date.',
     ...specs,
     '',
   ].join('\n')
+}
+
+/**
+ * Throws, naming the fix, unless `srcDir`'s committed list is what the generator would write now, read only. A
+ * Windows checkout's CRLF line ends read as LF, so it is not stale. The gate read the list as it was, so a stale one
+ * passed `npm run test:core` and failed only in PR CI (#5200).
+ */
+export function assertCoreSpecsCurrent(srcDir: string): void {
+  const committed = readFileSync(join(srcDir, CORE_SPECS), 'utf8').replace(/\r\n/g, '\n')
+  if (committed !== renderCoreSpecs(coreSpecs(srcDir, readPathList(join(srcDir, CORE_FILES))))) {
+    throw new Error(`src/${CORE_SPECS} is out of date: run \`npx tsx scripts/gen-core-specs.ts\` in cli/ and commit it.`)
+  }
 }
 
 /** The files under `root` a spec loads for their code: `import` and `export … from` but types only, `import()`,

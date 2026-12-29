@@ -84,8 +84,8 @@ export function viewersCoreApi(
       summaries: UNASKED.summaries,
     },
     // The viewers drive no agent: these are never asked of them.
-    turns: { send: () => {}, stop: () => {}, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
-    questions: { answer: () => {}, answerReviewed: async () => false },
+    turns: { send: () => {}, stop: async () => false, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
+    questions: { answer: () => {}, answerReviewed: async () => false, open: async () => null },
     transcripts: { databaseHistory: () => undefined, lastTurn: UNASKED.lastTurn },
 
     account: {
@@ -97,7 +97,7 @@ export function viewersCoreApi(
       ...ACCOUNT_BACKEND_OFF,
       ...UNASKED.account,
     },
-    clients: { viewerChanged: tell, gridNamed: () => {}, gridModelsChanged: () => {}, dshInstallStatus: () => {}, windows: () => {}, observer: () => false, ...UNASKED.clients, viewerFrame },
+    clients: { viewerChanged: tell, gridNamed: () => {}, dshInstallStatus: () => {}, windows: () => {}, observer: () => false, ...UNASKED.clients, viewerFrame },
     daemon: DAEMON_UNKNOWN,
     wifi: UNASKED.wifi,
   }

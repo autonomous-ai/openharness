@@ -1,0 +1,25 @@
+  >_ OpenAI Codex (v0.178.0)
+     <tmp>/work
+
+  Tip: Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower
+  cost.
+
+
+› Fetch the page.
+
+
+• Running curl -sS http://example.com/
+
+
+  Do you want to approve network access to "example.com"?
+
+  Reason: network request blocked
+
+
+
+› 1. Yes, just this once (y)
+  2. Yes, and allow this host for this conversation (a)
+  3. Yes, and allow this host in the future (p)
+  4. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

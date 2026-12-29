@@ -13,6 +13,7 @@ import { heldPaneArgv } from '../../core/agents/heldLaunches.js'
 import { captureLaunchExecutable } from '../../engines/kit/launchExecutable.js'
 import { inspectNativeLaunch } from '../../engines/nativeLaunch.js'
 import type { AgentEngine } from '../../engines/types.js'
+import { AgentCreationReceipts } from '../agentCreationReceipt.js'
 import { PtyHostBackend } from '../ptyHostBackend.js'
 import { listDiscoveries } from '../ptyHost/launch.js'
 import { PTY_PROTOCOL } from '../ptyHost/protocol.js'
@@ -35,13 +36,13 @@ async function until<T>(read: () => T | Promise<T>, ok: (value: T) => boolean, m
   }
 }
 
-async function withBackend(run: (backend: PtyHostBackend) => Promise<void>): Promise<void> {
+async function withBackend(run: (backend: PtyHostBackend, home: string) => Promise<void>): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), 'pty-engines-'))
   const backend = new PtyHostBackend({ home })
   try {
     const prepared = await backend.prepare({ ownedPanes: new Map() })
     if (prepared.state !== 'ready') throw new Error(`the pty host is unavailable: ${prepared.reason}`)
-    await run(backend)
+    await run(backend, home)
   } finally {
     const discovery = listDiscoveries(home).findLast((found) => found.protocol === PTY_PROTOCOL)
     backend.dispose()
@@ -51,9 +52,10 @@ async function withBackend(run: (backend: PtyHostBackend) => Promise<void>): Pro
 }
 
 /** The core's creator with the real native inspection, registry and pty host; every service it would ask is absent. */
-function creator(backend: PtyHostBackend) {
+function creator(backend: PtyHostBackend, home: string) {
   const unused = async () => { throw new Error('not used here') }
   const deps: CreateAgentDeps = {
+    receipts: new AgentCreationReceipts(join(home, 'agent-creations')),
     native: (engine, source) => inspectNativeLaunch(engine, source),
     createBackend: backend,
     noBackendCode: 'PTY_HOST_UNAVAILABLE',
@@ -84,9 +86,9 @@ const request = (engine: AgentEngine, cwd: string) => ({
 }) as unknown as Parameters<ReturnType<typeof createAgentCreator>>[0]
 
 /** Create [engine] through the core and wait for its process in the pane's Job; the evidence, for the report. */
-async function created(backend: PtyHostBackend, engine: AgentEngine) {
+async function created(backend: PtyHostBackend, engine: AgentEngine, home: string) {
   const cwd = mkdtempSync(join(tmpdir(), `ws-${engine}-`))
-  const answer = await creator(backend)(request(engine, cwd))
+  const answer = await creator(backend, home)(request(engine, cwd))
   if (!answer.ok) throw new Error(`create ${engine}: ${JSON.stringify(answer)}`)
   const session = (answer as { session: RegisteredSession }).session
   const runtime = session.runtimes[0] as PtyRuntimeRef
@@ -199,7 +201,7 @@ async function created(backend: PtyHostBackend, engine: AgentEngine) {
       const found = await captureLaunchExecutable(engine)
       if (found.state === 'install') context.skip(`${engine} is not installed here`)
       if (found.state === 'held') throw new Error(`${engine}'s launch could not resolve its executable: ${found.detail}`)
-      await withBackend(async (backend) => {
+      await withBackend(async (backend, ptyHome) => {
         const home = process.env.HOME
         if (engine === 'codex') {
           // Codex's own login, in a home of the test's: the pane starts it with CODEX_HOME there. One that lasts from
@@ -211,7 +213,7 @@ async function created(backend: PtyHostBackend, engine: AgentEngine) {
           if (existsSync(auth)) copyFileSync(auth, join(process.env.HOME, '.codex', 'auth.json'))
         }
         try {
-        const { cwd, runtime, host, command, validation } = await created(backend, engine)
+        const { cwd, runtime, host, command, validation } = await created(backend, engine, ptyHome)
         const job = await host.call({ op: 'jobPids', pane: runtime.paneId })
         const pids = (job.value?.pids as number[] | undefined) ?? []
         const rows = (await processRows()) ?? []

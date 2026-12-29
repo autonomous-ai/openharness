@@ -67,6 +67,7 @@ void main() {
       session: session,
       stillShowing: stillShowing ?? () => true,
       report: reports.add,
+      onTerminal: (paste) => paste(session),
     );
   }
 
@@ -101,6 +102,7 @@ void main() {
       session: session,
       stillShowing: () => true,
       report: reports.add,
+      onTerminal: (paste) => paste(session),
     );
 
     expect(reports, ['Could not open the picker.']);
@@ -161,6 +163,7 @@ void main() {
         session: session,
         stillShowing: () => true,
         report: reports.add,
+        onTerminal: (paste) => paste(session),
       );
 
       expect(reports, [fileSendChangedMessage]);
@@ -174,15 +177,22 @@ void main() {
       showing = false;
       return _File('notes.md', content: Uint8List.fromList([1]));
     };
+    var takes = 0;
 
     await sendFileToTerminal(
       session: session,
       stillShowing: () => showing,
       report: reports.add,
+      onTerminal: (paste) {
+        takes++;
+        return paste(session);
+      },
     );
 
     expect(reports, [fileSendChangedMessage]);
     expect(sent, isEmpty);
+    // A watching chat's take of its terminal, for nothing.
+    expect(takes, 0, reason: 'the terminal was asked for');
   });
 
   test('a stream taken over while the picker was open gets nothing', () async {
@@ -195,6 +205,7 @@ void main() {
       session: session,
       stillShowing: () => true,
       report: reports.add,
+      onTerminal: (paste) => paste(session),
     );
 
     expect(reports, [fileSendChangedMessage]);

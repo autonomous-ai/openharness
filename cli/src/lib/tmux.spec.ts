@@ -12,6 +12,7 @@ import {
   isNoTmuxServerError,
   LOAD_BUFFER_TIMEOUT_MS,
   pasteRawIntoTmux,
+  sendKeyToTmux,
   sendLiteralToTmux,
   sendToTmux,
   tmuxCaptureArgs,
@@ -642,27 +643,42 @@ if [ "$1" = "paste-buffer" ] && [ "$TMUX_SUBMIT_FAIL" = "1" ]; then exit 2; fi
       for (const message of ['short', 'first\nsecond']) {
         writeFileSync(argsFile, '')
         const asked: string[] = []
-        expect(await sendToTmux('%7', message, async () => { asked.push(commands().at(-1)!); return 'permission_open' })).toEqual({ withheld: 'permission_open' })
+        expect(await sendToTmux('%7', message, { beforeEnter: async () => { asked.push(commands().at(-1)!); return 'permission_open' } })).toEqual({ withheld: 'permission_open' })
         expect(asked).toEqual(['paste-buffer -t %7 -b buffer -p -d'])
         expect(commands()).toEqual(['load-buffer -b buffer -', 'paste-buffer -t %7 -b buffer -p -d'])
       }
       writeFileSync(argsFile, '')
-      expect(await sendToTmux('%7', 'clear to send', async () => null)).toBe(true)
+      expect(await sendToTmux('%7', 'clear to send', { beforeEnter: async () => null })).toBe(true)
       expect(commands().at(-1)).toBe('send-keys -t %7 Enter')
+
+      // The Stop's key leaves tmux's scroll mode, which would take it, in the same command (#6216). No other key does.
+      writeFileSync(argsFile, '')
+      expect(await sendKeyToTmux('%7', 'Escape', undefined, true)).toBe(true)
+      expect(await sendKeyToTmux('%7', 'Escape')).toBe(true)
+      expect(await sendKeyToTmux('%7', 'Escape', () => false, true)).toBe(false)
+      expect(commands()).toEqual([
+        'if-shell -F -t %7 #{pane_in_mode} send-keys -t %7 -X cancel ; send-keys -t %7 Escape', 'send-keys -t %7 Escape',
+      ])
 
       // A revoked engine operation must not paste after waiting for a tmux room or buffer load.
       writeFileSync(argsFile, '')
-      expect(await sendToTmux('%7', '/model next', undefined, () => false)).toEqual({ notPasted: 'tmux buffer was not pasted' })
+      expect(await sendToTmux('%7', '/model next', { allowed: () => false })).toEqual({ notPasted: 'tmux buffer was not pasted' })
       expect(readFileSync(argsFile, 'utf8')).toBe('')
       writeFileSync(argsFile, '')
-      expect(await sendToTmux('%7', '/model next', undefined, () => readFileSync(argsFile, 'utf8') === ''))
+      expect(await sendToTmux('%7', '/model next', { allowed: () => readFileSync(argsFile, 'utf8') === '' }))
         .toEqual({ notPasted: 'tmux buffer was not pasted' })
       expect(commands()).toEqual(['load-buffer -b buffer -', 'delete-buffer -b buffer'])
+
+      // Each step is told as it is taken: none while the paste only waits for its buffer.
+      writeFileSync(argsFile, '')
+      const steps: string[] = []
+      expect(await sendToTmux('%7', '/model next', { allowed: () => { steps.push('asked'); return true }, at: (step) => { steps.push(`${step} after ${readFileSync(argsFile, 'utf8').split('\n').length - 1}`) } })).toBe(true)
+      expect(steps).toEqual(['asked', 'asked', 'pasting after 1', 'pasted after 2', 'asked', 'entering after 2'])
 
       // Revocation while the caller awaits a final admission check must withhold Enter.
       writeFileSync(argsFile, '')
       let allowed = true
-      expect(await sendToTmux('%7', '/model next', async () => { allowed = false; return null }, () => allowed))
+      expect(await sendToTmux('%7', '/model next', { beforeEnter: async () => { allowed = false; return null }, allowed: () => allowed }))
         .toEqual({ withheld: 'terminal control revoked' })
       expect(commands()).toEqual(['load-buffer -b buffer -', 'paste-buffer -t %7 -b buffer -p -d'])
 
@@ -671,7 +687,7 @@ if [ "$1" = "paste-buffer" ] && [ "$TMUX_SUBMIT_FAIL" = "1" ]; then exit 2; fi
       assumeTmuxVersion({ major: 3, minor: 4 })
       allowed = true
       const leave = await tmuxControlGate.enter('attach')
-      const queued = sendToTmux('%7', '/model next', undefined, () => allowed)
+      const queued = sendToTmux('%7', '/model next', { allowed: () => allowed })
       await new Promise(resolve => setTimeout(resolve, 10))
       allowed = false
       leave()

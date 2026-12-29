@@ -58,6 +58,11 @@ export class SgrCarry {
     return this.state.has('bg') || this.state.has('inverse')
   }
 
+  /** Whether [slot] is open where the state stands. */
+  has(slot: SgrSlot): boolean {
+    return this.state.has(slot)
+  }
+
   /** Read one captured row and move the state to where tmux leaves it at that row's end. */
   feed(row: string): void {
     for (const match of row.matchAll(SGR_PATTERN)) this.apply(match[1].split(';'))

@@ -6,7 +6,7 @@ import { createModelControls } from './engines/modelControls.js'
 import { masterRunsEngineModelControl } from '../harnessd/services.js'
 import { createScreens } from './engines/screens.js'
 import { createScreenTransport } from './engines/screenTransport.js'
-import { inProcessScreen, preloadEngine } from '../engines/inProcess.js'
+import { inProcessScreen, inProcessSubmission, preloadEngine } from '../engines/inProcess.js'
 import { opencodeMajorVersion } from '../engines/launchControl.js'
 import { inspectNativeLaunch, type NativeLaunch } from '../engines/nativeLaunch.js'
 import { nativeHookLocations } from '../engines/kit/nativeLocations.js'
@@ -26,8 +26,11 @@ import { createBackgroundJobs } from './engines/backgroundJobs.js'
 import { masterRunsEngineProviderMove } from '../harnessd/services.js'
 import { createProviderMoves } from './engines/providerMoves.js'
 import { createResumeRepairs } from './engines/resumeRepairs.js'
+import { createSnapshotTransport } from './engines/snapshotTransport.js'
+import { restartAnswer, RESTART_CAPABILITIES, RESTART_IN_FLIGHT, RESTART_QUEUED, RESTART_READ, RESTART_REPLY_BYTES,
+  RESTART_VERSION, RESTART_WAIT_MS } from '../engines/worker/restartProtocol.js'
 import { masterRunsEngineResumeRepair } from '../harnessd/services.js'
-import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { seesTurns, stopPolicy, submissionPolicy } from '../engines/submissionPolicies.js'
 import { createSubmissionTransport } from './engines/submissionTransport.js'
 import { masterRunsEngineSubmission } from '../harnessd/services.js'
 /**
@@ -58,7 +61,7 @@ import { enableOffThreadExec } from '../lib/offThreadExec.js'
 import { enableOffThreadSqlite } from '../lib/sqliteThread.js'
 import type { AppSwarms } from '../cable/cableSession.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
-import { claudeHomeListed } from '../lib/claudeHomes.js'
+import { listedHomeOr, underHarnessProfiles } from '../lib/claudeHomes.js'
 import { registry, projectDisplayName, validTranscriptPath, type RegisteredSession } from '../lib/registry.js'
 import { engineSessionTitle } from '../lib/sessionTitle.js'
 import { machineNames } from '../lib/machineNames.js'
@@ -122,6 +125,8 @@ import type { AgentDshContext } from '../lib/agentFrame.js'
 import type { AgentGridTarget, GridAnnotation } from '../lib/gridAnnotation.js'
 import { confirmHomes, sessionCodexHome } from '../lib/engineHomes.js'
 import { sessionStoreContracts } from '../engines/sessionStoreContracts.js'
+import { paneServers } from '../lib/paneServers.js'
+import type { PaneTitle, TerminalRuntimeRef } from '../lib/terminalTypes.js'
 import { argvTokens, processRows } from '../lib/processTable.js'
 import { defaultTerminalBackends } from '../config/terminalConfig.js'
 import { prepareTerminalBackends, TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
@@ -148,7 +153,8 @@ import { writeBrowserShim } from '../lib/browserShim.js'
 import { backgroundCommands } from '../lib/backgroundCommands.js'
 import { createAgentEvents } from './agents/events.js'
 import { createSessionNormalizers } from './transcripts/normalizers.js'
-import { createInput, createKeyRequest } from './input.js'
+import { createCloudMessage, createInput, createKeyRequest } from './input.js'
+import type { StopSource } from '../lib/sessionInput.js'
 import { createQuestionResponse, createQuestions } from './questions.js'
 import { createCloudAgents, type CloudAgents } from './agents/cloud.js'
 import { createCloudLink } from './cloudLink.js'
@@ -166,7 +172,7 @@ import { createUpdateHandoff, handOverOnceReleased, probeStagedMaster, type Tear
 import { needsUpdaterBeside, startUpdaterBeside } from './updaterBeside.js'
 import { createHeartbeats } from './turns/heartbeats.js'
 import { createEventFunnel } from './turns/funnel.js'
-import { createAgyBackstop } from './turns/agyBackstop.js'
+import { createWaitBackstop } from './turns/waitBackstop.js'
 import { createIngest } from './transcripts/ingest.js'
 import { createTurnHooks, type TurnHooks } from './turns/turnHooks.js'
 import { createAttach } from './transcripts/attach.js'
@@ -193,10 +199,11 @@ import { createAgentForker } from './agents/fork.js'
 import { createPaneSwap } from './agents/swap.js'
 import { createAgentRetargeter } from './agents/retarget.js'
 import { createAgentRestarter } from './agents/restart.js'
+import { createHomeRestart, defaultHome } from './agents/restartHome.js'
 import { createHostMove, moveWaitingArgv } from './agents/hostMove.js'
-import { createAgentLifecycle, createPurgeRequest, createStopRequest } from './agents/lifecycle.js'
+import { createAgentLifecycle, createPurgeRequest, createSavedHomeRequest, createStopRequest } from './agents/lifecycle.js'
 import { createAgentLife } from './agentLife.js'
-import { createAgentClosing, createCloseRequests } from './agents/close.js'
+import { createAgentClosing, createCloseRequests, showsBeforeConversation } from './agents/close.js'
 import { answerConversationQuery, conversationReads } from './conversationQueries.js'
 import { createLaunchRequests } from './agents/launches.js'
 import { createAgentList } from './agents/list.js'
@@ -207,7 +214,7 @@ import { createStoreOf } from './transcripts/stores.js'
 import { createOtherStreams } from './engines/otherStreams.js'
 import { paneReadIdentity, transcriptReadIdentity } from './transcripts/readIdentity.js'
 import { isOtherEngine, OTHER_ENGINE_STATES, OTHER_ENGINES_SERVICE } from '../engines/otherEngines.js'
-import { CLOUD_FALLBACKS, CLOUD_REQUESTS, type CloudCore, CONNECTORS_FALLBACKS, CONNECTORS_OFF, CONNECTORS_REQUESTS, SHARED_MACHINES_FALLBACKS, SHARED_MACHINES_OFF, SHARED_MACHINES_REQUESTS, MEMORY_REQUESTS, ROUTER_REQUESTS, createCoreApi, DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, MACHINE_ADDON_REQUESTS, HANDOFF_REQUESTS, EXPERIMENTS, LONG_ANSWERS, MODELS_FALLBACKS, MODELS_OFF, MODELS_REQUESTS, MONITOR_FALLBACKS, MONITOR_OFF, MONITOR_REQUESTS, ORCHESTRATOR_FALLBACKS, OS_DEVICE_REQUESTS, ORCHESTRATOR_REQUESTS, SHARE_REQUESTS, SHARING_FALLBACKS, PROJECTS_REQUESTS, SEARCH_FALLBACKS, SEARCH_REQUESTS, STORE_FALLBACKS, STORE_OFF, STORE_REQUESTS, MESSAGES_FALLBACKS, MESSAGES_REQUESTS, GOALS_REQUESTS, TURN_DELIVERERS, USAGE_FALLBACKS, USAGE_REQUESTS, VIEWERS_FALLBACKS, WIFI_FALLBACKS, WINDOW_NAMES_REQUESTS, ENGINE_PROBE_REQUESTS, WORKSPACES_FALLBACKS, type GatewayAccount, type GatewayOps, type GatewayStatus, type RouteAnswer, type WindowFocus } from './api.js'
+import { ACCOUNTS_REQUESTS, CLOUD_FALLBACKS, CLOUD_REQUESTS, type CloudCore, CONNECTORS_FALLBACKS, CONNECTORS_OFF, CONNECTORS_REQUESTS, SHARED_MACHINES_FALLBACKS, SHARED_MACHINES_OFF, SHARED_MACHINES_REQUESTS, MEMORY_REQUESTS, ROUTER_REQUESTS, createCoreApi, DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, MACHINE_ADDON_REQUESTS, HANDOFF_REQUESTS, EXPERIMENTS, LONG_ANSWERS, MODELS_FALLBACKS, MODELS_OFF, MODELS_REQUESTS, MONITOR_FALLBACKS, MONITOR_OFF, MONITOR_REQUESTS, ORCHESTRATOR_FALLBACKS, OS_DEVICE_REQUESTS, ORCHESTRATOR_REQUESTS, SHARE_REQUESTS, SHARING_FALLBACKS, PROJECTS_REQUESTS, SEARCH_FALLBACKS, SEARCH_REQUESTS, STORE_FALLBACKS, STORE_OFF, STORE_REQUESTS, MESSAGES_FALLBACKS, MESSAGES_REQUESTS, TURN_DELIVERERS, USAGE_FALLBACKS, USAGE_REQUESTS, VIEWERS_FALLBACKS, WIFI_FALLBACKS, WINDOW_NAMES_REQUESTS, ENGINE_PROBE_REQUESTS, WORKSPACES_FALLBACKS, WORKSPACES_REQUESTS, type GatewayAccount, type GatewayOps, type GatewayStatus, type RouteAnswer, type WindowFocus } from './api.js'
 import { createFrameParts } from './frameParts.js'
 import { createServiceHost, testFaults } from './serviceHost.js'
 import { startStalls } from './stall.js'
@@ -269,7 +276,8 @@ import { type ActivityFrame } from '../lib/turnActivity.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { TranscriptPager } from '../lib/transcriptPages.js'
 import { AgentCreationReceipts } from '../lib/agentCreationReceipt.js'
-import { agentFrame, agentStarting, lastActivityAt, type AgentFrame } from '../lib/agentFrame.js'
+import { agentFrame, agentStarting, lastActivityAt, type AgentFrame, type AgentFrameContext } from '../lib/agentFrame.js'
+import { reconcilePass } from '../lib/sessionSync.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
 import { createUsageLink } from './usageLink.js'
 import type { UsageSnapshots } from './usageLink.js'
@@ -455,10 +463,11 @@ let usagePortRef: UsageSnapshots | null = null
 /** Set by runForeground once models can be asked: what an agent's frame says of its grid. */
 let gridAnnotationRef: ((grid: AgentGridTarget) => GridAnnotation | null) | null = null
 
-function projectFrame(s: RegisteredSession, selectedModel: string | null, workspace: string | null): Promise<AgentFrame> {
+function projectFrame(s: RegisteredSession, selectedModel: string | null, modelNames: AgentFrameContext['modelNames'], workspace: string | null): Promise<AgentFrame> {
   return agentFrame(s, {
     tokenUsage: usagePortRef?.get(s) ?? null,
     selectedModel,
+    modelNames,
     workspace,
     terminalAvailable: registry.terminalAvailable(s.agentId),
     parts: framePartsRef?.(s),
@@ -542,6 +551,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     console.warn(moveHeldLine(id))
   })
   let hostMover: HostMover | null = null
+  let homeRestart: ReturnType<typeof createHomeRestart> | undefined
   // Every removal of a row goes through here: its clocks go with it.
   const forgetRestartRevision = (agentId: string): void => { restartJobs.forget(agentId); hostQuiet.forget(agentId) }
   const restoreRevision = (agentId: string): number => restartJobs.revision(agentId)
@@ -584,9 +594,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     probeMaster: () => probeStagedMaster((done) => execFile(managedNodePath(), [SCRIPT_PATH, PROBE_COMMAND], { encoding: 'utf8', env: harnessdEnv() }, (error, stdout) => done(error, stdout))),
     handOff: () => { startMasterHere(); process.exit(0) },
     log: (line) => console.log(line), error: (line) => console.error(line),
-    // A move to another pty host that holds input: waited for, or its input written out, before the teardown closes the
-    // pty host connection the held keystrokes would be written through (lib/hostMove/mover.ts).
-    beforeTeardown: () => settleMovesForHandOver({ mover: hostMover, gate: moveGate, log: (line) => console.log(line) }),
+    // A move to another pty host, or a restart into another home, that holds input: waited for, or its input written out,
+    // before the teardown closes the pty host connection the held keystrokes would be written through (lib/hostMove/mover.ts).
+    beforeTeardown: () => settleMovesForHandOver({ mover: hostMover, restarts: homeRestart, gate: moveGate, log: (line) => console.log(line) }),
   })
 
   // Another daemon serves this data folder: leave before reading or writing anything of its — its
@@ -678,9 +688,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // (core/engines/hooks.ts). Restart, retarget, restore and adoption reach each pane's own backend
   // through the coordinator, gated on what it can do (`canRestart`, `isHeld`, `killHeld`).
   let tmuxBackend = createBackend instanceof TmuxBackend ? createBackend : null
+  // What can start or stop an engine in a pane (typing, its output, Harness's own writes, a pty host notice) asks
+  // discovery for a pass within 5 s (#5674). Bound to the reconciler once it exists, below: until then none runs.
+  let discoveryActivity = (): void => {}
   const terminals = new TerminalBackendCoordinator(
     terminalBackends,
     terminalConfig.backends,
+    { onWrite: () => discoveryActivity(), look: (): Promise<unknown> => agentReconciler.look() },
   )
   const recoverBackend = createTerminalBackendRecovery({
     backend: configuredTmux,
@@ -783,12 +797,16 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
   const screens = createScreens({ handles: isolatedScreen, transport: screenTransport, resolve: id => registry.resolve(id),
-    inline: (engine, capture) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture) : inProcessScreen(engine, capture) })
+    inline: (engine, capture, waiting, cols) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture, cols) : inProcessScreen(engine, capture, waiting, cols),
+    waiting: async (session) => {
+      const runtime = primaryRuntime(session)
+      return otherStreams.waiting(session.sessionId, (await terminals.paneInfo(session.agentId, runtime))?.rows ?? null)
+    } })
   const submissionTransport = createSubmissionTransport({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
-  const submissions = createSubmissions({ policy: submissionPolicy, handles: isolatedSubmission, transport: submissionTransport, resolve: id => registry.resolve(id),
-    inline: engine => inline?.submissionFor(engine) })
+  const submissions = createSubmissions({ policy: submissionPolicy, stop: stopPolicy, seesTurns, handles: isolatedSubmission, transport: submissionTransport, resolve: id => registry.resolve(id),
+    inline: engine => readerEngine(engine) ? inline?.submissionFor(engine) : inProcessSubmission(engine) })
   // Codex's shared app-server, spoken to from its worker: core identifies the conversation and decides.
   const nativeControls = createNativeControls({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
@@ -812,12 +830,17 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     hold: (sessionId, file, timeoutMs) => watcher.hold(sessionId, file, timeoutMs),
     setTail: (sessionId, offset) => watcher.setTail(sessionId, offset),
   })
+  // A restart asks the engine's worker what the conversation runs now, once its old engine has stopped (#6038).
+  const restartReads = createSnapshotTransport({
+    call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
+  }, { version: RESTART_VERSION, capabilities: RESTART_CAPABILITIES, capability: 'restart', inFlight: RESTART_IN_FLIGHT,
+    queued: RESTART_QUEUED, waitMs: RESTART_WAIT_MS, replyBytes: RESTART_REPLY_BYTES })
   // Which engine workers are linked now: a close's read refused by a restart waits here for the new link.
   const engineLinks = createEngineLinks()
   const runtimeProfiles = createRuntimeProfiles({
     local: new RuntimeProfileState(engine => isolatedRuntime(engine) ? undefined : inline?.runtimeFor(engine), id => registry.resolve(id)),
     handles: isolatedRuntime,
-    resolve: id => registry.resolve(id), transport: runtimeTransport })
+    resolve: id => registry.resolve(id), transport: runtimeTransport, saveVersion: () => registry.saveVersion() })
   const questionControls = createQuestionControls({
     handles: isolatedQuestionControl, inline: engine => inline?.questionControlFor(engine), resolve: id => registry.resolve(id),
     call: (service, method, payload, waitMs) => serviceLinksRef?.call(service, method, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
@@ -843,12 +866,14 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // Telling the app and the dial about agents (core/agents/events.ts). The socket is read when each
   // frame goes out: until it exists, frames are dropped, and start-up announces every agent again.
+  const projectSession = (s: RegisteredSession): Promise<AgentFrame> =>
+    projectFrame(s, runtimeProfiles.selectedModel(s), runtimeProfiles.modelNames(s), runtimeProfiles.workspace(s))
   const agentEvents = createAgentEvents({
     sink: () => backendRef,
     terminalAvailable: (agentId) => registry.terminalAvailable(agentId),
     resolve: (target) => registry.resolve(target),
     stopped: (agentId) => stoppedAgents.get(agentId),
-    project: (s) => projectFrame(s, runtimeProfiles.selectedModel(s), runtimeProfiles.workspace(s)),
+    project: projectSession,
   })
   const syncSession = agentEvents.syncSession
   const announceRename = agentEvents.announceRename
@@ -872,11 +897,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // own, and what becomes of each, told back to whoever made it, in this process or in its own.
   // A read-only view of agents' terminals for an experiment's viewers, told to its process (core/terminalWatch.ts).
   const terminalWatch = createTerminalWatch({ terminals, resolve: (id) => registry.resolve(id), watchers: new Set(Object.keys(EXPERIMENTS)), moveGate,
+    onPaneOutput: () => discoveryActivity(),
     tell: (service, viewer, output) => serviceLinksRef?.notify(service, { type: 'service_event', payload: { kind: 'watch', viewer, output } }) ?? false })
   let quietTurnRef: ((agentId: string) => void) | null = null
-  // A title an engine gives from a line typed for its agent alone never names it (core/agents/quietTitles.ts). The title sync is
-  // built further down: read at a quiet stretch's edge, never now.
-  const quietTitles = createQuietTitles({ read: () => syncTerminalTitles(), log: (line) => console.error(line) })
+  // A title an engine gives from a line typed for its agent alone never names it (core/agents/quietTitles.ts). Each discovery
+  // pass reads the titles (`syncTerminalTitles`): a quiet stretch's edge waits for a pass that begins after it, of the
+  // reconciler built further down.
+  const quietTitles = createQuietTitles({ read: async () => { await agentReconciler.trigger() }, log: (line) => console.error(line) })
   const deliveries = createDeliveries({
     submit: (agentId, text, deliveryId) => backendRef?.onMessage?.(agentId, text, deliveryId),
     cancel: (deliveryId) => backendRef?.onCancelOrchestratorMessage?.(deliveryId) ?? false,
@@ -916,7 +943,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     doors: wifiDoors({
       registry, machineId: machineIdNow, displayName: projectDisplayName, running: (sessionId) => turnStartedAt.has(sessionId),
       socket: () => backendRef ?? null, deviceInput: () => deviceInput, answer: (request) => cloudAgents?.answer(request) ?? questions.answer(request),
-      stop: (agentId) => cancelAgent(agentId, true), devices: () => ports.devices,
+      stop: (agentId) => cancelAgent(agentId, 'device', true), devices: () => ports.devices,
     }),
   })
   // The cloud agents' doors (core/agents/cloud.ts), handed to the core API now and built once the questions and
@@ -952,7 +979,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     browserFrame: (connId, type, payload) => browserStreamsRef?.frame(connId, type, payload) ?? false,
     browserBytes: (frame) => browserStreamsRef?.bytes(frame) ?? false,
     gridNamed: (name) => backendRef?.setHarnessGridName(name),
-    gridModelsChanged: () => { void backendRef?.pushGridModels() },
     privateGridName: async () => backendRef?.gridName() ?? null,
     machineName: () => backendRef?.machineName() ?? null,
     // An experiment's account-wide settings, and Agent Messages' tabs, signed in by this core.
@@ -1020,15 +1046,14 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     sendToWindow: (connId, frame) => localWsServerRef?.sendToWindow(connId, frame) ?? false,
     hasWindow: () => backendRef?.hasLocalClient() ?? false,
     devicesChanged: (payload) => backendRef?.send({ type: 'harness_devices_changed', payload }),
-    // A goal Hachi closed: every window here and the owner's apps away, sealed for them (createCoreApi checks it).
-    hachiGoalDone: (notice) => backendRef?.send({ type: 'hachi_goal_done', payload: { ...notice } }),
     wifi: wifiCore.api,
     dialWatching: (watching) => {
       const attached = watching && !dialWatching
       dialWatching = watching
       // A dial attaching is shown what is still being asked and what is still working, as a device joining
       // through the backend is (onCommanderJoin): one whose devices' process restarted comes back to tiles
-      // mid-turn, and to a question nobody has answered yet.
+      // mid-turn, and to a question nobody has answered yet. The devices were told each question as they connected, but
+      // keep none for a dial that comes later; a dial that had it already is not asked it twice (cableSession.ts).
       // The working tiles are the recaps' to say: asked, and sent to the dial when they answer.
       if (attached) for (const frame of asking.openQuestionFrames()) ports.devices?.card(frame)
       if (attached) void mirror.liveCards().then((cards) => { for (const frame of cards) ports.devices?.card(frame) })
@@ -1053,10 +1078,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // What happens to agents, for the services in this process that follow it (core/agentLife.ts).
     follow: agentLife.follow,
     // The process a pane runs, as `terminal_info` reads it: `harness browser`'s parents are held to it (`agents.ofPane`).
-    panePid: (session) => {
-      const runtime = primaryRuntime(session)
-      return terminals.backendFor(runtime)?.paneInfo(runtime).then(info => info?.pid ?? null) ?? Promise.resolve(null)
-    },
+    panePid: async (session) => (await terminals.paneInfo(session.agentId, primaryRuntime(session)))?.pid ?? null,
     dsh: (session) => {
       const part = frameParts.read(session.agentId)
       return session.dsh && typeof part.dsh === 'string' ? { id: part.dsh, name: part.dshName, viewerUrl: part.viewerUrl,
@@ -1081,7 +1103,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     },
     turns: {
       send: (agentId, text) => backendRef?.onMessage?.(agentId, text),
-      stop: (agentId) => backendRef?.onCancel?.(agentId),
+      stop: (agentId, source) => backendRef?.onCancel?.(agentId, source) ?? Promise.resolve(false),
       recent: async (agentId, n) => cloudAgents?.recent(agentId) ?? mirror.recent(registry.resolve(agentId)?.sessionId || agentId, n),
       asks: async (agentId) => mirror.recentAsks(registry.resolve(agentId)?.sessionId || agentId),
       ...deliveries.turns,
@@ -1092,6 +1114,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       answer: (agentId, requestId, answers) => { void (cloudAgents?.answer({ requestId, answers }) ?? asking.answer({ agentId, requestId, answers })) },
       answerReviewed: async (answer) => (await (cloudAgents?.answer({ requestId: answer.requestId, answers: answer.answers }) ?? questions.answer({ agentId: answer.agentId, requestId: answer.requestId,
         answers: answer.answers, expectedQuestions: answer.questions, selectedLabels: answer.selections, freeTextKeys: answer.freeTextKeys }))).ok,
+      open: async (agentId) => asking.openRequestId(agentId),
     },
   })
   // Each service starts and is called through the host, so one that fails is logged and left off and
@@ -1103,37 +1126,42 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   for (const service of frameParts.services) serviceHost.onOff(service, () => frameParts.disabled(service))
   // Models (services/models.ts), started below: what an agent's frame says of its grid, from memory.
   gridAnnotationRef = (grid) => (ports.models ?? MODELS_OFF).annotation(grid)
-  // A look at a live agent, for the services that follow agents (core/agentLife.ts): a create, a fork, a resume, a
-  // start's restore, every scan.
-  const agentHere = (s: RegisteredSession): void => agentLife.running(s)
-  // Every way an agent stops running here passes through this: a stop or other forget, and an engine's own exit.
-  const agentEnded = (agentId: string): void => { agentLife.ended(agentId); quietTitles.ended(agentId) }
+  // A look at a live agent, for the services that follow agents (core/agentLife.ts): a create, a fork, a restart, a
+  // resume, a start's restore, every scan. One not bound yet has its pane read from its launch (#5650).
+  const agentHere = (s: RegisteredSession): void => { agentLife.running(s); questionWatcher.readLaunch(s) }
+  // Every way an agent stops running here passes through this: a stop or other forget, and an engine's own exit. Its
+  // launch read's record goes with it (#5650).
+  const agentEnded = (agentId: string): void => { agentLife.ended(agentId); quietTitles.ended(agentId); questionWatcher.agentGone(agentId) }
 
-  // The folders agents work in: branch names and unused worktrees (services/workspaces.ts), started below.
-  const syncTerminalTitles = async (): Promise<void> => {
-    ports.workspaces?.nameBranches()
-    const titles = await terminals.titles()
+  // The titles each discovery pass read from its own pane listing (lib/terminalAgentReconciler.ts `onTitles`). A title is
+  // worked out only for an agent on a pane whose title or row changed, and for every Codex and omp agent, whose titles
+  // live in files (Codex's thread name, omp's session file) that no pane's title tells of (#5674).
+  const syncTerminalTitles = (titles: ReadonlyMap<string, PaneTitle>, changed: ReadonlySet<string>): void => {
     // The machine's name now, beside every name it has had: a title that is one of them is refused.
     machineNames.observe()
-    // omp titles also come from its session file (sessionTitle.ts ompSessionTitle), so no terminal
-    // titles at all is not a reason to skip an omp session.
-    if (titles.size === 0 && !registry.list().some((session) => session.engine === 'omp')) return
     for (const session of registry.list()) {
+      if (session.engine !== 'codex' && session.engine !== 'omp'
+        && !session.runtimes.some((runtime) => changed.has(terminalRouteKey(runtime)))) continue
       // Codex's own thread name when it has one; otherwise what the engine put on its terminal.
       const title = engineSessionTitle(session, terminals.titleFor(session, titles))
       if (!title) continue
-      const before = projectDisplayName(session)
+      const before = projectDisplayName(session), titled = session.title
       // Fall back to the agent id: a terminal that became an engine harness (e.g. opencode typed
       // into a New Terminal) has no engine session id — nothing fired a session-start hook — but its
       // pane title is still readable and should still rename the harness.
       const updated = registry.updateTitle(session.sessionId || session.agentId, title, quietTitles.quiet(session.agentId))
       if (!updated) continue
+      // This pass looked at the agent before its title was read: the services that follow agents hear the title now.
+      if (updated.active && updated.title !== titled) agentLife.running(updated)
       const after = projectDisplayName(updated)
       if (after !== before) {
         syncSession(updated)
         announceRename(updated)
       }
     }
+    // The made-up branches of the folders agents work in, named after the titles just read (services/workspaces.ts,
+    // started below): a pass later is 30 s later, and a branch pushed meanwhile keeps the made-up name.
+    ports.workspaces?.nameBranches()
   }
   let appFormWindow: { machineId: string; connId: string } | undefined
   let appVoiceFocus: { machineId: string; agentId: string; connId: string } | undefined
@@ -1169,7 +1197,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // client's frames go through, held at the same gate. In its own process by default (core/gatewayLink.ts),
   // or here (gateway/start.ts); the socket hears it through `fromGateway` and speaks to it in the clear.
   Object.assign(coreApi.terminals, createTerminalSessions({ agents: coreApi.agents,
-    paneState: (runtime) => terminals.backendFor(runtime)?.paneState(runtime) ?? Promise.resolve('unknown'),
+    paneState: (agentId, runtime) => terminals.paneState(agentId, runtime),
     processState: checkPidRuntime }))
   const account = (s = readAuthSession()): GatewayAccount => ({ machineId: s?.machineId ?? null, signIn: signInOf(s?.signInEpoch, s?.signInAcct), autonomousEnv: s?.autonomousEnv ?? env.AUTONOMOUS_ENV })
   const engineReaders = createEngineReaders({ isolated: othersHosted ? outOfProcess : new Set([...outOfProcess].filter(name => name !== OTHER_ENGINES_SERVICE)), inline: inline?.engineTranscriptFor,
@@ -1251,6 +1279,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.browserProvider = { open: browser.open, callback: browser.callback }
   // The script every pane's BROWSER names asks this daemon first; rewritten as it starts (the CLI may have moved).
   writeBrowserShim(daemonCommand())
+  // What the person types into a terminal ends the late Stop of its agent's input (lib/sessionInput.ts), made further down;
+  // what an app puts in a box itself goes to the same input's record of marked puts (#6217).
+  let personTyped: ((agentId: string) => void) | undefined
+  let appPut: ((agentId: string, client: string | null) => void) | undefined
+  let arrowPressed: ((agentId: string) => void) | undefined
+  let landed: ((agentId: string) => void) | undefined
   const terminalStreams = new TerminalStreamManager({
     terminals,
     resolveAgent: (agentId) => registry.resolve(agentId),
@@ -1267,6 +1301,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       if (!label || GENERIC_PAIR_LABELS.has(label)) return null
       return { kind: client.role === 'device' ? 'device' : 'web', name: label }
     },
+    // Whose an app's puts are (#6217): a phone that comes back on a new link is the same client.
+    clientKey: (connId) => backend.clientKey(connId),
     streamingAvailable: terminalBackends.some((backend) => !!backend.openStream),
     diagnostic: (event, fields) => console.log(`[terminal-stream] ${event}`, fields),
     typingTrace: env.TYPING_TRACE ? (line) => console.log(`[typing] ${line}`) : undefined,
@@ -1274,23 +1310,45 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // a sleeping grid starts that grid while the person types. Here, in the daemon's own input path, so
     // an older desktop and typing from a phone get it too; an agent on its own login has no `grid`.
     onInput: (agentId, typed, from) => {
+      discoveryActivity()
       // What the person typed restarts the agent's quiet period: one in use is not moved to another host.
       if (typed) hostQuiet.noteInput(agentId)
       if (typed) browser.typed(agentId, from)
-      const grid = registry.resolve(agentId)?.grid
+      if (typed) personTyped?.(agentId)
+      // An answer by hand, maybe, to the question its terminal stands at (#6250).
+      const row = registry.resolve(agentId)
+      if (typed && row) questionWatcher.typed(row)
+      const grid = row?.grid
       if (grid) ports.models?.prewarm(grid)
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
       if (typed) ports.agentCleanup?.typed(agentId)
     },
+    // An app's own put (#6217): never typed, but an agent an app is busy putting into is in use as one typed into is.
+    onPut: (agentId, { client }) => {
+      discoveryActivity()
+      hostQuiet.noteInput(agentId)
+      appPut?.(agentId, client)
+    },
+    // An upload with no mark (#6217): told to the input as a person's typing is, so an app's next message waits for it, and
+    // a late Stop or Ctrl-C of the app's no longer stands. Not typed elsewhere: it wakes no grid and answers no question, and
+    // makes no harness anyone's.
+    onUnmarkedPut: (agentId) => personTyped?.(agentId),
+    onArrow: (agentId) => arrowPressed?.(agentId),
+    onLanded: (agentId) => landed?.(agentId),
+    onOutput: () => discoveryActivity(),
     moveGate,
   })
   backend.setTerminalStreamManager(terminalStreams)
+  /** An agent's open windows, opened again on [runtime]. */
+  const retargetWindows = async (agentId: string, runtime: TerminalRuntimeRef): Promise<void> => {
+    await Promise.all([terminalStreams.retarget(agentId, runtime), terminalWatch.retarget(agentId, runtime)])
+  }
+  paneServers.onMoved = (agentId, runtime) => { void terminalStreams.end(agentId, runtime); void terminalWatch.end(agentId, runtime) }
   // An agent browser's screen, to the panels open on it, on the terminals' transport. The stream is the agent browser's
   // (services/agentBrowser/streams.ts): the core passes its frames on, decides who may open one, and holds each to the
   // connection that opened it (core/browserStreams.ts).
   const browserStreams = createBrowserStreams({
     port: () => ports.agentBrowser, frame: frameParts.read,
-    asker: (connId) => backend.askerFor(connId),
     send: (connId, type, payload) => backend.sendTerminalTo(connId, type, payload),
     sendBinary: (connId, frame) => backend.sendTerminalLocalFrameTo(connId, frame),
   })
@@ -1300,7 +1358,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // theme is applied only for a frame, well after `agentReconciler` below exists (connect() comes last).
   const terminalRequests = createTerminalRequests({
     resolve: (id) => registry.resolve(id),
-    paneInfo: (runtime) => terminals.backendFor(runtime)?.paneInfo(runtime) ?? Promise.resolve(null),
+    paneInfo: (agentId, runtime) => terminals.paneInfo(agentId, runtime),
     applyTheme: (theme) => {
       if (theme.background === hostTheme.background && theme.foreground === hostTheme.foreground) return
       hostTheme = theme
@@ -1336,8 +1394,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   // What the engines' hooks say of each session's turn (core/turns/turnHooks.ts), built further down.
   let turnHooksRef: TurnHooks | undefined
+  // The wait watch, made below: a Stop that said the engine still waits is work going on (core/turns/waitBackstop.ts).
+  let waitBackstopRef: { waits: (sessionId: string) => boolean } | undefined
   // Each session's engine state, in one table (core/transcripts/normalizers.ts).
-  const normalizers = createSessionNormalizers(otherStreams, { held: id => turnHooksRef?.held(id) ?? false,
+  const normalizers = createSessionNormalizers(otherStreams, { open: id => turnHooksRef?.open(id) ?? false,
     closed: id => turnHooksRef?.closed(id), forget: id => turnHooksRef?.forget(id) })
   const sessionTurnState = normalizers.sessionTurnState
   const sessionTurnOpen = normalizers.sessionTurnOpen
@@ -1360,7 +1420,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     drain: (sessionId) => watcher.pollSession(sessionId),
     nativeActivity: (session) => nativeControls.activity(session),
     withheld: (sessionId) => turnHooksRef?.withheld(sessionId) ?? false,
-    atWork: (sessionId) => turnHooksRef?.atWork(sessionId) ?? false,
+    atWork: (sessionId) => (turnHooksRef?.atWork(sessionId) ?? false) || (waitBackstopRef?.waits(sessionId) ?? false),
     // Declared further down: read when a claim starts, never now.
     claimed: (sessionId) => turnBeats.watchClaim(sessionId),
   })
@@ -1441,7 +1501,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     captureTerminal,
     emit: (sessionId, events, read) => (turnHooksRef?.transcript ?? emitSessionEvents)(sessionId, events, read),
     // Built further down: read when an attach starts watching a pane, never now.
-    questionWatcher: { start: (sessionId) => questionWatcher.start(sessionId) },
+    questionWatcher: { linger: (sessionId, after) => questionWatcher.linger(sessionId, after) },
     terminalLabel: primaryTerminalLabel,
     storeOf,
     concurrency: ATTACH_CONCURRENCY,
@@ -1470,13 +1530,20 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     bySession: (sessionId) => registry.bySession(sessionId),
     storeOf,
   })
-  // Everything the core writes into a pane, and the device's pane lock (core/input.ts).
+  // Everything the core writes into a pane, and the device's pane lock (core/input.ts). Its late Stop goes as the person's
+  // (core/turns/cancel.ts), made further down.
+  let cancelLate: ((id: string, source: StopSource, confirmed?: boolean, ended?: boolean) => Promise<boolean>) | undefined
   const inputs = createInput({
+    restop: (sessionId, source, ended) => { void cancelLate?.(sessionId, source, false, ended) },
+    drain: (sessionId) => watcher.pollSession(sessionId),
+    sessionTurnOpen,
+    computerName: () => backendRef?.machineName() ?? null,
     shortTurns,
     readScreen: screens.read,
     submission: submissions,
     resolve: (id) => registry.resolve(id),
     byAgent: (agentId) => registry.byAgent(agentId),
+    writesUnderWay: (agentId) => terminalStreams.writesUnderWay(agentId),
     terminal: terminalControl,
     deliveries: {
       settled: (event) => deliveries.settled(event),
@@ -1484,6 +1551,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       canWrite: (deliveryId) => ports.messages?.canWrite(deliveryId) ?? false,
     },
     device: () => wifiCore.feed,
+    // Declared further down: read when a message is refused, never now.
+    openRequestId: (agentId) => asking.openRequestId(agentId),
     clients: backend,
     // Declared further down: read when an error is reported, never now.
     agentIdFor: (sessionId) => agentIdFor(sessionId),
@@ -1511,10 +1580,15 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       retype: (agentId) => registry.afterTransaction(() => registry.takeFirstTask(agentId)),
       taken: (agentId) => registry.firstTaskTaken(agentId),
     },
+    markWordsInBox: (agentId, mark) => registry.setWordsInBox(agentId, mark),
     // Claude Code's and Codex's readers start on demand in a process of their own: a message waits for its engine's (26 s at load 40).
     engineStarting: (engine) => isolatedScreen(engine) ? serviceLinksRef?.whenStarting(READER_SERVICES[engine as ReaderEngine]) ?? null : null,
   })
   const input = inputs.input
+  personTyped = (agentId) => input.personTyped(agentId)
+  appPut = (agentId, client) => input.appPut(agentId, client)
+  arrowPressed = (agentId) => input.arrowPressed(agentId)
+  landed = (agentId) => input.landed(agentId)
   // A window that connects while a message waits for its engine reads it off the agent's frame, pushed or listed. A message is
   // sent by an agent's id, or by its session's.
   waitingForRef = (s) => input.waitingFor(s.agentId) ?? input.waitingFor(s.sessionId)
@@ -1523,16 +1597,19 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.startingProvider = startingRef
   const deviceInput = inputs.deviceInput
 
-  // agy's turn closed from its pane when its final Stop never comes (core/turns/agyBackstop.ts).
-  const agyBackstop = createAgyBackstop({
+  // A turn whose engine said it still waits, closed from its pane when its final Stop never comes (core/turns/waitBackstop.ts).
+  const waitBackstop = createWaitBackstop({
     streams: otherStreams,
     bySession: (sessionId) => registry.bySession(sessionId),
     captureTerminal,
     drain: (sessionId) => watcher.pollSession(sessionId),
     emit: (sessionId, events) => emitSessionEvents(sessionId, events),
+    // Made further down; read only once a wait is asked about.
+    asks: (sessionId) => asking.openQuestions.has(sessionId),
   })
-  const clearAgyIdleWatch = agyBackstop.clearAgyIdleWatch
-  const armAgyIdleWatch = agyBackstop.armAgyIdleWatch
+  waitBackstopRef = waitBackstop
+  const clearWaitWatch = waitBackstop.clearWaitWatch
+  const armWaitWatch = waitBackstop.armWaitWatch
 
   const acquireTerminalControl = inputs.acquireTerminalControl
   // Questions an agent asks the person: shown on the dial and the window, answered from anywhere
@@ -1547,6 +1624,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // Declared further down: read when a question is shown, never now.
     agentIdFor: (sessionId) => agentIdFor(sessionId),
     sessionTurnOpen,
+    liveTurn: (sessionId) => normalizers.liveParsers.get(sessionId),
+    caughtUp: (sessionId) => watcher.caughtUp(sessionId),
     someoneCanAnswer,
     followedByTool: (agentId) => backend.followedByTool(agentId),
     deviceInput,
@@ -1559,7 +1638,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const cloud = cloudAgents
   backend.questionProvider = createQuestionResponse((payload) => cloud.answer(payload) ?? asking.answer(payload))
   // An app away from this desk is told what is still being asked as it connects (core/questions.ts).
-  backend.onRemoteAppJoined = () => asking.reannounceRemote()
+  backend.onRemoteAppJoined = (connId) => asking.reannounceRemote(connId)
   const openQuestions = asking.openQuestions
   // The agents on this machine (core/agents/list.ts), in the socket's frames, with its monitor readings.
   backend.agentsProvider = createAgentList({
@@ -1613,8 +1692,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // The requests each service that can run in its own process answers, as core/api.ts declares them.
   const requestsOf: Record<string, readonly string[]> = {
     gateway: GATEWAY_REQUESTS, wifi: WIFI_REQUESTS, search: SEARCH_REQUESTS, store: STORE_REQUESTS, usage: USAGE_REQUESTS, monitor: MONITOR_REQUESTS, projects: PROJECTS_REQUESTS, models: MODELS_REQUESTS, handoff: HANDOFF_REQUESTS, connectors: CONNECTORS_REQUESTS, sharedMachines: SHARED_MACHINES_REQUESTS,
-    devices: DEVICES_REQUESTS, windowNames: WINDOW_NAMES_REQUESTS, engineProbe: ENGINE_PROBE_REQUESTS, goals: GOALS_REQUESTS, shell: SHELL_REQUESTS, messages: MESSAGES_REQUESTS, osDevice: OS_DEVICE_REQUESTS, machineAddons: MACHINE_ADDON_REQUESTS,
-    agentBrowser: AGENT_BROWSER_REQUESTS,
+    devices: DEVICES_REQUESTS, windowNames: WINDOW_NAMES_REQUESTS, engineProbe: ENGINE_PROBE_REQUESTS, shell: SHELL_REQUESTS, messages: MESSAGES_REQUESTS, osDevice: OS_DEVICE_REQUESTS, machineAddons: MACHINE_ADDON_REQUESTS,
+    agentBrowser: AGENT_BROWSER_REQUESTS, workspaces: WORKSPACES_REQUESTS, accounts: ACCOUNTS_REQUESTS,
     ...Object.fromEntries(Object.entries(EXPERIMENTS).map(([name, experiment]) => [name, experiment.requests])),
   }
   // The experiments (core/api.ts `EXPERIMENTS`): each may act on the core through the hooks an experiment has.
@@ -1682,8 +1761,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     notify: (frame) => serviceLinks.notify('devices', frame),
     call: (type, payload, waitMs) => serviceLinks.call('devices', type, payload, waitMs),
     state: () => ({ desk: appPaneAgents, foreground: appWindowForeground, swarms: appSwarmsLatest, unread: appUnreadLatest,
-      focus: windowFocus(), engines: registry.active().map((agent) => agent.engine), commanders: backend.hasCommander() }),
+      focus: windowFocus(), engines: registry.active().map((agent) => agent.engine), commanders: backend.hasCommander(), questions: asking.openQuestionFrames() }),
   })
+  // Its port from the start: its process connects, and is told what the windows said by then, as soon as the socket answers.
+  // Set once the core was wired, a second or more later, the port missed what a window said in between: after a restart
+  // the dial had no tabs until the window said them again (#6029).
+  if (outOfProcess.has('devices')) ports.devices = devicesLink.port
   // The Wi-Fi device in the devices' process (core/wifiLink.ts): its sessions' requests and what the agents do,
   // in order; on each connection, what the core holds for it (core/wifi.ts).
   const wifiLink = createWifiLink({
@@ -1768,6 +1851,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       backgroundJobs.connected(service)
       providerMoves.connected(service)
       resumeRepairs.connected(service)
+      restartReads.connected(service)
       engineLinks.connected(service)
       modelControls.connected(service)
       questionControls.connected(service)
@@ -1797,6 +1881,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       backgroundJobs.disconnected(service)
       providerMoves.disconnected(service)
       resumeRepairs.disconnected(service)
+      restartReads.disconnected(service)
       engineLinks.disconnected(service)
       modelControls.disconnected(service)
       questionControls.disconnected(service)
@@ -1841,7 +1926,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   } else serviceHost.start('viewers', inline!.startViewers, frameParts.scope('viewers', coreApi), VIEWERS_FALLBACKS)
   // Workspaces: in this process, or in the edge host (services/workspacesProcess.ts), told what to do and when.
   if (outOfProcess.has('workspaces')) ports.workspaces = workspacesLink.port
-  else serviceHost.start('workspaces', inline!.startWorkspaces, frameParts.scope('workspaces', coreApi), WORKSPACES_FALLBACKS)
+  else serviceHost.start('workspaces', inline!.startWorkspaces, frameParts.scope('workspaces', coreApi), WORKSPACES_FALLBACKS, WORKSPACES_REQUESTS)
   // The orchestrator, an experiment (services/orchestrator.ts): in this process, or in its own once it is on,
   // as the core sees it there (core/orchestratorLink.ts). It reads its Directors' turns from the frames sent.
   if (outOfProcess.has('orchestrator')) ports.orchestrator = orchestratorLink.port
@@ -1885,12 +1970,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   if (!outOfProcess.has('windowNames')) serviceHost.serve('windowNames', inline!.startWindowNames, coreApi, WINDOW_NAMES_REQUESTS)
   // Which engines this machine has, asked before a create (services/engineProbe.ts): here, or in the edge host.
   if (!outOfProcess.has('engineProbe')) serviceHost.serve('engineProbe', inline!.startEngineProbe, coreApi, ENGINE_PROBE_REQUESTS)
-  // Hachi's goals (services/goals.ts): here, or in the edge host.
-  if (!outOfProcess.has('goals')) serviceHost.serve('goals', inline!.startGoals, coreApi, GOALS_REQUESTS)
-  // Hachi's wakes and its off path (services/hachi.ts): here, or in the edge host. The apps ask it nothing.
-  if (!outOfProcess.has('hachi')) serviceHost.serve('hachi', inline!.startHachiInCore, coreApi, [])
   // The bridge left in ~/.harness once Harness's folder moved to the XDG folders on Linux (services/homeBridge.ts): here, or in the edge host.
   if (!outOfProcess.has('homeBridge')) serviceHost.serve('homeBridge', inline!.startHomeBridgeInCore, coreApi, [])
+  // The person's Claude Code and Codex accounts (services/accounts.ts): here, or in the edge host.
+  if (!outOfProcess.has('accounts')) serviceHost.serve('accounts', inline!.startAccounts, frameParts.scope('accounts', coreApi), ACCOUNTS_REQUESTS)
+  if (!outOfProcess.has('background')) serviceHost.serve('background', inline!.startBackground, frameParts.scope('background', coreApi), [])
   if (!outOfProcess.has('memory')) serviceHost.serve('memory', inline!.startMemory, coreApi, MEMORY_REQUESTS)
   if (!outOfProcess.has('router')) serviceHost.serve('router', inline!.startRouter, coreApi, ROUTER_REQUESTS)
   if (!outOfProcess.has('handoff')) serviceHost.serve('handoff', (core) => inline!.startHandoff(core), coreApi, HANDOFF_REQUESTS)
@@ -1929,6 +2013,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const runtimeController = new RuntimeProfileController({
     modelControlFor: modelControls.forSession,
     readScreen: screens.read,
+    engineLinks,
     manager: runtimeProfiles,
     getSession: (id) => registry.resolve(id),
     validateRuntime: validateTerminal,
@@ -1948,6 +2033,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
 
   backend.runtimeProfileProvider = (session) => runtimeProfiles.selectedModel(session)
+  backend.modelNamesProvider = (session) => runtimeProfiles.modelNames(session)
   backend.workspaceProvider = (session) => runtimeProfiles.workspace(session)
   backend.framePartsProvider = frameParts.forFrame
   // `harness remote` names the tile it was typed in by its pane; the registry knows whose it is (lib/terminalHandoff.ts).
@@ -2029,11 +2115,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     prompts: turnPrompts,
     neverFoldedHistory,
     replayedFirstTurn,
-    clearAgyIdleWatch,
+    clearWaitWatch,
     cursorDiscovery,
     runtimeProfiles,
     watcher,
     stopHeartbeat,
+    refuseHeld: (agentId) => moveGate.refuseQueued(agentId),
     input,
     deviceInput,
     ended: agentEnded,
@@ -2046,7 +2133,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stoppedAgents,
     registry,
     send: frame => backend.send(frame),
-    publishStoppedAgent: saved => backend.publishStoppedAgent(saved),
+    publishStoppedAgent: (saved, stoppedIn) => backend.publishStoppedAgent(saved, stoppedIn),
+    turnOpen: (sessionId) => turnStartedAt.has(sessionId),
+    // The turn hooks are built further down; discovery, the one caller that asks, runs after they are. Were they not,
+    // the end reads held: a stop goes untold rather than a quit ringing.
+    turnHeld: (sessionId) => turnHooksRef?.held(sessionId) ?? true,
+    endTurn: (sessionId) => { turnStartedAt.delete(sessionId); turnHooksRef?.forget(sessionId) },
     // A terminal is never the dial's business, and `syncSession` forces that for it anyway.
     announceSession: session => announceSession(session, { device: false }),
     invalidateTerminalControl,
@@ -2096,7 +2188,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       platform: process.platform,
       defaultHome: env.HERMES_HOME,
       registry,
-      paneInfo: (runtime) => terminals.backendFor(runtime)?.paneInfo(runtime) ?? Promise.resolve(null),
+      paneInfo: (agentId, runtime) => terminals.paneInfo(agentId, runtime),
       names: hermesTerminalNames,
       stamp: hermesTerminalStamp,
       read: readHermesTerminal,
@@ -2120,6 +2212,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     forgetSession,
     announceSession,
     bindObservedAgent,
+    bindDue: binding.due,
     syncRecapPool,
     attachSession,
     invalidateTerminalControl,
@@ -2130,6 +2223,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     retainExitedSession,
     stoppedAgents,
     send: frame => backend.send(frame),
+    sendCommander: frame => backend.sendCommander(frame),
+    publishStoppedAgent: saved => backend.publishStoppedAgent(saved),
     restoreDegraded: (agentId) => restoreFailed || restoreUnsurveyed.has(agentId),
     terminals,
   })
@@ -2155,6 +2250,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       },
     } : {}),
     ...discovery,
+    onTitles: syncTerminalTitles,
+    // A Windows guest's own host (`guestBackendFor`, below) is the coordinator's, never discovery's: each pass reads its
+    // panes' titles alone, as the 5 s title timer did before #5674.
+    titleHosts: () => terminals.instances().filter((host) => !terminalBackends.includes(host)),
     onReconciled: (agents) => {
       gridAssignments.observe(agents)
       if (ptyDrain) {
@@ -2171,13 +2270,18 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       discoveryReady = status.ready
       discoveryError = status.error
     },
+    // A drain host is shut down after `EMPTY_PASSES` empty passes, and the host mover moves one agent a pass: while
+    // one is draining, passes keep the activity period's pace rather than the backstop's.
+    busy: () => (ptyDrain?.pending.length ?? 0) > 0,
   })
   // A PTY host that died took its panes with it: the reconnected (new) host lists none of them, and a pass
   // now marks their agents gone, which the resume path takes from there, rather than at the next tick.
   // A drain host that exited took its panes too.
   for (const backend of ptyHosts ? [ptyHosts.create, ...ptyHosts.drain] : []) {
     backend.onHostReplaced = () => agentReconciler.nudge()
+    backend.onPaneEvent = () => agentReconciler.activity()
   }
+  discoveryActivity = () => agentReconciler.activity()
 
   // Account HTTP and the persistent machine cache belong to the gateway. The core routes the request
   // and keeps only state reported by that service, so a backend outage cannot stall an agent's loop.
@@ -2276,12 +2380,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     emit: (sessionId, events, opts) => emitSessionEvents(sessionId, events, opts),
     drain: (sessionId) => watcher.pollSession(sessionId),
     announceTurnAborted,
-    armAgyIdleWatch,
-    clearAgyIdleWatch,
+    armWaitWatch,
+    clearWaitWatch,
     mirror,
     turnActivity,
     tell: turnBeats.tell,
     awaitDialog: (sessionId) => questionWatcher.awaitDialog(sessionId),
+    startHeartbeat,
   })
   turnHooksRef = turnHooks
   // Which agent a hook belongs to, and what a SessionEnd means (core/engines/hooks.ts).
@@ -2291,9 +2396,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const agentSettings = createAgentSettingsSync({ dataDir: env.ADAPTER_DATA_DIR, backend: proxyBackend, session: readAuthSession,
     // Agent Messages is told when its switch changes, wherever it runs: off, it reads it again only when told or its
     // file changes (messages/service.ts).
-    onNotice: (listener) => experimentHooks.onNotice(listener), messagesChanged: () => ports.messages?.settingsChanged(),
-    // Hachi's package is put in place by the Store (dsh/builtins.ts), whose process may not be running yet.
-    hachiOn: () => viewersWake.ask('store', 'Hachi to put in place') })
+    onNotice: (listener) => experimentHooks.onNotice(listener), messagesChanged: () => ports.messages?.settingsChanged() })
   // Windows: the daemon's pipe takes only requests that prove this token (lib/windows/pipeAuth.ts). It is made on
   // the first start and kept in the data folder, in the profile.
   const pipeToken = process.platform === 'win32' ? ensureDaemonToken(env.ADAPTER_DATA_DIR) : null
@@ -2320,6 +2423,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // A Claude Code AskUserQuestion's words, masked by its hook, for a dialog cut by its pane (#4874); they end with
     // the session.
     onHookQuestion: ({ sessionId, questions }) => questionWatcher.noteHookQuestions(sessionId, questions),
+    // The questions an agent queued in one call while its turn goes on, masked by its hook (#5520).
+    onQueuedQuestion: ({ sessionId, callId, questions }) => questionWatcher.noteQueuedQuestions(sessionId, callId, questions),
     onSessionEnd: (sessionId, reason) => { questionWatcher.forgetHookQuestions(sessionId); engineHooks.onSessionEnd(sessionId, reason) },
     // What the engines' own hooks say about a turn (core/turns/turnHooks.ts).
     onTurnStart: turnHooks.onTurnStart,
@@ -2585,6 +2690,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     launchOverridesDeps,
     setGridLaunch: (agentId, launch) => registry.setGridLaunch(agentId, launch),
     prepareResume: resumeRepairs.prepare,
+    readRunning: (engine, ask) => restartReads.read(engine, RESTART_READ, waitMs => ({ ...ask, waitMs }), answer => restartAnswer(engine, answer)),
+    runningHosted: isolatedLive,
   })
   const relaunchOverrides = launchHelpers.relaunchOverrides
   const refreshGridWebSearch = launchHelpers.refreshGridWebSearch
@@ -2630,16 +2737,18 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // pane read is.
   const restoreOn = restoreTerminals({
     backendFor: (runtime) => terminals.backendFor(runtime),
+    serverOf: (agentId, runtime) => terminals.serverOf(agentId, runtime),
+    log: (line) => console.log(line),
     newPanesOn: (backend) => isDrainBackend(backend) ? createBackend : null,
-    listTmuxPanes: () => listTmuxPanes(),
+    listTmuxPanes,
     cwd: accountHome(),
     label: (engine) => buildHarnessSessionLabel(engine),
   })
-  // The receipts of creates asked with a creationId: the launches write them, a restore reads a held first launch's
+  // Receipts of caller and computer launches: the launches write them, a restore reads a held first launch's
   // task from them, a purge scrubs a deleted harness's request.
-  const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'))
+  const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'), () => registry.list())
   const restoreLaunch = createRestoreLaunch({
-    checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts,
+    checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts, askRunning: launchHelpers.askRunning,
     downgradedPermission: (entry, native) => downgradedPermission(entry, entry.bypassPermission === true, 'restore', native),
     launch: (entry, opts, overrides, permission) => {
       const { env: launchEnv, extraArgs, ownerArgs, clearEnv } = overrides
@@ -2756,27 +2865,33 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   await agentReconciler.start(env.TERMINAL_RECONCILE_INTERVAL_MS ?? env.TMUX_REAP_INTERVAL_MS)
 
   // Reconciliation is deliberately full: drain every transcript to EOF, inspect each live pane, then
-  // publish every session even when Model/Effort did not change. Reconnect runs the same path, while
-  // JSONL watcher events still provide immediate local-to-web updates between these safety passes.
+  // publish each session whose frame that changed (lib/sessionSync.ts `reconcilePass`). Reconnect runs the
+  // same path and publishes every session, while JSONL watcher events still provide immediate
+  // local-to-web updates between these safety passes.
   let reconcileInFlight: Promise<void> | null = null
   let reconcileNeedsDeviceAnnouncement = false
   fullReconcile = (announceDevice = false): Promise<void> => {
     reconcileNeedsDeviceAnnouncement ||= announceDevice
     if (reconcileInFlight) return reconcileInFlight
-    reconcileInFlight = (async () => {
-      await runtimeProfiles.withoutChangeEvents(async () => {
-        await Promise.all(registry.advertised().map((session) => runtimeProfiles.ingestConfig(session, true)))
-        await watcher.pollAll()
-        await Promise.all(registry.advertised().map(session => runtimeProfiles.capturePane(session, captureTerminal, 120, true)))
-      })
-      await syncTerminalTitles()
-      const includeDevice = reconcileNeedsDeviceAnnouncement
-      reconcileNeedsDeviceAnnouncement = false
-      for (const session of registry.advertised()) {
-        if (includeDevice) announceSession(session)
-        else syncSession(session)
-      }
-    })().finally(() => { reconcileInFlight = null })
+    reconcileInFlight = reconcilePass({
+      sessions: () => registry.advertised(),
+      project: projectSession,
+      read: async () => {
+        await runtimeProfiles.withoutChangeEvents(async () => {
+          await Promise.all(registry.advertised().map((session) => runtimeProfiles.ingestConfig(session, true)))
+          await watcher.pollAll()
+          await Promise.all(registry.advertised().map(session => runtimeProfiles.capturePane(session, captureTerminal, 120, true)))
+        })
+      },
+      look: () => agentReconciler.nudge(),
+      announceAll: () => {
+        const all = reconcileNeedsDeviceAnnouncement
+        reconcileNeedsDeviceAnnouncement = false
+        return all
+      },
+      announce: (session) => announceSession(session),
+      sync: (session) => { void syncSession(session) },
+    }).finally(() => { reconcileInFlight = null })
     return reconcileInFlight
   }
   // Command Code keeps its reasoning level in a config FILE — nothing in the transcript, the pane or the
@@ -2823,15 +2938,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       console.error(`[runtime-profile] periodic reconcile failed: ${errorKind(err)}`)
     })
   }, RUNTIME_RECONCILE_MS)
-  const PANE_TITLE_SYNC_MS = 5_000
-  const paneTitleSyncTimer = setInterval(() => {
-    void syncTerminalTitles().catch((err) => {
-      console.error(`[terminal-title] sync failed: ${errorKind(err)}`)
-    })
-  }, PANE_TITLE_SYNC_MS)
 
   // A device joined mid-turn (count rise or join generation; no adapter heartbeat) → replay live state.
   backend.onCommanderJoin = () => { mirror.replayAll(); questionWatcher.reset() } // re-announce an open question
+  // A window on this computer is a client the watcher reads for (hasLocalClient): the first to attach has what no
+  // client was there to be told read again (core/questions.ts windowAttached).
+  backend.onLocalClient = (_connId, attached) => { if (attached) asking.windowAttached(backend.localClientIds().length) }
   backend.onCommanderPresenceChanged = (connected) => {
     // Warm the voice-router worker while a device is connected (services/devices.ts).
     ports.devices?.commanders(connected)
@@ -2843,6 +2955,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     resolve: (id) => registry.resolve(id),
     normalizers,
     input,
+    drain: (sessionId) => watcher.pollSession(sessionId),
+    emit: emitSessionEvents,
     device: () => wifiCore.feed,
     stopHeartbeat,
     questionWatcher,
@@ -2851,8 +2965,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     turnStartedAt,
     tell: turnBeats.tell,
   })
-  backend.onCancel = id => { void cancelAgent(id) }
-  backend.cancelProvider = createCancelRequest((id) => { void cancelAgent(id) })
+  cancelLate = cancelAgent
+  // The core's own doors (core.turns.stop), each with whose Stop it is; the `cancel` frame says its own.
+  backend.onCancel = (id, source) => cancelAgent(id, source)
+  backend.cancelProvider = createCancelRequest((id, source) => cancelAgent(id, source))
 
   /**
    * Web requested a new agent (`agent_create`): spawn a fresh tmux session running the chosen engine in
@@ -2894,6 +3010,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // Creating an agent (core/agents/create.ts).
   const creator = createAgentCreator({
+    receipts,
     publishConfig: publishGridConfigDir,
     native: prepareNativeLaunch,
     dshLaunch,
@@ -2925,6 +3042,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // Forking an agent (core/agents/fork.ts).
   backend.onForkAgent = createAgentForker({
+    receipts,
     native: prepareNativeLaunch,
     prepareNative: launchOverridesDeps.prepareNative,
     authority: launchAuthority,
@@ -2949,8 +3067,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     prepareSessionResume,
     stopBackgroundJob: backgroundJobs.stop,
     keepAbandonedConversation,
+    serverOf: (agentId, runtime) => terminals.serverOf(agentId, runtime),
     stopNative: (session, current) => nativeControls.stop(session, current),
     relaunchMarks,
+    askRunning: launchHelpers.askRunning,
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
   terminals.whileChanging(runtimeChanging)
@@ -2992,12 +3112,15 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     createBackend,
     noBackendCode: createUnavailable,
     backendFor: (runtime) => terminals.backendFor(runtime),
+    serverOf: (agentId, runtime) => terminals.serverOf(agentId, runtime),
     agentReconciler,
     forgetSession,
     markDeleted,
     clearDeleted,
     stopNative: (session, current, confirmUnused) => nativeControls.stop(session, current, confirmUnused),
-    atFolderTrust: async (session) => (await screens.read(session, await captureTerminal(session.agentId, 80)))?.messageHold === 'trust_open',
+    // The close's own test, from the reading's flag: a delete reads an unused chat at any screen drawn before a
+    // conversation as having none, as it read one at the trust question, with no dialog kind named here (#5640).
+    atFolderTrust: (session) => showsBeforeConversation(screens.read, captureTerminal, session),
     atEmptyComposer: async (session) => {
       const reading = await screens.read(session, await captureTerminal(session.agentId, 80))
       return !!reading && !reading.busy && !reading.question && reading.messageHold === null && reading.teamHold === null
@@ -3013,7 +3136,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     pinnedControls,
     retainExitedSession,
     announceSession,
-    relaunchOverrides,
+    relaunchOverrides: launchHelpers.relaunchStopped,
     prepareSessionResume,
     stopBackgroundJob: backgroundJobs.stop,
     refreshGridWebSearch,
@@ -3036,8 +3159,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const stopTerminalAgent = createStopRequest({ byAgent: (id) => registry.byAgent(id), stop: stopAgent })
   backend.stopProvider = (payload) => cloud.stop(String(payload.agentId ?? payload.sessionId ?? '')) ?? stopTerminalAgent(payload)
   backend.purgeAgentService = lifecycle.purgeAgentService
+  backend.savedHomeProvider = createSavedHomeRequest({ live: (id) => registry.byAgent(id), stopped: stoppedAgents, standard: defaultHome })
   backend.purgeProvider = createPurgeRequest({ purgeAgentService: () => lifecycle.purgeAgentService, invalidateStorage: () => { void (ports.monitor ?? MONITOR_OFF).storage([], true) } })
   // Closing agents no window shows, and the cleanup preview (core/agents/close.ts).
+  const inputUnderWay = (agentId: string): boolean => inputs.underWay(agentId) || terminalStreams.writesUnderWay(agentId)
   const closing = createAgentClosing({
     readScreen: screens.read,
     registry,
@@ -3053,6 +3178,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     engineReady: (engine, ms) => engineLinks.ready(engine, ms),
     stoppedAgents,
     backgroundCommands: (s) => backgroundCommands(s),
+    inputUnderWay,
+    waits: waitBackstop.waits,
   })
   backend.closeAgentService = closing.closeAgentService
   backend.closeAgentService.start()
@@ -3060,8 +3187,29 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.cleanupPreviewProvider = closeRequests.preview
   backend.closeProvider = closeRequests.close
 
-  // Restarting an agent in its own pane (core/agents/restart.ts).
+  // Restarting an agent in its own pane (core/agents/restart.ts), which hands a restart into another home of its engine
+  // over (core/agents/restartHome.ts).
+  homeRestart = createHomeRestart({
+    native: prepareNativeLaunch,
+    relaunchOverrides,
+    downgradedPermission,
+    liveBypassPermission,
+    syncProfileHome: (engine, folder) => (ports.connectors ?? CONNECTORS_OFF).syncProfileHome(engine, folder),
+    registry,
+    announceSession,
+    refreshGridAssignment: gridAssignments.refresh,
+    paneSwapDeps,
+    agentReconciler,
+    gate: moveGate,
+    idle: closing.idle,
+    inputUnderWay,
+    checkpoints: sessionCheckpoints,
+    attachSession: (session) => attachSession(session),
+    retainExitedSession,
+    startAgain: (agentId) => heldLaunches.startAgain(agentId),
+  })
   const restartAgent = createAgentRestarter({
+    homeRestart,
     native: prepareNativeLaunch,
     restartJobs,
     registry,
@@ -3074,6 +3222,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     terminalHintMachineName,
     refreshGridAssignment: gridAssignments.refresh,
     announceSession,
+    attach: agentHere,
     relaunchOverrides,
     downgradedPermission,
     liveBypassPermission,
@@ -3093,7 +3242,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       registry, terminals, createBackend: () => createBackend,
       restore: restoreOn, buildLaunch: restoreLaunch, paneSwapDeps,
       // Every stream open to the agent follows it: the windows' and phones', and Share viewers'.
-      retarget: async (agentId, runtime) => { await Promise.all([terminalStreams.retarget(agentId, runtime), terminalWatch.retarget(agentId, runtime)]) },
+      retarget: retargetWindows,
       gate: moveGate,
       // What the mover picked the agent for, asked again up to the old engine's stop: still idle, quiet, unwatched.
       eligible: (agentId) => {
@@ -3160,6 +3309,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
         return null
       }
       terminals.addBackend(backend)
+      // As the owner's hosts: a title its pane sets is read within the activity period, not at the 30 s backstop.
+      backend.onPaneEvent = () => agentReconciler.activity()
       return backend
     })()
     guestHosts.set(user, reached)
@@ -3171,13 +3322,14 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     tmuxBackend: () => tmuxBackend,
     // Windows: a guest's panes are made on the guest's own host, which runs as that account; there is no owner
     // pane to hand over (lib/windows/guestHostBackend.ts).
-    ...(process.platform === 'win32' ? { guestBackend: guestBackendFor } : {}),
+    guestBackend: guestBackendFor,
     registry, announceSession, watchNewPane,
   })
   // The requests that start an agent's process, and the receipts of those asked with a creationId
   // (core/agents/launches.ts). The orchestrator and the cable create and fork through the socket's slots.
   const launches = createLaunchRequests({
-    claudeHomeListed: (home) => claudeHomeListed(home, machineIdNow()),
+    listedHomeOr,
+    underHarnessProfiles,
     receipts,
     createAgent: () => backend.onCreateAgent, forkAgent: () => backend.onForkAgent,
     prepareCreate: creator.prepare, prepareEngine: prepareNativeLaunch,
@@ -3213,15 +3365,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     if (!sent) { submitAgent(id, content, deliveryId); return }
     if (deliveryId) void sent.then((result) => deliveries.settled({ deliveryId, sessionId: id, state: result.ok ? 'delivered' : 'rejected', ...(result.ok ? {} : { reason: result.error }) }))
   }
-  backend.messageProvider = (payload, receipt) => {
-    const agentId = typeof payload.agentId === 'string' ? payload.agentId : typeof payload.sessionId === 'string' ? payload.sessionId : ''
-    if (cloud.owns(agentId)) { void cloud.deliver(agentId, typeof payload.content === 'string' ? payload.content : ''); return }
-    inputs.messageRequest(payload, receipt)
-  }
+  const cloudMessage = createCloudMessage({ owns: cloud.owns, deliver: cloud.deliver, take: (id, receipt) => input.take(id, receipt), told: inputs.told })
+  backend.messageProvider = (payload, receipt, client) => { if (!cloudMessage(payload)) inputs.messageRequest(payload, receipt, client) }
   backend.onCancelOrchestratorMessage = id => input.cancelDelivery(id)
   backend.inputAckProvider = deliveries.acknowledged
   backend.keysProvider = createKeyRequest({ resolve: (id) => registry.byAgent(id), held: (id) => input.controlHeld(id), moveGate,
-    key: (id, k) => terminalControl.keyTerminalAction(id, k), alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write) })
+    key: (id, k) => terminalControl.keyTerminalAction(id, k), alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write),
+    typed: (id) => input.personTyped(id) })
   deliveries.ready() // The input is wired: what was delivered meanwhile (Agent Messages' queue resuming) is written now.
 
   // Keep the log file under its cap. This daemon writes it through an inherited stdout fd, so a size
@@ -3249,11 +3399,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // A straight-line assignment, never a wait: if the body never reaches this line the handler stays
   // `bootHandoff`, and the fix still lands.
   const updateTeardown = (): TeardownStep[] => { heldLaunches.close(); installedHooks?.close(); externalResumes?.stop(); launches.stop(); return [
+    // First, while every connection is open: whoever sent a message that still waits hears what became of it (#6058).
+    ['the messages waiting', () => inputs.answerWaiting()],
     ['the updater', () => daemonBoot.updaterBeside?.()],
     ['the reconciler', () => agentReconciler.stop()],
     // The connection alone: the host and its panes stay up for the successor to reattach.
     ['the pty host connection', () => { ptyHostBackend?.dispose(); ptyDrain?.dispose() }],
-    ['the timers', () => { clearInterval(logTrimTimer); clearInterval(runtimeReconcileTimer); clearInterval(paneTitleSyncTimer) }],
+    ['the timers', () => { clearInterval(logTrimTimer); clearInterval(runtimeReconcileTimer) }],
     ['the question watchers', () => questionWatcher.stopAll()],
     ['the turn heartbeats', () => { for (const t of heartbeats.values()) clearInterval(t); heartbeats.clear() }],
     ['the normalizers', () => { normalizers.stopPollers(); inlineOthers?.clear() }],
@@ -3308,7 +3460,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       try { if (readPid() === process.pid) rmSync(PID_FILE, { force: true }) } catch { /* ignore */ }
       process.exit(0)
     }
-    // Release the serial port first. It is exclusive, and a daemon that exits still holding it makes
+    // As in the update's teardown: before anything the answers go through is closed.
+    deadline.at('the messages waiting')
+    try { await inputs.answerWaiting() }
+    catch (error) { console.error(`[inject] the messages waiting were not all answered · ${errorKind(error)}`) }
+    // Then the serial port, before the rest. It is exclusive, and a daemon that exits still holding it makes
     // esptool fail in a way that reads exactly like dead hardware.
     void ports.devices?.stop()
     daemonBoot.updaterBeside?.()
@@ -3317,7 +3473,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     ptyDrain?.dispose()
     clearInterval(logTrimTimer)
     clearInterval(runtimeReconcileTimer)
-    clearInterval(paneTitleSyncTimer)
     questionWatcher.stopAll()
     for (const t of heartbeats.values()) clearInterval(t)
     heartbeats.clear()
@@ -3398,10 +3553,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // (⌘K's too) with the lane to the owner's other machines, the voice router and the Devices tab. Behind
   // their port: a device that fails costs the devices, never a session. Deliberately not fatal and not
   // blocking: an unplugged cable is this daemon's ordinary state.
-  // In their own process they are told everything the windows said as they connect (core/devicesLink.ts):
-  // said here too, it reached a dial still opening its port, before its greeting.
-  if (outOfProcess.has('devices')) ports.devices = devicesLink.port
-  else {
+  // In their own process their port is set as its link is made, and they are told everything the windows said as they
+  // connect (core/devicesLink.ts).
+  if (!outOfProcess.has('devices')) {
     serviceHost.start('devices', (core, started) => inline!.startDevices(core, started, {
       logsDir: env.HARNESS_LOGS_DIR, testDialPort: harnessd.HARNESSD_TEST_DIAL_PORT,
       dialSerials: process.env.HARNESS_DIAL_SERIALS?.split(',').map((serial) => serial.trim()).filter(Boolean),

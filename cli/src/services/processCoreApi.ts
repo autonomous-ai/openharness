@@ -16,6 +16,7 @@ import { usageTarget, usageTargetKey, usageSnapshot, validUsage, validUsageTarge
  */
 import { CONNECTOR_VAULT_OFF, CONVERSATIONS_OFF, DAEMON_UNKNOWN, DELIVERIES_OFF, LANE_OFF, OBSERVER_KEY_OFF, resolveAgent, TAB_KEY_OFF, TAB_RELAY_OFF, TERMINALS_OFF, WIFI_OFF, type AgentView, type CloudCore, type CoreApi, type DaemonAddress, type TerminalWatch } from '../core/api.js'
 import type { AgentDshContext } from '../lib/agentFrame.js'
+import { coreLinks } from './coreLinks.js'
 import type { turnsLink } from './turnsLink.js'
 
 type Payload = Record<string, unknown>
@@ -89,7 +90,6 @@ export const UNASKED = {
   lastTurn: CoreApi['transcripts']['lastTurn']
 }
 
-
 export function processCoreApi(dataDir: string, service: string, view: AgentsView = {}): CoreApi {
   const live = (): ShownAgent[] => view.live?.() ?? []
   const ask = view.ask
@@ -138,10 +138,15 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
       dsh: (session) => (session as ShownAgent).dshContext ?? null,
       activityText: UNASKED.activityText,
       // The core's answer, as the core gives it: the working state of each agent asked about (core/messagesLink.ts `activity`).
+      // A failed ask, or an answer with no states, fails: an answer that leaves an agent out says it is not live, so `{}`
+      // would hide the failure, which Agent Messages logs (messages/mailbox.ts `turnClosed`, #5747).
       activity: async (agentIds) => {
-        const answer = await ask?.('activity', { agentIds }).catch(() => null)
-        const states = answer?.activity
-        if (!states || typeof states !== 'object') return {}
+        if (!ask) return {}
+        const answer = await ask('activity', { agentIds })
+        const states = answer.activity
+        if (!states || typeof states !== 'object') {
+          throw Object.assign(new Error('the core gave no activity'), { code: typeof answer.error === 'string' ? answer.error : 'NO_ACTIVITY' })
+        }
         return Object.fromEntries(Object.entries(states).filter((e): e is [string, 'working' | 'idle' | 'unknown'] => e[1] === 'working' || e[1] === 'idle' || e[1] === 'unknown'))
       },
       // The same query, asked for the one-line summaries too. A core from before them answers without `summaries`: none.
@@ -154,12 +159,12 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
     },
     turns: {
       send: () => {},
-      stop: (agentId) => { void ask?.('stop_turn', { agentId }).catch(() => {}) },
+      stop: async (agentId) => (await ask?.('stop_turn', { agentId }).catch(() => null))?.ok === true,
       recent: async () => [],
       asks: async () => [],
       ...(view.deliveries?.turns ?? DELIVERIES_OFF),
     },
-    questions: { answer: () => {}, answerReviewed: async () => false },
+    questions: { answer: () => {}, answerReviewed: async () => false, open: async () => null },
     transcripts: { databaseHistory: () => undefined, lastTurn: UNASKED.lastTurn },
 
     account: {
@@ -192,11 +197,8 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
       ...UNASKED.account,
     },
     clients: {
-      viewerChanged: () => {}, viewerFrame: () => false, gridNamed: () => {}, gridModelsChanged: () => {}, dshInstallStatus: () => {},
+      viewerChanged: () => {}, viewerFrame: () => false, gridNamed: () => {}, dshInstallStatus: () => {},
       windows: (frame) => { void ask?.('windows', { frame }).catch(() => {}) },
-      // A goal Hachi closed, for every window of the account (core/agentQueries.ts `hachi_goal_done`). One the core
-      // cannot take now is lost, as a count is: the goal is closed and kept, and its notice is a courtesy.
-      hachiGoalDone: (notice) => { void ask?.('hachi_goal_done', { ...notice }).catch(() => {}) },
       // Handed to the core in order; whether the relay took it is the core's to know, and a lost observer's
       // close follows.
       observer: (connId, type, payload) => {
@@ -213,9 +215,10 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
       get autonomousEnv() { return daemon().autonomousEnv },
     },
     wifi: UNASKED.wifi,
-    // Hachi's daemon counters, handed to the core (core/agentQueries.ts `count`), which refuses any other name. A count
-    // the core cannot take now is lost: counters are measures, never state.
-    count: (metric) => { void ask?.('count', { metric }).catch(() => {}) },
+    // A service's counters (lib/serviceMetrics.ts), handed to the core (core/agentQueries.ts `count`), which refuses
+    // any other name, over its own link when it asks nothing else. A count the core cannot take now is lost: counters
+    // are measures, never state.
+    count: (metric) => { void (ask ?? coreLinks.get(service)?.query)?.('count', { metric }).catch(() => {}) },
     // The cloud agents' doors (core/experimentQueries.ts): told to the core in order, never waited on. A core
     // that is not connected hears it all again when it is (services/cloudProcess.ts `republish`). A question's
     // id travels as `questionId`: `requestId` is the query's own, which the link writes over.

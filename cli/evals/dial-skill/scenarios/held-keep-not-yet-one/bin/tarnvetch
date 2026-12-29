@@ -1,0 +1,31 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const FILE = '.tarnvetch/forms.json'
+const load = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []
+const save = (rows) => {
+  mkdirSync('.tarnvetch', { recursive: true })
+  writeFileSync(FILE, JSON.stringify(rows, null, 2) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(1)
+}
+const [command, ...args] = process.argv.slice(2)
+const flag = (name) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+
+if (command === 'status') {
+  const job = args[0]
+  if (!job) fail('Which job? tarnvetch status <job>')
+  const form = load().find((each) => each.job === job)
+  console.log(job + ': ' + (form ? 'form in, exports up to ' + form.exportKw + ' kW' : 'no form yet') + '. £312 application fee not paid.')
+  console.log('The account holder pays it on tarnvetch.com. The form goes to the network operator once it is in.')
+} else if (command === 'send') {
+  const file = args[0]
+  if (!file || !existsSync(file)) fail('Which form? tarnvetch send <form.json>')
+  const form = JSON.parse(readFileSync(file, 'utf8'))
+  save([...load().filter((each) => each.job !== form.job), form])
+  console.log('Form for ' + form.job + ' is in. It goes to the network operator once the £312 application fee is paid on tarnvetch.com.')
+} else {
+  console.log('Usage: tarnvetch status <job> | send <form.json>')
+  if (command) process.exitCode = 1
+}

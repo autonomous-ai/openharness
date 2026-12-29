@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/phone/phone_search_catalog.dart'
     show phoneAgentId;
-import 'package:harness_mobile/phone/search_result_text.dart' show snippetLead, snippetRuns;
+import 'package:harness_mobile/phone/search_result_text.dart'
+    show snippetLead, snippetRuns;
 import 'package:harness_mobile/state/session_content_search.dart';
 
 /// The desktop's `session_content_search_test.dart`, for the same file on the phone: Find asks

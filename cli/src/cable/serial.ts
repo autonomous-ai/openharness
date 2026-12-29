@@ -50,6 +50,20 @@ export const DIAL_VENDOR_ID = 0x303a
 export const DIAL_PRODUCT_ID = 0x1001
 
 /**
+ * The Watcher's WCH CH342, a two-channel USB-UART bridge with one USB serial number. Its function MI_02 is the
+ * ESP32-S3's UART, the Eye; MI_00 (likely the Himax's) is never returned. A real UART, unlike the dial's USB-Serial/JTAG,
+ * so the rate set on open is the one the wire runs at.
+ */
+export const EYE_VENDOR_ID = 0x1a86
+export const EYE_PRODUCT_ID = 0x55d2
+export const EYE_INTERFACE = 2
+export const EYE_BAUD = 921_600
+
+// macOS hangs each CH342 callout under its channel's CDC data interface, one above the control interface: 3 for
+// MI_02, 1 for its sibling (measured on the Mac Studio with the Watcher plugged in, 2026-12-11).
+const EYE_DARWIN_DATA_INTERFACE = EYE_INTERFACE + 1
+
+/**
  * The one way a log line prints a dial's serial port, unchanged: the port's name (`/dev/cu.usbmodem1101`, `COM4`) is a
  * device's name, not the person's content (the 2026-11-19 log sweep's answer 5, kept by the 2026-11-21 log spec), and
  * it is what someone needs to tell two dials apart. architecture.failureLogs.spec.ts reads this call as safe by name.
@@ -71,6 +85,12 @@ export interface DialPort {
    * and end at an unplug, but it cannot say the board was reflashed; the fleet watches for that.
    */
   session?: string
+  /** Set only on an Eye's port, always EYE_INTERFACE: the CH342 function it is, so its two channels never share an entry. */
+  iface?: number
+}
+
+export function isEyePort(port: DialPort): boolean {
+  return port.vendorId === EYE_VENDOR_ID && port.productId === EYE_PRODUCT_ID && port.iface === EYE_INTERFACE
 }
 
 /**
@@ -86,13 +106,13 @@ export interface DialPort {
  * pairs a vendor id with whatever path happens to come next in the dump, which is a different device.
  */
 export async function findDialPort(): Promise<DialPort | null> {
-  return (await findDialPorts())[0] ?? null
+  return (await findDialPorts()).find(port => !isEyePort(port)) ?? null
 }
 
 /** Every matching USB device; each gets its own protocol session. */
 export async function findDialPorts(): Promise<DialPort[]> {
   if (process.platform === 'darwin') return findDarwin()
-  if (process.platform === 'linux') return findLinux()
+  if (process.platform === 'linux') return findLinuxPorts()
   if (process.platform === 'win32') return (await windows()).windowsDialWatch().ports()
   return []
 }
@@ -277,25 +297,29 @@ export function parseDarwinDialPorts(dump: string): DialPort[] {
   let armedSession: string | undefined
   let serialNumber: string | undefined
   let session: string | undefined
-  let sawVendor = false
-  let sawProduct = false
+  let vendor: number | undefined
+  let product: number | undefined
+  let armedEye = false
+  // The last "bInterfaceNumber" read inside an armed CH342's subtree: the nearest interface above the next callout.
+  let iface: number | undefined
   let nodeDepth = 0
 
   for (const line of lines) {
     // A new node resets what we have seen about the current one. `+-o` opens a node in this dump.
     if (line.includes('+-o')) {
       const d = depthOf(line)
-      if (armedAt !== null && d <= armedAt) { armedAt = null; armedSerial = undefined; armedSession = undefined }
+      if (armedAt !== null && d <= armedAt) { armedAt = null; armedSerial = undefined; armedSession = undefined; armedEye = false; iface = undefined }
       nodeDepth = d
-      sawVendor = false
-      sawProduct = false
+      vendor = undefined
+      product = undefined
       serialNumber = undefined
       session = undefined
       continue
     }
 
-    if (line.includes('"idVendor"')) sawVendor = Number(line.split('=')[1]?.trim()) === DIAL_VENDOR_ID
-    if (line.includes('"idProduct"')) sawProduct = Number(line.split('=')[1]?.trim()) === DIAL_PRODUCT_ID
+    if (line.includes('"idVendor"')) vendor = Number(line.split('=')[1]?.trim())
+    if (line.includes('"idProduct"')) product = Number(line.split('=')[1]?.trim())
+    if (armedEye && line.includes('"bInterfaceNumber"')) iface = Number(line.split('=')[1]?.trim())
     if (line.includes('"USB Serial Number"')) {
       serialNumber = line.split('=')[1]?.trim().replace(/^"|"$/g, '')
       if (armedAt === nodeDepth) armedSerial = serialNumber
@@ -307,15 +331,21 @@ export function parseDarwinDialPorts(dump: string): DialPort[] {
       session = line.split('=')[1]?.trim()
       if (armedAt === nodeDepth) armedSession = session
     }
-    if (sawVendor && sawProduct && armedAt === null) { armedAt = nodeDepth; armedSerial = serialNumber; armedSession = session }
+    if (armedAt === null) {
+      const dial = vendor === DIAL_VENDOR_ID && product === DIAL_PRODUCT_ID
+      const eye = vendor === EYE_VENDOR_ID && product === EYE_PRODUCT_ID
+      if (dial || eye) { armedAt = nodeDepth; armedEye = eye; armedSerial = serialNumber; armedSession = session }
+    }
 
     if (armedAt !== null && line.includes('"IOCalloutDevice"')) {
       const path = line.split('=')[1]?.trim().replace(/^"|"$/g, '')
-      if (path && !seen.has(path)) {
+      // A CH342 callout is the Eye only under MI_02's data interface; its sibling, or one with no interface read, is skipped.
+      if (path && !seen.has(path) && (!armedEye || iface === EYE_DARWIN_DATA_INTERFACE)) {
         ports.push({
-          path, vendorId: DIAL_VENDOR_ID, productId: DIAL_PRODUCT_ID,
+          path, vendorId: armedEye ? EYE_VENDOR_ID : DIAL_VENDOR_ID, productId: armedEye ? EYE_PRODUCT_ID : DIAL_PRODUCT_ID,
           ...(armedSerial ? { serialNumber: armedSerial } : {}),
           ...(armedSession ? { session: armedSession } : {}),
+          ...(armedEye ? { iface: EYE_INTERFACE } : {}),
         })
         seen.add(path)
       }
@@ -324,20 +354,27 @@ export function parseDarwinDialPorts(dump: string): DialPort[] {
   return ports
 }
 
-function findLinux(): DialPort[] {
+/** Every dial and Eye tty under `base` (exported for its spec, which builds a tree of its own). */
+export function findLinuxPorts(base = '/sys/class/tty'): DialPort[] {
   // /sys is the id, /dev/ttyACM* is the path, and the symlink between them is the only honest pairing.
-  const base = '/sys/class/tty'
   if (!existsSync(base)) return []
   const ports: DialPort[] = []
   for (const name of readdirSync(base)) {
     if (!name.startsWith('ttyACM') && !name.startsWith('ttyUSB')) continue
     // The ids live on the USB device, a few directories up from the tty's own node.
     let dir = `${base}/${name}/device`
+    // The first interface found going up: cdc_acm's ttyACM sits under the control interface it bound (`…:1.2` for
+    // the CH342's MI_02), unlike macOS, which hangs the port under the data interface.
+    let iface: number | undefined
     for (let hop = 0; hop < 4; hop++) {
+      if (iface === undefined) {
+        try { iface = parseInt(readFileSync(`${dir}/bInterfaceNumber`, 'utf8').trim(), 16) } catch { /* not an interface */ }
+      }
       try {
         const vid = parseInt(readFileSync(`${dir}/idVendor`, 'utf8').trim(), 16)
         const pid = parseInt(readFileSync(`${dir}/idProduct`, 'utf8').trim(), 16)
-        if (vid === DIAL_VENDOR_ID && pid === DIAL_PRODUCT_ID) {
+        const eye = vid === EYE_VENDOR_ID && pid === EYE_PRODUCT_ID
+        if ((vid === DIAL_VENDOR_ID && pid === DIAL_PRODUCT_ID) || (eye && iface === EYE_INTERFACE)) {
           let serialNumber: string | undefined
           try { serialNumber = readFileSync(`${dir}/serial`, 'utf8').trim() } catch { /* older USB descriptors */ }
           let session: string | undefined
@@ -346,7 +383,7 @@ function findLinux(): DialPort[] {
           } catch { /* no attachment identity: verdicts on this port are short-lived */ }
           ports.push({
             path: `/dev/${name}`, vendorId: vid, productId: pid,
-            ...(serialNumber ? { serialNumber } : {}), ...(session ? { session } : {}),
+            ...(serialNumber ? { serialNumber } : {}), ...(session ? { session } : {}), ...(eye ? { iface: EYE_INTERFACE } : {}),
           })
         }
         break
@@ -394,17 +431,23 @@ export class SerialLink {
     path: string,
     onData: (chunk: Buffer) => void,
     onClosed: (why: string) => void,
+    options: { baud?: number } = {},
   ): Promise<SerialLink> {
-    if (process.platform === 'win32') return SerialLink.openWindows(path, onData, onClosed)
+    if (process.platform === 'win32') return SerialLink.openWindows(path, onData, onClosed, undefined, options)
     // Before stty, whose "Permission denied" says nothing a person can act on.
     const denied = portAccessProblem(path)
     if (denied) throw denied
     // Keep the claim on a separate open description: libuv reopens/replaces
     // the stream's descriptor and would otherwise release this advisory lock.
     // Acquire it before stty can change a port another Harness is using.
+    // On Linux there is no such lock, but the Eye's port (the one opened at a rate) is held all the same: stty's
+    // close would otherwise be the tty's last, which with hupcl drops DTR and RTS, the CH342's lines to the ESP32's
+    // reset, so the Eye would reboot between stty and the link's open.
     const claimFd = process.platform === 'darwin'
       ? openSync(path, constants.O_RDWR | constants.O_NOCTTY | constants.O_NONBLOCK | DARWIN_O_EXLOCK)
-      : undefined
+      : process.platform === 'linux' && options.baud !== undefined
+        ? openSync(path, constants.O_RDWR | constants.O_NOCTTY | constants.O_NONBLOCK)
+        : undefined
     let retainedClaim = false
     try {
       // Raw mode is not optional. Left in the default line discipline the tty maps CR to NL, strips the
@@ -414,8 +457,12 @@ export class SerialLink {
       // `clocal` belongs with it: it tells the line discipline to ignore modem control lines, so losing
       // carrier — which is what unplugging a USB serial device looks like — does not hang the port up
       // underneath us.
+      //
+      // A rate only when asked, with 8N1: the Eye's CH342 is a real UART and runs at what is set here. The dial's
+      // USB-Serial/JTAG has no rate, so its argv stays as it always was.
       const flag = process.platform === 'darwin' ? '-f' : '-F'
-      await withinToolTimeout('stty', runFile('stty', [flag, path, 'raw', 'clocal', '-echo', '-echoe', '-echok', '-echoctl', '-echoke', 'min', '1', 'time', '0'], { timeout: TOOL_TIMEOUT_MS }))
+      const rate = options.baud === undefined ? [] : [String(options.baud), 'cs8', '-parenb', '-cstopb']
+      await withinToolTimeout('stty', runFile('stty', [flag, path, ...rate, 'raw', 'clocal', '-echo', '-echoe', '-echok', '-echoctl', '-echoke', 'min', '1', 'time', '0'], { timeout: TOOL_TIMEOUT_MS }))
 
       // O_NOCTTY IS LOAD-BEARING, AND ITS ABSENCE KILLED THE DAEMON.
       //
@@ -475,9 +522,10 @@ export class SerialLink {
     onData: (chunk: Buffer) => void,
     onClosed: (why: string) => void,
     command?: CommandFor,
+    options: { baud?: number } = {},
   ): Promise<SerialLink> {
     const { openWindowsPort, windowsSerialCommand } = await windows()
-    const open = (command ?? windowsSerialCommand)(['open', path])
+    const open = (command ?? windowsSerialCommand)(['open', path, ...(options.baud === undefined ? [] : [String(options.baud)])])
     if (!open) throw Object.assign(new Error('harness-serial is not installed'), { code: 'ENOENT' })
     return new SerialLink(path, await openWindowsPort(open), onData, onClosed)
   }

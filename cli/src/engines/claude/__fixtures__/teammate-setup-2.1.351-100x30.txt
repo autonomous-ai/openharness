@@ -1,0 +1,30 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.351
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet[39m [38;5;248m5.5[39m [38;5;248m·[39m [38;5;248mClaude[39m [38;5;248mAPI
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m~/work
+
+
+[48;5;236m❯ [38;5;231mopen a teammate Q:t2-spawn[39m                                                                        
+
+[38;5;248m[49m [39m [1mAgent[0m(Open a teammate)                                                                            
+[38;5;248m  ⎿  Initializing…[39m                                 
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;153mSet up iTerm2 split panes
+
+[0m  To use native iTerm2 split panes for teammates, you need the [1mit2[0m CLI tool.
+
+  [38;5;248mThis enables teammates[39m [38;5;248mto[39m [38;5;248mappear as[39m [38;5;248msplit panes within your current window.
+
+[39m  [38;5;153m❯[39m [38;5;153mInstall[39m [38;5;153mit2[39m [38;5;153mnow[39m   [38;5;248mUses pip[39m [38;5;248mto install the it2[39m [38;5;248mCLI tool
+[39m    Use tmux instead  [38;5;248mOpens[39m [38;5;248mteammate[39m [38;5;248mpanes[39m [38;5;248min[39m [38;5;248mtmux
+[39m    Cancel            [38;5;248mDon't[39m [38;5;248mopen[39m [38;5;248mteammates[39m [38;5;248mfor[39m [38;5;248mnow
+
+[39m  [38;5;248m↑/↓[39m [38;5;248mto[39m [38;5;248mnavigate[39m [38;5;248m·[39m [38;5;248menter[39m [38;5;248mto[39m [38;5;248mselect[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel
+
+
+
+
+
+
+
+

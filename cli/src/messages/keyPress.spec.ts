@@ -7,8 +7,8 @@ import type { LogTab } from './logTabs.js'
 
 /* The target's computer: it judges a key command from its own directory, read fresh, and from the relay's record of the
  * computer that asked, then presses the keys through its own local API
- * (docs/plans/2026-12-10-account-agent-messages-design.md, section 6; docs/plans/2026-12-08-leader-sends-keys-design.md,
- * "The leader check"). */
+ * (docs/plans/2026-12-10-account-agent-messages-design.md, section 6; docs/plans/2026-12-11-remove-tab-leader-design.md,
+ * section 1). */
 
 const lead: Member = { machineId: 'm2', agentId: 'lead' }
 const other: Member = { machineId: 'm2', agentId: 'other' }
@@ -18,13 +18,15 @@ const guest: Member = { machineId: 'm1', agentId: 'guest' }
 const bob: Member = { machineId: 'mB', agentId: 'bob', accountId: 'u-bob' }
 const OURS = 'e'.repeat(24)
 
-/** This computer is m1; m2 and m3 are the account's too. The account's own tabs: `app`, led by lead@m2, and `web`, led
- *  by pm@m1 (the PM leads its own tab by the tab setting). `s2` is a tab another account owns: it lists this account's
- *  guest@m1 and other@m2 as sharedTabsFor lists them there, under this account, and its leader field names other@m2. */
-const app: DirectoryTab = { id: 'app', name: 'app', named: true, panes: [lead, other], leader: lead }
-const web: DirectoryTab = { id: 'web', name: 'web', named: true, panes: [builder, pm], leader: pm }
+/** This computer is m1; m2 and m3 are the account's too. The account's own tabs: `app`, with lead@m2 and other@m2, and
+ *  `web`, with builder@m1 and pm@m1. `s2` is a tab another account owns: it lists this account's guest@m1 and other@m2
+ *  as sharedTabsFor lists them there, under this account. */
+const app: DirectoryTab = { id: 'app', name: 'app', named: true, panes: [lead, other] }
+const web: DirectoryTab = { id: 'web', name: 'web', named: true, panes: [builder, pm] }
 const s2: DirectoryTab = { id: 's2', sharedTabId: 's2', name: 'theirs', named: true,
-  panes: [{ ...guest, accountId: 'u-me' }, { ...other, accountId: 'u-me' }, bob], leader: other }
+  panes: [{ ...guest, accountId: 'u-me' }, { ...other, accountId: 'u-me' }, bob] }
+/** A tab as a backend from before #5165 lists it, naming a harness to lead it: nothing here decides by that. */
+const ledBy = (tab: DirectoryTab, leader: Member): DirectoryTab => Object.assign({ leader }, tab)
 const directoryOf = (...tabs: DirectoryTab[]): Directory =>
   ({ revision: 1, machines: new Map([['m1', 'studio'], ['m2', 'laptop'], ['m3', 'desk']]), tabs })
 
@@ -34,7 +36,7 @@ const fromPm = { ...pm, name: 'pm', engine: 'claude', machine: 'studio' }
 const toBuilder = { ...builder, name: 'builder' }
 const toPm = { ...pm, name: 'pm' }
 const toGuest = { ...guest, name: 'guest' }
-/** A command from `app` into `web`, which share no harness: logged here under the target's tab, marked from the leader's. */
+/** A command from `app` into `web`, which share no harness: logged here under the target's tab, marked from the sender's. */
 const FROM_APP: LogTab[] = [{ tabId: 'web', other: { way: 'from', tabIds: ['app'] } }]
 const request = (over: Partial<KeyPressRequest> = {}): KeyPressRequest =>
   ({ id: 'm0abc123', from: fromLead, to: toBuilder, keys: ['2', 'Enter'], engine: 'claude', ...over })
@@ -72,9 +74,9 @@ function setup(over: Partial<KeyPressDeps> & { directory?: Directory | null } = 
 }
 
 describe('createKeyPress', () => {
-  it('refuses a non-leader that claims to lead: a request naming another computer\'s leader, from a computer that is not it', async () => {
-    // m3 is one of the account's own computers, and no tab is led from it. Its request names lead@m2, which leads
-    // `app`, but the relay's record says m3 asked: what a request says of its sender decides nothing.
+  it('refuses a request naming a sender on another computer than the one that asked', async () => {
+    // m3 is one of the account's own computers. Its request names lead@m2, but the relay's record says m3 asked: what a
+    // request says of its sender decides nothing.
     const { press, deps, records } = setup()
     expect(await press(request(), 'm3')).toEqual({ error: 'NOT_YOURS' })
     expect(deps.door).not.toHaveBeenCalled()
@@ -92,13 +94,13 @@ describe('createKeyPress', () => {
   it('tells a request from another computer nothing of a command under its id, and keeps nothing of it', async () => {
     const { press, deps } = setup()
     expect(await press(request(), 'm3')).toEqual({ error: 'NOT_YOURS' })
-    // The leader's own command under that id is judged as if the other had never come.
+    // The sender's own command under that id is judged as if the other had never come.
     expect(await press(request())).toEqual({ state: 'sent' })
-    // Asked again from the other computer, it is not told what became of the leader's.
+    // Asked again from the other computer, it is not told what became of the sender's.
     expect(await press(request(), 'm3')).toEqual({ error: 'NOT_YOURS' })
     expect(deps.door).toHaveBeenCalledTimes(1)
 
-    // Nor while the leader's is being pressed.
+    // Nor while the sender's is being pressed.
     let open!: () => void
     const door = vi.fn(() => new Promise<Record<string, unknown>>((resolve) => { open = () => resolve({ ok: true }) }))
     const pending = setup({ door })
@@ -117,12 +119,12 @@ describe('createKeyPress', () => {
     expect(taken.records).toEqual([])
   })
 
-  it('a leader of one tab presses keys in a harness that leads no tab in another, and records it under both', async () => {
+  it('a harness of one tab presses keys in a harness of the account in another, and records it under both', async () => {
     const { press, deps, records } = setup()
     expect(await press(request())).toEqual({ state: 'sent' })
     // The engine the pane holds and when its door must have them by: past it, the door presses nothing.
     expect(deps.door).toHaveBeenCalledWith('builder', ['2', 'Enter'], { engine: 'claude', deadlineMs: 1_000 + KEYS_TIMES.press })
-    // The command's tab is the one the leader leads, as the two share none; logged here under the target's.
+    // The command's tab is the sender's first, as the two share none; logged here under the target's.
     expect(records).toEqual([{ entry: { id: 'm0abc123', tabId: 'app', from: fromLead, to: toBuilder, keys: ['2', 'Enter'], at: 1_000,
       tabs: FROM_APP }, result: { state: 'sent' } }])
     // The door takes the terminal's names: Esc is tmux's Escape.
@@ -136,58 +138,84 @@ describe('createKeyPress', () => {
     expect(records[0]!.entry.from).toEqual(fromLead)
   })
 
-  it('records a command under a tab both are in, else the first tab the leader leads, else the sender\'s first', async () => {
-    const ops: DirectoryTab = { id: 'ops', name: 'ops', named: true, panes: [lead, other], leader: null }
-    const cases: Array<[string, Directory, KeyPressRequest, KeyPressResult, Partial<KeysEntry>]> = [
+  it('records a command under a tab both are in, else the sender\'s first, whatever tab a setting names it to lead', async () => {
+    const ops: DirectoryTab = { id: 'ops', name: 'ops', named: true, panes: [lead, other] }
+    const fromOps: LogTab[] = [{ tabId: 'web', other: { way: 'from', tabIds: ['ops'] } }]
+    const cases: Array<[string, Directory, KeyPressRequest, Partial<KeysEntry>]> = [
       // One tab holds both: the command is that tab's, logged there alone, as before.
-      ['in one tab', directoryOf(app, { ...web, panes: [builder, pm, lead] }, s2), request(), { state: 'sent' }, { tabId: 'web' }],
-      ['the tab it leads', directoryOf(ops, app, web, s2), request(), { state: 'sent' }, { tabId: 'app', tabs: FROM_APP }],
+      ['in one tab', directoryOf(app, { ...web, panes: [builder, pm, lead] }, s2), request(), { tabId: 'web' }],
+      ['the sender\'s first', directoryOf(ops, ledBy(app, lead), web, s2), request(), { tabId: 'ops', tabs: fromOps }],
       // other@m2, which s2 lists, is the account's: only m2 may say it works in another account's tab.
-      ['a non-leader\'s first', directoryOf(ops, app, web, s2), request({ from: fromOther }), { error: 'NOT_LEADER' },
-        { tabId: 'ops', tabs: [{ tabId: 'web', other: { way: 'from', tabIds: ['ops'] } }] }],
+      ['one another account\'s tab lists', directoryOf(ops, app, web, s2), request({ from: fromOther }), { tabId: 'ops', tabs: fromOps }],
     ]
-    for (const [name, directory, given, result, logged] of cases) {
+    for (const [name, directory, given, logged] of cases) {
       const { press, records } = setup({ directory })
-      expect(await press(given), name).toEqual(result)
+      expect(await press(given), name).toEqual({ state: 'sent' })
       const { tabId, tabs } = records[0]!.entry
       expect({ tabId, ...(tabs ? { tabs } : {}) }, name).toEqual(logged)
     }
   })
 
-  it('refuses a leader into a leader, the PM\'s case, and presses nothing', async () => {
-    const { press, deps, records } = setup()
-    expect(await press(request({ to: toPm }))).toEqual({ error: 'LEADS_TAB' })
-    expect(deps.door).not.toHaveBeenCalled()
-    expect(records).toEqual([{ entry: { id: 'm0abc123', tabId: 'app', from: fromLead, to: toPm, keys: ['2', 'Enter'], at: 1_000, tabs: FROM_APP },
-      result: { error: 'LEADS_TAB' }, reason: 'pm leads a tab: ask the person.' }])
-  })
-
-  it('refuses a non-leader', async () => {
+  it('presses keys from a harness that leads no tab into another of the account', async () => {
+    // No tab setting names other@m2, nor anyone: any harness of the account presses keys in another (#5165).
     const { press, deps, records } = setup({ directory: directoryOf(app, web) })
-    expect(await press(request({ from: fromOther }))).toEqual({ error: 'NOT_LEADER' })
-    expect(deps.door).not.toHaveBeenCalled()
-    expect(records).toEqual([{ entry: expect.objectContaining({ tabId: 'app', from: fromOther }), result: { error: 'NOT_LEADER' },
-      reason: 'Only a harness that leads a tab presses keys.' }])
+    expect(await press(request({ from: fromOther }))).toEqual({ state: 'sent' })
+    expect(deps.door).toHaveBeenCalledTimes(1)
+    expect(records).toEqual([{ entry: expect.objectContaining({ tabId: 'app', from: fromOther }), result: { state: 'sent' } }])
   })
 
-  it('another account\'s roster never makes a leader', async () => {
-    // other@m2 leads only s2, a tab another account owns.
-    const roster = setup()
-    expect(await roster.press(request({ from: fromOther }))).toEqual({ error: 'NOT_LEADER' })
-    // lead@m2 as s2's leader there, and in no tab of the account: nothing to record it under.
-    const only = setup({ directory: directoryOf({ ...app, panes: [other], leader: null }, web,
-      { ...s2, panes: [...s2.panes, { ...lead, accountId: 'u-me' }], leader: lead }) })
-    expect(await only.press(request())).toEqual({ error: 'NOT_LEADER' })
-    expect(only.records).toEqual([])
-    // A leader the account's tab names but does not list as its own: its pane gone, or listed under another account.
-    const gone = setup({ directory: directoryOf({ ...app, panes: [other] }, web) })
-    expect(await gone.press(request())).toEqual({ error: 'NOT_LEADER' })
+  it('presses keys into a harness a tab setting names to lead', async () => {
+    // pm leads its own tab by the setting a backend from before #5165 lists: joining.md keeps harnesses out of the PM's
+    // tab, not the product.
+    const { press, deps, records } = setup({ directory: directoryOf(ledBy(app, lead), ledBy(web, pm), s2) })
+    expect(await press(request({ to: toPm }))).toEqual({ state: 'sent' })
+    expect(deps.door).toHaveBeenCalledTimes(1)
+    expect(records).toEqual([{ entry: { id: 'm0abc123', tabId: 'app', from: fromLead, to: toPm, keys: ['2', 'Enter'], at: 1_000, tabs: FROM_APP },
+      result: { state: 'sent' } }])
+  })
+
+  it('refuses a sender in none of the account\'s tabs NOT_IN_ACCOUNT, kept in no tab\'s history', async () => {
+    // lead@m2 only in s2, a tab another account owns, which lists it under this account.
+    const only = setup({ directory: directoryOf({ ...app, panes: [other] }, web, { ...s2, panes: [...s2.panes, { ...lead, accountId: 'u-me' }] }) })
+    expect(await only.press(request())).toEqual({ error: 'NOT_IN_ACCOUNT' })
+    // A tab setting that names it to lead a tab its pane left puts it in none.
+    const gone = setup({ directory: directoryOf(ledBy({ ...app, panes: [other] }, lead), web) })
+    expect(await gone.press(request())).toEqual({ error: 'NOT_IN_ACCOUNT' })
+    // Listed under another account in the account's own tab: a roster's entry, never the account's harness.
     const listed = setup({ directory: directoryOf({ ...app, panes: [{ ...lead, accountId: 'u-bob' }, other] }, web) })
-    expect(await listed.press(request())).toEqual({ error: 'NOT_LEADER' })
-    for (const s of [roster, only, gone, listed]) expect(s.deps.door).not.toHaveBeenCalled()
+    expect(await listed.press(request())).toEqual({ error: 'NOT_IN_ACCOUNT' })
+    for (const s of [only, gone, listed]) {
+      expect(s.deps.door).not.toHaveBeenCalled()
+      expect(s.records).toEqual([])
+    }
   })
 
-  it('asks the sender\'s computer which harnesses it started for a guest before judging, and the sender leads only once it said', async () => {
+  it('refuses a sender on a computer whose answer to who carries no account mark NOT_IN_ACCOUNT', async () => {
+    // m2's Harness marks none of its harnesses as a guest's or as in another account's tab, so lead could be either: in
+    // a tab with the target or not.
+    const accountRules = (machineId: string): boolean => machineId !== 'm2'
+    const apart = setup({ accountRules })
+    expect(await apart.press(request())).toEqual({ error: 'NOT_IN_ACCOUNT' })
+    const together = setup({ accountRules, directory: directoryOf(app, { ...web, panes: [builder, pm, lead] }) })
+    expect(await together.press(request())).toEqual({ error: 'NOT_IN_ACCOUNT' })
+    for (const s of [apart, together]) {
+      expect(s.deps.door).not.toHaveBeenCalled()
+      expect(s.records).toEqual([])
+    }
+  })
+
+  it('refuses a command whose sender is its target, pressing nothing', async () => {
+    // Its own computer never names it (service.ts `reach` leaves the sender out); a forged command could. Keys in its own
+    // pane would answer its own permission dialog, which is the person's.
+    const fromBuilder = { ...builder, name: 'builder', engine: 'claude', machine: 'studio' }
+    const { press, deps, records } = setup()
+    expect(await press(request({ from: fromBuilder, to: toBuilder }))).toEqual({ error: 'UNKNOWN_RECIPIENT' })
+    expect(deps.door).not.toHaveBeenCalled()
+    expect(records).toEqual([{ entry: expect.objectContaining({ tabId: 'web', from: fromBuilder, to: toBuilder }), result: { error: 'UNKNOWN_RECIPIENT' },
+      reason: 'No harness named "builder" in your account. harness send lists them.' }])
+  })
+
+  it('asks the sender\'s computer which harnesses it started for a guest before judging, and the sender is the account\'s only once it said', async () => {
     // lead@m2's computer has not said yet: until it answers, lead could be a guest's.
     let said = false
     const learn = vi.fn(async (_member: Member) => { said = true })
@@ -195,22 +223,22 @@ describe('createKeyPress', () => {
     expect(await press(request())).toEqual({ state: 'sent' })
     expect(learn.mock.calls).toEqual([[{ machineId: 'm2', agentId: 'lead' }]])
     expect(deps.door).toHaveBeenCalledTimes(1)
-    // Its computer never answers: lead leads nothing here.
+    // Its computer never answers: lead is not the account's here.
     const quiet = setup({ learn: async () => {}, outside: (member) => member.machineId !== 'm1' })
-    expect(await quiet.press(request())).toEqual({ error: 'NOT_LEADER' })
+    expect(await quiet.press(request())).toEqual({ error: 'NOT_IN_ACCOUNT' })
     expect(quiet.deps.door).not.toHaveBeenCalled()
   })
 
-  it('a leader on another computer that another account\'s tab lists leads until its computer marks it so; one in the desk tab of such a tab, never', async () => {
-    // s2 lists lead@m2 under this account, and leads `app` by the tab setting: m2 has not marked it.
+  it('a sender on another computer that another account\'s tab lists is the account\'s until its computer marks it so; one in the desk tab of such a tab, never', async () => {
+    // s2 lists lead@m2 under this account, which is in `app` too: m2 has not marked it.
     const listed = directoryOf(app, web, { ...s2, panes: [...s2.panes, { ...lead, accountId: 'u-me' }] })
     expect(await setup({ directory: listed }).press(request())).toEqual({ state: 'sent' })
     // m2's answer to who marked it.
     const marked = setup({ directory: listed, outside: (member) => member.machineId === 'm2' && member.agentId === 'lead' })
-    expect(await marked.press(request())).toEqual({ error: 'NOT_LEADER' })
+    expect(await marked.press(request())).toEqual({ error: 'NOT_IN_ACCOUNT' })
     // Its pane is also in the desk tab the Desktop shows another account's tab in: no roster or mark needed.
     const desk = setup({ directory: directoryOf(app, web, { id: 'member', name: 'carol', named: true, panes: [lead], theirs: 'c'.repeat(24) }) })
-    expect(await desk.press(request())).toEqual({ error: 'NOT_LEADER' })
+    expect(await desk.press(request())).toEqual({ error: 'NOT_IN_ACCOUNT' })
     for (const s of [marked, desk]) expect(s.deps.door).not.toHaveBeenCalled()
   })
 
@@ -224,13 +252,15 @@ describe('createKeyPress', () => {
       result: { error: 'OTHER_ACCOUNT' }, reason: 'guest is another account\'s.' })
   })
 
-  it('judges in the spec\'s order: the asking computer, then the sender, then the target, then its pane', async () => {
+  it('judges in the plan\'s order: the asking computer, then the sender, then the target, then its pane', async () => {
+    const fromGuest = { ...guest, name: 'guest', engine: 'claude', machine: 'studio' }
+    const fromBuilder = { ...builder, name: 'builder', engine: 'claude', machine: 'studio' }
     const cases: Array<[string, KeyPressRequest, string, Partial<KeyPressDeps>, KeysCode]> = [
-      ['a non-leader into a leader', request({ from: fromOther, to: toPm }), 'm2', {}, 'NOT_LEADER'],
-      ['the same, from another computer', request({ from: fromOther, to: toPm }), 'm3', {}, 'NOT_YOURS'],
-      ['a leader into a leader not running', request({ to: toPm }), 'm2', { live: () => null }, 'LEADS_TAB'],
-      ['a leader into another account\'s, not running', request({ to: toGuest }), 'm2', { live: () => null }, 'OTHER_ACCOUNT'],
-      ['a leader into another account\'s, now another engine', request({ to: toGuest }), 'm2', { live: () => ({ engine: 'codex' }) }, 'OTHER_ACCOUNT'],
+      ['a sender in no tab of the account into itself', request({ from: fromGuest, to: toGuest }), 'm1', {}, 'NOT_IN_ACCOUNT'],
+      ['the same, from another computer', request({ from: fromGuest, to: toGuest }), 'm3', {}, 'NOT_YOURS'],
+      ['a sender into itself, not running', request({ from: fromBuilder, to: toBuilder }), 'm1', { live: () => null }, 'UNKNOWN_RECIPIENT'],
+      ['into another account\'s, not running', request({ to: toGuest }), 'm2', { live: () => null }, 'OTHER_ACCOUNT'],
+      ['into another account\'s, now another engine', request({ to: toGuest }), 'm2', { live: () => ({ engine: 'codex' }) }, 'OTHER_ACCOUNT'],
     ]
     for (const [name, given, asker, deps, code] of cases) {
       const s = setup(deps)
@@ -252,13 +282,9 @@ describe('createKeyPress', () => {
     expect(await ours.press(request())).toEqual({ state: 'sent' })
     expect(ours.records[0]!.entry.tabId).toBe('app')
 
-    // A leader of another account, which the tab setting may name in a shared tab, never counts.
-    const led = setup({ directory: directoryOf({ ...shared, leader: { machineId: 'mB', agentId: 'bob' } }, web) })
-    expect(await led.press(request())).toEqual({ error: 'NOT_LEADER' })
-    expect(led.deps.door).not.toHaveBeenCalled()
-
-    const fromBob = setup({ directory: directoryOf({ ...shared, leader: { machineId: 'mB', agentId: 'bob' } }, web) })
-    expect(await fromBob.press(request({ from: { ...bob, name: 'bob', engine: 'claude', machine: 'bob-mac' } }))).toEqual({ error: 'NOT_LEADER' })
+    // Another account's harness presses none, whatever the tab setting names to lead there.
+    const fromBob = setup({ directory: directoryOf(ledBy(shared, bob), web) })
+    expect(await fromBob.press(request({ from: { ...bob, name: 'bob', engine: 'claude', machine: 'bob-mac' } }))).toEqual({ error: 'NOT_IN_ACCOUNT' })
     expect(fromBob.deps.door).not.toHaveBeenCalled()
     expect(fromBob.records).toEqual([])
 
@@ -268,18 +294,18 @@ describe('createKeyPress', () => {
     expect(listed.deps.door).not.toHaveBeenCalled()
   })
 
-  it('refuses a leader on a machine not this account\'s as no leader, and a target on another machine', async () => {
-    // The relay's record names mX, as the request does: only the account's own tabs, on its own machines, make a leader.
+  it('refuses a sender on a machine not this account\'s NOT_IN_ACCOUNT, and a target on another machine', async () => {
+    // The relay's record names mX, as the request does: only the account's own tabs, on its own machines, hold its harnesses.
     const stranger = { machineId: 'mX', agentId: 'lead' }
-    const { press, deps, records } = setup({ directory: directoryOf({ ...app, panes: [stranger, other], leader: stranger }, web) })
-    expect(await press(request({ from: { ...fromLead, machineId: 'mX' } }))).toEqual({ error: 'NOT_LEADER' })
+    const { press, deps, records } = setup({ directory: directoryOf({ ...app, panes: [stranger, other] }, web) })
+    expect(await press(request({ from: { ...fromLead, machineId: 'mX' } }))).toEqual({ error: 'NOT_IN_ACCOUNT' })
     expect(await press(request({ id: 'm0abc124', to: { ...other, name: 'other' } }))).toEqual({ error: 'NOT_YOURS' })
     expect(deps.door).not.toHaveBeenCalled()
     expect(records).toEqual([])
   })
 
   it('judges the sender\'s machine by the directory it has just read', async () => {
-    // A machine paired a moment ago: the directory read before the leader check knows it.
+    // A machine paired a moment ago: the directory read before the sender is judged knows it.
     let read = false
     const { press } = setup({
       ownMachine: (machineId) => machineId === 'm1' || (read && machineId === 'm2'),
@@ -321,12 +347,12 @@ describe('createKeyPress', () => {
   it('reads the directory fresh before judging the sender and the target', async () => {
     const { press, deps, set } = setup()
     expect(await press(request())).toEqual({ state: 'sent' })
-    // The leader changed in the tab setting a moment ago.
-    set(directoryOf({ ...app, leader: other }, web, s2))
-    expect(await press(request({ id: 'm0abc124' }))).toEqual({ error: 'NOT_LEADER' })
-    // The target was made its tab's leader a moment ago.
-    set(directoryOf(app, { ...web, leader: builder }, s2))
-    expect(await press(request({ id: 'm0abc125' }))).toEqual({ error: 'LEADS_TAB' })
+    // The sender left its tab a moment ago.
+    set(directoryOf({ ...app, panes: [other] }, web, s2))
+    expect(await press(request({ id: 'm0abc124' }))).toEqual({ error: 'NOT_IN_ACCOUNT' })
+    // So did the target.
+    set(directoryOf(app, { ...web, panes: [pm] }, s2))
+    expect(await press(request({ id: 'm0abc125' }))).toEqual({ error: 'OTHER_ACCOUNT' })
     expect(deps.door).toHaveBeenCalledTimes(1)
 
     let release!: (directory: Directory) => void
@@ -344,7 +370,7 @@ describe('createKeyPress', () => {
     // The read failed, and the directory kept its last good answer: as old as a minute, it is judged on as today.
     const recent = setup({ lastRead: () => 1_000 - DIRECTORY_STALE_MS })
     expect(await recent.press(request())).toEqual({ state: 'sent' })
-    // Older, it may name a leader the tab setting has changed since: nothing is pressed.
+    // Older, it may list a harness in a tab it has left since: nothing is pressed.
     const stale = setup({ lastRead: () => 1_000 - DIRECTORY_STALE_MS - 1 })
     expect(await stale.press(request())).toEqual({ error: 'DIRECTORY_UNAVAILABLE' })
     expect(stale.deps.door).not.toHaveBeenCalled()
@@ -353,7 +379,7 @@ describe('createKeyPress', () => {
   it('presses nothing once its time to reach the door has passed', async () => {
     for (const [slow, door] of [[KEYS_TIMES.press - 1, 1], [KEYS_TIMES.press, 0]] as const) {
       let clock = 1_000
-      // The tabs read from the backend slowly: the leader's computer may give up on this one before the door answers.
+      // The tabs read from the backend slowly: the sender's computer may give up on this one before the door answers.
       const { press, deps, records } = setup({ now: () => clock, refresh: async () => { clock += slow; return directoryOf(app, web) } })
       expect(await press(request())).toEqual(door ? { state: 'sent' } : { error: 'DIRECTORY_UNAVAILABLE' })
       expect(deps.door).toHaveBeenCalledTimes(door)
@@ -373,32 +399,33 @@ describe('createKeyPress', () => {
     expect(records).toHaveLength(30)
     expect(await press(request({ id: id(30) }))).toEqual({ error: 'RATE_LIMITED' })
     expect(records).toHaveLength(30)
-    // Each sender has its own: pm, which leads `web`, presses on.
+    // Each sender has its own: pm presses on.
     expect(await press(request({ id: id(31), from: fromPm }))).toEqual({ state: 'sent' })
-    // A minute on, the leader's keys are its own again.
+    // A minute on, the sender's keys are its own again.
     clock += 60_000
     expect(await press(request({ id: id(32) }))).toEqual({ state: 'sent' })
     expect(deps.door).toHaveBeenCalledTimes(32)
   })
 
-  it('a sender that leads no tab fills the history no faster than a leader presses keys', async () => {
+  it('a sender refused again and again fills the history no faster than it may press keys', async () => {
     let clock = 1_000
     const { press, deps, records } = setup({ directory: directoryOf(app, web), now: () => clock, lastRead: () => clock })
     const id = (n: number): string => `m${String(n).padStart(7, '0')}`
-    const enter = (n: number) => press(request({ id: id(n), from: fromOther, keys: ['Enter'] }))
+    // guest@m1 is in no tab of the account: each command into it is refused, and kept in the history under lead's tab.
+    const enter = (n: number) => press(request({ id: id(n), to: toGuest, keys: ['Enter'] }))
     const answers: KeyPressResult[] = []
     for (let n = 0; n < 100; n++) answers.push(await enter(n))
     expect(records).toHaveLength(60)
-    expect(records.every((r) => 'error' in r.result && r.result.error === 'NOT_LEADER')).toBe(true)
+    expect(records.every((r) => 'error' in r.result && r.result.error === 'OTHER_ACCOUNT')).toBe(true)
     // Past its 60 a minute, refused as over the rate and kept out of the history, for a late copy too.
     expect(answers.slice(60)).toEqual(Array(40).fill({ error: 'RATE_LIMITED' }))
     expect(await enter(99)).toEqual({ error: 'RATE_LIMITED' })
     expect(records).toHaveLength(60)
     expect(deps.door).not.toHaveBeenCalled()
-    // A leader's keys are its own.
+    // Its keys are its own: the refusals took none of them.
     expect(await press(request({ id: id(100) }))).toEqual({ state: 'sent' })
     clock += 60_000
-    expect(await enter(101)).toEqual({ error: 'NOT_LEADER' })
+    expect(await enter(101)).toEqual({ error: 'OTHER_ACCOUNT' })
     expect(records).toHaveLength(62)
   })
 
@@ -414,8 +441,8 @@ describe('createKeyPress', () => {
     expect(door).toHaveBeenCalledTimes(1)
     expect(records).toHaveLength(1)
 
-    const failed = setup({ recorded: () => ({ error: 'NOT_LEADER' }) })
-    expect(await failed.press(request())).toEqual({ error: 'NOT_LEADER' })
+    const failed = setup({ recorded: () => ({ error: 'OTHER_ACCOUNT' }) })
+    expect(await failed.press(request())).toEqual({ error: 'OTHER_ACCOUNT' })
     expect(failed.deps.door).not.toHaveBeenCalled()
     expect(failed.deps.refresh).not.toHaveBeenCalled()
     expect(failed.logs).toEqual([])
@@ -443,15 +470,15 @@ describe('createKeyPress', () => {
     expect(await press(request())).toEqual({ error: 'TEAMMATE_OFF' })
     on = true
     expect(await press(request({ id: 'm0abc124' }))).toEqual({ error: 'DIRECTORY_UNAVAILABLE' })
-    set(directoryOf({ ...app, panes: [other], leader: null }, web))
-    expect(await press(request({ id: 'm0abc125' }))).toEqual({ error: 'NOT_LEADER' })
+    set(directoryOf({ ...app, panes: [other] }, web))
+    expect(await press(request({ id: 'm0abc125' }))).toEqual({ error: 'NOT_IN_ACCOUNT' })
     expect(await press(request({ id: 'm0abc126', to: { ...other, name: 'other' } }))).toEqual({ error: 'NOT_YOURS' })
     // Each arrives again once its cause is gone: the first answer stands, nothing is pressed, nothing logged again.
     set(directoryOf(app, web))
     const logged = logs.length
     expect(await press(request())).toEqual({ error: 'TEAMMATE_OFF' })
     expect(await press(request({ id: 'm0abc124' }))).toEqual({ error: 'DIRECTORY_UNAVAILABLE' })
-    expect(await press(request({ id: 'm0abc125' }))).toEqual({ error: 'NOT_LEADER' })
+    expect(await press(request({ id: 'm0abc125' }))).toEqual({ error: 'NOT_IN_ACCOUNT' })
     expect(await press(request({ id: 'm0abc126', to: { ...other, name: 'other' } }))).toEqual({ error: 'NOT_YOURS' })
     expect(deps.door).not.toHaveBeenCalled()
     expect(logs).toHaveLength(logged)
@@ -487,7 +514,7 @@ describe('createKeyPress', () => {
       ['ok', said({ requestId: 'r1', ok: true, pressed: 2 }), { state: 'sent' }, undefined],
       // Nothing went in: one copy, here or on another computer, and no key named.
       ['KEY_NOT_TAKEN, none pressed', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 0, key: 'Enter' }), { error: 'KEY_NOT_TAKEN' }, NOT_TAKEN],
-      // Enter went in and Esc did not: told "did not take Esc", the leader would press Enter again.
+      // Enter went in and Esc did not: told "did not take Esc", the sender would press Enter again.
       ['KEY_NOT_TAKEN after one', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 1, key: 'Escape' }), { error: 'UNCONFIRMED' }, MAYBE],
       ['KEY_NOT_TAKEN, the first may be in', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 0, key: 'Enter', possibly: true }), { error: 'UNCONFIRMED' }, MAYBE],
       ['KEY_NOT_TAKEN after two, the third may be in', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 2, key: 'Escape', possibly: true }), { error: 'UNCONFIRMED' }, MAYBE],
@@ -527,11 +554,11 @@ describe('createKeyPress', () => {
     for (const line of logs) expect(line).not.toMatch(/lead|builder|other|laptop|studio|desk|m1|m2|m3|m0abc/)
   })
 
-  it('logs nothing for this computer\'s own leader: its command is logged once, where it was sent', async () => {
+  it('logs nothing for a sender on this computer: its command is logged once, where it was sent', async () => {
     const { press, logs } = setup()
     expect(await press(request({ from: fromPm }))).toEqual({ state: 'sent' })
     expect(await press(request({ id: 'm0abc124', from: { ...builder, name: 'builder', engine: 'claude', machine: 'studio' }, to: toGuest })))
-      .toEqual({ error: 'NOT_LEADER' })
+      .toEqual({ error: 'OTHER_ACCOUNT' })
     expect(logs).toEqual([])
   })
 })

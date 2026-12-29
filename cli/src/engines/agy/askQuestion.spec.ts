@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { parseQuestionPane } from '../../lib/askQuestion.js'
 import { parseAgyQuestionPane } from './askQuestion.js'
 
 const read = (name: string) =>
@@ -20,9 +19,9 @@ describe('agy ask-the-user dialog', () => {
     expect(question.rows.map((r) => r.number)).toEqual(['1', '2', '3'])
   })
 
-  it('does not fire on the permission prompt — the shared parser owns that one', () => {
-    expect(parseAgyQuestionPane(read('permission-agy.txt'))).toBeNull()
-    expect(parseQuestionPane(read('permission-agy.txt'))).not.toBeNull()
+  it('reads the permission prompt of this version too, as a permission', () => {
+    expect(parseAgyQuestionPane(read('permission-agy.txt'), ['echo hello-from-agy'])).toMatchObject({ kind: 'question', permission: true,
+      question: 'Approve Requesting permission for: echo hello-from-agy', rows: [{ label: 'Yes' }, {}, {}, { number: '4', label: 'No' }] })
   })
 
   it('ignores an idle pane', () => {

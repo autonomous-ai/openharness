@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs'
 import { win32 } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  assertHarnessSettings, HARNESS_PATH_SETTINGS, LocalPathRefused, pathEntries, pathFlag, refusedFlag, refusedFolder, refusedPath,
+  assertHarnessSettings, HARNESS_PATH_SETTINGS, LocalPathRefused, pathEntries, pathFlag, plainPath, refusedFlag, refusedFolder, refusedPath,
 } from './localPath.js'
 import { envFilePath, homePath } from './envFields.js'
 
 const vectors = JSON.parse(readFileSync(new URL('./__fixtures__/local-path-vectors.json', import.meta.url), 'utf8')) as { refused: string[]; taken: string[] }
+const plainVectors = JSON.parse(readFileSync(new URL('./__fixtures__/plain-path-vectors.json', import.meta.url), 'utf8')) as { plain: [string, string][]; kept: string[] }
 
 describe('refusedPath', () => {
   it.each(vectors.refused)('refuses %j on Windows', (value) => {
@@ -19,6 +20,21 @@ describe('refusedPath', () => {
     for (const value of [...vectors.refused, ...vectors.taken]) {
       expect(refusedPath(value, 'darwin')).toBe(false)
       expect(refusedPath(value, 'linux')).toBe(false)
+    }
+  })
+})
+
+describe('plainPath', () => {
+  it.each(plainVectors.plain)('makes %j plain on Windows', (written, plain) => {
+    expect(plainPath(written, 'win32')).toBe(plain)
+  })
+  it.each(plainVectors.kept)('keeps %j as written on Windows', (value) => {
+    expect(plainPath(value, 'win32')).toBe(value)
+  })
+  it('keeps every value as written off Windows', () => {
+    for (const value of [...plainVectors.plain.map(([written]) => written), ...plainVectors.kept]) {
+      expect(plainPath(value, 'darwin')).toBe(value)
+      expect(plainPath(value, 'linux')).toBe(value)
     }
   })
 })

@@ -42,22 +42,33 @@ class PhoneCommand {
 /// A phone has no key to discover them by, so `?` is the only teacher there is.
 List<PhoneDestination> phoneSearchModes(List<PhoneCommand> commands) => [
   _mode('commands', '>  Commands', 'Run anything by name', '> '),
-  _mode('projects', '#  Projects', 'Choose a project, then one of its harnesses', '# '),
-  _mode('machines', '@  Machines', 'Choose a machine, then one of its harnesses', '@ '),
-  _mode('models', ':  Models', 'Local models, shared models, subscriptions', ': '),
+  _mode(
+    'projects',
+    '#  Projects',
+    'Choose a project, then one of its harnesses',
+    '# ',
+  ),
+  _mode(
+    'machines',
+    '@  Machines',
+    'Choose a machine, then one of its harnesses',
+    '@ ',
+  ),
+  _mode(
+    'models',
+    ':  Models',
+    'Local models, shared models, subscriptions',
+    ': ',
+  ),
   for (final command in commands) command.destination,
 ];
 
-PhoneDestination _mode(
-  String id,
-  String title,
-  String detail,
-  String query,
-) => PhoneDestination(
-  id: 'picker:$id',
-  kind: PhoneDestinationKind.mode,
-  title: title,
-  detail: detail,
-  pickerQuery: query,
-  searchFields: [detail],
-);
+PhoneDestination _mode(String id, String title, String detail, String query) =>
+    PhoneDestination(
+      id: 'picker:$id',
+      kind: PhoneDestinationKind.mode,
+      title: title,
+      detail: detail,
+      pickerQuery: query,
+      searchFields: [detail],
+    );

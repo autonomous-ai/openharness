@@ -29,7 +29,7 @@ const frame = (agentId: string, launch?: Record<string, unknown>) => ({ id: agen
 
 const CASES: Case[] = [
   ['agent_create', { creationId: id(1), engine: 'claude', cwd: '/PRIVATE' }, APP, [{ reply: { state: 'created', agent: frame('a1', { state: 'starting' }) }, after: 400 }]],
-  ['agent_create', { creationId: id(2), engine: 'codex', startedBy: 'agent', startedByHachi: true }, APP, [{ reply: { error: 'SPAWN_FAILED', state: 'failed' }, after: 3_000 }]],
+  ['agent_create', { creationId: id(2), engine: 'codex', startedBy: 'agent' }, APP, [{ reply: { error: 'SPAWN_FAILED', state: 'failed' }, after: 3_000 }]],
   ['agent_create', { creationId: id(3), engine: 'other-engine', startedBy: 'agent' }, TOOL, [{ reply: { error: 'SESSION_IN_HARNESS' }, after: 20 }]],
   ['agent_create', { creationId: id(4), engine: 'opencode', usageSurface: 'phone' }, WEB, [{ reply: { state: 'pending', held: { service: 'install' } }, after: 50 }]],
   ['agent_create_status', { creationId: id(4) }, WEB, [{ reply: { state: 'created', agent: frame('a4', { state: 'failed', error: 'ENGINE_DID_NOT_START' }) }, after: 70_000 }]],
@@ -75,7 +75,7 @@ const OBSERVED = [{ flow: 'remote_connect' }, { flow: 'remote_connect', outcome:
 function before(counter: (metric: ProductUsageMetric) => void, launch: (signal: ProductUsageLaunchSignal) => void): void {
   for (const [type, payload, from, steps] of CASES) {
     let at = 0
-    const launchMeasured = productUsageLaunch(type, payload.creationId, launch, payload.engine, payload.startedBy === 'agent', payload.startedByHachi === true)
+    const launchMeasured = productUsageLaunch(type, payload.creationId, launch, payload.engine, payload.startedBy === 'agent')
     const source = productUsageSource(from.local, from.tool, from.role, payload)
     const measured = productUsageRequest(type, counter, () => at, source, payload.userAction === true)
     productUsageIntent(type, payload.usageIntent, payload.agentId, source, launch)

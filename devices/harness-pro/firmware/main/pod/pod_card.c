@@ -74,8 +74,7 @@ static void page_return(pod_model_t *m, pod_card_t *c, uint32_t now_ms, pod_card
 {
     ht_needs_t *n = &m->needs;
     res->drop = true;
-    ht_needs_open(n, ht_needs_page(n)->id, false, now_ms);
-    n->by_itself = true;
+    ht_needs_open(n, ht_needs_page(n)->id, true, now_ms);
     c->up = true;
     c->clarify_shut = false;
     texts_sync(m, c, now_ms);
@@ -101,7 +100,7 @@ bool pod_card_open(pod_model_t *m, pod_card_t *c, const char *id, uint32_t now_m
     return true;
 }
 
-bool pod_card_needs(pod_model_t *m, pod_card_t *c, const ht_need_t *rows, int count, int total, uint32_t now_ms,
+bool pod_card_needs(pod_model_t *m, pod_card_t *c, const ht_need_t *rows, int count, uint32_t now_ms,
                     pod_card_res_t *res)
 {
     res_clear(res);
@@ -111,7 +110,7 @@ bool pod_card_needs(pod_model_t *m, pod_card_t *c, const ht_need_t *rows, int co
     if (page) memcpy(shown, page->id, sizeof shown);
     // A Clarify's page is up. Never a Reply's: its scene is up, and the page is under it.
     const bool clarify = c->up && shown[0] && n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, shown);
-    const bool rings = pod_model_needs(m, rows, count, total, now_ms);
+    const bool rings = pod_model_needs(m, rows, count, now_ms);
     page = ht_needs_page(n);
     // A Reply's scene stays whatever the list does: its end says where it goes.
     if (c->up && !c->replying && (!page || page->state != HT_NEED_OPENED)) {   // no row may stand in its place
@@ -195,7 +194,8 @@ uint32_t pod_card_edge(const pod_model_t *m, const pod_card_t *c, const ht_needs
     if (quiet < HT_NEEDS_QUIET_MS && ht_needs_due(n, &guard, c->up, now_ms)) edge = sooner(edge, HT_NEEDS_QUIET_MS - quiet);
     if (c->up && n->by_itself && up < HT_NEEDS_DEAD_MS) edge = sooner(edge, HT_NEEDS_DEAD_MS - up);
     edge = sooner(edge, ht_need_texts_due(&m->texts, now_ms));
-    if (n->sending[0] && n->sending_kind == HT_NEED_CLARIFY) edge = sooner(edge, (int32_t)(n->sending_until - now_ms));
+    if (n->sending[0] && n->sending_kind & (HT_NEED_CLARIFY | HT_NEED_PICK))
+        edge = sooner(edge, (int32_t)(n->sending_until - now_ms));
     return edge;
 }
 
@@ -225,6 +225,24 @@ static pod_out_t out_of(pod_effect_t fx, const char *agent, const char *row)
     return o;
 }
 
+// The page's row leaves the list at once. The next row that does not proceed, after it first, then before it, opens by
+// itself; with none, the screen closes to what is under it, never the agent's screen. The daemon answers the send with
+// its list, which brings the row back if it refused.
+static void card_ignore(pod_model_t *m, pod_card_t *c, const ht_need_t *page, uint32_t now_ms, pod_card_res_t *res)
+{
+    res->out = out_of(POD_FX_NEEDS_IGNORE, "", page->id);   // before the drop moves the rows under `page`
+    ht_needs_drop(&m->needs, res->out.row, now_ms);
+    m->revision++;
+    page = ht_needs_page(&m->needs);
+    if (!page || page->state != HT_NEED_OPENED) {
+        card_close(m, c, now_ms, res);
+        return;
+    }
+    res->drop = true;   // another row's page: the finger on the ✕ is not for it
+    texts_sync(m, c, now_ms);
+    res->redraw = true;
+}
+
 bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char *hit_id, uint32_t now_ms,
                   pod_card_res_t *res)
 {
@@ -242,7 +260,12 @@ bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char
     case POD_A_NEED_ASIDE:
         card_close(m, c, now_ms, res);
         return true;
-    case POD_A_NEED_OPEN: {
+    case POD_A_NEED_IGNORE:
+        if (!c->ignore_on || !ht_needs_page(n)) card_close(m, c, now_ms, res);   // an older daemon: the row stays, set aside
+        else if (page) card_ignore(m, c, page, now_ms, res);                  // else drawn for another page: nothing
+        return true;
+    case POD_A_NEED_OPEN:
+    case POD_A_NEED_OPEN_ROOM: {
         if (!page) return true;
         // A pane question of an agent the owner holds opens its screen, as its Notices row's tap did before (Q4); any
         // other page stays, and its row id tells the daemon the tap moves no focus.
@@ -274,9 +297,31 @@ bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char
         if (!page || !m->linked || n->sending[0] || !(page->act & HT_NEED_CLARIFY)) return true;
         res->out = out_of(POD_FX_CLARIFY, page->agent, page->id);
         return true;
+    // Marked before it goes, as its answer (the list) may land before the send returns; dimmed since the draw: nothing.
+    case POD_A_NEED_SEND:
+        if (!page || !m->linked || !ht_needs_send(n, page->id, HT_NEED_PICK, "", now_ms)) return true;
+        res->out = out_of(POD_FX_NEEDS_PICK, ht_need_keys[page->opt[page->pick - 1].key], page->id);
+        res->redraw = true;
+        return true;
     default:
         return true;
     }
+}
+
+bool pod_card_pick(pod_model_t *m, pod_card_t *c, const char *hit_id, int opt, pod_card_res_t *res)
+{
+    res_clear(res);
+    const ht_need_t *page = pod_card_hit_page(m, hit_id);
+    if (c->replying || !page || !m->linked || !ht_needs_pick(&m->needs, page->id, opt)) return false;
+    res->redraw = true;
+    return true;
+}
+
+void pod_card_pick_sent(pod_model_t *m, pod_card_t *c, const char *row, bool went, pod_card_res_t *res)
+{
+    (void)c;
+    res_clear(res);
+    if (ht_needs_pick_sent(&m->needs, row, went) && !went) res->redraw = true;   // Send on again
 }
 
 bool pod_card_reply_reached(pod_model_t *m, pod_card_t *c, const char *agent_id, uint32_t now_ms, pod_card_res_t *res)
@@ -333,7 +378,8 @@ void pod_card_clarify_unsent(pod_model_t *m, pod_card_t *c, const char *row, con
     res_clear(res);
     if (strcmp(c->clarify_request, request)) return;   // answered already, or another press
     c->clarify_request[0] = 0;
-    // Ended as one that went: nothing went, so there is nothing to retry and no line to say so.
+    // Ended as one that went: nothing went, so there is nothing to retry and no line on the card; the app's notice says
+    // "Not sent" (#5475).
     if (ht_needs_result(&m->needs, row, request, true, NULL)) res->redraw = true;
 }
 

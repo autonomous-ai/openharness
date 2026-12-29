@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CABLE_MAX_PAYLOAD } from './cableFrame.js'
-import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer } from './questionInbox.js'
+import { QuestionInbox, SHOWN_ONLY_PREFIX, type AnswerReceipt, type ReviewedAnswer } from './questionInbox.js'
 
 const question = () => [{ key: 'scope', q: 'Which scope?', options: ['This file', 'Whole project'], multi: false }]
 const summaryOnly = (q: string) => [{ key: '', q, options: [], multi: false }]
@@ -10,6 +10,45 @@ function read(inbox: QuestionInbox, id = 'a') {
   if (!state.ok) throw new Error(state.error)
   return state
 }
+// #6367: an update waits for a spoken answer nobody has submitted yet.
+describe('the spoken answer that waits', () => {
+  const spoken = () => [{ ...question()[0], canText: true }]
+  function inboxWith() {
+    const changed = vi.fn(), inbox = new QuestionInbox(changed)
+    inbox.set('a', 'qa', spoken())
+    const { token } = read(inbox), draft = inbox.draft({ agentId: 'a', token, index: 0 }, 'Only the parser.')
+    if (!draft.ok) throw new Error(draft.error)
+    return { inbox, changed, token, draftId: draft.draftId }
+  }
+  it('counts from its recording, and goes with its question', () => {
+    const { inbox, changed } = inboxWith()
+    expect(inbox.waitingSince()).toBeGreaterThan(0)
+    changed.mockClear()
+    inbox.close('a', 'qa')
+    expect(changed).toHaveBeenCalled()
+    expect(inbox.waitingSince()).toBeUndefined()
+  })
+  it('goes when another question takes its place', () => {
+    const { inbox } = inboxWith()
+    inbox.set('a', 'qb', spoken())
+    expect(inbox.waitingSince()).toBeUndefined()
+  })
+  it('counts again when its send was refused before anything was handed on', async () => {
+    const { inbox, token, draftId } = inboxWith()
+    expect(await inbox.submit('a', token, [0], async () => ({ ok: false, error: 'Offline.', unsent: true }), [draftId])).toMatchObject({ ok: false })
+    expect(inbox.waitingSince()).toBeGreaterThan(0)
+    expect(await inbox.submit('a', token, [0], async () => ({ ok: true }), [draftId])).toEqual({ ok: true })
+    expect(inbox.waitingSince()).toBeUndefined()
+  })
+  it('an answer picked and not spoken never counts', async () => {
+    const inbox = new QuestionInbox()
+    inbox.set('a', 'qa', spoken())
+    expect(inbox.waitingSince()).toBeUndefined()
+    const sent = inbox.submit('a', read(inbox).token, [1], async () => ({ ok: true }))
+    expect(inbox.waitingSince()).toBeUndefined()
+    await sent
+  })
+})
 describe('QuestionInbox', () => {
   it('retains separate agents and immutable contents without resetting on reannounce', () => {
     const inbox = new QuestionInbox(), source = question()
@@ -63,6 +102,30 @@ describe('QuestionInbox', () => {
     inbox.close('a', 'q2')
     expect((await queued).ok).toBe(false)
     expect(send).toHaveBeenCalledTimes(1)
+  })
+  // #5598: refused before anything was sent (its machine could not be reached), the answer was kept as the receipt, and
+  // the dial could not answer that question again once the machine was back. One refused after sending is kept.
+  it('a refusal before sending is no answer, and is answered again; one after sending is kept', async () => {
+    const inbox = new QuestionInbox()
+    inbox.set('a', 'q', question()); const { token } = read(inbox)
+    const unavailable = 'That machine is unavailable. Check its connection.'
+    const send = vi.fn(async (_answer: ReviewedAnswer): Promise<AnswerReceipt> =>
+      ({ ok: false, error: unavailable, unsent: true }))
+    // The dial is told the refusal in its words alone.
+    expect(await inbox.submit('a', token, [1], send)).toEqual({ ok: false, error: unavailable })
+    expect(read(inbox).submitted).toBe(false)
+    send.mockResolvedValueOnce({ ok: true, pending: true })
+    expect(await inbox.submit('a', token, [2], send)).toEqual({ ok: true, pending: true })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1][0]).toMatchObject({ selections: { scope: ['Whole project'] } })
+    expect(read(inbox).submitted).toBe(true)
+    // After sending: the agent had it and said no, so it is kept and never sent again.
+    inbox.set('b', 'q', question()); const b = read(inbox, 'b').token
+    const after = vi.fn(async (): Promise<AnswerReceipt> =>
+      ({ ok: false, error: 'Could not confirm the answer. Check the terminal.' }))
+    const first = await inbox.submit('b', b, [1], after)
+    expect(await inbox.submit('b', b, [1], after)).toEqual(first)
+    expect(after).toHaveBeenCalledTimes(1)
   })
   it('bounds the pending set', () => {
     const inbox = new QuestionInbox()
@@ -405,5 +468,29 @@ describe('spoken answer drafts', () => {
       expect(inbox.canSpeak({ ...pin, token: read(inbox).token })).toBe(false)
     }
     expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('a question that rang before the restart (#6157)', () => {
+  it('is told, refiled and never asked', () => {
+    const inbox = new QuestionInbox()
+    inbox.set('h1', 'req-1', question())
+    // Another id, or another agent: nothing changes.
+    inbox.rang('h1', 'req-2')
+    inbox.rang('h2', 'req-1')
+    expect(inbox.told('h1', 'req-1')).toBe(false)
+    inbox.rang('h1', 'req-1')
+    expect(inbox.told('h1', 'req-1')).toBe(true)
+    // giveQuestion's rule: told, it is refiled, and so never asked.
+    expect(inbox.refile('h1', 'req-1')).toBe(true)
+    expect(inbox.ask('h1', 'req-1')).toBe(false)
+  })
+
+  it('changes nothing once it was asked', () => {
+    const inbox = new QuestionInbox()
+    inbox.set('h1', 'req-1', question())
+    expect(inbox.ask('h1', 'req-1')).toBe(true)
+    inbox.rang('h1', 'req-1')
+    expect(inbox.refile('h1', 'req-1')).toBe(false)
   })
 })

@@ -1,0 +1,9 @@
+[
+  { "name": "Hsu", "adults": 1, "children": 1 },
+  { "name": "Munro", "adults": 1, "children": 0 },
+  { "name": "Reyes", "adults": 2, "children": 1 },
+  { "name": "Wragg", "adults": 1, "children": 1 },
+  { "name": "Dunmore", "adults": 2, "children": 1 },
+  { "name": "Innes", "adults": 2, "children": 0 },
+  { "name": "Naylor", "adults": 2, "children": 0 }
+]

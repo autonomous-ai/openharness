@@ -4,7 +4,7 @@
   "display_name": "Harness",
   "version": "0.0.0",
   "description": "Start coding agents (Claude Code, Codex, and more) the person can watch and read.",
-  "long_description": "Harness runs coding agents (Claude Code, Codex, and other engines) in sessions of their own, on this computer or the person's other machines. The person can watch and join every one in the Harness app. With this extension, Claude can start harnesses, wait for them, read their answers and close them.\n\n**It needs the Harness CLI** (macOS or Linux):\n\n```\ncurl -fsSL https://harness.autonomous.ai/cli/install.sh | bash\nharness start\n```\n\nOn Linux the installer installs tmux and curl with apt-get, which asks for your password.\n\nNo account is needed for harnesses on this computer. Until the CLI is installed, the extension offers one tool, `harness_setup`, that says how to install it.\n\nClaude may give work to, and close, only the harnesses it started. The rest are the person's.",
+  "long_description": "Harness runs coding agents (Claude Code, Codex, and other engines) in sessions of their own, on this computer or the person's other machines. The person can watch and join every one in Tim, the Harness app. With this extension, Claude can start harnesses, wait for them, read their answers and close them.\n\n**It needs the Harness CLI** (macOS or Linux):\n\n```\ncurl -fsSL https://harness.autonomous.ai/cli/install.sh | bash\nharness start\n```\n\nOn Linux the installer installs tmux and curl with apt-get, which asks for your password.\n\nNo account is needed for harnesses on this computer. Until the CLI is installed, the extension offers one tool, `harness_setup`, that says how to install it.\n\nClaude may give work to, and close, only the harnesses it started. The rest are the person's.",
   "author": {
     "name": "Autonomous",
     "url": "https://harness.autonomous.ai"
@@ -43,6 +43,10 @@
       "description": "The machines on this account: name, status, and which is this one, to run a harness on another of the person's machines."
     },
     {
+      "name": "harness_accounts",
+      "description": "The person's Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each."
+    },
+    {
       "name": "harness_start",
       "description": "Start a new harness: an agent (claude, codex, opencode, pi, …) in a session of its own, working on a task in a new project Harness makes and owns (no approval) or in an existing folder (the engine asks the person to trust it). Prefer project."
     },
@@ -57,6 +61,10 @@
     {
       "name": "harness_tell",
       "description": "Give more work to a harness you started, on any machine, in the conversation it already has. Only while the person allows it."
+    },
+    {
+      "name": "harness_switch",
+      "description": "Move a Claude Code or Codex agent to another of the person's accounts on its machine, in the same conversation."
     },
     {
       "name": "harness_settings",

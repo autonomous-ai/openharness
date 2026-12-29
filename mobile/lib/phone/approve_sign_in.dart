@@ -28,9 +28,17 @@ import 'welcome/scan_to_connect.dart';
 /// A device with no screen — a lamp (#1410), `harness login --code` — says eight digits aloud instead
 /// of showing a QR: "Type a code instead" under the camera takes them, and they go on to the same
 /// approval. The device still asks its own person whose account it is joining.
-Future<void> signInAComputer(BuildContext context, AppNotifier notifier, {Widget? camera}) async {
+Future<void> signInAComputer(
+  BuildContext context,
+  AppNotifier notifier, {
+  Widget? camera,
+}) async {
   var typeCode = false;
-  final scanned = await scanForSignIn(context, camera: camera, onTypeCode: () => typeCode = true);
+  final scanned = await scanForSignIn(
+    context,
+    camera: camera,
+    onTypeCode: () => typeCode = true,
+  );
   if (!context.mounted) return;
   final code = scanned ?? (typeCode ? await typeSignInCode(context) : null);
   if (code == null || !context.mounted) return;
@@ -39,7 +47,10 @@ Future<void> signInAComputer(BuildContext context, AppNotifier notifier, {Widget
 
 /// The eight digits a device with no screen says aloud. Null when the person dropped it.
 Future<SignInCode?> typeSignInCode(BuildContext context) =>
-    showAppDialog<SignInCode>(context: context, builder: (_) => const _TypeCodeDialog());
+    showAppDialog<SignInCode>(
+      context: context,
+      builder: (_) => const _TypeCodeDialog(),
+    );
 
 /// Owns its controller, so nothing rebuilds over a disposed one while the dialog animates out.
 class _TypeCodeDialog extends StatefulWidget {
@@ -71,7 +82,10 @@ class _TypeCodeDialogState extends State<_TypeCodeDialog> {
     AppTheme.watch(context);
     final accent = AppPalette.accentOnSurface;
     return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: Tty.origin, vertical: 24),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: Tty.origin,
+        vertical: 24,
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 360),
         child: Padding(
@@ -82,17 +96,30 @@ class _TypeCodeDialogState extends State<_TypeCodeDialog> {
             children: [
               Text(
                 'Type the code',
-                style: TextStyle(color: AppPalette.textPrimary, fontSize: 17, fontWeight: AppFont.semibold, height: 1.3),
+                style: TextStyle(
+                  color: AppPalette.textPrimary,
+                  fontSize: 17,
+                  fontWeight: AppFont.semibold,
+                  height: 1.3,
+                ),
               ),
               const SizedBox(height: 10),
               Text(
                 'The eight digits the device says aloud.',
-                style: TextStyle(color: AppPalette.textSecondary, fontSize: 15, height: 1.45),
+                style: TextStyle(
+                  color: AppPalette.textSecondary,
+                  fontSize: 15,
+                  height: 1.45,
+                ),
               ),
               const SizedBox(height: 6),
               Text(
                 'Never type a code someone sent you — only one a device in front of you is saying.',
-                style: TextStyle(color: AppPalette.textSecondary, fontSize: 13, height: 1.4),
+                style: TextStyle(
+                  color: AppPalette.textSecondary,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
               ),
               const SizedBox(height: 16),
               TextField(
@@ -101,7 +128,11 @@ class _TypeCodeDialogState extends State<_TypeCodeDialog> {
                 autofocus: true,
                 keyboardType: TextInputType.number,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppPalette.textPrimary, fontSize: 24, letterSpacing: 4),
+                style: TextStyle(
+                  color: AppPalette.textPrimary,
+                  fontSize: 24,
+                  letterSpacing: 4,
+                ),
                 inputFormatters: [
                   FilteringTextInputFormatter.allow(RegExp(r'[0-9 ]')),
                   LengthLimitingTextInputFormatter(9),
@@ -116,7 +147,10 @@ class _TypeCodeDialogState extends State<_TypeCodeDialog> {
                   Expanded(
                     child: FilledButton(
                       key: const Key('sign-in-code-cancel'),
-                      style: appDialogButtonStyle(background: AppSurface.recess, foreground: AppPalette.textPrimary),
+                      style: appDialogButtonStyle(
+                        background: AppSurface.recess,
+                        foreground: AppPalette.textPrimary,
+                      ),
                       onPressed: () => Navigator.of(context).pop(),
                       child: const Text('Cancel'),
                     ),
@@ -125,7 +159,10 @@ class _TypeCodeDialogState extends State<_TypeCodeDialog> {
                   Expanded(
                     child: FilledButton(
                       key: const Key('sign-in-code-continue'),
-                      style: appDialogButtonStyle(background: accent, foreground: Colors.white),
+                      style: appDialogButtonStyle(
+                        background: accent,
+                        foreground: Colors.white,
+                      ),
                       onPressed: _complete ? _submit : null,
                       child: const Text('Continue'),
                     ),
@@ -157,7 +194,11 @@ Future<void> approveComputerSignIn(
   } catch (error) {
     if (context.mounted) {
       final reason = _reason(error);
-      await _tell(context, "Couldn't read that code", scanAgain == null ? reason : '$reason $scanAgain');
+      await _tell(
+        context,
+        "Couldn't read that code",
+        scanAgain == null ? reason : '$reason $scanAgain',
+      );
     }
     return;
   }
@@ -176,7 +217,9 @@ Future<void> approveComputerSignIn(
     );
     return;
   }
-  final label = asking['label'] is String ? (asking['label'] as String).trim() : '';
+  final label = asking['label'] is String
+      ? (asking['label'] as String).trim()
+      : '';
   final answer = await showAppDialog<_Answer>(
     context: context,
     builder: (_) => _ApproveDialog(
@@ -195,13 +238,18 @@ Future<void> approveComputerSignIn(
       await notifier.api.approveSignIn(code.code);
       HapticFeedback.mediumImpact();
       if (context.mounted) {
-        await _tell(context, 'Approved', 'Confirm the account on the computer to finish signing it in.');
+        await _tell(
+          context,
+          'Approved',
+          'Confirm the account on the computer to finish signing it in.',
+        );
       }
     } else {
       await notifier.api.denySignIn(code.code);
     }
   } catch (error) {
-    if (context.mounted) await _tell(context, "Couldn't answer", _reason(error));
+    if (context.mounted)
+      await _tell(context, "Couldn't answer", _reason(error));
   }
 }
 
@@ -280,9 +328,16 @@ class _ApproveDialog extends StatelessWidget {
     AppTheme.watch(context);
     final warn = Theme.of(context).colorScheme.error;
     final accent = AppPalette.accentOnSurface;
-    final text = TextStyle(color: AppPalette.textSecondary, fontSize: 15, height: 1.45);
+    final text = TextStyle(
+      color: AppPalette.textSecondary,
+      fontSize: 15,
+      height: 1.45,
+    );
     return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: Tty.origin, vertical: 24),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: Tty.origin,
+        vertical: 24,
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 360),
         child: Padding(
@@ -297,11 +352,15 @@ class _ApproveDialog extends StatelessWidget {
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: (sameNetwork ? accent : warn).withValues(alpha: 0.14),
+                      color: (sameNetwork ? accent : warn).withValues(
+                        alpha: 0.14,
+                      ),
                       borderRadius: BorderRadius.circular(kDialogControlRadius),
                     ),
                     child: Icon(
-                      computer ? LucideIcons.laptop300 : LucideIcons.appWindow300,
+                      computer
+                          ? LucideIcons.laptop300
+                          : LucideIcons.appWindow300,
                       size: 20,
                       color: sameNetwork ? accent : warn,
                     ),
@@ -334,7 +393,9 @@ class _ApproveDialog extends StatelessWidget {
                     ? '✓ On the same network as this phone.'
                     : '⚠ On another network${where.isEmpty ? '' : ' ($where)'}. Only approve a computer you can see.',
                 key: const Key('approve-sign-in-network'),
-                style: text.copyWith(color: sameNetwork ? AppPalette.textSecondary : warn),
+                style: text.copyWith(
+                  color: sameNetwork ? AppPalette.textSecondary : warn,
+                ),
               ),
               const SizedBox(height: 22),
               Row(
@@ -342,7 +403,10 @@ class _ApproveDialog extends StatelessWidget {
                   Expanded(
                     child: FilledButton(
                       key: const Key('approve-sign-in-deny'),
-                      style: appDialogButtonStyle(background: AppSurface.recess, foreground: AppPalette.textPrimary),
+                      style: appDialogButtonStyle(
+                        background: AppSurface.recess,
+                        foreground: AppPalette.textPrimary,
+                      ),
                       onPressed: () => Navigator.of(context).pop(_Answer.deny),
                       child: Text(sameNetwork ? 'Deny' : 'Not me'),
                     ),
@@ -352,11 +416,18 @@ class _ApproveDialog extends StatelessWidget {
                     child: sameNetwork
                         ? FilledButton(
                             key: const Key('approve-sign-in-approve'),
-                            style: appDialogButtonStyle(background: accent, foreground: Colors.white),
-                            onPressed: () => Navigator.of(context).pop(_Answer.approve),
+                            style: appDialogButtonStyle(
+                              background: accent,
+                              foreground: Colors.white,
+                            ),
+                            onPressed: () =>
+                                Navigator.of(context).pop(_Answer.approve),
                             child: const Text('Approve'),
                           )
-                        : _HoldToApprove(onApproved: () => Navigator.of(context).pop(_Answer.approve)),
+                        : _HoldToApprove(
+                            onApproved: () =>
+                                Navigator.of(context).pop(_Answer.approve),
+                          ),
                   ),
                 ],
               ),
@@ -381,8 +452,12 @@ class _HoldToApprove extends StatefulWidget {
   State<_HoldToApprove> createState() => _HoldToApproveState();
 }
 
-class _HoldToApproveState extends State<_HoldToApprove> with SingleTickerProviderStateMixin {
-  late final AnimationController _progress = AnimationController(vsync: this, duration: _HoldToApprove.hold);
+class _HoldToApproveState extends State<_HoldToApprove>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _progress = AnimationController(
+    vsync: this,
+    duration: _HoldToApprove.hold,
+  );
 
   @override
   void dispose() {
@@ -396,21 +471,22 @@ class _HoldToApproveState extends State<_HoldToApprove> with SingleTickerProvide
     return RawGestureDetector(
       key: const Key('approve-sign-in-hold'),
       gestures: {
-        LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-          () => LongPressGestureRecognizer(duration: _HoldToApprove.hold),
-          (r) {
-            r.onLongPressDown = (_) {
-              unawaited(_progress.forward(from: 0));
-            };
-            r.onLongPressCancel = () {
-              _progress.reset();
-            };
-            r.onLongPress = () {
-              HapticFeedback.heavyImpact();
-              widget.onApproved();
-            };
-          },
-        ),
+        LongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+              () => LongPressGestureRecognizer(duration: _HoldToApprove.hold),
+              (r) {
+                r.onLongPressDown = (_) {
+                  unawaited(_progress.forward(from: 0));
+                };
+                r.onLongPressCancel = () {
+                  _progress.reset();
+                };
+                r.onLongPress = () {
+                  HapticFeedback.heavyImpact();
+                  widget.onApproved();
+                };
+              },
+            ),
       },
       child: AnimatedBuilder(
         animation: _progress,
@@ -429,7 +505,10 @@ class _HoldToApproveState extends State<_HoldToApprove> with SingleTickerProvide
               ),
               Text(
                 'Hold to approve',
-                style: TextStyle(color: AppPalette.textPrimary, fontWeight: AppFont.semibold),
+                style: TextStyle(
+                  color: AppPalette.textPrimary,
+                  fontWeight: AppFont.semibold,
+                ),
               ),
             ],
           ),

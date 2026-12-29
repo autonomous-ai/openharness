@@ -59,6 +59,12 @@ export const enum TerminalBinaryKind {
   /** An agent browser's VNC bytes (services/agentBrowser), both ways: the container's screen down,
    *  keys and mouse up. Raw bytes, never compressed: VNC already is, and the far side reads them as is. */
   browser = 8,
+  /** What an app pastes into an agent's box itself (a dropped file's path), not a person: `paste`'s bytes, ways and
+   *  ceiling, under a kind of its own so the computer can tell the app's puts from a person's draft (#6217). Upload only. */
+  appPaste = 9,
+  /** What an app types into an agent's box itself (a space after a file, clear keys, a local Ctrl-V for a picture):
+   *  `input`'s bytes, ways and seq, kept apart for the same reason as `appPaste`. Upload only. */
+  appInput = 10,
 }
 
 export interface TerminalBinaryClear {
@@ -87,6 +93,11 @@ const LOCAL_MAGIC = Uint8Array.of(0x48, 0x54, 0x52, 0x4c) // HTRL
 const FLAG_ZLIB = 1
 const FLAG_TAB = 2
 const canCarryTab = (kind: TerminalBinaryKind): boolean => kind === TerminalBinaryKind.input || kind === TerminalBinaryKind.paste
+  || kind === TerminalBinaryKind.appInput || kind === TerminalBinaryKind.appPaste
+/** The kinds a client sends up: nothing on this side inflates one, so a compressed one would reach the pane as a blob. */
+const uncompressed = (kind: TerminalBinaryKind): boolean => kind === TerminalBinaryKind.input || kind === TerminalBinaryKind.sync
+  || kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.imagePaste || kind === TerminalBinaryKind.pasteFile
+  || kind === TerminalBinaryKind.browser || kind === TerminalBinaryKind.appPaste || kind === TerminalBinaryKind.appInput
 export const flagsFor = (frame: TerminalBinaryClear): number => (frame.compressed ? FLAG_ZLIB : 0) | (frame.tabId !== undefined ? FLAG_TAB : 0)
 
 function safeU64(view: DataView, offset: number): number | null {
@@ -114,13 +125,15 @@ function validKind(value: number): value is TerminalBinaryKind {
     || value === TerminalBinaryKind.imagePaste
     || value === TerminalBinaryKind.pasteFile
     || value === TerminalBinaryKind.browser
+    || value === TerminalBinaryKind.appPaste
+    || value === TerminalBinaryKind.appInput
 }
 
 export function terminalBinaryType(kind: TerminalBinaryKind): string {
-  if (kind === TerminalBinaryKind.input) return 'terminal_input'
+  if (kind === TerminalBinaryKind.input || kind === TerminalBinaryKind.appInput) return 'terminal_input'
   if (kind === TerminalBinaryKind.output) return 'terminal_output'
   if (kind === TerminalBinaryKind.keyframe) return 'terminal_keyframe'
-  if (kind === TerminalBinaryKind.paste) return 'terminal_paste'
+  if (kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.appPaste) return 'terminal_paste'
   if (kind === TerminalBinaryKind.imagePaste) return 'terminal_paste_image'
   if (kind === TerminalBinaryKind.pasteFile) return 'terminal_paste_file'
   if (kind === TerminalBinaryKind.browser) return 'agent_browser_data'
@@ -131,14 +144,14 @@ export function terminalBinaryType(kind: TerminalBinaryKind): string {
  *  a much larger one; see TERMINAL_BINARY_PASTE_MAX_CIPHERTEXT_BYTES /
  *  TERMINAL_BINARY_IMAGE_PASTE_MAX_CIPHERTEXT_BYTES / TERMINAL_BINARY_PASTE_FILE_MAX_CIPHERTEXT_BYTES. */
 export function maxCiphertextBytesFor(kind: TerminalBinaryKind): number {
-  if (kind === TerminalBinaryKind.paste) return TERMINAL_BINARY_PASTE_MAX_CIPHERTEXT_BYTES
+  if (kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.appPaste) return TERMINAL_BINARY_PASTE_MAX_CIPHERTEXT_BYTES
   if (kind === TerminalBinaryKind.imagePaste) return TERMINAL_BINARY_IMAGE_PASTE_MAX_CIPHERTEXT_BYTES
   if (kind === TerminalBinaryKind.pasteFile) return TERMINAL_BINARY_PASTE_FILE_MAX_CIPHERTEXT_BYTES
   return TERMINAL_BINARY_MAX_CIPHERTEXT_BYTES
 }
 
 function maxLocalPayloadBytesFor(kind: TerminalBinaryKind): number {
-  if (kind === TerminalBinaryKind.paste) return TERMINAL_LOCAL_PASTE_MAX_PAYLOAD_BYTES
+  if (kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.appPaste) return TERMINAL_LOCAL_PASTE_MAX_PAYLOAD_BYTES
   if (kind === TerminalBinaryKind.imagePaste) return TERMINAL_LOCAL_IMAGE_PASTE_MAX_PAYLOAD_BYTES
   if (kind === TerminalBinaryKind.pasteFile) return TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES
   return TERMINAL_LOCAL_MAX_PAYLOAD_BYTES
@@ -150,10 +163,7 @@ export function encodeTerminalPlain(frame: TerminalBinaryClear): Uint8Array | nu
   // Compression is for the SERVER's own output/keyframe frames, which the client already knows how
   // to inflate. Nothing on this side inflates an incoming frame, so a client-compressed kind (input,
   // sync, and — for now — paste too) would silently hand tmux a compressed blob instead of text.
-  if ((frame.kind === TerminalBinaryKind.input || frame.kind === TerminalBinaryKind.sync
-    || frame.kind === TerminalBinaryKind.paste || frame.kind === TerminalBinaryKind.imagePaste
-    || frame.kind === TerminalBinaryKind.pasteFile || frame.kind === TerminalBinaryKind.browser)
-    && frame.compressed) return null
+  if (uncompressed(frame.kind) && frame.compressed) return null
   if (frame.kind === TerminalBinaryKind.sync && frame.bytes.length !== 0) return null
   const scope = frame.tabId === undefined ? null : Buffer.from(frame.tabId, 'utf8')
   if (scope && (!canCarryTab(frame.kind) || !/^[A-Za-z0-9_-]{1,128}$/.test(frame.tabId!))) return null
@@ -175,9 +185,7 @@ export function encodeTerminalPlain(frame: TerminalBinaryClear): Uint8Array | nu
 
 export function decodeTerminalPlain(kind: TerminalBinaryKind, flags: number, plaintext: Uint8Array): TerminalBinaryClear | null {
   if ((flags & ~(FLAG_ZLIB | FLAG_TAB)) !== 0 || ((flags & FLAG_TAB) && !canCarryTab(kind))
-    || ((kind === TerminalBinaryKind.input || kind === TerminalBinaryKind.sync
-      || kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.imagePaste
-      || kind === TerminalBinaryKind.pasteFile || kind === TerminalBinaryKind.browser) && (flags & FLAG_ZLIB) !== 0)) return null
+    || (uncompressed(kind) && (flags & FLAG_ZLIB) !== 0)) return null
   let metaBytes = kind === TerminalBinaryKind.keyframe ? 28 : 24
   let tabId: string | undefined
   if (flags & FLAG_TAB) {

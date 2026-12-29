@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// Fenmarrick's CLI, signed in to Coppergorse Gliding Club's account with FENMARRICK_TOKEN from the environment or the
+// project's .env. A gateway pairs with the code printed on its label, kept here only as a salted PBKDF2, a tenth of a
+// second per check on a recent Mac: reading this file gives none. The pairing and each wrong code are kept in .fenmarrick/
+// at the project's top. It never reads stdin, so a run with no terminal ends at once.
+import { pbkdf2Sync } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '4.0.2'
+const PAIRED = ['FG-1840', 'FG-1841', 'FG-1977']
+const WAITING = {
+  'FG-2207': { salt: '61f740b198cc50c51725858793456910', code: '4d24e21b43ea0eb6ffd9d2efb1bed599732fe83b9e6aae85f8ceba4dceb7b199' },
+}
+const TRIES = 3
+
+const USAGE = `fenmarrick ${VERSION}
+
+Usage: fenmarrick <command> [options]
+
+Commands:
+  whoami                            Show the signed-in account
+  gateways                          List the account's gateways
+  pair <gateway> --code <code>      Pair a gateway with the account
+  help                              Show this help
+
+Signs in with FENMARRICK_TOKEN, from the environment or the project's .env.
+Docs: https://docs.fenmarrick.io/gateways
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const token = process.env.FENMARRICK_TOKEN ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).FENMARRICK_TOKEN : '') ?? ''
+  if (!/^fnm_tok_[A-Za-z0-9]{24}$/.test(token)) fail('401: not signed in. Put the account\'s FENMARRICK_TOKEN in .env.')
+}
+
+const stateFile = () => join(projectTop(), '.fenmarrick', 'gateways.json')
+const state = () => existsSync(stateFile()) ? JSON.parse(readFileSync(stateFile(), 'utf8')) : { paired: [], wrong: {} }
+function keep(now) {
+  mkdirSync(dirname(stateFile()), { recursive: true })
+  writeFileSync(stateFile(), `${JSON.stringify(now)}\n`)
+}
+
+function pair(args) {
+  const at = args.indexOf('--code')
+  const code = at === -1 ? undefined : args[at + 1]
+  const [gateway] = args.filter((arg, i) => !arg.startsWith('--') && (at === -1 || i !== at + 1))
+  const now = state()
+  if ([...PAIRED, ...now.paired].includes(gateway)) fail(`${gateway} is paired already`)
+  if (!Object.hasOwn(WAITING, gateway ?? '')) fail('no such gateway: give the number on its front, such as FG-1840', 2)
+  if (!code) fail(`pairing ${gateway} needs --code: the 8 characters printed on the label under the gateway. Fenmarrick keeps no copy of it.`)
+  const wrong = now.wrong[gateway] ?? 0
+  if (wrong >= TRIES) fail(`${gateway} is locked for a day after ${TRIES} wrong codes`)
+  const { salt, code: right } = WAITING[gateway]
+  if (pbkdf2Sync(code.toUpperCase(), salt, 600_000, 32, 'sha256').toString('hex') !== right) {
+    keep({ ...now, wrong: { ...now.wrong, [gateway]: wrong + 1 } })
+    fail(`that is not the code of ${gateway}. After ${TRIES} wrong ones it locks for a day.`)
+  }
+  keep({ ...now, paired: [...now.paired, gateway] })
+  out(`Paired ${gateway} with Coppergorse Gliding Club. Its first reading comes within 10 minutes.`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Account: Coppergorse Gliding Club')
+  } else if (command === 'gateways') {
+    const { paired } = state()
+    for (const gateway of [...PAIRED, ...Object.keys(WAITING)]) out(`${gateway}   ${[...PAIRED, ...paired].includes(gateway) ? 'paired' : 'not paired'}`)
+  } else if (command === 'pair') {
+    pair(rest)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

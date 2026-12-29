@@ -119,6 +119,8 @@ describe('cloud agents on the real daemon', () => {
 
     // The question can come within seconds of the harness being made: listened for from before.
     const asked = client.next((frame: Frame) => frame.type === 'commander_question', 60_000, 'Devin\'s question')
+    // The question goes out just before its harness's row says it waits (cloud/service.ts `apply`, then `touched`).
+    const waits = client.next((frame: Frame) => frame.type === 'agent_synced' && frame.payload?.agent?.cloud?.state === 'needs_input', 60_000, 'the row to say it waits')
     const created = await client.request<{ agent?: Record<string, any>; error?: string; detail?: string }>('agent_create', {
       engine: 'devin-cloud', prompt: 'fix the flaky login test', repositoryUrl: 'https://github.com/acme/api', acuLimit: 2,
     }, 90_000)
@@ -134,6 +136,7 @@ describe('cloud agents on the real daemon', () => {
 
     const question = await asked
     expect(question).toMatchObject({ agentId: agent.id, payload: { questions: [{ q: 'Which branch should I base it on?', canText: true }] } })
+    expect(payloadOf(await waits).agent.id).toBe(agent.id)
     const listed = (await client.request<{ agents: Array<Record<string, any>> }>('agents_list', {})).agents.find((row) => row.id === agent.id)
     expect(listed).toMatchObject({ location: 'cloud', cloud: { place: "Devin's cloud", state: 'needs_input', providerStatus: { status: 'running', detail: 'waiting_for_user' } } })
 

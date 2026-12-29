@@ -2,25 +2,32 @@
 """Require bounded, exact-head local validation attestations in a PR body.
 
 Before pushing the tested commit or marking Ready, run --run from a clean tree
-and paste its output, one harness-local-checks JSON fence, into the PR body.
-Each entry names check, command, cwd, head, status (passed), passed (positive
-test count), and platform (macos, linux or windows). Validation treats commands
-as data and never runs them; --run runs only the CHECKS commands the branch's
-paths need, locally, and prints the fence. --list PATH... prints the required
-checks and their commands.
+and paste its output, one harness-local-checks JSON fence, into the PR body;
+it must match the one the rendered PR page shows. Each entry names check,
+command, cwd, head, status (passed), passed (positive test count), and
+platform (macos, linux or windows). Validation treats commands as data and
+never runs them; --run runs only the CHECKS commands the branch's paths need,
+locally, and prints the fence. --list PATH... prints the required checks and
+their commands.
 """
 import argparse
 import codecs
 from fnmatch import fnmatchcase
 from functools import cache
+import html.parser
+import http.client
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 
 
 def cli_gate(name, *paths):
@@ -81,10 +88,38 @@ CHECKS = {
     "desktop-macos": dict(command="make desktop-test", cwd=".", platform="macos", resources=DESKTOP_RESOURCES,
                           paths=("desktop/macos/*", "desktop/lib/*/mac_*.dart", "desktop/lib/*/macos*.dart",
                                  "desktop/test/macos*.dart", "desktop/pubspec.yaml", "desktop/pubspec.lock")),
+    # The app's real AppKit window code, built with its native check files (desktop/tool/check_native_window.sh). No
+    # gate ran them, so they stopped compiling unseen (#5386). Its inputs count too: the assets the title bar draws,
+    # and the Dart keymap and status fixtures the checks read (a Dart shortcut change outdated one unseen).
+    "desktop-macos-native": dict(command="bash desktop/tool/check_native_window.sh", cwd=".", platform="macos",
+                                 paths=("desktop/macos/*", "desktop/tool/*.swift", "desktop/tool/check_native_window.sh",
+                                        "desktop/tool/check_keymap_native.sh", "desktop/assets/*",
+                                        "desktop/lib/shortcuts/*", "desktop/test/keymap_native_test.dart",
+                                        "desktop/test/workspace_status_test.dart")),
 }
 CLI_SHARED = ("cli/package.json", "cli/package-lock.json", "cli/vitest.config.ts", "cli/vitest.setup.ts",
               "cli/vitest.tmpdir.ts", "cli/src/__fixtures__/vitestRun.ts", "cli/tsconfig*.json", "cli/.node-version", "cli/.nvmrc")
-FENCE = re.compile(r"^```harness-local-checks\s*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+
+
+def fence_blocks(text):
+    """The text of each harness-local-checks fence in text, found in one pass, in time proportional to the text. A
+    fence opens on a line of "```" and RECEIPT_LANG and a "\\n", and closes at the next line of "```"; the text between
+    keeps each line's "\\n". Only "\\n" ends a line here (github_lines makes the others "\\n"), and CommonMark trims
+    only spaces and tabs after a fence's backticks or info string: GitHub reads another space, as "\\xa0", as part of
+    the line."""
+    opener, lines = "```" + RECEIPT_LANG, text.split("\n")
+    blocks, start = [], None
+    for index, line in enumerate(lines):
+        if start is None:
+            # The last line has no "\n" after it, so it opens nothing.
+            if index < len(lines) - 1 and line.startswith(opener) and not line[len(opener):].strip(" \t"):
+                start = index + 1
+        elif line.startswith("```") and not line[3:].strip(" \t"):
+            blocks.append("".join(inner + "\n" for inner in lines[start:index]))
+            start = None
+    return blocks
+
+
 # --run gives each check 65 minutes: the Desktop suite's own hour (run_command), which starts later, and five minutes
 # to stop Flutter and write its receipt naming what it never reached. A check it stops gets STOP_SECONDS to end after
 # its Ctrl+C before it is killed. Vitest prints its coverage table after its summary (about 30 KB for test:core), so
@@ -93,30 +128,72 @@ RUN_SECONDS = 3900
 STOP_SECONDS = 10
 TAIL_BYTES = 1 << 20
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# The CLI's Node range is cli/package.json's engines.node, the one place it is declared (#5188): the CLI's checks run on
+# any release inside it, and a Node outside it is refused (#5170: one there failed test:core specs CI passes). CI tests
+# one Node of the range (ci.yml CLI_NODE_VERSION), not all of it. The released CLI's launcher runs the pinned managed
+# runtime, so it needs no range check of its own; the installers check a Node they take from PATH against this range.
+# [0-9], not \d, which also matches other scripts' digits.
+ENGINES = "cli/package.json"
+ENGINES_RANGE = re.compile(r">=([0-9]+)\.([0-9]+)\.([0-9]+) <([0-9]+)")
+NODE_RELEASE = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
 
 
-def path_list(file):
+def engines_range(engines):
+    """The lowest release and the first major refused of an engines.node range of the plain ">=A.B.C <N" form. A range
+    of any other form fails closed: a ValueError, never a guess."""
+    match = ENGINES_RANGE.fullmatch(engines) if isinstance(engines, str) else None
+    if not match or int(match[4]) <= int(match[1]):
+        raise ValueError(f"{ENGINES} engines.node {engines!r} is not of the form '>=A.B.C <N'")
+    return tuple(map(int, match.groups()[:3])), int(match[4])
+
+
+def node_in_range(version, engines):
+    """Whether `node --version` printed a plain release inside engines (engines_range), its floor's minor and patch
+    included."""
+    lowest, below = engines_range(engines)
+    release = NODE_RELEASE.fullmatch(version)
+    return bool(release) and tuple(map(int, release.groups())) >= lowest and int(release[1]) < below
+
+
+@cache
+def cli_engines():
+    """cli/package.json's engines.node, or None. Read beside this script on first use, never at import (core_files)."""
+    try:
+        engines = json.loads((Path(__file__).resolve().parents[1] / ENGINES).read_text(encoding="utf-8"))["engines"]
+        return engines["node"] if isinstance(engines, dict) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def path_entries(text):
     """A path list's entries, as cli/src/testing/coreGate.ts's readPathList reads them: every non-empty line that is
     not a "#" comment, in file order. splitlines drops the "\\r" a Windows checkout adds."""
-    return tuple(line for line in file.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#"))
+    return tuple(line for line in text.splitlines() if line and not line.startswith("#"))
+
+
+def core_paths(texts):
+    """cli/src/<path> for every entry of both core lists, given as {CORE_LISTS name: text}."""
+    return frozenset(f"cli/src/{path}" for name in CORE_LISTS for path in path_entries(texts[name]))
 
 
 @cache
 def core_files():
-    """cli/src/<path> for every entry of both core lists. Read beside this script on first use, never at import: make
-    merge-pr loads main's copy alone in a temporary folder and calls only verify_reuse."""
+    """The core lists beside this script, read on first use, never at import: make merge-pr loads main's copy alone in
+    a temporary folder and passes required_checks the head's lists instead."""
     root = Path(__file__).resolve().parents[1]
-    return frozenset(f"cli/src/{path}" for name in CORE_LISTS for path in path_list(root / name))
+    return core_paths({name: (root / name).read_text(encoding="utf-8") for name in CORE_LISTS})
 
 
-def required_checks(paths):
+def required_checks(paths, core=None):
+    """The checks [paths] need. [core] is the core lists' paths (core_paths); by default the lists beside this
+    script."""
     selected = set()
     for path in paths:
         if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
             raise ValueError("invalid local check input path")
         selected.update(name for name, check in CHECKS.items() if any(fnmatchcase(path, p) for p in check["paths"]))
         # A set lookup: the lists name literal paths, and a diff can hold thousands.
-        if path in core_files():
+        if path in (core_files() if core is None else core):
             selected.add("cli-core")
         if any(fnmatchcase(path, p) for p in CLI_SHARED):
             selected.update(name for name in CHECKS if name.startswith("cli-"))
@@ -130,11 +207,21 @@ def planned_checks(plan):
     return required
 
 
-def missing(required):
-    # Only known names/commands are printed, never arbitrary PR content.
-    return ValueError("Missing or invalid local check receipts: " + ", ".join(required)
+def missing(reasons):
+    """The refusal for {check: reason}. Only known check names and fixed reasons are printed, never arbitrary PR
+    content."""
+    return ValueError("Missing or invalid local check receipts: "
+                      + ", ".join(f"{name} ({reason})" for name, reason in reasons.items())
                       + ". Run python3 scripts/local-checks.py --run on the tested commit and paste its output"
                       + " into the PR body.")
+
+
+# An unknown check's name is PR text: a refusal never names it, and its one line does only when it is plain.
+PLAIN_CHECK = re.compile(r"[a-z0-9-]{1,64}")
+
+
+# What --run prints for each check, and all a receipt may hold.
+RECEIPT_KEYS = ("check", "command", "cwd", "head", "status", "passed", "platform")
 
 
 def validate_receipts(head, names, receipts):
@@ -144,15 +231,30 @@ def validate_receipts(head, names, receipts):
     if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):
         raise ValueError("invalid local check head")
     required = sorted(set(names))
+    if receipts is None:
+        raise missing(dict.fromkeys(required, "missing"))
     if not isinstance(receipts, list) or len(receipts) > 32:
-        raise missing(required)
-    found = {}
+        raise missing(dict.fromkeys(required, "malformed"))
+    found, refused = {}, {}
     for item in receipts:
-        if not isinstance(item, dict) or not isinstance(item.get("check"), str) or not isinstance(item.get("head"), str):
-            raise missing(required)
+        if not isinstance(item, dict) or not isinstance(item.get("check"), str):
+            raise missing(dict.fromkeys(required, "malformed"))
         name = item["check"]
-        if name not in CHECKS or item["head"] != head or name in found:
-            raise missing(required)
+        # A PR that adds a check carries its receipt before main knows the check (#5394). Ignored, it fills nothing.
+        if name not in CHECKS:
+            named = f"unknown check {name}" if PLAIN_CHECK.fullmatch(name) else "an unknown check"
+            print(f"receipt for {named} ignored", file=sys.stderr)
+            continue
+        if name in found or name in refused:
+            found.pop(name, None)
+            refused[name] = "duplicate"
+            continue
+        if set(item) != set(RECEIPT_KEYS) or not isinstance(item["head"], str):
+            refused[name] = "malformed"
+            continue
+        if item["head"] != head:
+            refused[name] = "for another head"
+            continue
         contract = CHECKS[name]
         command = item.get("command")
         command_ok = isinstance(command, str) and re.fullmatch(
@@ -162,31 +264,228 @@ def validate_receipts(head, names, receipts):
                 or not command_ok or item.get("cwd") != contract["cwd"]
                 or item.get("platform") not in ("macos", "linux", "windows")
                 or (contract["platform"] and item["platform"] != contract["platform"])):
-            raise missing(required)
-        found[name] = {key: item[key] for key in ("check", "command", "cwd", "head", "status", "passed", "platform")}
-    absent = [name for name in names if name not in found]
-    if absent:
-        raise missing(absent)
+            refused[name] = "malformed"
+            continue
+        found[name] = {key: item[key] for key in RECEIPT_KEYS}
+    reasons = {name: refused.get(name, "missing") for name in sorted(set(required) | set(refused)) if name not in found}
+    if reasons:
+        raise missing(reasons)
     return [found[name] for name in names]
 
 
-def check(plan, event):
+REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+PR_BYTES = 1 << 20
+PR_SECONDS = 20
+# How a PR is read, here and by make merge-pr: the full media type answers body_html, the page a person reads, beside
+# body.
+PR_HEADERS = {"Accept": "application/vnd.github.full+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # the token goes to the URL live_pr_body builds and nowhere else: a redirect is an error
+
+
+def unreadable(reason):
+    return ValueError(f"local check live PR body unreadable: {reason}")
+
+
+def live_pr_body(event, env):
+    """The PR's body as GitHub holds it now, not as the event carried it, and the page GitHub renders from it
+    (pr_answer): a receipt pasted after the event passes a rerun of the job. Anything else fails closed with a fixed
+    reason: no PR text, no token, and never the event's body instead."""
+    number = event.get("pull_request", {}).get("number")
+    if type(number) is not int or number <= 0:
+        raise unreadable("no pull request number")
+    repository, token = env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_TOKEN", "")
+    if not REPOSITORY.fullmatch(repository) or {".", ".."} & set(repository.split("/")):
+        raise unreadable("invalid repository")
+    if not token:
+        raise unreadable("no token")
+    api = urllib.parse.urlsplit(env.get("GITHUB_API_URL", ""))
+    local = api.scheme == "http" and api.hostname in ("127.0.0.1", "localhost")  # the tests' server, on this machine
+    if not (api.scheme == "https" and api.hostname or local) or api.username or api.password or api.query or api.fragment:
+        raise unreadable("invalid API URL")
+    request = urllib.request.Request(f"{api.geturl().rstrip('/')}/repos/{repository}/pulls/{number}",
+                                     headers={"Authorization": f"Bearer {token}", **PR_HEADERS})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=PR_SECONDS) as response:
+            status, data = response.status, response.read(PR_BYTES + 1)
+    except urllib.error.HTTPError:
+        raise unreadable("GitHub answered with an error") from None
+    except (OSError, ValueError, http.client.HTTPException):  # ValueError: http.client's InvalidURL, a bad port
+        raise unreadable("GitHub could not be reached") from None
+    if status != 200:
+        raise unreadable("GitHub answered with an error")
+    return pr_answer(data)
+
+
+def pr_answer(data):
+    """The body and rendered page in GitHub's answer (bytes) for a PR read with PR_HEADERS. GitHub's null for a PR with
+    no body is "", with no page. Anything else fails closed with a fixed reason, never PR text."""
+    if len(data) > PR_BYTES:
+        raise unreadable("the answer is over 1 MiB")
+    try:
+        pull = json.loads(data)
+    except (ValueError, RecursionError):
+        raise unreadable("the answer is not JSON") from None
+    if not isinstance(pull, dict) or not isinstance(pull.get("body", 0), (str, type(None))):
+        raise unreadable("the answer has no body")
+    if not pull["body"]:
+        return "", ""
+    if not isinstance(pull.get("body_html"), str):
+        raise unreadable("the answer has no rendered body")
+    return pull["body"], pull["body_html"]
+
+
+def github_lines(text):
+    """text with each "\\r\\n" and lone "\\r" made "\\n": CommonMark's line endings, the ones GitHub breaks lines on.
+    Not splitlines, which also breaks on "\\v", "\\f", "\\x1c" to "\\x1e", "\\x85", U+2028 and U+2029."""
+    return re.sub(r"\r\n?", "\n", text)
+
+
+RECEIPT_LANG = "harness-local-checks"
+# HTML's void elements: they hold nothing and have no end tag.
+VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"))
+NOT_SHOWN = "The receipt does not match the one the PR page shows"
+TOP_LEVEL = {"details": "put the receipt at the top level, not inside <details>",
+             "nested": "put the receipt at the top level of the PR body"}
+
+
+def receipt_like(text):
+    """Whether text is JSON a person takes for a receipt: an object with a "check" key, or a list holding one."""
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return any(isinstance(item, dict) and "check" in item for item in (value if isinstance(value, list) else [value]))
+
+
+class ShownReceipts(html.parser.HTMLParser):
+    """Each receipt-like block a rendered page shows: every <pre> whose lang names a receipt or whose text is
+    receipt_like, as (exact, text, place). exact: its lang is RECEIPT_LANG. text: what a person reads there, None unless
+    the pre holds only its text, in one <code>, as GitHub renders a receipt's fence. place: None at the page's top
+    level, alone or in the snippet div GitHub's pulls API puts around a block; "details" inside a <details>; "nested"
+    inside anything else."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        # open: (tag, kind) for each open element, kind a <pre>'s record, "snippet" or None; opened: how many of each
+        # tag are open.
+        self.shown, self.open, self.opened, self.pres = [], [], {}, []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if self.pres:
+            pre = self.pres[-1]
+            pre["codes"] += tag == "code"
+            if tag != "code" or pre["codes"] > 1:
+                pre["plain"] = False
+        if tag in VOID:
+            return
+        kind = None
+        if tag == "pre":
+            top = not self.open or len(self.open) == 1 and self.open[0][1] == "snippet"
+            kind = dict(lang=attrs.get("lang") or "", chunks=[], codes=0, plain=True,
+                        place=None if top else "details" if self.opened.get("details") else "nested")
+            self.pres.append(kind)
+        elif tag == "div" and "snippet-clipboard-content" in (attrs.get("class") or "").split():
+            kind = "snippet"
+        self.open.append((tag, kind))
+        self.opened[tag] = self.opened.get(tag, 0) + 1
+
+    def handle_endtag(self, tag):
+        # GitHub's page closes each element it opens: an end tag closes its element and any left open inside it.
+        while self.opened.get(tag):
+            name, kind = self.open.pop()
+            self.opened[name] -= 1
+            if isinstance(kind, dict):
+                self.pres.pop()
+                text = "".join(kind["chunks"])
+                if kind["lang"].lower().strip().startswith(RECEIPT_LANG) or receipt_like(text):
+                    self.shown.append((kind["lang"] == RECEIPT_LANG, text if kind["plain"] else None, kind["place"]))
+            if name == tag:
+                return
+
+    def handle_data(self, data):
+        if self.pres:
+            self.pres[-1]["chunks"].append(data)
+
+    def close(self):
+        # The page's end closes every element still open, as a browser closes it.
+        super().close()
+        while self.open:
+            self.handle_endtag(self.open[-1][0])
+
+
+def shown_receipts(page):
+    parser = ShownReceipts()
+    parser.feed(page)
+    parser.close()
+    return parser.shown
+
+
+def unique_keys(pairs):
+    """A JSON object's pairs as a dict, refused unless each key comes once, as --run prints it."""
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise ValueError("each key once")
+    return dict(pairs)
+
+
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+# --run indents with at most 4 spaces, a receipt merged by hand with tabs, and neither leaves an empty line before the
+# last line of the JSON.
+LAYOUT = re.compile(r"[ \t]{9,}|^[ \t]*\n", re.MULTILINE)
+
+
+def as_printed(block):
+    """block's JSON when it reads as --run prints it: no run of more than 8 spaces or tabs, no empty line before its
+    end, each key once and each string as json.dumps writes it. None otherwise."""
+    if LAYOUT.search(block.rstrip("\n")):
+        return None
+    try:
+        value = json.loads(block, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError):
+        return None
+    # In JSON that parses, each '"' outside a string starts one, so JSON_STRING finds every string, and only those.
+    return value if all(json.dumps(json.loads(token)) == token for token in JSON_STRING.findall(block)) else None
+
+
+def check(plan, event, read_body):
+    """The receipts the plan requires, from the body and its rendered page read_body() gives; it is called only when
+    one is required."""
     required = planned_checks(plan)
     if plan.get("event") != "pull_request":
         return []
     pr = event.get("pull_request", {})
     if pr.get("head", {}).get("sha") != plan.get("head"):
         raise ValueError("local check event differs from planned head")
-    if plan.get("draft") is True:
+    if plan.get("draft") is True or not required:
         return []
-    body = pr.get("body") or ""
+    return body_receipts(plan["head"], required, *read_body())
+
+
+def body_receipts(head, required, body, page):
+    """The receipts for every check in required at head, from a PR's body and the page GitHub renders from it
+    (pr_answer). CI's process checks and make merge-pr read a PR's receipts here alike."""
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
-    blocks = FENCE.findall(body) if isinstance(body, str) and len(body) <= 65536 else []
-    try:
-        receipts = json.loads(blocks[0]) if len(blocks) == 1 else None
-    except (ValueError, RecursionError):
-        receipts = None
-    return validate_receipts(plan["head"], required, receipts)
+    bounded = isinstance(body, str) and len(body) <= 65536
+    # GitHub keeps a body edited on the web with CRLF line ends, and may hold lone CRs; fence_blocks reads only "\n".
+    blocks = fence_blocks(github_lines(body)) if bounded else []
+    # A person reads the page GitHub renders from the body, not the body: the receipt counts only as that page shows
+    # it, plainly and once. It must be the page's only receipt-like block, at its top level, and equal to the fence's
+    # text to the character; GitHub ends each line of that block's text with "\n", as fence_blocks does.
+    shown = shown_receipts(page) if bounded else []
+    if len(blocks) == 1 and [record[:2] for record in shown] == [(True, blocks[0])]:
+        if shown[0][2]:
+            raise ValueError(f"{missing(dict.fromkeys(required, 'not shown'))} {NOT_SHOWN}: {TOP_LEVEL[shown[0][2]]}.")
+    elif len(blocks) == 1 or (shown and not blocks):
+        raise ValueError(f"{missing(dict.fromkeys(required, 'not shown'))} {NOT_SHOWN}.")
+    # No fence is a missing receipt (None); a fence that is not JSON as --run prints it, a malformed one ({}).
+    receipts = as_printed(blocks[0]) if len(blocks) == 1 else None
+    if len(blocks) == 1 and receipts is None:
+        receipts = {}
+    return validate_receipts(head, required, receipts)
 
 
 def host_platform():
@@ -195,8 +494,9 @@ def host_platform():
 
 def run_command(name):
     """The command --run runs for CHECKS[name]: its own, and for the Desktop suite the budget the docs give a slower
-    Mac. Vitest suites size their own workers to half the machine's cores (cli/src/testing/suiteWorkers.ts), which a
-    --maxWorkers would override."""
+    Mac. Each suite sizes its own workers (cli/src/testing/suiteWorkers.ts, scripts/test-desktop.py), which a
+    --maxWorkers would override; a shared machine's HARNESS_TEST_WORKERS reaches them from --run's environment and only
+    lowers that count, so the receipt keeps this command."""
     command = CHECKS[name]["command"]
     return command + ' ARGS="--timeout 3600"' if "resources" in CHECKS[name] else command
 
@@ -370,6 +670,25 @@ def run(root, base, out, err):
         refuse(err, f"{name} needs {CHECKS[name]['platform']}; this is {host}")
     if elsewhere:
         return 1
+    if any(CHECKS[name]["cwd"] == "cli" for name in names):
+        engines = cli_engines()
+        try:
+            engines_range(engines)  # an unreadable range refuses before any Node is looked at
+        except ValueError as error:
+            return refuse(err, str(error))
+        node = shutil.which("node")  # the PATH the checks inherit
+        if node is None:
+            return refuse(err, "the CLI's checks need node on PATH; put the pinned Node's bin first on PATH")
+        try:  # bytes that are not UTF-8 are junk to refuse, not an error to raise
+            version = subprocess.run([node, "--version"], cwd=root / "cli", stdin=subprocess.DEVNULL,
+                                     capture_output=True, encoding="utf-8", errors="replace",
+                                     timeout=60).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            version = ""
+        if not node_in_range(version, engines):
+            return refuse(err, f"node {version[:40] or 'with no version'} at {node} is not Node {engines}"
+                               f" ({ENGINES} engines.node), which the CLI's checks run on; put the pinned Node's bin"
+                               " first on PATH")
     failures, receipts = [], []
     for name in names:
         command, cwd = run_command(name), CHECKS[name]["cwd"]
@@ -408,7 +727,7 @@ def main():
                           for name in required_checks(args.list)}, indent=2))
         return
     if args.run:
-        # A Windows text stdout writes "\n" as "\r\n", and CI's FENCE takes no "\r" before the closing line.
+        # A Windows text stdout writes "\n" as "\r\n": the fence keeps "\n", the line end fence_blocks reads, everywhere.
         sys.stdout.reconfigure(newline="\n")
         # A SIGTERM, or a closed terminal's SIGHUP, ends --run as an exit, as Ctrl+C does as KeyboardInterrupt, so the
         # check under way is stopped with it (attempt) instead of running on alone.
@@ -422,7 +741,8 @@ def main():
     plan = json.loads(Path(os.environ["CI_PLAN_PATH"]).read_text())
     if plan.get("head") != os.environ["CI_SOURCE_SHA"] or plan.get("event") != os.environ["GITHUB_EVENT_NAME"]:
         raise ValueError("local check source differs from CI plan")
-    records = check(plan, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()))
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    records = check(plan, event, lambda: live_pr_body(event, os.environ))
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         output.write("local_receipts=" + json.dumps(records, separators=(",", ":")) + "\n")
     print(f"Local check receipts verified: {len(records)}")

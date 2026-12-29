@@ -87,6 +87,16 @@ describe('the stub answers as the Responses API', () => {
     expect(await item(ask(stub))).toMatchObject({ type: 'message', content: [{ text: 'done.' }] })
   })
 
+  it("sends the headers it is told with each answer of the model's, and none it is not told", async () => {
+    const headers = { 'x-codex-primary-used-percent': '95' }
+    const told = await ask(await stubOf({ headers }))
+    expect(told.headers.get('x-codex-primary-used-percent')).toBe('95')
+    expect(told.headers.get('content-type')).toBe('text/event-stream')
+    const status = await ask(await stubOf({ headers, script: [{ status: 429, body: {} }] }))
+    expect(status.headers.get('x-codex-primary-used-percent')).toBe('95')
+    expect((await ask(await stubOf())).headers.has('x-codex-primary-used-percent')).toBe(false)
+  })
+
   it('a script that is a function gets the request and its number', async () => {
     const stub = await stubOf({ script: (body, n) => ({ text: `${n} ${String(body.model)}` }) })
     expect(await item(ask(stub))).toMatchObject({ content: [{ text: '1 asked' }] })
@@ -108,6 +118,21 @@ describe('the stub answers as the Responses API', () => {
     expect(answer.status).toBe(429)
     expect(await answer.json()).toEqual({ error: { type: 'usage_limit_reached' } })
     expect(await item(ask(stub))).toMatchObject({ content: [{ text: 'after' }] })
+  })
+
+  it('streams the raw events it is told, in order and nothing else, then takes the next step (#5653)', async () => {
+    const block = { safety_block: { schema_version: 1, domain: 'cyber', status: 'loading' } }
+    const given = [
+      { type: 'response.created', response: { id: 'r1' } },
+      { type: 'response.metadata', metadata: { openai_chatgpt_moderation_metadata: block } },
+      { type: 'response.failed', response: { id: 'r1', error: { code: 'cyber_policy', message: 'flagged' } } },
+    ]
+    const stub = await stubOf({ headers: { 'x-codex-primary-used-percent': '5' }, script: [{ events: given }] })
+    const answer = await ask(stub)
+    expect(answer.headers.get('content-type')).toBe('text/event-stream')
+    expect(answer.headers.get('x-codex-primary-used-percent')).toBe('5')
+    expect(await events(answer)).toEqual(given)
+    expect(await item(ask(stub))).toMatchObject({ role: 'assistant', content: [{ text: 'done.' }] })
   })
 
   it('holds its answer until released, then gives the next step', async () => {
@@ -142,14 +167,14 @@ describe('the stub answers as the Responses API', () => {
   })
 })
 
-// Codex 0.172.0's source at rust-v0.172.0, its folder codex-rs. Where it asks each is in lib/codexStub.ts.
+// Codex 0.180.0's source at rust-v0.180.0, its folder codex-rs. Where it asks each is in lib/codexStub.ts.
 /** What Codex asks by itself as it starts. */
 const PATHS = ['/v1/models', '/api/codex/accounts/check', '/api/codex/settings/user', '/api/codex/config/bundle']
 /** What it would ask in another config, or when its client says so. */
 const NOT_ASKED = [
   'POST /codex/analytics-events/events', 'POST /api/codex/ps/mcp', 'GET /ps/plugins/installed', 'GET /api/codex/usage', 'POST /v1/agent/register', 'GET /v1/responses',
   'POST /api/codex/usage/thread-estimates/query', 'POST /v1/alpha/notes/v2/thread_hint', 'GET /accounts/verified_access', 'GET /wham/security-setup',
-  'POST /accounts/switch-workspace-token', 'POST /wham/remote/control/server/enroll',
+  'POST /accounts/switch-workspace-token', 'POST /wham/remote/control/server/enroll', 'POST /api/codex/statsig/bootstrap',
 ]
 
 type Shape = (value: unknown) => boolean
@@ -163,17 +188,17 @@ const maybe = (of: Shape): Shape => (v) => v === undefined || v === null || of(v
 const struct = (fields: Record<string, Shape>): Shape => (v) =>
   typeof v === 'object' && v !== null && Object.keys(v).every((name) => name in fields) && Object.entries(fields).every(([name, of]) => of((v as Record<string, unknown>)[name]))
 
-// protocol/src/openai_models.rs:429: what has no default there. A model without base_instructions (:1003) or a template
-// refuses the whole list (:1074).
+// protocol/src/openai_models.rs:441: what has no default there. A model without base_instructions (:1125) or a template
+// refuses the whole list (:1195).
 const MODEL = struct({
   slug: text, display_name: text, description: maybe(text), supported_reasoning_levels: list(struct({ effort: text, description: text })),
   shell_type: oneOf('unified_exec', 'default', 'local', 'shell_command', 'disabled'), visibility: oneOf('list', 'hide', 'none'), supported_in_api: yesNo,
   priority: whole, support_verbosity: yesNo, truncation_policy: struct({ mode: oneOf('bytes', 'tokens'), limit: whole }),
   experimental_supported_tools: list(text), base_instructions: text,
 })
-// protocol/src/openai_models.rs:987
+// protocol/src/openai_models.rs:1109
 const MODELS = struct({ models: list(MODEL) })
-// backend-client/src/types.rs:130 and :137; what resolve_routing asks of the two (workspace_routing.rs:597) is not optional.
+// backend-client/src/types.rs:145 and :153; what resolve_routing asks of the two (workspace_routing.rs:639) is not optional.
 const ACCOUNTS = struct({
   accounts: list(struct({ id: text, workspace_backend_origin: text, account_routing_override: oneOf('NO_CONSTRAINT', 'us', 'us_cr') })),
   account_ordering: list(text), default_account_id: maybe(text),
@@ -200,7 +225,7 @@ describe('the stub as a server answers what Codex asks by itself', () => {
   const https = (stub: CodexStub) => stub.stub.base.replace('http:', 'https:')
 
   it.each<[string, string, Shape]>([
-    ['the models', '/v1/models?client_version=0.172.0', MODELS], ['the accounts', '/api/codex/accounts/check', ACCOUNTS],
+    ['the models', '/v1/models?client_version=0.180.0', MODELS], ['the accounts', '/api/codex/accounts/check', ACCOUNTS],
     ['the settings', '/api/codex/settings/user', SETTINGS], ["the workspace's config", '/api/codex/config/bundle', BUNDLE],
   ])('with what its source parses: %s', async (_, path, shape) => {
     const answer = await get(await server(), path)
@@ -215,7 +240,14 @@ describe('the stub as a server answers what Codex asks by itself', () => {
     const { models } = (await answer.json()) as { models: { slug: string; visibility: string }[] }
     expect(models).toHaveLength(1)
     // It finds a model by the start of its name, and one that is listed puts the whole built-in list out.
-    expect(models.filter((m) => 'gpt-6.2-sol'.startsWith(m.slug) || m.visibility === 'list')).toEqual([])
+    expect(models.filter((m) => 'gpt-6.3-astra'.startsWith(m.slug) || m.visibility === 'list')).toEqual([])
+  })
+
+  it('answers the models it is told', async () => {
+    const models = [{ slug: 'gpt-6-luna', visibility: 'list' }]
+    const answer = await get(await server({ models }), '/v1/models')
+    expect(await answer.json()).toEqual({ models })
+    expect(String(answer.headers.get('etag'))).toMatch(/^"\w+"$/)
   })
 
   it("the accounts: the login's own, and the origin is this stub's", async () => {
@@ -259,8 +291,8 @@ describe('the stub as a server answers what Codex asks by itself', () => {
   it('holds each path once per call in order, answered or not, and no value of a query', async () => {
     const stub = await server({ needsToken: true })
     const { access_token: token } = (await (await refresh(stub, 'stub-refresh-0')).json()) as { access_token: string }
-    for (const path of ['/v1/models?client_version=0.172.0', '/no=where?a=fake@example.invalid&b=2=3&c', '/api/codex/accounts/check']) await (await get(stub, path, token)).text()
-    expect((await get(stub, '/v1/models?client_version=0.172.0')).status).toBe(401)
+    for (const path of ['/v1/models?client_version=0.180.0', '/no=where?a=fake@example.invalid&b=2=3&c', '/api/codex/accounts/check']) await (await get(stub, path, token)).text()
+    expect((await get(stub, '/v1/models?client_version=0.180.0')).status).toBe(401)
     expect((await ask(stub, undefined, token)).status).toBe(200)
     expect((await ask(stub)).status).toBe(401)
     expect((await post(stub, '/v1/responses', 'not json', token)).status).toBe(400)
@@ -292,7 +324,7 @@ describe('the stub as a server answers what Codex asks by itself', () => {
   })
 
   it('the option off answers as before, byte for byte', async () => {
-    const paths = [...PATHS, '/v1/models?client_version=0.172.0', '/nowhere']
+    const paths = [...PATHS, '/v1/models?client_version=0.180.0', '/nowhere']
     for (const o of [{}, { needsToken: true }]) {
       const stub = await stubOf(o)
       for (const path of paths) {
@@ -416,7 +448,7 @@ describe('what the stub knows of the tokens it was brought', () => {
   it('a start-up request it answers is taken as the model\'s is', async () => {
     const stub = await stubOf({ startup: 'as-server', needsToken: true })
     const one = await token(stub, 0)
-    await get(stub, '/v1/models?client_version=0.172.0', `Bearer ${one}`)
+    await get(stub, '/v1/models?client_version=0.180.0', `Bearer ${one}`)
     await get(stub, '/v1/models', 'Bearer another')
     expect(stub.tokens.asked).toEqual([{ sha256: sha(one), given: 1, model: false, taken: true }, { sha256: sha('another'), given: 1, model: false, taken: false }])
   })

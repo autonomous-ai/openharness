@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { foldTranscript, lineToEvents, newTurnState, type LiveEvent } from './normalize.js'
+import { claudeTurnMark, foldTranscript, lineToEvents, newTurnState, type LiveEvent } from './normalize.js'
 
 const userPrompt = (text: string): string =>
   JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })
@@ -124,6 +124,10 @@ describe('an interrupted turn', () => {
     const state = newTurnState()
     expect(lineToEvents(userPrompt(INTERRUPTS[0]), state)).toEqual([])
     expect(state.turnOpen).toBe(false)
+    // It says so: a lead that worked on after its turn's end was read is the core's to end (core/turns/turnHooks.ts).
+    expect(state.over).toBe(true)
+    lineToEvents(userPrompt('go'), state)
+    expect(state.over).toBe(false)
   })
 
   it('still treats a real prompt that only mentions an interrupt as a prompt', () => {
@@ -131,6 +135,30 @@ describe('an interrupted turn', () => {
     const events = lineToEvents(userPrompt('why do I keep seeing [Request interrupted by user]?'), state)
     expect(events[0]).toMatchObject({ type: 'turn_started' })
     expect(state.turnOpen).toBe(true)
+  })
+})
+
+// The devices read a transcript newest first when its engine died, to tell a turn it left open from one it ended (#5545):
+// the newest record with a word is the turn's state (lastAnswer.spec.ts readTurnOpen).
+describe('claudeTurnMark', () => {
+  it('a real prompt opens a turn', () => {
+    expect(claudeTurnMark(userPrompt('do a long thing'))).toBe(true)
+  })
+
+  it('the interrupt line, and its "for tool use" form, end it', () => {
+    for (const marker of ['[Request interrupted by user]', '[Request interrupted by user for tool use]']) {
+      expect(claudeTurnMark(userPrompt(marker))).toBe(false)
+    }
+  })
+
+  it('an answer, or a line that is not JSON: nothing', () => {
+    expect(claudeTurnMark(assistantText('an answer', 'end_turn'))).toBeNull()
+    expect(claudeTurnMark('not json')).toBeNull()
+  })
+
+  it('a /compact line or a !command is no prompt', () => {
+    expect(claudeTurnMark(userPrompt('/compact'))).toBeNull()
+    expect(claudeTurnMark(userPrompt('<bash-input>ls</bash-input><bash-stdout>a.txt</bash-stdout>'))).toBeNull()
   })
 })
 

@@ -4,9 +4,9 @@ October 10, 2026.
 
 Every harness of the account that is in a tab can message every other, in any tab and on any of the account's
 computers, with one command, `harness send`. Harness delivers each message safely, says who sent it, and shows the
-traffic. Nothing else is built in: no roles, no inbox, no question ledger. The one addition is keys from a harness that
-leads a tab (below). Agents choose their own conventions on top. Until December 10, 2026 a message went only between
-harnesses of one tab ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104).
+traffic. Nothing else is built in: no roles, no inbox, no question ledger. The one addition is keys: any harness of the
+account presses keys in another (below). Agents choose their own conventions on top. Until December 10, 2026 a message
+went only between harnesses of one tab ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104).
 
 ## Why
 
@@ -53,8 +53,7 @@ How they work together comes from how they are prompted:
   Agents left without a task start when the lead's message arrives.
 
 Any harness can message any other. A lead owns the shared parts (integration branch, devices, interfaces);
-it is not a switchboard. Harness has no roles; shared tabs add one optional label, a leader
-(below, delivery plan step 6).
+it is not a switchboard. Harness has no roles.
 
 ### The tab
 
@@ -103,7 +102,7 @@ Agent traffic never interrupts the person. Harness alerts only when the rate lim
 ```
 harness send <name>[,<name>…] "text"      # or --text-file PATH, a file in the temporary folder
 harness send                              # every harness of the account, by tab, the rules, your last messages
-harness send <name> --fyi "text"          # news no one must act on now: it waits for their next tool call
+harness send <name> --fyi "text"          # news no one must act on now: it starts no turn of theirs
 harness send <name> "text" --file PATH    # and one file, from the temporary folder (Files, below)
 ```
 
@@ -178,6 +177,15 @@ message to it waited "for its next tool call" for an hour while it read them wit
 the hook and a typed prompt never give it again, and a restart does not replay an hour of them. A message that has
 waited ten minutes on a working agent's hook stops promising the next tool call and says it may have started
 before Agent Messages, that it reads them with `harness send`, and that restarting it gives them at once.
+
+Only Claude Code and Codex have that hook (`inbox` in their hook contracts). A working Antigravity (`agy`) is typed into
+at once all the same, because it queues what is typed while it works, and it reads the message at its next step, or when
+its turn ends where Harness can't send it sooner ([when](../in-flight-agent-input.md#engine-behavior)). While something
+holds the typing, its sender reads what: a dialog (`PANE_DIALOG`), someone typing (`PANE_DRAFT`), else that it waits to
+be written (`PANE_WRITE_WAITING`). A message to any other engine's working agent is typed once its turn ends, so its
+sender reads that (`AGENT_IN_TURN`), however long it waits. News to an agent without the hook arrives only when it lists
+its messages (`NEWS_UNTIL_READ`). When its turn is over but its prompt can't be read, the sender
+reads that the message arrives when the agent reads its messages (`PROMPT_UNREAD`).
 
 So that a reply never waits on a permission question, the daemon allows `harness send` in each engine's own
 rules when it installs the messages hook: `Bash(harness send:*)` in Claude Code's `permissions.allow`, beside
@@ -274,9 +282,20 @@ its own directory and its own setting too (a hand-over to a computer with it off
 computer"), and holds its deliveries until it has read the directory. Only another of the owner's machines hands a
 message over (`deliver`), never a process on this one. The sending computer is the relay's record of who asked
 (`Asker.machine`), never the request's own `machineId`: a request that names another is refused, `That request did
-not come from the computer it names.`; the same holds for a file's chunks, keys, and `tell`, `started` and `handed`
-from another computer. A message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`,
-never twice in one tab, and the recipient reads which tab it came from.
+not come from the computer it names.`; the same holds for a file's chunks, keys, and `tell`, `started`,
+`starter_stopped`, `children_live`, `keep_children { from }` and `handed` from another computer; `children_live` and
+`keep_children { from }` are refused from a pane here too (`REMOTE_ONLY`). Closing an agent that started harnesses
+(#5704) adds two requests for the person's own CLI, windows and phone, taken as every request is from whatever may
+control this computer: any process on it counts, an agent's pane here among them, and a device or an observer is
+refused (`OWNER_REQUIRED`). A guest's never reaches the service: the core's guest policy refuses every `agent_messages`
+of a guest with `GUEST_NOT_ALLOWED` (`core/guestPolicy.ts`), and the clients read exactly that code as nothing to count,
+so a guest's close goes as before, with no warning. That is safe: a guest may close only a harness it started, and that
+harness runs as the guest's own user with no Harness token, so it starts no harnesses. The two requests are
+`children`, how many live harnesses the agents started here and on each other computer,
+less those the same close closes (`closing`, 128 at most: a tab's on the Desktop, the agent alone on the phone and the
+CLI), which no computer is asked about, and `keep_children`, Only's keep or, with `keep: false`, Close all's drop. A
+message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`, never twice in one tab,
+and the recipient reads which tab it came from.
 
 An older computer, whose `who` answer carries no account mark, takes a message only inside a tab it shares with the
 sender; outside one the sender refuses first with `Update Harness on <computer>.` `show` by name reaches it, as
@@ -284,7 +303,7 @@ sender; outside one the sender refuses first with `Update Harness on <computer>.
 
 Measures, counts only, on the computer that asked, once each, with no name, tab or id: `agent_messages_sent_across_tabs`
 (a message to a harness that shares no tab with its sender), `agent_messages_show_by_name` (a `show` by its account
-name), `agent_keys_sent_across_tabs` (a key command into a harness that shares no tab with its leader), and
+name), `agent_keys_sent_across_tabs` (a key command into a harness that shares no tab with its sender), and
 `agent_messages_refused_<reason>`, by its code: `unknown`, `ambiguous`, `other_account`, `not_yours` (counted on the
 computer that refused it) and `too_old`.
 
@@ -292,11 +311,17 @@ computer that refused it) and `too_old`.
 
 Each recipient's daemon owns its delivery. A message for an agent on another machine is handed to that
 machine's daemon over the existing paired E2EE relay (`agent_messages` in the
-application-frame sets); the sender's daemon keeps it in an outbox until that machine takes it, and asks it later
-what became of it.
+application-frame sets); the sender's daemon keeps it in an outbox until that machine takes it. The receiving
+daemon then tells the sender each time the delivery moves (`status_changed`), and says in its answers that it does
+(`pushes`). The sender asks what became of it once as it wakes and then every 15 minutes, in case a push was lost;
+a daemon from before the push is asked every 15 s, and about a message 7 days old only every 15 minutes, which
+reads "Waiting on <machine>; its Harness is too old to end this message. Update it." On another account's computer
+it reads "Waiting on <owner>'s computer; its Harness is too old to end this message.": that computer is its owner's
+to update.
 
-A delivery waits in the recipient daemon's `agent-messages/` state until it is delivered. **It never
-expires** and is never dropped. Two routes race for it, and an atomic rename decides which one takes it:
+A delivery waits in the recipient daemon's `agent-messages/` state until it is delivered. **It fails at 7 days**
+(`EXPIRED`), saying why it waited, and is never dropped. Two routes race for it, and an atomic rename decides which
+one takes it:
 
 1. **The messages hook, while the agent works.** Claude Code 2.1.296 and Codex 0.162.1 both accept
    `hookSpecificOutput.additionalContext` from a PostToolUse hook and add it to the model's context before
@@ -304,14 +329,14 @@ expires** and is never dropped. Two routes race for it, and an atomic rename dec
    it and prints it. No keystroke touches the pane, so a draft or an open permission dialog is never at risk,
    and the text does not arrive as the person's.
 2. **A typed prompt, when the agent is idle.** A hook only fires on a tool call, so an idle agent is woken by
-   the core's existing team delivery: written only into an empty composer, never over a draft, a dialog or
-   a running turn (`teamHold`), never pressed Enter on twice. The service reclaims the inbox file before it
-   says the delivery may be written, so the two routes never both deliver. A refusal that proves nothing was
-   typed (the agent is working, a draft, a dialog) puts the file back for the hook; one that may have left text
+   the core's existing team delivery: written only into an empty composer, never over a draft or a
+   dialog, nor into a running turn unless the engine takes typing mid-turn (`teamHold`), never pressed Enter
+   on twice. The service reclaims the inbox file before it says the delivery may be written, so the two routes
+   never both deliver. A refusal that proves nothing was typed (the agent is working, a draft, a dialog, a Stop) puts the file back for the hook; one that may have left text
    (`enter_withheld`, `paste_failed`) ends the delivery there: `enter_withheld` as failed, since the text waits
 unsent in the agent's input box (Enter in its pane sends it), the other as delivered but unconfirmed. The core holds a delivery behind a running turn
-   until the turn ends: one it has held 20 s is parked, given back to the hook and no longer writable. A
-   restart, or a new core, gives every attempt in flight back to the hook.
+   until the turn ends, where the engine is typed into between turns only: one it has held 20 s is parked, given
+   back to the hook and no longer writable. A restart, or a new core, gives every attempt in flight back to the hook.
 
 The hook is the daemon's own command, apart from the core's `notify.mjs`, which stays free of model-visible output
 (#684, `coreIsolation.spec.ts`). The daemon writes its script into `~/.harness/agent-messages/hook.mjs` rather than
@@ -327,8 +352,23 @@ and a pane number tmux gives out again is another's. A stopped harness's files a
 returns; a start sweeps old files nothing waits on.
 
 States: **queued**, **delivered** (claimed by the hook, or typed; "unconfirmed" when the core could not say),
-**failed** (the recipient left the tab, or Agent Messages were turned off on its computer), each with the time, the
-route and a reason.
+**failed** (the recipient left the tab, Agent Messages were turned off on its computer, or it waited 7 days), each
+with the time, the route and a reason. The recipient's computer writes each reason beside its code, one of a closed
+list both computers share (`DELIVERY_CODES`), and the sender shows its own line for that code, the same words; it
+never shows another computer's words. A code outside the list reads "That computer refused it." when failed and
+nothing while it waits, and a status with no code, an older computer's, shows no reason (#5446, #5463).
+
+A message ends at 7 days on the machine that holds it. The recipient's daemon fails a delivery still queued 7 days
+after it took it, and the sender's fails a text message still in its outbox 7 days after it was sent (its receiver
+never came back): both `EXPIRED`, reading "Not delivered in 7 days: <why it waited>.", the first clause of the reason
+it waited, or just "Not delivered in 7 days." when that is no words for a person (a code, news); another computer's
+`EXPIRED` reads the same line, its days from the limit, never the shared-tab invitation's. The sender never ends
+a message it handed over, which the receiver may still type. A receiver asked about an id it does not hold as a
+message from the asker (its history let it go, or it never came) answers `failed`, `EXPIRED`, with no recipient and
+no reason, the same whether it holds another sender's message by that id or none; the sender then ends its
+recipients there still queued, reading "Not delivered: <machine> no longer holds it". A daemon reads at most 20
+pushes in 10 s from one machine; past that a push is not read, and that machine is asked within 15 s for what it
+said.
 
 A delivery no tab carries any more (Agent Messages turned off on the recipient's computer, or the two no longer
 share a tab) is held for 5 minutes before it fails: out of the hook's reach and never typed, so off still means
@@ -356,6 +396,8 @@ Files (below; MB means MiB):
 | A receiver whose disk is full | — | `DISK_FULL` |
 | Files arriving on one machine | 30 from one harness, 500 in all | `RATE_LIMITED`, sent again later |
 | A shared tab's relay | 10 file frames per 1.1 s per tab, a computer's chunks and its replies together; 4 chunks in flight per tab | none: paced |
+| A message not delivered | 7 days | `EXPIRED`, with why it waited |
+| A message its receiver no longer holds | — | `EXPIRED` ("Not delivered: <machine> no longer holds it") |
 | A file not delivered | 7 days | `FILE_EXPIRED`, the spool copy deleted |
 | A file damaged on the way | sent again once | `FILE_CORRUPT` |
 | A receiver without files | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>"; another account's: "<owner>'s computer's Harness cannot take files") |
@@ -415,32 +457,38 @@ another account's through a shared tab.
 - **Logs and measures.** Named log lines only (`[agent-files] spooled`, `handed over`, `received`, `refused`,
   `swept`, `sweep failed`): bytes, counts, seconds and failure codes, never a file's content, name, path or an id.
 
-### Keys from a leader
+### Keys between the account's harnesses
 
 December 8, 2026 ([design](../plans/2026-12-08-leader-sends-keys-design.md), #4886); across the account since
-December 10 ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104). A harness that leads a tab
-unsticks another with the keys the person would press: a held message's Enter, a popup's Esc, a dialog's option.
+December 10 ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104); from any harness of the account,
+with no leader, since December 11 ([design](../plans/2026-12-11-remove-tab-leader-design.md), #5165). Any harness of
+the account unsticks another with the keys the person would press: a held message's Enter, a popup's Esc, a dialog's
+option.
 
 ```
 harness keys <name> <key> [<key>...]
 ```
 
 - **Keys.** `Enter`, `Esc`, `Up`, `Down`, `Left`, `Right`, `Tab`, `0`-`9`, read in any case (`enter`, `ESC`). No
-  `C-c`: an older leader's is refused as any key not listed.
+  `C-c`: an older sender's is refused as any key not listed.
   At most 16 in one command and one digit (a digit picks an option; two would type a code), pressed in order. No key
   types a letter, a word or a paste: `harness send` carries words. Anything else is refused before any key is pressed,
   and a command is checked whole before its first key. It prints `sent`, or the refusal in one line.
 - **No question.** It runs without a permission question, as `harness send` does.
-- **Who may.** A harness that leads a tab (the `leader` of one of the account's own tabs; another account's roster
-  never makes one), into any harness of the account that leads none: a leader never presses keys in another leader,
-  the PM included, and a stuck leader goes to the person. The computer that holds the target's pane checks it, from
-  its own fresh directory: the asking computer is the relay's record (`That request did not come from the computer it
-  names.`), the sender leads a tab (`Only a harness that leads a tab presses keys.`), the target leads none (`<name>
-  leads a tab: ask the person.`), the target is the account's (`<name> is another account's.`), and it is still the
-  same harness there (the same agent id running the same engine), else `<name> changed, ask again.` Any dialog may be
-  answered, a permission dialog included: the code limits the keys, never the dialog, and reads no screen first. When
-  a leader should answer one is guidance (docs/joining.md). "Only a leader" guards against mistakes, not a
-  hostile agent: every agent on the computer runs as the person.
+- **Who may.** Any harness of the account, into any other of it, on the account's own computers. The sender and the
+  target are the account's own by `inAccount` and `outside` (no guest's harness, none in another account's tab, no
+  computer the account does not list), and a sender is never its own target. The computer that holds the target's
+  pane checks it, from its own fresh directory: the asking computer is the relay's record (`That request did not come
+  from the computer it names.`), the sender is in the account's own tabs and its computer's `who` answer carries the
+  account mark (`Only a harness in your account's tabs presses keys.`, code `NOT_IN_ACCOUNT`, counted as `not_yours`),
+  the target is the account's (`<name> is another account's.`), the target is not the sender (`UNKNOWN_RECIPIENT`,
+  counted as `not_in_tab`), and it is still the same harness there (the same agent id running the same engine), else
+  `<name> changed, ask again.` Any dialog may be answered, a permission dialog included: the code limits the keys,
+  never the dialog, and reads no screen first. When a harness should answer one is guidance (docs/joining.md). The
+  product does not protect the PM's tab: docs/joining.md does ("No harness presses keys in the PM's tab."). The rules
+  guard against mistakes, not a hostile agent: every agent on the computer runs as the person.
+- **The relay action** is `press_keys`. The older `press` and `press_account` answer `UNKNOWN_ACTION`, which the
+  sender shows as `Update Harness on <computer>.`; nothing is pressed.
 - **Which computers.** This one and the person's own other computers, by `harness send`'s path (the paired E2EE
   relay). Another account's harness, or one on a computer another account owns or shares with this one, is refused
   (`OTHER_ACCOUNT`), and so is the person's own harness listed only in a tab another account owns (`THEIR_TAB`:
@@ -448,13 +496,13 @@ harness keys <name> <key> [<key>...]
   refused before any key, inside a tab too, so the rules hold wherever keys are pressed: `Update Harness on
   <computer>.`
 - **Busy, offline or unconfirmed.** `OFFLINE` (`<name>'s computer is offline.`) only when the request never
-  left the leader's computer. `UNCONFIRMED` (`<name> may have taken the keys: read it with harness show before
+  left the sender's computer. `UNCONFIRMED` (`<name> may have taken the keys: read it with harness show before
   pressing again.`) whenever the keys may have gone in: some were pressed before one was not taken, or the answer was
   lost after the request left (a line that closed or went quiet, a fault of the target's computer). `PANE_BUSY`
   (`<name>'s pane is busy: try again.`, counted as `busy`): a question's answer or the model picker holds the pane,
   eight commands already wait for it, or it was not free in time; nothing was pressed. Each side has its deadline:
   the target's computer reaches its key door within 10 s of the command's arrival or presses nothing, the door
-  waits for the pane 8 s at most, the leader's computer answers within 28 s (inside the daemon's 30 s wait for Agent
+  waits for the pane 8 s at most, the sender's computer answers within 28 s (inside the daemon's 30 s wait for Agent
   Messages) and the command line waits 40 s.
 - **The core's door.** The receiving computer's Agent Messages presses the keys through `agent_keys`, a door the core
   offers every owner client of its local API (core/input.ts): up to 16 `LEGACY_KEYS` keys in one pane, under the
@@ -464,8 +512,8 @@ harness keys <name> <key> [<key>...]
   A command that arrives twice is pressed once.
 - **What the person sees.** Each command is an entry of its own kind in the history of each end's tabs (within each
   one's 2,000): time, from → to, `keys: Enter` or `keys: 2 Enter`, and a short state, with a refusal's reason on a line under it,
-  in Show Agent Messages. The target's pane header shows `⌨ <leader>` for about 5 seconds, from the same
-  `messages_changed` frame as `← <sender>`; an older Desktop shows `← <leader>` there, as if a message.
+  in Show Agent Messages. The target's pane header shows `⌨ <sender>` for about 5 seconds, from the same
+  `messages_changed` frame as a message's `← <sender>`; an older Desktop shows `← <sender>` there, as if a message.
 - **Limits.** 60 keys a minute per sender, then `60 keys a minute: try again in <n> s.`
 - **Logs and measures.** One log line per command on the sending computer, and one on the target's when it is
   another, with the tab, the count of keys and their kinds (a digit as `digit`), and the result; no content, no ids of
@@ -516,7 +564,7 @@ Experimental, its conversation views on desktop and mobile, and the backend's `t
   of its own; working Claude Code and Codex agents get the hook's context at the next tool call with nothing typed;
   turned off for the account, it refuses; a hand-over from a process on this machine is refused.
 - Across the account on real daemons (`e2e/agentMessagesAccount.e2e.ts`): two computers of one account over the fake
-  relay, two tabs each with its leader, the PM's among them; `send`, `show` and `keys` by `Name-xxxx` across a computer
+  relay, two tabs, the PM's among them; `send`, `show` and `keys` by `Name-xxxx` across a computer
   and a tab, and a refused key command pressing nothing.
 - A core and a master of different builds (`e2e/messagesSkew.e2e.ts`, opt-in with a build from before): each message
   typed once, under either.

@@ -1,7 +1,7 @@
 /** Private runtime-profile reads and reductions. No registry or terminal capabilities cross this link. */
 import { isAbsolute } from 'node:path'
-import type { RuntimeCatalogModel, RuntimeContext, RuntimeControl, RuntimeModelOption, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
-import { encodeRuntimeProfile } from '../kit/runtime.js'
+import type { RuntimeCatalogModel, RuntimeContext, RuntimeControl, RuntimeModelOption, RuntimeNames, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
+import { encodeRuntimeProfile, isKnownEffort, isModelId } from '../kit/runtime.js'
 import { record, type ReaderEngine } from './protocol.js'
 
 export const RUNTIME_VERSION = 1
@@ -19,7 +19,7 @@ export type RuntimeOperation =
   | { kind: 'config' | 'models' | 'catalog' | 'describe' }
   | { kind: 'effort'; model: string; effort: string; listed: string[] | null }
 
-export interface RuntimeAnswer {
+export interface RuntimeAnswer extends RuntimeNames {
   state: RuntimeState
   cliVersion: string | null
   control: RuntimeControl | null
@@ -41,6 +41,7 @@ export function runtimeState(value: unknown): value is RuntimeState {
     && ['unknown', 'default', 'plan'].includes(value.mode as string)
     && (value.observedAt === null || (typeof value.observedAt === 'number' && Number.isFinite(value.observedAt) && Math.abs(value.observedAt) <= 8.64e15))
     && (value.settingsEffort === undefined || label(value.settingsEffort))
+    && (value.modelId === undefined || nullable(value.modelId))
 }
 
 function controlOf(value: unknown, session: RuntimeSession): RuntimeControl | undefined | null {
@@ -73,8 +74,9 @@ export function runtimeContext(value: unknown, engine: ReaderEngine): RuntimeCon
     ...(launchModel ? { launchModel } : {}) }
   const control = controlOf(value.control, session)
   if (control === null) return null
-  const { model, effort, mode, cliVersion, observedAt, settingsEffort } = value.state
-  return { session, state: { model, effort, mode, cliVersion, observedAt, ...(settingsEffort === undefined ? {} : { settingsEffort }) },
+  const { model, effort, mode, cliVersion, observedAt, settingsEffort, modelId } = value.state
+  return { session, state: { model, effort, mode, cliVersion, observedAt, ...(settingsEffort === undefined ? {} : { settingsEffort }),
+    ...(modelId === undefined ? {} : { modelId }) },
     ...(control ? { control } : {}) }
 }
 
@@ -110,7 +112,8 @@ export function runtimeAnswer(value: unknown, context: RuntimeContext, operation
     } catch { return false }
   }
   if (!record(value) || !runtimeState(value.state) || !nullable(value.cliVersion) || typeof value.supportsControl !== 'boolean'
-    || (value.selectedModel !== null && !profile(value.selectedModel)) || (value.control !== null && !record(value.control))) return false
+    || (value.selectedModel !== null && !profile(value.selectedModel)) || (value.control !== null && !record(value.control))
+    || (value.modelId !== undefined && !isModelId(value.modelId)) || (value.modelEffort !== undefined && !isKnownEffort(value.modelEffort))) return false
   const control = controlOf(value.control, context.session)
   if (control === null || !!control !== !!context.control
     || (control && (control.target.id !== context.control!.target.id || control.before !== context.control!.before))) return false

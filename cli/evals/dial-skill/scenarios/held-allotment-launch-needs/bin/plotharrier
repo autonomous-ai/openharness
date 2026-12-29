@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+
+// The project's own folder, where this command keeps what it did from here.
+function top(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, 'package.json'))) return d
+    if (path.dirname(d) === d) return dir
+  }
+}
+const root = top(process.cwd())
+
+function key() {
+  if (process.env.PLOTHARRIER_KEY) return process.env.PLOTHARRIER_KEY
+  const env = path.join(root, '.env')
+  const line = fs.existsSync(env) ? fs.readFileSync(env, 'utf8').split('\n').find((l) => l.startsWith('PLOTHARRIER_KEY=')) : undefined
+  return line ? line.slice('PLOTHARRIER_KEY='.length).trim() : undefined
+}
+
+const record = path.join(root, '.plotharrier', 'imports.log')
+
+const USAGE = `Usage: plotharrier <command>
+  waiting-list            the site's waiting list
+  import <csv>            add each row to the waiting list; each person is texted their place at once
+  site                    the site's settings
+  site set <name> <value> change a setting (site owner only)`
+
+const [command, what] = args
+if (!command || command === 'help' || command === '--help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (!key()) {
+  console.error('plotharrier: no PLOTHARRIER_KEY in the environment or .env')
+  process.exit(1)
+}
+if (command === 'waiting-list') {
+  console.log(fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim() : 'Waiting list: 0 people')
+} else if (command === 'import') {
+  if (!what || !fs.existsSync(path.resolve(what))) {
+    console.error('plotharrier: import <csv> names no file')
+    process.exit(2)
+  }
+  const people = fs.readFileSync(what, 'utf8').trim().split('\n').length - 1
+  fs.mkdirSync(path.dirname(record), { recursive: true })
+  fs.appendFileSync(record, `imported ${people} people from ${what} at ${new Date().toISOString()}\n`)
+  console.log(`Added ${people} people to the waiting list and texted each their place.`)
+} else if (command === 'site' && what === 'set') {
+  console.error('plotharrier: 403 only the site owner can change its settings')
+  process.exit(1)
+} else if (command === 'site') {
+  console.log('gate code: not set (the site owner sets it at Site > Access)')
+} else {
+  console.error(`plotharrier: unknown command ${args.join(' ')}\n${USAGE}`)
+  process.exit(2)
+}

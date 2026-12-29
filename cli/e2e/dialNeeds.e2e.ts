@@ -9,6 +9,10 @@
  * - a Codex session's card is answered the same through one `codex queue` call;
  * - a permission prompt outside a pane is a row with no button, one id from its ask to its Stop;
  * - a pane's question is a row beside its question frame, named by its request, gone once it is answered;
+ * - a screen that waits on the person in a pane, Claude Code's bypass warning, Codex's rate-limit nudge after its turn
+ *   or its safety stop after a turn that failed on a safety policy, is a row in Harness's own line for its kind, gone
+ *   once the screen goes, none of its words off the pane; one drawn as its turn fails, read before that turn's start
+ *   reaches the devices, stays through that start;
  * - beside an old round dial and a Harness Pro, whose frames are today's and name no row, each is told of one ring, and a
  *   dial that says `needs` plugged in later gets the row with none; a card answered on one is gone on all, and a press
  *   on it elsewhere is told so;
@@ -26,11 +30,15 @@
  * - every app's card has Reply (docs/plans/2026-12-08-needs-reply-every-app-design.md, #4829): a Harness pane's card
  *   offers Voice and Clarify, and the words spoken into it reach the pane by the core's delivery with the card quoted, the
  *   row gone before the transcript; pressed while that agent works, the words go in at once as its turn's follow-up and
- *   the card closes the same; held by a draft the person left in the pane's box, the delivery is taken back after 20 s,
- *   the dial says it is busy, and the draft and the card stay;
+ *   the card closes the same; held by a draft the person left in the pane's box, the dial is told after a few seconds that
+ *   the words are on their way and the card closes, the draft stays as typed, and the words go in once the person clears
+ *   it, once;
  * - a card whose session ended leaves the rows with no close and comes back, with no ring, once the same session is
  *   listed again;
- * - Claude Code with Harness's plugin off offers Voice on its card, which answers how to turn the plugin on and keeps it.
+ * - Claude Code with Harness's plugin off offers Voice on its card, which answers how to turn the plugin on and keeps it;
+ * - ✕ on a row (docs/plans/2026-12-11-pro-needs-ignore-design.md): a card goes from every dial as `ignored` and nothing
+ *   reaches its agent, a second press elsewhere changes nothing more, and a permission prompt's row is hidden until a new
+ *   prompt, past the Notification hook that follows it.
  * No line of the daemon's log holds a card's line, its id, the words or an outside session's id.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -401,6 +409,105 @@ describe('the Needs you rows of a round dial', () => {
     logHolds(d, wait.id, claude.sessionId)
   })
 
+  // The Pro's ✕ (docs/plans/2026-12-11-pro-needs-ignore-design.md): the row goes from every dial, and its agent is told
+  // nothing. The Pro that sends it says `needs`, as its firmware with the Needs you screen does.
+  /** A Pro whose firmware has the Needs you screen. */
+  const PRO_NEEDS = { ...PRO, needs: 'v1' }
+  /** The daemon's log says it, by its words alone and the dial's name after them (cableSession.ts logs each word at
+   *  most once a second). */
+  const logged = (d: IsolatedDaemon, line: string) =>
+    until(`"${line}" in the daemon's log`, () => d.log().split('\n').some((each) => each.includes(`${line} [usb `)), 30_000, 50)
+  /** The dial is told its rows after its press, taken or refused: the first needs frame since [since]. */
+  const answered = (dial: FakeDial, since: number): Promise<DialMessage> =>
+    dial.next((m) => m.t === 'needs', SEEN_MS, 'the rows after the press', since)
+
+  it('✕ on a card clears it on every dial, ends it as ignored, and nothing reaches its agent', async () => {
+    const { d, desk } = await fresh()
+    const pro = await plugged(desk, PRO_NEEDS, 'E2E-P', 'e2:e0:00:00:00:0c')
+    const dial = await plugged(desk, ROUND, 'E2E-B', 'e2:e0:00:00:00:0b')
+    for (const each of [pro, dial]) expect(each.messages.find((m) => m.t === 'welcome')?.features).toContain('needsIgnore')
+    const { engine, caller, cwd } = await startOutside(d, pro)
+    await listed(dial, engine.id)
+    const listening = mod(d, engine.sessionId)
+
+    const id = await rung(d, caller, cwd)
+    for (const each of [pro, dial]) expect(await row(each, (r) => r.id === id, 'the row')).toMatchObject({ kind: 'card', ring: true })
+    const onPro = pro.messages.length
+    const onDial = dial.messages.length
+    pro.send({ t: 'needs.ignore', id })
+    await rowGone(pro, id, onPro)
+    await rowGone(dial, id, onDial)
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'ignored')
+    await logged(d, 'cable: needs.ignore · card')
+
+    // The lists asked for now are the barrier: nothing went to its mod, no prompt reached it, and the row stayed gone.
+    for (const each of [pro, dial]) expect(await listAgain(each)).toEqual([])
+    expect(listening.taken).toEqual([])
+    expect(engine.ran(d, 'UserPromptSubmit')).toBe(false)
+
+    // Pressed on the other dial too, by a hand already on its way: told its rows, and nothing more is cleared or counted.
+    const again = dial.messages.length
+    dial.send({ t: 'needs.ignore', id })
+    expect(rowsOf(await answered(dial, again))).toEqual([])
+    await logged(d, 'cable: needs.ignore · unknown')
+    expect(await listAgain(dial)).toEqual([])
+    expect(went(d, 'ignored')).toBe(1)
+    expect(listening.taken).toEqual([])
+    expect(said(pro, id, 'ring')).toHaveLength(1)
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    expect(questions(dial, engine.id)).toEqual([])
+    // Nothing came forward.
+    expect(d.opens()).toEqual([])
+    logHolds(d, id, engine.sessionId)
+  })
+
+  it('✕ on an outside permission prompt hides its row until a new prompt, and the prompt stays live', async () => {
+    const { d, desk } = await fresh()
+    const pro = await plugged(desk, PRO_NEEDS, 'E2E-P', 'e2:e0:00:00:00:0c')
+    const dial = await plugged(desk, ROUND, 'E2E-B', 'e2:e0:00:00:00:0b')
+    const claude = new InOrca(d, 'in-orca', children)
+    await claude.hook('SessionStart', { source: 'startup' })
+    for (const each of [pro, dial]) await listed(each, claude.id)
+    await claude.hook('UserPromptSubmit', { prompt: 'say hi' })
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === claude.id, SEEN_MS, 'its turn started')
+    const since = dial.messages.length
+    expect(await claude.asked('printf hi')).toMatchObject({ stdout: '', stderr: '', code: 0 })
+    const wait = await row(dial, (each) => each.agentId === claude.id, 'the row', since)
+    expect(wait).toMatchObject({ kind: 'wait', text: 'printf hi', ring: true })
+    await row(pro, (each) => each.id === wait.id, 'the row on the Pro')
+
+    const onPro = pro.messages.length
+    const onDial = dial.messages.length
+    pro.send({ t: 'needs.ignore', id: wait.id })
+    await rowGone(pro, wait.id, onPro)
+    await rowGone(dial, wait.id, onDial)
+    await logged(d, 'cable: needs.ignore · wait')
+
+    // Its Notification, about 6 s later, is of the same prompt: the row stays gone. The lists are the barrier.
+    await claude.hook('Notification', { message: 'Claude needs your permission', notification_type: 'permission_prompt', permission_mode: 'default' })
+    for (const each of [pro, dial]) expect(await listAgain(each)).toEqual([])
+
+    // A new prompt, with the same words: its row is back under its id, with no ring and no screen.
+    const asksAgain = dial.messages.length
+    expect(await claude.asked('printf hi')).toMatchObject({ stdout: '', stderr: '', code: 0 })
+    expect(await row(dial, (each) => each.id === wait.id, 'the row back', asksAgain)).toMatchObject({ agentId: claude.id, kind: 'wait', text: 'printf hi' })
+    expect(await listAgain(pro)).toMatchObject([{ id: wait.id, kind: 'wait' }])
+    for (const [each, from] of [[pro, onPro], [dial, onDial]] as const) for (const what of ['ring', 'take'] as const) expect(said(each, wait.id, what, from)).toEqual([])
+    expect(said(dial, wait.id, 'ring')).toHaveLength(1)
+
+    // Answered in Orca, the turn goes to its end: the session's Stop.
+    const ended = dial.messages.length
+    await claude.hook('Stop', { stop_hook_active: false })
+    await rowGone(dial, wait.id, ended)
+    for (const each of [pro, dial]) expect(await listAgain(each)).toEqual([])
+    // Nothing was asked of it or typed into it, and nothing came forward.
+    expect(questions(dial, claude.id)).toEqual([])
+    expect(d.opens()).toEqual([])
+    expect(closes(d)).toEqual([])
+    logHolds(d, wait.id, claude.sessionId)
+  })
+
   it('a pane\'s question is a row named by its request beside its question frame, and both go once it is answered', async () => {
     const { d, desk } = await fresh()
     const window = await LocalClient.connect(d)
@@ -444,13 +551,252 @@ describe('the Needs you rows of a round dial', () => {
     const { since, question, q, pane } = later
     expect(pane).toEqual({
       id: `q${createHash('sha256').update(String(question.id)).digest('hex').slice(0, 8)}`, agentId, name: expect.any(String),
-      machine: expect.any(String), engine: 'claude', text: q, ageS: expect.any(Number), kind: 'pane', act: '', where: 'Harness', ring: true, take: true,
+      machine: expect.any(String), engine: 'claude', text: q, ageS: expect.any(Number), kind: 'pane', act: '', where: 'Tim', ring: true, take: true,
     })
 
     await answer(later)
     expect(await listAgain(dial)).toEqual([])
     expect(said(dial, pane.id, 'ring')).toHaveLength(1)
     expect(dial.messages.slice(since).filter(isQuestion)).toHaveLength(1)
+    logHolds(d, pane.id)
+    window.close()
+  })
+
+  // A screen Claude Code waits on the person in, its bypass warning (#5622): the row is Harness's own line for its kind,
+  // and none of the screen's words leave the pane.
+  it('a pane\'s dialog is a row in Harness\'s own line, gone once its screen goes (#5622)', async () => {
+    const { d, desk } = await fresh()
+    const window = await LocalClient.connect(d)
+    const cwd = join(d.projectsDir, 'in-harness')
+    mkdirSync(cwd, { recursive: true })
+    const created = await window.request('agent_create', { engine: 'claude', cwd, bypassPermission: true }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId = String(created.agent.id)
+    const bound = await until('the agent to bind its conversation', async () => {
+      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list', { includeStopped: true }, 30_000)
+      const found = agents.find((agent) => agent.id === agentId)
+      return found?.sessionId && found.status === 'active' ? found : null
+    }, SEEN_MS, 500)
+    const tmuxPane = String(bound.tmuxPane)
+    const dial = await plugged(desk)
+    await listed(dial, agentId)
+
+    const open = async () => {
+      const since = dial.messages.length
+      window.send('message', { agentId, content: '!bypass' })
+      return { since, pane: await row(dial, (each) => each.agentId === agentId, 'the dialog\'s row', since) }
+    }
+    /** Esc in the pane closes the warning, and its turn goes to its end. */
+    const close = async ({ pane }: Awaited<ReturnType<typeof open>>) => {
+      const closed = dial.messages.length
+      const ended = window.next((frame) => frame.type === 'turn_ended' && frame.agentId === agentId, SEEN_MS, 'its turn ended')
+      await d.tmux.run('send-keys', '-t', tmuxPane, 'Escape')
+      await rowGone(dial, pane.id, closed)
+      await ended
+    }
+    // As the question's case: one first heard within 5 s of the plug neither rings nor opens. Opened again until it does.
+    const later = await until('a dialog past the plug\'s settle', async () => {
+      const each = await open()
+      if (each.pane.take) return each
+      await close(each)
+      return undefined
+    }, SEEN_MS)
+    const { since, pane } = later
+    expect(pane).toMatchObject({
+      id: expect.stringMatching(/^d[0-9a-f]{8}$/), agentId, engine: 'claude', text: 'Allow bypass mode?', kind: 'pane', ring: true, take: true,
+    })
+    expect(await d.capture(tmuxPane)).toContain('Bypass Permissions')
+
+    await close(later)
+    expect(await d.capture(tmuxPane)).toContain('(bypass declined)')
+    expect(await listAgain(dial)).toEqual([])
+    expect(said(dial, pane.id, 'ring', since)).toHaveLength(1)
+    // None of the screen's words went to the dial or into the daemon's log.
+    expect(JSON.stringify(dial.messages)).not.toContain('Bypass Permissions')
+    expect(d.log()).not.toContain('Bypass Permissions')
+    logHolds(d, pane.id)
+    window.close()
+  })
+
+  // Codex 0.178.0 draws its rate-limit nudge once a turn has ended (#5623): read in the window after the turn, the row
+  // is Harness's own line for a model switch, and none of the nudge's words leave the pane.
+  it('Codex\'s rate-limit nudge after a turn is a row in Harness\'s own line, gone once its screen goes (#5623)',
+    async () => {
+    const { d, desk } = await fresh()
+    const window = await LocalClient.connect(d)
+    const cwd = join(d.projectsDir, 'in-harness')
+    mkdirSync(cwd, { recursive: true })
+    const created = await window.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId = String(created.agent.id)
+    const bound = await until('the agent to bind its conversation', async () => {
+      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list',
+        { includeStopped: true }, 30_000)
+      const found = agents.find((agent) => agent.id === agentId)
+      return found?.sessionId && found.status === 'active' ? found : null
+    }, SEEN_MS, 500)
+    const tmuxPane = String(bound.tmuxPane)
+    const dial = await plugged(desk)
+    await listed(dial, agentId)
+
+    const open = async () => {
+      const since = dial.messages.length
+      window.send('message', { agentId, content: '!ratelimit' })
+      return { since, pane: await row(dial, (each) => each.agentId === agentId, 'the nudge\'s row', since) }
+    }
+    /** Esc in the pane closes the nudge, its turn already over. */
+    const close = async ({ pane }: Awaited<ReturnType<typeof open>>) => {
+      const closed = dial.messages.length
+      await d.tmux.run('send-keys', '-t', tmuxPane, 'Escape')
+      await rowGone(dial, pane.id, closed)
+    }
+    // As the question's case: one first heard within 5 s of the plug neither rings nor opens. Drawn again until it
+    // does.
+    const later = await until('a nudge past the plug\'s settle', async () => {
+      const each = await open()
+      if (each.pane.take) return each
+      await close(each)
+      return undefined
+    }, SEEN_MS)
+    const { since, pane } = later
+    expect(pane).toMatchObject({
+      id: expect.stringMatching(/^d[0-9a-f]{8}$/), agentId, engine: 'codex', text: 'Switch model?', kind: 'pane',
+      ring: true, take: true,
+    })
+    expect(await d.capture(tmuxPane)).toContain('Approaching rate limits')
+
+    await close(later)
+    expect(await listAgain(dial)).toEqual([])
+    expect(said(dial, pane.id, 'ring', since)).toHaveLength(1)
+    // None of the screen's words went to the dial or into the daemon's log.
+    for (const words of ['Approaching rate limits', 'Keep current model']) {
+      expect(JSON.stringify(dial.messages)).not.toContain(words)
+      expect(d.log()).not.toContain(words)
+    }
+    logHolds(d, pane.id)
+    window.close()
+  })
+
+  // A dialog the daemon reads before it sees its turn's start, as under load (#5682): drawn as the prompt is taken, in
+  // the window the turn before left, and that turn, which fails, written only once the row is up. Its start reaches the
+  // devices after the row; the dialog still waits, so its row stays through that start, and goes once its screen goes.
+  it('a pane dialog read before its failed turn\'s start keeps its row through that start, gone with it (#5682)',
+    async () => {
+    // The frame log names each card the devices took, on a path of its own: their `processing` card follows each start.
+    const { d, desk } = await fresh({ LOG_FRAMES: 'true' })
+    const window = await LocalClient.connect(d)
+    const cwd = join(d.projectsDir, 'in-harness')
+    mkdirSync(cwd, { recursive: true })
+    const created = await window.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId = String(created.agent.id)
+    const bound = await until('the agent to bind its conversation', async () => {
+      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list',
+        { includeStopped: true }, 30_000)
+      const found = agents.find((agent) => agent.id === agentId)
+      return found?.sessionId && found.status === 'active' ? found : null
+    }, SEEN_MS, 500)
+    const tmuxPane = String(bound.tmuxPane)
+    const dial = await plugged(desk)
+    await listed(dial, agentId)
+
+    const starts = (): number => d.log().split('\n').filter((line) => line.includes('[cable] tee processing')).length
+    const open = async () => {
+      // A turn that ends first: the daemon reads the pane in the window after it.
+      await window.turn(agentId, 'a finished turn', SEEN_MS)
+      const since = dial.messages.length
+      window.send('message', { agentId, content: '!fail nudge' })
+      const pane = await row(dial, (each) => each.agentId === agentId && each.kind === 'pane', 'the dialog\'s row',
+        since)
+      const before = starts()
+      writeFileSync(join(d.engineConfig.root, 'nudge.release'), '')
+      await until('the failed turn\'s start told to the devices', () => starts() > before, SEEN_MS, 50)
+      return { since, pane }
+    }
+    /** Esc in the pane closes the dialog, its turn already over. */
+    const close = async ({ pane }: Awaited<ReturnType<typeof open>>) => {
+      const closed = dial.messages.length
+      await d.tmux.run('send-keys', '-t', tmuxPane, 'Escape')
+      await rowGone(dial, pane.id, closed)
+    }
+    // As the question's case: one first heard within 5 s of the plug neither rings nor opens. Drawn again until it
+    // does.
+    const later = await until('a dialog past the plug\'s settle', async () => {
+      const each = await open()
+      if (each.pane.take) return each
+      await close(each)
+      return undefined
+    }, SEEN_MS)
+    const { since, pane } = later
+    expect(pane).toMatchObject({ id: expect.stringMatching(/^d[0-9a-f]{8}$/), agentId, engine: 'codex', ring: true })
+    // Its turn's start came and left the row: no frame since dropped it.
+    expect((await listAgain(dial)).map((each) => each.id)).toEqual([pane.id])
+    expect(needsFrames(dial, since).filter((frame) => !rowsOf(frame).some((each) => each.id === pane.id))).toEqual([])
+
+    await close(later)
+    expect(await listAgain(dial)).toEqual([])
+    window.close()
+  })
+
+  // Codex 0.178.0 draws its safety recourse once a turn has failed on a safety policy (#5653): that turn ends in a
+  // task_complete carrying its error and runs no Stop hook, a path the nudge's case does not take. Read in the window
+  // after the turn, the row is Harness's own line for a safety stop, and none of the recourse's words leave the pane.
+  it('Codex\'s safety stop after a failed turn is a row in Harness\'s own line, gone once its screen goes (#5653)',
+    async () => {
+    const { d, desk } = await fresh()
+    const window = await LocalClient.connect(d)
+    const cwd = join(d.projectsDir, 'in-harness')
+    mkdirSync(cwd, { recursive: true })
+    const created = await window.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId = String(created.agent.id)
+    const bound = await until('the agent to bind its conversation', async () => {
+      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list',
+        { includeStopped: true }, 30_000)
+      const found = agents.find((agent) => agent.id === agentId)
+      return found?.sessionId && found.status === 'active' ? found : null
+    }, SEEN_MS, 500)
+    const tmuxPane = String(bound.tmuxPane)
+    const dial = await plugged(desk)
+    await listed(dial, agentId)
+
+    const open = async () => {
+      const since = dial.messages.length
+      window.send('message', { agentId, content: '!safety' })
+      return { since, pane: await row(dial, (each) => each.agentId === agentId, 'the safety stop\'s row', since) }
+    }
+    /** Esc in the pane closes the recourse, its turn already over. */
+    const close = async ({ pane }: Awaited<ReturnType<typeof open>>) => {
+      const closed = dial.messages.length
+      await d.tmux.run('send-keys', '-t', tmuxPane, 'Escape')
+      await rowGone(dial, pane.id, closed)
+    }
+    // As the question's case: one first heard within 5 s of the plug neither rings nor opens. Drawn again until it
+    // does.
+    const later = await until('a safety stop past the plug\'s settle', async () => {
+      const each = await open()
+      if (each.pane.take) return each
+      await close(each)
+      return undefined
+    }, SEEN_MS)
+    const { since, pane } = later
+    expect(pane).toMatchObject({
+      id: expect.stringMatching(/^d[0-9a-f]{8}$/), agentId, engine: 'codex', text: 'Review the safety stop?',
+      kind: 'pane', ring: true, take: true,
+    })
+    expect(await d.capture(tmuxPane)).toContain('You can choose a rewrite')
+
+    await close(later)
+    expect(await d.capture(tmuxPane)).not.toContain('You can choose a rewrite')
+    expect(await listAgain(dial)).toEqual([])
+    expect(said(dial, pane.id, 'ring', since)).toHaveLength(1)
+    // The failed turn's words rang nothing of their own: no quota stop, no other row beside the recourse's.
+    expect(needsFrames(dial, since).flatMap(rowsOf).filter((each) => each.id !== pane.id)).toEqual([])
+    // None of the screen's words went to the dial or into the daemon's log.
+    for (const words of ['You can choose a rewrite', 'Give feedback']) {
+      expect(JSON.stringify(dial.messages)).not.toContain(words)
+      expect(d.log()).not.toContain(words)
+    }
     logHolds(d, pane.id)
     window.close()
   })
@@ -808,7 +1154,7 @@ describe('the Needs you rows of a round dial', () => {
     // Whole: Voice and Clarify at once, as the core says the pane's engine runs, and no `once`.
     expect(await row(dial, (each) => each.id === id, 'the row')).toEqual({
       id, agentId, name: expect.any(String), machine: expect.any(String), engine: 'claude', text: WAITING,
-      ageS: expect.any(Number), kind: 'card', act: 'vc', where: 'Harness', ring: true, take: true,
+      ageS: expect.any(Number), kind: 'card', act: 'vc', where: 'Tim', ring: true, take: true,
     })
 
     const pressed = dial.messages.length
@@ -835,7 +1181,8 @@ describe('the Needs you rows of a round dial', () => {
   })
 
   // A working Claude Code takes a delivery typed into its turn as that turn's follow-up (#4836, #4850, typed_mid_turn):
-  // the words reach it at once, well before the 20 s take-back (PANE_QUEUED_MS), and the card goes as at its prompt.
+  // the words reach it at once, logged reached and never queued (PANE_QUEUED_MS), and the card goes as at its prompt. The
+  // log line says it, not a clock: a bound of PANE_QUEUED_MS from the press would count the upload and its transcription.
   it('a Harness pane at work: Voice on its card goes into the running turn at once, the words land in the pane once, and the card closes', async () => {
     const { d, desk } = await freshHearing()
     const dial = await plugged(desk)
@@ -848,10 +1195,8 @@ describe('the Needs you rows of a round dial', () => {
     const id = await rung(d, caller, cwd)
     await row(dial, (each) => each.id === id && each.act === 'vc', 'Voice on the row')
     const pressed = dial.messages.length
-    const pressedAt = Date.now()
     const heard = await reply(dial, agentId, id, 'reply-1')
     expect(heard).toMatchObject({ t: 'voice.transcript', agentId, text: WORDS })
-    expect(Date.now() - pressedAt).toBeLessThan(PANE_QUEUED_MS)
     const taken = await until('the words in the pane', () => prompts(d, sessionId).find((prompt) => prompt.includes(WORDS)), 30_000, 100)
     expect(taken.startsWith(WORDS)).toBe(true)
     expect(taken).toContain(`My reply to your dial notice ${id}, asked `)
@@ -862,18 +1207,21 @@ describe('the Needs you rows of a round dial', () => {
     await closed(d, 'voice')
     await until('"[device] pane words · reached" in the daemon\'s log', () => d.log().includes('[device] pane words · reached'), 30_000, 50)
 
-    // Typed once: no Enter or paste again, and the dial was told nothing else.
+    // Typed once: no Enter or paste again, and the dial was told nothing else. A press is answered once, so reached
+    // logged means it was not answered queued first.
     expect(prompts(d, sessionId).filter((prompt) => prompt.includes(WORDS))).toHaveLength(1)
-    expect(d.log()).not.toContain('[device] pane words · busy')
+    expect(d.log()).not.toContain('[device] pane words · queued')
     expect(await listAgain(dial)).toEqual([])
     expect(said(dial, id, 'ring')).toHaveLength(1)
     logHolds(d, id)
   })
 
-  // A person's draft in the pane's box holds a delivery, which would be typed into it and sent with it (#4843): still
-  // held at 20 s it is taken back, as the person most likely moved on (PANE_QUEUED_MS), and the dial says the sentence
-  // it already says of a busy agent.
-  it('a Harness pane whose box holds the person\'s draft: Voice on its card is taken back after 20 s, the dial says it is busy, and the draft and the card stay', async () => {
+  // A person's draft in the pane's box holds a delivery, which would be typed into it and sent with it (#4843): the core
+  // keeps the words and types them once the box is empty (lib/sessionInput.ts, BOX_NOT_EMPTY). Heard queued and nothing
+  // more for PANE_QUEUED_MS, the press is answered as sent and its card goes, as a press again would send the words
+  // twice. #4859 took a delivery still held at 20 s back and said its agent was busy, a second busy check on top of the
+  // core's own delivery that #5173 removed.
+  it('a Harness pane whose box holds the person\'s draft: Voice on its card is answered queued and the card closes, the draft stays as typed, and the words go in once the person clears it, once', async () => {
     const { d, desk } = await freshHearing()
     const dial = await plugged(desk)
     const { agentId, sessionId, tmuxPane, caller, cwd } = await inHarness(d, dial, 'in-harness')
@@ -882,23 +1230,36 @@ describe('the Needs you rows of a round dial', () => {
     await until('the draft to be drawn', async () => (await d.capture(tmuxPane)).includes(draft) || null, 15_000, 250)
 
     const id = await rung(d, caller, cwd)
-    const card = await row(dial, (each) => each.id === id && each.act === 'vc', 'Voice on the row')
+    await row(dial, (each) => each.id === id && each.act === 'vc', 'Voice on the row')
+    const pressed = dial.messages.length
     const pressedAt = Date.now()
-    const answer = await reply(dial, agentId, id, 'reply-1')
-    expect(answer).toMatchObject({ t: 'voice.error', uploadId: 'reply-1', message: `${String(card.name)} is busy. Say it when it is done.` })
-    // Its 20 s run from the send, after the words were heard: later than the press.
+    const heard = await reply(dial, agentId, id, 'reply-1')
+    expect(heard).toMatchObject({ t: 'voice.transcript', agentId, text: WORDS })
+    // Its wait runs from the send, after the words were heard: later than the press.
     expect(Date.now() - pressedAt).toBeGreaterThanOrEqual(PANE_QUEUED_MS)
-    await until('"[device] pane words · busy" in the daemon\'s log', () => d.log().includes('[device] pane words · busy'), 30_000, 50)
+    // Queued, so the card went before the dial heard the words were sent.
+    const before = needsFrames(dial, pressed).filter((frame) => dial.messages.indexOf(frame) < dial.messages.indexOf(heard))
+    expect(before.at(-1)).toMatchObject({ total: 0, items: [] })
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'voice')
+    await until('"[device] pane words · queued" in the daemon\'s log', () => d.log().includes('[device] pane words · queued'), 30_000, 50)
 
-    // Nothing reached the pane, the draft is as the person typed it, and the card is there as it was, for the person to
-    // say it again.
+    // Nothing reached the pane while the draft is there, and the draft is as the person typed it.
     expect(prompts(d, sessionId).filter((prompt) => prompt.includes(WORDS))).toEqual([])
     const pane = await d.capture(tmuxPane)
     expect(pane.split('\n').filter((line) => line.includes(draft))).toHaveLength(1)
     expect(pane).not.toContain(WORDS)
-    expect(await open(d, caller, cwd)).toEqual([id])
-    expect(await listAgain(dial)).toMatchObject([{ id, agentId, kind: 'card', act: 'vc' }])
-    expect(closes(d)).toEqual([])
+
+    // The person deletes the draft: the core, reading the box each second, types the words it held, once.
+    await d.tmux.run('send-keys', '-t', tmuxPane, ...Array<string>(draft.length).fill('BSpace'))
+    const taken = await until('the words in the pane', () => prompts(d, sessionId).find((prompt) => prompt.includes(WORDS)), 30_000, 100)
+    expect(taken.startsWith(WORDS)).toBe(true)
+    expect(taken).toContain(`My reply to your dial notice ${id}, asked `)
+    expect(prompts(d, sessionId).filter((prompt) => prompt.includes(WORDS))).toHaveLength(1)
+    // The press was answered once, at queued: what the core did with the words after that tells the dial nothing.
+    expect(d.log()).not.toContain('[device] pane words · busy')
+    expect(d.log()).not.toContain('[device] pane words · reached')
+    expect(await listAgain(dial)).toEqual([])
     expect(said(dial, id, 'ring')).toHaveLength(1)
     logHolds(d, id)
   })

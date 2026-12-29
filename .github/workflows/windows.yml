@@ -89,16 +89,49 @@ jobs:
       REAL_BUILD_SPECS: src/lib/hostMove/hostMove.real.spec.ts src/lib/ptyHost/drain.spec.ts src/lib/windows/ptyInstall.windows.real.spec.ts src/scripts/installPs1.spec.ts src/testing/windowsPowerShell.spec.ts
     steps:
       # The head ci.yml tested: a pull request's own head, not GitHub's merge commit; else the run's commit.
-      - uses: actions/checkout@v7
-        with:
+      # Some checkouts stand still until the job's own limit, without a word (#6389): one is ended after 3 minutes, three
+      # times what the longest good one takes, and tried once more. A second failure fails the job; a cancelled run tries
+      # no more. An action of our own can't hold these steps, since it would need the checkout first.
+      - &checkout
+        name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &checkout-of
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - &checkout-cut
+        name: End the cut checkout
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          echo '::warning::This checkout failed or stood still for 3 minutes: it is tried once more.'
+          # The second try starts in a quiet folder: a process that stands in the workspace is ended, by its pid.
+          if [ -d /proc ]; then
+            for at in /proc/[0-9]*/cwd; do
+              case "$(readlink "$at" || true)/" in
+                "$GITHUB_WORKSPACE"/*) pid="${at#/proc/}"; kill -9 "${pid%/cwd}" || true ;;
+              esac
+            done
+          else
+            for pid in $(lsof -t -a -d cwd +d "$GITHUB_WORKSPACE" || true); do kill -9 "$pid" || true; done
+          fi
+      - &checkout-again
+        name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *checkout-of
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: actions/setup-node@v7
         with:
-          # Same runtime pin as release.yml / ci.yml.
-          node-version: 24.22.2
+          # The runtime pin, the root .node-version.
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: cli/package-lock.json
       # The pinned ConPTY payload (pty/scripts/fetch-conpty.ps1): its hash is checked on every run.
@@ -209,7 +242,7 @@ jobs:
         run: |
           # Read from the commit under test: GitHub takes this file from the merge commit, but the checkout is the pull
           # request's own head, and a list written here would run main's specs against the head's older code (#4939).
-          $paths = @(python -c "import importlib.util as u, sys; s = u.spec_from_file_location('ci_plan', sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print('\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))" ../scripts/ci-plan.py $env:REAL_BUILD_SPECS)
+          $paths = @(python -I -c "import atexit, importlib.util as u, shutil, sys, tempfile; sys.pycache_prefix = tempfile.mkdtemp(); sys.dont_write_bytecode = True; atexit.register(shutil.rmtree, sys.pycache_prefix, True); s = u.spec_from_file_location('ci_plan', sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print('\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))" ../scripts/ci-plan.py $env:REAL_BUILD_SPECS)
           if ($LASTEXITCODE -ne 0 -or $paths.Count -eq 0) { throw "scripts/ci-plan.py gave no Windows spec list (exit $LASTEXITCODE)" }
           npx vitest run @paths --maxWorkers=1
       # The dial end to end (e2e/dialWindows.e2e.ts): a daemon from the run's bundle in a temp root, and a stand-in dial
@@ -310,18 +343,17 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      NODE_VERSION: v24.22.2
       CLI_VERSION: 0.0.0-dev.ci${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: cli/package-lock.json
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ matrix.artifact }}
           path: ${{ runner.temp }}/pty-payload
@@ -336,6 +368,12 @@ jobs:
       - name: Fetch Node for Windows, checked against nodejs.org's SHASUMS256.txt
         shell: pwsh
         run: |
+          # The Node the install ships is the runtime pin, the root .node-version (X.Y.Z), as setup-node's above.
+          $pin = (Get-Content .node-version -Raw).Trim()
+          # Checked before a URL or GITHUB_ENV takes it: a line break would set another variable for every later step.
+          if ($pin -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw '.node-version is not X.Y.Z' }
+          $env:NODE_VERSION = "v$pin"
+          "NODE_VERSION=$env:NODE_VERSION" >> $env:GITHUB_ENV
           $zip = "node-$env:NODE_VERSION-win-${{ matrix.arch }}.zip"
           Invoke-WebRequest "https://nodejs.org/dist/$env:NODE_VERSION/$zip" -OutFile "$env:RUNNER_TEMP\$zip"
           $sums = (Invoke-WebRequest "https://nodejs.org/dist/$env:NODE_VERSION/SHASUMS256.txt").Content

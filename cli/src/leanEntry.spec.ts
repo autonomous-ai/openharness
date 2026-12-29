@@ -6,6 +6,7 @@
  * one of them, 8 to 19 MiB each, measured 2026-10-05).
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -16,6 +17,7 @@ import { getCurrentTest } from 'vitest/suite'
 import { LEAN_CORE_ENTRY, LEAN_ENTRY, readLeanBundle, writeLeanBundle } from './harnessd/leanBundle.js'
 import { PROBE_ANSWER } from './harnessd/reexec.js'
 import { KNOWN_SERVICES, SERVICE_HOSTS } from './harnessd/services.js'
+import { STUCK_EXIT } from './lib/windows/__fixtures__/stuckExit.js'
 
 const CLI_ROOT = fileURLToPath(new URL('..', import.meta.url))
 // The updater, beside the services the core knows: the master runs it (harnessd/services.ts `UPDATER_HOST`).
@@ -39,13 +41,27 @@ describe('the lean bundle a release carries', () => {
   beforeAll(() => {
     scratch = mkdtempSync(join(tmpdir(), 'lean-entry-'))
     execFileSync(process.execPath, ['build-bundle.mjs'], {
-      cwd: CLI_ROOT, env: { ...process.env, BUNDLE_OUT_DIR: join(scratch, 'build') }, stdio: 'pipe', timeout: BUILD_MS,
+      cwd: CLI_ROOT, stdio: 'pipe', timeout: BUILD_MS,
+      // With no helper named, as a build from source has it.
+      env: { ...process.env, HARNESS_PROCESS_IMAGES_ARTIFACT: undefined, HARNESS_REQUIRE_PROCESS_IMAGES: undefined, BUNDLE_OUT_DIR: join(scratch, 'build') },
     })
     const lean = readLeanBundle(readFileSync(join(scratch, 'build', 'cli.js')))!
     files = new Map([...lean.files].map(([name, code]) => [name, code.toString('utf8')]))
     entry = writeLeanBundle(join(scratch, 'lean'), lean)
   }, BUILD_MS)
   afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
+
+  it.runIf(process.platform === 'darwin')('carries both of a Mac\'s native helpers whole, built from source with none named', () => {
+    const cli = readFileSync(join(scratch, 'build', 'cli.js'), 'utf8')
+    // As scripts/lib/processImageBundle.mjs writes them: the process helper's size comes first, the /dev watch's hash.
+    for (const first of ['size', 'sha256']) {
+      const text = new RegExp(`\\{\\\\?"schema\\\\?":1,\\\\?"${first}\\\\?":[^}]*\\}`).exec(cli)?.[0].replaceAll('\\', '')
+      expect(text, `the helper whose ${first} comes first`).toBeDefined()
+      const helper = JSON.parse(text!) as { size: number, sha256: string, base64: string }
+      const bytes = Buffer.from(helper.base64, 'base64')
+      expect([bytes.length, createHash('sha256').update(bytes).digest('hex')]).toEqual([helper.size, helper.sha256])
+    }
+  })
 
   /** The files a process loads: the entry, its runner's file, and what they import, but not what they
    *  import only when asked (another role's runner). */
@@ -148,8 +164,9 @@ describe('the lean bundle a release carries', () => {
   })
 
   it('runs a core only from the core\'s entry, only for the cli.js its master read it from, and says so otherwise', () => {
-    const run = (file: string, command: string) => spawnSync(process.execPath, [join(dirname(entry), file), command], {
-      env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), ADAPTER_DATA_DIR: join(scratch, 'data') }, encoding: 'utf8', timeout: 30_000,
+    // Each refusal ends by itself: process.exit can hang in Node (#5775).
+    const run = (file: string, command: string, env: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, ['--import', STUCK_EXIT, join(dirname(entry), file), command], {
+      env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), ADAPTER_DATA_DIR: join(scratch, 'data'), ...env }, encoding: 'utf8', timeout: 30_000,
     })
     const core = run(LEAN_CORE_ENTRY, '__run')
     expect(core.status).toBe(2)
@@ -163,6 +180,14 @@ describe('the lean bundle a release carries', () => {
     const services = run(LEAN_ENTRY, '__run')
     expect(services.status).toBe(2)
     expect(services.stderr).toContain('__run is the CLI\'s (cli.js)')
+    const master = run(LEAN_ENTRY, '__harnessd')
+    expect(master.status).toBe(2)
+    expect(master.stderr).toContain('the lean bundle runs a master only for the cli.js it was read from')
+    if (process.platform !== 'win32') return
+    // #5070: a path off this computer, which only Windows refuses.
+    const shared = '\\\\127.0.0.1\\x\\cli.js'
+    expect(run(LEAN_ENTRY, '__harnessd', { HARNESSD_BUNDLE: shared })).toMatchObject({ status: 2, stderr: '[harnessd] HARNESSD_BUNDLE must be a full path on this computer.\n' })
+    expect(run(LEAN_CORE_ENTRY, '__run', { HARNESSD_CORE_SCRIPT: shared })).toMatchObject({ status: 2, stderr: '[harnessd] HARNESSD_CORE_SCRIPT must be a full path on this computer.\n' })
   })
 
   it('brings no zod to the master, search, the updater or the edge host', () => {

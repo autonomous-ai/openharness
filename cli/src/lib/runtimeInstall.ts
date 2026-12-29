@@ -6,7 +6,7 @@ import { env } from '../config/env.js'
 import { gridAvailable, gridChildEnv, gridCommand, gridVersion, managedGridPath, meetsVersionFloor } from './gridExec.js'
 import { installGrid } from './gridInstall.js'
 import { followWindowsGridPin } from './gridWindowsPin.js'
-import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf } from './nodeRuntime.js'
+import { MINIMUM_NODE_MAJOR, compareNodeVersions, managedNodePath, nodeVersionOf } from './nodeRuntime.js'
 import { removeQuietly } from './removePath.js'
 import { atomicWriteFile } from './secureState.js'
 import { RUNTIME_DOWNLOAD_LIMITS, downloadVerified } from './selfUpdate.js'
@@ -19,7 +19,8 @@ import { systemProgram } from './windows/powershell.js'
  * so a computer installed before the product owned its Node keeps a launcher that execs a bare `node`
  * (or an absolute path to a system Node that may since have been removed), and stays broken until
  * somebody re-runs an installer by hand. Doing it here means `harness start` and the post-update
- * restart repair the machine themselves.
+ * restart repair the machine themselves, and the updater moves an installed managed Node to the
+ * version the runtime manifest pins ([ensureNodeFollowsPin]).
  *
  * Everything in this file is best-effort and returns rather than throws: a daemon must not fail to
  * start because a download failed. It keeps running on the interpreter it already has, and tries
@@ -142,15 +143,19 @@ interface ManagedArchive {
   /** What this daemon already resolved to under the runtime dir, or null when nothing is there. */
   installed: () => string | null
   /**
-   * Whether an installed runtime that is not the manifest's version is replaced. Node stops at "one
-   * is installed" — which version is the installer's business, and a daemon must not swap the
-   * interpreter it is running on — except below [MINIMUM_NODE_MAJOR] ([ensureNodeMeetsMinimum]). The
-   * grid follows the PIN: the manifest names the version this build of the CLI drives, and a pin that
-   * moved must reach a machine that already has an older one.
+   * Whether an installed runtime that is not the manifest's version is replaced: a pin that moved must
+   * reach a machine that already has an older one. The grid always follows it: the manifest names the
+   * version this build of the CLI drives. Node follows it only in the updater, and only up
+   * ([ensureNodeFollowsPin]): a daemon must not swap the interpreter it is running on, so the new Node is
+   * named only together with a staged build, on its probation. A start only installs a Node where there
+   * is none ([ensureManagedRuntime]).
    */
   followsPin: boolean
   /** A version the manifest may not go below — this daemon's floor, which a manifest cannot lower. */
   acceptsVersion?: (version: string) => boolean
+  /** Whether the installed runtime is moved to the manifest's [version]; left out, to any but its own. Node is never
+   *  moved down, nor to the version it has ([ensureNodeFollowsPin]). */
+  movesTo?: (version: string) => boolean
   /** Does the laid-down binary run on this computer? Asked before the pointer is written. */
   runs: (binary: string) => Promise<boolean>
   /**
@@ -171,10 +176,11 @@ interface ManagedArchive {
 /** A manifest that does not answer must not hold up a start or an update for as long as the OS keeps a socket. */
 const MANIFEST_TIMEOUT_MS = 15_000
 
-/** Why a runtime was not moved to what the manifest names. 'unmanaged' is [ensureNodeMeetsMinimum]'s alone. */
+/** Why a runtime was not moved to what the manifest names. 'unmanaged' is [ensureNodeFollowsPin]'s alone. */
 export type NodeMigrationReason = 'no-manifest-entry' | 'manifest-unreachable' | 'download-failed' | 'does-not-run' | 'unmanaged'
 
-type ArchiveResult = { path: string | null; reason: Exclude<NodeMigrationReason, 'unmanaged'> | null }
+/** `version`: the manifest's, once it was read and accepted; null before. */
+type ArchiveResult = { path: string | null; reason: Exclude<NodeMigrationReason, 'unmanaged'> | null; version: string | null }
 
 /**
  * The staging folders of processes that are gone: a core that exited in the middle of an unpack (an
@@ -202,7 +208,8 @@ function processAlive(pid: number): boolean {
  * Install [spec]'s runtime from its manifest, or move to the version the manifest pins, or leave it
  * be. `path` is the binary this daemon should use — which is whatever it already had whenever the
  * manifest, the download or the unpacked binary cannot be trusted — or null when there is nothing;
- * `reason` says why it stopped short of the manifest's, and is null when it did not.
+ * `reason` says why it stopped short of the manifest's, and is null when it did not; `version` is the
+ * manifest's.
  *
  * Everything here is best-effort and returns rather than throws: a daemon must not fail to start
  * because a download failed.
@@ -210,7 +217,8 @@ function processAlive(pid: number): boolean {
 async function ensureManagedArchive(spec: ManagedArchive): Promise<ArchiveResult> {
   sweepStaging(spec.name)
   const installed = spec.installed()
-  const kept = (reason: ArchiveResult['reason']): ArchiveResult => ({ path: installed, reason })
+  let version: string | null = null
+  const kept = (reason: ArchiveResult['reason']): ArchiveResult => ({ path: installed, reason, version })
   if (installed && !spec.followsPin) return kept(null)
   const key = platformKey()
   if (!key) return kept('no-manifest-entry')
@@ -224,6 +232,8 @@ async function ensureManagedArchive(spec: ManagedArchive): Promise<ArchiveResult
     const artifact = artifactFor(await response.json(), spec.name, key)
     if (!artifact) return kept('no-manifest-entry')
     if (spec.acceptsVersion && !spec.acceptsVersion(artifact.version)) return kept('no-manifest-entry')
+    version = artifact.version
+    if (installed && spec.movesTo && !spec.movesTo(artifact.version)) return kept(null)
     failure = 'download-failed'
 
     const target = join(env.ADAPTER_RUNTIME_DIR, `${spec.name}-${artifact.version}-${key}`)
@@ -280,7 +290,7 @@ async function ensureManagedArchive(spec: ManagedArchive): Promise<ArchiveResult
     if (!spec.leavesPointer) atomicWriteFile(join(env.ADAPTER_RUNTIME_DIR, `current-${spec.name}`), `${binary}${layout.eol}`, 'cache', { durable: true })
     spec.log(`  ✓ ${spec.label} runtime ready (${artifact.version})`)
     if (spec.retiresSuperseded) retireSuperseded(spec.name, key, target, installed)
-    return { path: binary, reason: null }
+    return { path: binary, reason: null, version }
   } catch {
     return kept(failure)
   }
@@ -335,43 +345,48 @@ function nodeArchive(log: (message: string) => void): Omit<ManagedArchive, 'foll
  * no runtime could be provisioned — callers keep whatever interpreter they already have.
  *
  * Idempotent and cheap once installed: [managedNodePath] returning a path under the runtime directory
- * means the work is already done, and nothing is fetched.
+ * means the work is already done, and nothing is fetched. It never moves an installed Node: that is the
+ * updater's, with a staged build ([ensureNodeFollowsPin]).
  */
 export async function ensureManagedRuntime(log: (message: string) => void = () => {}): Promise<string | null> {
   return (await ensureManagedArchive({ ...nodeArchive(log), followsPin: false })).path
 }
 
 /**
- * Lay down the manifest's Node when the managed one is below [MINIMUM_NODE_MAJOR] — the one time a Node that is
- * already installed is replaced. `node` is the managed Node to run on next: the new one, once it has answered
- * `--version`, or on any failure the one already there, with `reason` saying why it stayed. Nothing is fetched while
- * the installed Node meets the minimum. A computer on a Node the product did not lay down is left alone, and `reason`
- * is 'unmanaged' when that Node ([running], this process's) is too old.
+ * Lay down the Node the runtime manifest pins when the managed one is below it: an installed Node follows the pin up,
+ * never down, and never to a major below [MINIMUM_NODE_MAJOR]. `node` is the managed Node to run on next: the new one,
+ * once it has answered `--version`, or the one already there, when it is the pin or above it, or on any failure, with
+ * `reason` saying why it stayed. `pin` is the manifest's version, once it was read and accepted. Only the manifest is
+ * read while the installed Node is at or above the pin. A computer on a Node the product did not lay down (one on
+ * PATH, or anywhere outside the runtime folder) is left alone, and `reason` is 'unmanaged' when that Node ([running],
+ * this process's) is too old.
  *
  * `current-node` is left as it is: what starts the daemon next reads it, so it may name the new Node only together
  * with a build staged on probation, whose rollback takes it back (lib/selfUpdate.ts `startSelfUpdater`).
  */
-export async function ensureNodeMeetsMinimum(
+export async function ensureNodeFollowsPin(
   log: (message: string) => void,
   { timeoutMs, running = process.versions.node }: { timeoutMs?: number; running?: string } = {},
-): Promise<{ node: string | null; reason: NodeMigrationReason | null }> {
+): Promise<{ node: string | null; reason: NodeMigrationReason | null; pin: string | null }> {
   const spec = nodeArchive(log)
   const installed = spec.installed()
   if (!installed) {
     const tooOld = Number(running.split('.')[0]) < MINIMUM_NODE_MAJOR
     if (tooOld) log(`  ✗ Node ${running} is not the Harness runtime, and is older than ${MINIMUM_NODE_MAJOR}`)
-    return { node: null, reason: tooOld ? 'unmanaged' : null }
+    return { node: null, reason: tooOld ? 'unmanaged' : null, pin: null }
   }
-  if ((nodeMajorOf(installed) ?? 0) >= MINIMUM_NODE_MAJOR) return { node: installed, reason: null }
+  // A managed Node in a folder of another name has no version to compare: the pin is laid down beside it.
+  const at = nodeVersionOf(installed)
   const result = await ensureManagedArchive({
     ...spec,
     followsPin: true,
-    acceptsVersion: (version) => Number(/^v?(\d+)\./.exec(version)?.[1] ?? 0) >= MINIMUM_NODE_MAJOR,
+    acceptsVersion: (version) => compareNodeVersions(version, `${MINIMUM_NODE_MAJOR}.0.0`) >= 0,
+    movesTo: (version) => at === null || compareNodeVersions(version, at) > 0,
     manifestTimeoutMs: timeoutMs,
     leavesPointer: true,
   })
   if (result.reason) log(`  ✗ Node stays on the one installed: ${result.reason}`)
-  return { node: result.path, reason: result.reason }
+  return { node: result.path, reason: result.reason, pin: result.version }
 }
 
 /**

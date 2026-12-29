@@ -1,17 +1,10 @@
 import { cleanUsageContext, HEALTH_MEASURES, CLI_REPORT_FAILURES } from './productHealthContract.js'
-import { PRODUCT_USAGE_ADD_PHONE_METRICS, PRODUCT_USAGE_ADD_PHONE_PAIRED_METRICS, PRODUCT_USAGE_HACHI_METRICS, PRODUCT_USAGE_PHONE_OFFER_SKIP_METRICS, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_UI_METRICS,
+import { PRODUCT_USAGE_ADD_PHONE_METRICS, PRODUCT_USAGE_ADD_PHONE_PAIRED_METRICS, PRODUCT_USAGE_LAYOUT_METRICS, PRODUCT_USAGE_PHONE_OFFER_SKIP_METRICS, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_UI_METRICS,
   type ProductUsageReport } from './productUsageContract.js'
 
 // The revision of the names this check forwards is on every answer of its route, the door's own too (core/api.ts
 // `APP_USAGE_VOCABULARY`): raise it there with each name the Desktop gates on it, beside the names here. The gateway
 // runs this check (gateway/accountRoutes.ts); the core's process loads none of it.
-
-/** The Hachi counters a window counts; the rest of `PRODUCT_USAGE_HACHI_METRICS` are the daemon's own. */
-const APP_HACHI_METRICS = [
-  'ui_desktop_hachi_switch_on', 'ui_desktop_hachi_switch_off', 'ui_desktop_hachi_open_shortcut', 'ui_desktop_hachi_open_tab',
-  'ui_desktop_hachi_open_palette', 'ui_desktop_hachi_open_welcome', 'hachi_notice_goal_done',
-  'hachi_open_failed_home_asleep', 'hachi_open_failed_create_failed',
-] as const satisfies readonly (typeof PRODUCT_USAGE_HACHI_METRICS)[number][]
 
 // hn's counts reach the daemon's own queue only through hn's `product_observe`; no app can file them.
 const uiMetrics = new Set<string>(PRODUCT_USAGE_UI_METRICS.filter(metric => !metric.startsWith('ui_tui_')))
@@ -22,9 +15,14 @@ const desktopMetrics = new Set<string>([
   ...PRODUCT_USAGE_PHONE_OFFER_SKIP_METRICS,
   // The only agent browser name an app files; the rest are the daemon's own.
   'agent_browser_opened',
-  ...APP_HACHI_METRICS,
+  ...PRODUCT_USAGE_LAYOUT_METRICS,
   ...HEALTH_MEASURES.map(measure => `health_desktop_${measure}`),
   ...CLI_REPORT_FAILURES.map(reason => `health_desktop_report_failure_${reason}`),
+])
+// Only the macOS Desktop watches its window for stalls.
+const macosDesktopMetrics = new Set<string>([
+  ...desktopMetrics,
+  ...PRODUCT_USAGE_METRICS.filter(metric => metric.startsWith('health_desktop_stall_')),
 ])
 const knownMetrics = new Set<string>(PRODUCT_USAGE_METRICS)
 const fields = new Set(['schemaVersion', 'revision', 'id', 'day', 'counters', 'context'])
@@ -57,7 +55,7 @@ export function appProductUsageReport(value: unknown): ProductUsageReport | unde
         || Object.keys(context).some(key => !contextFields.has(key)) || context.surface !== 'desktop') return
     const clean = cleanUsageContext(context)
     if (!clean || clean.release !== context.release) return
-    allowed = desktopMetrics
+    allowed = clean.platform === 'macos' ? macosDesktopMetrics : desktopMetrics
   }
   const all = Object.entries(value.counters)
   const known = all.filter(([key]) => knownMetrics.has(key))
@@ -68,7 +66,7 @@ export function appProductUsageReport(value: unknown): ProductUsageReport | unde
   if (known.length === all.length) return value as unknown as ProductUsageReport
   const counters = Object.fromEntries(known) as Record<string, number>
   // Only a Desktop report has a surface to count it under, as at the backend.
-  if (allowed === desktopMetrics) counters.health_desktop_report_unknown_metric = 1
+  if (allowed !== uiMetrics) counters.health_desktop_report_unknown_metric = 1
   return { ...value, counters } as unknown as ProductUsageReport
 }
 

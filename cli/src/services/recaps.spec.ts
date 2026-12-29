@@ -66,7 +66,7 @@ describe('the recaps', () => {
     expect(recaps.port.recaps('s1')).toMatchObject({ busy: false, history: [summary], fullTexts: ['The fix is in. Tests pass.'] })
   })
 
-  it('streams no card with no device watching, and still cuts the recap for the apps', async () => {
+  it('streams no card with no device watching, the turn\'s start for this computer\'s devices alone, and still cuts the recap for the apps', async () => {
     vi.useFakeTimers()
     const { core, tell } = setup()
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -74,7 +74,7 @@ describe('the recaps', () => {
     tell({ kind: 'events', session: s1, events: [ended], replay: false }, nobody)
     await quietWindow()
     expect(core.clients.turnSummary).toHaveBeenCalled()
-    expect(core.clients.turnCard).not.toHaveBeenCalled()
+    expect(vi.mocked(core.clients.turnCard).mock.calls.map(([frame]) => frame.payload)).toEqual([{ kind: 'turn_started', unstreamed: true }])
   })
 
   it('beats a busy card only while the core says the turn is verifiably working', () => {

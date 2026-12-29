@@ -1,12 +1,13 @@
 /**
  * Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md), on real daemons: two
  * machines of one account linked over the fake relay (harness/fleet.ts), Agent Messages on, and two tabs of the
- * account's own, each with its leader by the tab setting: `app` on A (`lead`, its leader, and `other`) and `web` on B
- * (`builder`, and `pm`, its leader: the PM's case). No harness shares a tab with one on the other computer, so each
+ * account's own, with no leader (docs/plans/2026-12-11-remove-tab-leader-design.md): `app` on A (`lead` and `other`)
+ * and `web` on B (`builder`, and `pm`: the PM's case). No harness shares a tab with one on the other computer, so each
  * thing here crosses both a computer and a tab. Every harness is named `Name-xxxx` (its title and the first 4 characters
  * of its id) in `harness send`, `show` and `keys`, and in a message's header. The fake engines draw the dialogs the CLIs
- * draw and take digits as they do (harness/fakeEngine.mjs). A refused key command presses nothing: the target's
- * composer stays empty.
+ * draw and take digits as they do (harness/fakeEngine.mjs). Any harness of the account presses keys in any other, a PM
+ * too: joining.md's rule, not the product, keeps harnesses out of the PM's tab. A refused key command presses nothing:
+ * the target's composer stays empty.
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -52,6 +53,8 @@ const history = async (client: LocalClient) =>
 describe('Agent Messages across two computers and two tabs of one account, end to end', () => {
   let fleet: Fleet
   let onA: LocalClient, onB: LocalClient
+  /** The Desktop's case (#5299): a window on A selected onto B, on the relay entry A's messages service reaches B by. */
+  let watchingB: LocalClient
   let lead: Record<string, any>, other: Record<string, any>, builder: Record<string, any>, pm: Record<string, any>
   /** Every harness's one name, as an agent reads it. */
   const name = (agent: Record<string, any>, title: string) => `${title}-${String(agent.id).slice(0, 4)}`
@@ -65,6 +68,7 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     await Promise.all([kept(a.daemon), kept(b.daemon)])
     onA = await LocalClient.connect(a.daemon, { machineId: a.machineId })
     onB = await LocalClient.connect(b.daemon, { machineId: b.machineId })
+    watchingB = await LocalClient.connect(a.daemon, { machineId: b.machineId })
     lead = await create(a.daemon, onA, 'lead')
     other = await create(a.daemon, onA, 'other')
     builder = await create(b.daemon, onB, 'builder')
@@ -73,8 +77,8 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     const pane = (machineId: string, agent: Record<string, any>) => ({ machineId, agentId: agent.id })
     backend.agentMessages = { revision: 1, machines: [{ machineId: a.machineId, name: a.name }, { machineId: b.machineId, name: b.name }],
       tabs: [
-        { id: 'app', name: 'app', leader: pane(a.machineId, lead), panes: [pane(a.machineId, lead), pane(a.machineId, other)] },
-        { id: 'web', name: 'web', leader: pane(b.machineId, pm), panes: [pane(b.machineId, builder), pane(b.machineId, pm)] },
+        { id: 'app', name: 'app', panes: [pane(a.machineId, lead), pane(a.machineId, other)] },
+        { id: 'web', name: 'web', panes: [pane(b.machineId, builder), pane(b.machineId, pm)] },
       ] }
     // Each computer has learned the other's names: B's harnesses by their names on A, A's on B.
     for (const [client, me, want] of [[onA, lead, builderName], [onB, pm, leadName]] as const) {
@@ -87,7 +91,7 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     }
   }, 300_000)
   afterAll(async () => {
-    onA?.close(); onB?.close()
+    onA?.close(); onB?.close(); watchingB?.close()
     await fleet?.close()
   })
   beforeEach(() => onTestFailed(() => {
@@ -116,6 +120,7 @@ describe('Agent Messages across two computers and two tabs of one account, end t
   ])('a message across tabs and computers, %s, is delivered once and logged under both ends\' tabs', async (_way, ends) => {
     const { from, fromName, to, toName, fromTab, toTab, sender, receiver, machine } = ends()
     const text = `From ${fromTab} to ${toTab}: the review is in.`
+    const watched = watchingB.frames.length
     const started = receiver.next((frame) => isTurn('turn_started', to.id)(frame) && String(frame.payload?.userMessage ?? '').includes(text),
       60_000, 'the message to start its turn')
     const ended = started.then(() => receiver.next(isTurn('turn_ended', to.id), 60_000, 'the message\'s turn to end'))
@@ -136,6 +141,46 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     expect((await history(sender)).filter((m) => m.id === id)).toEqual([expect.objectContaining({ tabId: fromTab, otherTabs: { way: 'to', tabIds: [toTab] } })])
     expect(delivered.statuses).toEqual([expect.objectContaining({ agentId: to.id, state: 'delivered' })])
     expect((await history(receiver)).filter((m) => m.id === id)).toEqual([expect.objectContaining({ tabId: toTab, otherTabs: { way: 'from', tabIds: [fromTab] } })])
+    // What A's messages service sends B (A→B its who and deliver, B→A its status push) is answered down the entry the
+    // window watching B shares: that window reads none of those answers, and its own still come (#5299).
+    expect(watchingB.frames.slice(watched).filter((frame) => frame.type === 'agent_messages_result')).toEqual([])
+    const listed = await watchingB.request<{ agents: Array<{ id: string }> }>('agents_list', {}, 30_000)
+    expect(listed.agents.map((agent) => agent.id)).toContain(builder.id)
+  })
+
+  it.each([
+    ['on the sender\'s computer', () => ({ to: other, toName: otherName, receiver: onA })],
+    ['on the other computer', () => ({ to: builder, toName: builderName, receiver: onB })],
+  ])('harness send names a receiver %s whose last turn failed, and why, but not one whose last turn ended well or was stopped (#6228)', async (_where, ends) => {
+    const { to, toName, receiver } = ends()
+    /** What `harness send` adds of the receiver to what became of a message from the lead, once the message's turn is over. */
+    const saidOf = async (text: string) => {
+      const since = receiver.frames.length
+      const sent = await run(lead, 'send', toName, text)
+      expect(sent.code, sent.out + sent.err).toBe(0)
+      // On a busy machine it may still wait to be typed as `send` answers.
+      const [line, said] = sent.out.split('\n')[0].split(/(?= · its last turn)/)
+      expect(line).toMatch(new RegExp(`^\\S+ → ${toName}: (delivered|queued)`))
+      const started = await receiver.waitFor((frame) => isTurn('turn_started', to.id)(frame) && String(frame.payload?.userMessage ?? '').includes(text),
+        60_000, 'the message to start its turn', since)
+      await receiver.waitFor(isTurn('turn_ended', to.id), 60_000, 'the message\'s turn to end', receiver.frames.indexOf(started) + 1)
+      return said
+    }
+    expect((await receiver.turn(to.id, '!fail login')).payload?.error).toBe(true)
+    const listed = await run(lead, 'ps', '--machines')
+    expect(listed.out, listed.err).toMatch(new RegExp(`^${toName.slice(0, -5)} +Claude Code +failed `, 'm'))
+    expect(await saidOf('Is the login back?')).toBe(' · its last turn failed: signed out, run /login')
+    expect(await saidOf('And now?')).toBeUndefined()
+    // An overloaded API, whose row here has no code of Claude Code's: no reason is said.
+    await receiver.turn(to.id, '!fail')
+    expect(await saidOf('Try again.')).toBe(' · its last turn failed')
+    const held = receiver.next(isTurn('turn_started', to.id), 45_000, 'the held turn')
+    receiver.send('message', { agentId: to.id, content: '!hold' })
+    await held
+    // A stop sends no turn_ended (core/turns/cancel.ts): the row says it.
+    receiver.send('cancel', { agentId: to.id })
+    await until('the held turn to be stopped', async () => (await row(receiver, to.id))?.activity?.state !== 'working' || null, 15_000, 100)
+    expect(await saidOf('Go on with this.')).toBeUndefined()
   })
 
   it('show by name reads the builder on the other computer', async () => {
@@ -144,15 +189,20 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     expect(shown.out).toMatch(new RegExp(`^builder on ${fleet.b.name}: `))
   })
 
-  it('a leader presses a digit into a harness that leads no tab in another tab', async () => {
-    const asked = onB.next((frame) => frame.type === 'commander_question' && frame.agentId === builder.id, 30_000, 'the builder\'s dialog')
-    onB.send('message', { agentId: builder.id, content: '!permit echo keyed' })
+  it.each([
+    ['other into builder', () => ({ from: other, to: builder, toName: builderName, command: 'echo keyed by other' })],
+    // The product no longer refuses the PM's tab: joining.md's rule keeps harnesses out of it.
+    ['lead into pm', () => ({ from: lead, to: pm, toName: pmName, command: 'echo keyed by lead' })],
+  ])('any harness presses a digit into one in another tab on another computer: %s', async (_way, ends) => {
+    const { from, to, toName, command } = ends()
+    const asked = onB.next((frame) => frame.type === 'commander_question' && frame.agentId === to.id, 30_000, 'the dialog')
+    onB.send('message', { agentId: to.id, content: `!permit ${command}` })
     await asked
-    const ended = onB.next(isTurn('turn_ended', builder.id), 45_000, 'the builder\'s turn to end')
-    const sent = await run(lead, 'keys', builderName, '1')
+    const ended = onB.next(isTurn('turn_ended', to.id), 45_000, 'the turn to end')
+    const sent = await run(from, 'keys', toName, '1')
     expect(sent, JSON.stringify(sent)).toMatchObject({ code: 0, out: 'sent\n' })
     await ended
-    expect(await fleet.b.daemon.capture(builder.tmuxPane)).toContain('ran echo keyed')
+    expect(await fleet.b.daemon.capture(to.tmuxPane)).toContain(`ran ${command}`)
   })
 
   it('refusals press nothing', async () => {
@@ -168,9 +218,6 @@ describe('Agent Messages across two computers and two tabs of one account, end t
       expect(answer.err.trim()).toBe(line)
       for (const agent of [builder, pm]) expect(await composer(agent)).toMatch(empty)
     }
-    await refused(other, [builderName, '1'], 'Only a harness that leads a tab presses keys.')
-    // No leader presses keys in another: a stuck PM goes to the person.
-    await refused(lead, [pmName, '1'], `${pmName} leads a tab: ask the person.`)
     await refused(lead, [builderName, 'C-c'], 'C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9.')
   })
 })

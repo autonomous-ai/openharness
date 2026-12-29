@@ -62,8 +62,8 @@
 
 // ---- Capacitive touch: GT911 ----
 // ⚠️ GT911 LATCHES ITS OWN I2C ADDRESS from the level of INT at the rising edge of RESET, so the order
-// in board_pro.c is load-bearing and the esp_lcd_touch driver must be given GPIO_NUM_NC for its reset:
-// the board layer has already done it by hand (HARDWARE.md §5).
+// in display/touch_gt911.c is load-bearing, and nothing else may pulse its reset: every open does it by hand
+// (HARDWARE.md §5).
 #define BSP_TOUCH_RST        26
 #define BSP_TOUCH_INT        27
 #define BSP_TOUCH_ADDR       0x5D         // primary; 0x14 is the fallback the probe tries next

@@ -22,6 +22,7 @@ import '../shared/widgets/fingerprint_text.dart';
 import '../state/account_devices.dart';
 import '../state/app_state.dart';
 import '../state/machine_devices.dart';
+import '../state/harness_activity.dart';
 import '../state/harness_sessions.dart';
 import '../state/harness_placement.dart';
 import '../state/swarm_navigation.dart';
@@ -36,6 +37,7 @@ import 'account_device_detail.dart'
 import 'machine_picker_form.dart';
 import 'machine_sharing_form.dart';
 import 'api_picker_form.dart';
+import 'close_children_dialog.dart';
 import 'swarm_search_preview.dart';
 import 'swarm_preview_scroll.dart';
 import 'terminal_text_action.dart';
@@ -201,7 +203,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
     await devices.remove(device);
   }
 
-  void _mine(AccountDevice device) => _devices?.mine(device);
+  void _mine(AccountDevice device) => unawaited(_devices?.mine(device));
   bool get _editingMachine =>
       (_machineForm != null || _sharing) && _formResource == row?.id;
 
@@ -705,7 +707,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         (pane) =>
             pane.machineId == selected.machineId && pane.agentId == agent.id,
       ),
-      working: machine.processingAgentIds.contains(agent.id),
+      activity: harnessActivity(app, selected.machineId!, agent.id),
       question: machine.blockedAgents[agent.id],
     );
   }
@@ -722,7 +724,24 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
     unawaited(
       _run(() async {
         try {
-          return await app.pauseAgent(session.machineId, session.agent.id);
+          // A harness that started others warns first (#5704), counted
+          // before the warning holds the screen.
+          final warning = await askChildrenWarning(app, [
+            (session.machineId, session.agent),
+          ]);
+          if (!mounted) return null;
+          final warned = warning == null
+              ? const CloseChildrenResult(CloseChildren.none)
+              : await _modal(() => showChildrenWarning(context, app, warning));
+          if (warned.choice == CloseChildren.cancel) return null;
+          final error = await app.pauseAgent(
+            session.machineId,
+            session.agent.id,
+          );
+          // The computers that did not keep its harnesses are said where
+          // Pause says its own.
+          return error ??
+              (warned.notKept.isEmpty ? null : warned.notKept.join(' '));
         } finally {
           search.releaseRow(session.id);
         }
@@ -737,6 +756,11 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         catalog.refresh(force: true),
         catalog.manager.apis.refresh(),
         catalog.subscriptions.refresh(),
+        if (model?.account case final account?)
+          app.accounts.refresh(
+            catalog.accountsMachineId!,
+            id: model!.isPanesOwn ? null : account.id,
+          ),
       ]);
       return model?.controller?.error ??
           catalog.manager.error ??
@@ -882,11 +906,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
               widget.search.canExpandApi(row))
         '$enter ${managing
             ? 'select'
-            : widget.search.canSelectModel(row)
-            ? 'Use'
-            : widget.search.canGetModel(row)
-            ? 'Get'
-            : widget.search.isModelDownloadsRow(row) || widget.search.isGridSetupRow(row) || widget.search.canExpandApi(row)
+            : widget.search.canSelectModel(row) || widget.search.canGetModel(row) || widget.search.isModelDownloadsRow(row) || widget.search.isGridSetupRow(row) || widget.search.canExpandApi(row)
             ? widget.search.actionLabel(row)
             : _isManagement
             ? _machineSetup
@@ -1097,8 +1117,10 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
           ),
         ];
       }
-      if (model?.subscription != null) {
+      if (model?.subscription != null || model?.account != null) {
         return [
+          if (search.accountPick(selected) case final pick?)
+            _ResourceAction(pick, _open, command: 'picker.accept'),
           _ResourceAction(
             'Refresh',
             busy ? null : _refreshModels,
@@ -1119,7 +1141,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       if (device == null) return const [];
       final removing = _devices?.removing.contains(device.pub) == true;
       return [
-        if (_devices?.isNew(device) == true && !device.self)
+        if (_devices?.canBeMine(device) == true)
           _ResourceAction(
             'It’s mine',
             removing ? null : () => _mine(device),
@@ -1315,6 +1337,8 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
             command: 'picker.resource_unlock',
           ),
         if (!machine.isLocalMachine &&
+            _devices?.isThisComputer(machine.machine.machineId) != true &&
+            _device?.self != true &&
             !machine.machine.isShared &&
             !machine.machine.isSharedMachine)
           _ResourceAction(
@@ -1322,8 +1346,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
             () => _editMachine(MachinePickerFormKind.delete),
             command: 'picker.resource_remove',
           ),
-        if (_device case final device?
-            when _devices?.isNew(device) == true && !device.self)
+        if (_device case final device? when _devices?.canBeMine(device) == true)
           _ResourceAction(
             'It’s mine',
             () => _mine(device),
@@ -1362,7 +1385,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
           _ResourceAction(
             'Filter: ${switch (search.sessionFilter) {
               SessionFilter.all => 'All',
-              SessionFilter.needsInput => 'Needs input',
+              SessionFilter.needsInput => 'Needs you',
               SessionFilter.running => 'Running',
               SessionFilter.paused => 'Stopped',
             }}',
@@ -1539,7 +1562,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       ),
       children: [
         Text(
-          entry.name,
+          entry.title,
           style: desktop
               ? DesktopChrome.text(size: 15, medium: true)
               : terminalContentStyle(color: theme.foreground)
@@ -1547,14 +1570,23 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         ),
         SizedBox(height: cell.height),
         Text(
-          inUse ? '$statusWord · this harness is on it' : statusWord,
+          [
+            if (statusWord.isNotEmpty) statusWord,
+            if (inUse)
+              entry.account != null && widget.search.modelsPane == null
+                  ? 'new agents start on it'
+                  : 'this harness is on it',
+          ].join(' · '),
           style: desktop
               ? DesktopChrome.text(size: 12, color: DesktopChrome.muted)
               : terminalContentStyle(color: theme.foreground),
         ),
         if (widget.search.modelUseErrorId == entry.id &&
             widget.search.modelUseError != null)
-          errorLine(widget.search.modelUseError!),
+          Semantics(
+            liveRegion: true,
+            child: errorLine(widget.search.modelUseError!),
+          ),
         SizedBox(height: cell.height),
         if (local != null) ...[
           // A model another app downloaded starts in that app, joined to the grid from there.
@@ -1643,6 +1675,9 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
               entry.node ??
                   (entry.source == 'Local' ? machineTitle : entry.source),
             ),
+          if (entry.account case final account?)
+            for (final limit in catalog.limitsOf(account))
+              labelValue('Detail', limit),
           if (entry.subscription case final subscription?) ...[
             ...((subscription['details'] as List?) ?? const [])
                 .map((d) => '$d')
@@ -1807,13 +1842,41 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       if (resources?.memoryUsedBytes != null &&
           resources?.memoryTotalBytes != null)
         'RAM ${(resources!.memoryUsedBytes! / (1024 * 1024 * 1024)).toStringAsFixed(1)} / ${(resources.memoryTotalBytes! / (1024 * 1024 * 1024)).toStringAsFixed(0)} GB',
+      ?machine.linkAskLine ??
+          switch (_device) {
+            final device? => _devices?.waitsLine(device),
+            null => null,
+          },
       '${machine.agents.length} ${machine.agents.length == 1 ? 'harness' : 'harnesses'}',
       ..._internFacts(machine),
       ..._deviceFacts(_device),
+      ..._ownCodeFacts(row!.machineId!),
       ?app.machineListError,
       ?_messages[row!.id],
       ?_devices?.error,
     ], controls: true);
+  }
+
+  /// This computer's own code while its key is not on the account's list.
+  List<Object> _ownCodeFacts(String machineId) {
+    final code = _devices?.ownCodeOf(machineId);
+    if (code == null) return const [];
+    final list = _devices!.devices!;
+    return [
+      '',
+      ('Code', ''),
+      FingerprintText(
+        code,
+        large: false,
+        copyKey: const ValueKey('device-code-copy:own'),
+      ),
+      if (list.conflict != null)
+        'This device’s code. Another key holds its place on your account.'
+      else if (list.devices.isEmpty)
+        'This device’s code.'
+      else
+        'This device’s code. It isn’t on your account’s list.',
+    ];
   }
 
   /// What the account's device list says about [device]: when it joined and was last active, and
@@ -1858,6 +1921,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         else if (_devices?.isNew(device) == true)
           'New',
       ].join(' · '),
+      ?_devices?.waitsLine(device),
       ..._deviceFacts(device),
       ?_devices?.error,
     ], controls: true);
@@ -2196,7 +2260,11 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
                         machineId: row?.machineId,
                         signsOut:
                             _machineForm == MachinePickerFormKind.delete &&
-                            _device != null,
+                            (_device != null ||
+                                _devices?.computerRemovalAsked(
+                                      row!.machineId!,
+                                    ) ==
+                                    true),
                         remove:
                             _machineForm == MachinePickerFormKind.delete &&
                                 _devices != null

@@ -114,24 +114,65 @@ describe('a climb flow\'s rows', () => {
     ])
   })
 
+  // The climb's best runs on val afresh each round, its rows of the round before superseded (#5468): errors of runs
+  // before that spend none of its retries now, or a case-rep that failed in earlier rounds would drop its whole case.
+  it("counts a case's errors only after its last superseded row", () => {
+    const errors = [
+      // a: rep 1 used up its retries, then the case was superseded; one failure since.
+      ...Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 1, 'timeout')),
+      errorRow('a.claude.crowd', 0, 'superseded'),
+      errorRow('a.claude.crowd', 1, 'timeout'),
+      // b: superseded, then three failures.
+      errorRow('b.claude.crowd', 0, 'superseded'),
+      ...Array.from({ length: 3 }, () => errorRow('b.claude.crowd', 0, 'timeout')),
+      // c: never superseded.
+      ...Array.from({ length: 3 }, () => errorRow('c.claude.crowd', 0, 'timeout')),
+    ]
+
+    expect(pendingOf([], errors, ['a.claude', 'b.claude', 'c.claude'], 2)).toEqual([
+      { id: 'a.claude', reps: [0, 1] },
+      { id: 'b.claude', reps: [1] },
+      { id: 'c.claude', reps: [1] },
+    ])
+  })
+
   it("keeps running a case-rep whose errors were the runner's death", () => {
     const errors = Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 0, 'runner_died'))
 
     expect(pendingOf([], errors, ['a.claude'], 1)).toEqual([{ id: 'a.claude', reps: [0] }])
   })
 
-  // lib/codexExec.ts writes other_codex when another Codex ran beside the run or held its start; the runner marks an error
-  // row unstarted when turn 1 never had its exec line. Neither is the case failing, so neither spends its retries.
-  it('keeps running a case-rep another Codex cut, or that never started', () => {
+  // lib/codexExec.ts writes other_codex when another Codex ran beside the run or held its start, and offline when the
+  // network was away; the runner marks an error row unstarted when turn 1 never had its exec line. None is the case
+  // failing, so none spends its retries.
+  it('keeps running a case-rep another Codex cut, an outage ended, or that never started', () => {
     const errors = [
       ...Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'other_codex')),
       ...Array.from({ length: 3 }, () => ({ ...errorRow('b.codex.crowd', 0, 'timeout'), unstarted: true })),
+      ...Array.from({ length: 3 }, () => errorRow('c.codex.crowd', 0, 'offline')),
     ]
 
-    expect(pendingOf([], errors, ['a.codex', 'b.codex'], 1)).toEqual([
+    expect(pendingOf([], errors, ['a.codex', 'b.codex', 'c.codex'], 1)).toEqual([
       { id: 'a.codex', reps: [0] },
       { id: 'b.codex', reps: [0] },
+      { id: 'c.codex', reps: [0] },
     ])
+  })
+
+  // run-eval.mjs runs a case whose login was rejected once more, and pauses its pass after a second: the login's, as an
+  // account limit is, not the case failing.
+  it('keeps running a case-rep whose login was rejected', () => {
+    const errors = Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'login_rejected'))
+
+    expect(pendingOf([], errors, ['a.codex'], 1)).toEqual([{ id: 'a.codex', reps: [0] }])
+  })
+
+  // lib/codexExec.ts writes auth_temp at a new .auth-* beside the shared login, likely the Codex app's refresh in flight,
+  // and the pass pauses: the login's, as an account limit is, not the case failing.
+  it('keeps running a case-rep whose run met a new .auth-* beside the login', () => {
+    const errors = Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'auth_temp'))
+
+    expect(pendingOf([], errors, ['a.codex'], 1)).toEqual([{ id: 'a.codex', reps: [0] }])
   })
 
   it('drops a case-rep after three models the service swapped in, so a swapped service stops spending', () => {

@@ -1,0 +1,10 @@
+const { mkdirSync, writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { label } = require('../src/label')
+const { flourOf } = require('./flours')
+
+const flour = flourOf(process.argv[2], 'npm run label -- <flour>')
+const build = join(__dirname, '..', 'build')
+mkdirSync(build, { recursive: true })
+writeFileSync(join(build, `${flour.id}.txt`), `${label(flour)}\n`)
+console.log(label(flour))

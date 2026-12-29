@@ -39,6 +39,7 @@ ProviderUsage _claudeWindows(Map<Object?, Object?> data, {String? account}) {
       data['fable_weekly'] ??
           data['fable_seven_day'] ??
           data['seven_day_fable'],
+      oneModel: true,
     ),
   ];
   if (windows.isEmpty) {
@@ -57,7 +58,7 @@ ProviderUsage _claudeWindows(Map<Object?, Object?> data, {String? account}) {
   );
 }
 
-UsageWindow? _claudeWindow(String label, Object? raw) {
+UsageWindow? _claudeWindow(String label, Object? raw, {bool oneModel = false}) {
   if (raw is! Map) return null;
   final used = parseUsedPercent([raw['utilization'], raw['used_percentage']]);
   if (used == null) return null;
@@ -65,5 +66,6 @@ UsageWindow? _claudeWindow(String label, Object? raw) {
     label: label,
     usedPercent: used,
     resetsAt: parseResetTimestamp(raw['resets_at']),
+    oneModel: oneModel,
   );
 }

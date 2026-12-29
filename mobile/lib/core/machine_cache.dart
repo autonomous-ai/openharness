@@ -32,9 +32,10 @@ typedef _ParsedMachine = ({
 ///
 /// It also remembers each machine's AGENTS, so the phone can draw its terminal —
 /// with the right agent's name on it — while `agents_list` is still in flight.
-/// The agents are kept exactly as the daemon sent them, so [Agent.fromJson] is
-/// the only thing that ever parses that shape; a hand-written mirror of it would
-/// drift the first time a field moved.
+/// The agents are kept as the daemon sent them, but for what is true of one
+/// moment alone ([MachineCache._lasting]), so [Agent.fromJson] is the only thing
+/// that ever parses that shape; a hand-written mirror of it would drift the
+/// first time a field moved.
 ///
 /// Stored beside the state file rather than in it ([SnapshotStore]): this is a
 /// disposable cache with no secrets in it, and it must never take a turn in the
@@ -264,18 +265,19 @@ class MachineCache {
         if (item is! Map<String, dynamic>) continue;
         try {
           final machine = Machine.fromJson(item);
-          final rawAgents = item['agents'];
+          final listed = item['agents'];
+          final rawAgents = [
+            for (final entry in (listed is List ? listed : const []))
+              if (entry is Map<String, dynamic>) _lasting(entry),
+          ];
           final agents = <Agent>[];
-          if (rawAgents is List) {
-            for (final entry in rawAgents) {
-              if (entry is! Map<String, dynamic>) continue;
-              try {
-                agents.add(Agent.fromJson(entry));
-              } on Object {
-                // One unreadable agent is one agent this launch draws a second
-                // later than it might have. Its machine still opens.
-                continue;
-              }
+          for (final entry in rawAgents) {
+            try {
+              agents.add(Agent.fromJson(entry));
+            } on Object {
+              // One unreadable agent is one agent this launch draws a second
+              // later than it might have. Its machine still opens.
+              continue;
             }
           }
           final rawCaps = item['capabilities'];
@@ -286,10 +288,7 @@ class MachineCache {
               agents: agents,
               capabilities: capabilities,
             ),
-            rawAgents: [
-              for (final entry in (rawAgents is List ? rawAgents : const []))
-                if (entry is Map<String, dynamic>) entry,
-            ],
+            rawAgents: rawAgents,
           ));
         } on Object {
           // One malformed entry does not discard the rest; the fetch will
@@ -303,13 +302,21 @@ class MachineCache {
     }
   }
 
+  /// [agent] without the count of commands still running (`background`): true of
+  /// this moment alone, so no launch draws one that ended long ago. Taken off
+  /// where an agent comes in, from the file too: an older app wrote it there.
+  static Map<String, dynamic> _lasting(Map<String, dynamic> agent) =>
+      agent.containsKey('background')
+      ? ({...agent}..remove('background'))
+      : agent;
+
   /// Remember [agents] — the daemon's own JSON — as this machine's list.
   ///
   /// Kept until the next [save] writes it out. Passing an empty list is
   /// meaningful and is kept: a machine whose agents were all deleted should come
   /// back empty next launch, not with the ones it had before.
   void rememberAgents(String machineId, List<Map<String, dynamic>> agents) {
-    _agents[machineId] = agents;
+    _agents[machineId] = [for (final agent in agents) _lasting(agent)];
     _unsaved = true;
   }
 
@@ -333,7 +340,7 @@ class MachineCache {
   /// Measured on 2 of 7 launches, both straight after making a harness.
   ///
   /// The same object `agents_list` carries — one shape on the wire, built by
-  /// one function in the CLI (`agentFrame.ts`) — so it is kept as it came. Not
+  /// one function in the CLI (`agentFrame.ts`) — so it is kept as a list's are. Not
   /// for a machine this run has neither read from the file nor listed: there is
   /// no list to amend, and one agent written as the whole of it would read back
   /// as a machine that has nothing else.
@@ -341,14 +348,14 @@ class MachineCache {
     final list = _agents[machineId];
     final id = agent['id'];
     if (list == null || id is! String || id.isEmpty) return false;
-    // A fresh list rather than an edit: the one held may be the very list a
-    // caller handed [rememberAgents], and it is not this class's to change.
+    // A fresh list rather than an edit: a [save] still to be written holds the
+    // old one.
     final next = List<Map<String, dynamic>>.of(list);
     final at = next.indexWhere((item) => item['id'] == id);
     if (at == -1) {
-      next.add(agent);
+      next.add(_lasting(agent));
     } else {
-      next[at] = agent;
+      next[at] = _lasting(agent);
     }
     _agents[machineId] = next;
     _unsaved = true;
@@ -433,7 +440,7 @@ class MachineCache {
         // every cached machine as a candidate to dial, and the fetch
         // replaces this with the truth within the second.
         'status': machine.status,
-        // The daemon's own agent JSON, verbatim — see the class comment.
+        // The daemon's own agent JSON — see the class comment.
         // Absent where this run never listed that machine's agents, which
         // reads back as a machine with no cached agents.
         'agents': ?agents,

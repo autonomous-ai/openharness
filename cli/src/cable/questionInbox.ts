@@ -22,15 +22,19 @@ export interface ReviewedAnswer {
   selections: Record<string, string[]>
   freeTextKeys?: string[]
 }
-export type AnswerReceipt = { ok: true; pending?: boolean } | { ok: false; error: string }
+/** `unsent`: refused before anything was handed on (services/fleetRouter.ts), so the question is still unanswered. */
+export type AnswerReceipt = { ok: true; pending?: boolean } | { ok: false; error: string; unsent?: true }
 export type QuestionSpeech = { agentId: string; token: string; index: number }
-type Draft = { id: string; text: string }
+/** `at`: when it was recorded, by performance.now(). */
+type Draft = { id: string; text: string; at: number }
 type Entry = {
   agentId: string; id: string; token: string; signature: string; questions: ReviewQuestion[]
   /** The questions in the words the agent asked (see the class). */
   original: ReviewQuestion[]
   drafts: Map<number, Draft>
   submitted?: Promise<AnswerReceipt>
+  /** Its answer was handed on: no spoken one waits any more. */
+  answered?: boolean
   /** The dial holds this question now, as a row. */
   asked?: boolean
   /** The dial has had this question since it last lost everything, by a ring or as a drawer row: a person who could
@@ -83,13 +87,26 @@ export class QuestionInbox {
   /** The questions each agent asked last, as they came (JSON), reviewable or not: the dial's answer is read against them. */
   private readonly latest = new Map<string, { id: string; json?: string }>()
 
+  /** [changed]: a spoken answer came, was sent, or went with its question. */
+  constructor(private readonly changed: () => void = () => {}) {}
+
+  /** When the last spoken answer still waiting to be submitted was recorded; undefined with none. */
+  waitingSince(): number | undefined {
+    const since = [...this.entries.values()].flatMap(({ drafts, answered }) => answered ? [] : [...drafts.values()].map(({ at }) => at))
+    return since.length > 0 ? Math.max(...since) : undefined
+  }
+
+  private drop(agentId: string): void {
+    if (this.entries.delete(agentId)) this.changed()
+  }
+
   /** Holds that agent's question: as it came when the dial can answer it, else its summary alone (see the class). */
   set(agentId: string, id: string, raw: unknown, held = false): void {
     // Nobody can close a question with no agent or id: it must not evict, nor replace, one that can be.
     if (!agentId || !id) return
     if (this.latest.size >= 64 && !this.latest.has(agentId)) {
       const oldest = this.latest.keys().next().value!
-      this.latest.delete(oldest); this.entries.delete(oldest)
+      this.latest.delete(oldest); this.drop(oldest)
     }
     this.latest.set(agentId, { id, json: frameJson(raw) })
     const valid = Array.isArray(raw) && raw.length > 0 && raw.length <= 4 &&
@@ -115,15 +132,17 @@ export class QuestionInbox {
     // as JSON, made every frame of it too big, sent and dropped at each drawer. Its own signature is held to the 6500
     // bytes an answerable one is, which keeps its frame under the cap; past them it replaces the agent's last question
     // with nothing, as a refused one did before it was kept.
-    if (Buffer.byteLength(signature, 'utf8') > 6500) { this.entries.delete(agentId); return }
+    if (Buffer.byteLength(signature, 'utf8') > 6500) { this.drop(agentId); return }
     if (this.entries.get(agentId)?.signature === signature) return
-    if (this.entries.size >= 64 && !this.entries.has(agentId)) this.entries.delete(this.entries.keys().next().value!)
+    if (this.entries.size >= 64 && !this.entries.has(agentId)) this.drop(this.entries.keys().next().value!)
     for (const form of [questions, original]) {
       for (const question of form) { Object.freeze(question.options); Object.freeze(question) }
       Object.freeze(form)
     }
     this.entries.set(agentId, { agentId, id, token: randomUUID(), signature, questions, original, drafts: new Map(),
       ...(held ? { held: true as const, told: true } : {}) })
+    // It may have taken the place of one with a spoken answer.
+    this.changed()
   }
 
   /** Every question still open, for a resync: as shown, and in the words asked for a dial plugged in beside this one. */
@@ -139,6 +158,15 @@ export class QuestionInbox {
     if (!entry || entry.id !== id || entry.asked || entry.held) return false
     entry.asked = entry.told = true
     return true
+  }
+
+  /** That open question rang on this dial before the devices restarted (dial-rang.json, #6157): it is told and not
+   *  asked, so giveQuestion gives it back as a row with no ring (refile). Nothing when [id] is not the open one, or it
+   *  was asked already. */
+  rang(agentId: string, id: string): void {
+    const entry = this.entries.get(agentId)
+    if (!entry || entry.id !== id || entry.asked) return
+    entry.told = true
   }
 
   /** Whether the dial was told that agent's open question since it last lost everything. */
@@ -187,7 +215,7 @@ export class QuestionInbox {
   close(agentId: string, id: string): boolean {
     const current = this.latest.get(agentId)?.id
     if (current !== undefined && current !== id) return false
-    this.latest.delete(agentId); this.entries.delete(agentId)
+    this.latest.delete(agentId); this.drop(agentId)
     return true
   }
 
@@ -216,8 +244,9 @@ export class QuestionInbox {
     // Keep the complete answer reviewable on the device; never truncate a submission.
     if (!text.trim() || Buffer.byteLength(text, 'utf8') > 1200 || /[\x00-\x09\x0b-\x1f\x7f]/.test(text))
       return { ok: false, error: 'Say a shorter answer, or use the terminal.' }
-    const draft = { id: randomUUID(), text }
+    const draft = { id: randomUUID(), text, at: performance.now() }
     this.entries.get(pin.agentId)!.drafts.set(pin.index, draft)
+    this.changed()
     return { ok: true, draftId: draft.id, text: draft.text }
   }
 
@@ -252,10 +281,22 @@ export class QuestionInbox {
       answers[q.key] = selections[q.key].join(', ')
     }
     // Install the receipt before invoking any asynchronous terminal work.
-    entry.submitted = Promise.resolve().then(() => this.entries.get(agentId) === entry
+    const submitted: Promise<AnswerReceipt> = Promise.resolve().then(() => this.entries.get(agentId) === entry
       ? send({ agentId, requestId: entry.id, questions: entry.original, answers, selections, ...(freeTextKeys.length ? { freeTextKeys } : {}) })
       : { ok: false as const, error: 'This question changed. Open it again.' })
       .catch(() => ({ ok: false as const, error: 'Could not confirm the answer. Check the terminal.' }))
-    return entry.submitted
+      .then((receipt: AnswerReceipt): AnswerReceipt => {
+        if (receipt.ok || !receipt.unsent) {
+          entry.answered = true
+          this.changed()
+          return receipt
+        }
+        // Refused before anything was sent (its machine could not be reached): no answer, so none is kept, and the
+        // dial answers the same question again once the machine is back (#5598). The dial is told the words alone.
+        if (entry.submitted === submitted) entry.submitted = undefined
+        return { ok: false, error: receipt.error }
+      })
+    entry.submitted = submitted
+    return submitted
   }
 }

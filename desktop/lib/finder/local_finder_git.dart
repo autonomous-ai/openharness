@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'package:path/path.dart' as p;
 
 import '../core/git_worktree.dart' show insideGitCheckout, runLocalGit;
@@ -16,8 +18,22 @@ const _wholeFile = '--unified=1000000';
 class LocalFinderGit implements FinderGit {
   const LocalFinderGit();
 
+  // Off the UI isolate: starting a process blocks the isolate that starts it
+  // (4 ms or more each under load), and a status read starts four, then parses
+  // the answers. On the UI isolate this held frames for up to 21 ms (#5528).
   @override
-  Future<GitChanges?> changes(String folder) async {
+  Future<GitChanges?> changes(String folder) =>
+      Isolate.run(() => _changes(folder));
+
+  @override
+  Future<Set<String>> ignored(
+    GitChanges repository,
+    List<FinderEntry> entries,
+  ) => entries.isEmpty
+      ? Future.value(const {})
+      : Isolate.run(() => _ignored(repository, entries));
+
+  static Future<GitChanges?> _changes(String folder) async {
     if (!await insideGitCheckout(folder)) return null;
     final top = await _git(folder, ['rev-parse', '--show-toplevel']);
     if (top.code != 0) return null;
@@ -53,12 +69,10 @@ class LocalFinderGit implements FinderGit {
     );
   }
 
-  @override
-  Future<Set<String>> ignored(
+  static Future<Set<String>> _ignored(
     GitChanges repository,
     List<FinderEntry> entries,
   ) async {
-    if (entries.isEmpty) return const {};
     // A folder is asked with its trailing slash: `build/` in .gitignore
     // matches only folders, and git does not look at the disk to tell. Git
     // quotes a path with a `\` in its answer, so a Windows path is asked

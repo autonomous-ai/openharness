@@ -37,10 +37,10 @@ const LINES_QUEUED: usize = 16;
 /// How long a child's end waits for its stderr to end too, so the log has its last line. The stream ends with the child
 /// unless something it left behind holds it open.
 const STDERR_GRACE: Duration = Duration::from_secs(1);
-/// The five shapes of a child's stderr its log carries as it comes (`logged_stderr`), as the watch says only there that
-/// a newer one took its tabs stream and goes on, or that a sound, Notifications, Voice language or Screen change
-/// failed: this line exactly, or one of CODED_STDERR and a code. Every other line of stderr is outside text and stays
-/// out of the log but for a failure's last line.
+/// The four shapes of a child's stderr its log carries as it comes (`logged_stderr`), as the watch says only there that
+/// a newer one took its tabs stream and goes on, or that a sound, Notifications or Voice language change failed: this
+/// line exactly, or one of CODED_STDERR and a code. Every other line of stderr is outside text and stays out of the log
+/// but for a failure's last line.
 const LOGGED_STDERR: &str = "tabs stream replaced";
 /// A failed sound change, then its code: one of the watch's own words or the daemon's error code, never a message.
 const SOUND_STDERR: &str = "sound: ";
@@ -48,10 +48,8 @@ const SOUND_STDERR: &str = "sound: ";
 const NOTIFY_STDERR: &str = "notify: ";
 /// A failed Voice language change, then its code, of the same kind as a sound change's.
 const VOICE_STDERR: &str = "voice: ";
-/// A failed Screen change, then its code, of the same kind as a sound change's.
-const SCREEN_STDERR: &str = "screen: ";
 /// The prefixes a code follows, one list so the check and the line's bound cannot disagree.
-const CODED_STDERR: [&str; 4] = [SOUND_STDERR, NOTIFY_STDERR, VOICE_STDERR, SCREEN_STDERR];
+const CODED_STDERR: [&str; 3] = [SOUND_STDERR, NOTIFY_STDERR, VOICE_STDERR];
 const CODE_MAX: usize = 32;
 /// The longest version the About panel shows: what the CLI prints is outside text.
 const VERSION_MAX: usize = 32;
@@ -1119,28 +1117,32 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_sink_slower_than_the_child_loses_no_line() {
+        // The child is ahead of the sink by more than the run queues before the sink takes line 2, then writes more
+        // than any pipe holds (~170 KB), and on a Mac short of pipe memory a new pipe holds 512 bytes (#5374). So
+        // `ahead` appears once the child is ahead, never once it has written everything, which no pipe holds.
+        let (lead, last) = (LINES_QUEUED * 4, 30_000);
         let folder = tempfile::tempdir().unwrap();
         let mut command = Command::new("sh");
-        // `written` opens once every line is in the pipe, past the lines the run queues.
-        command.args(["-c", "mkfifo written; seq 2000; : > written"]).current_dir(folder.path());
-        let written = folder.path().join("written");
-        let (all_written, child_done) = mpsc::channel();
+        command.args(["-c", &format!("seq {lead}; : > ahead; seq {} {last}", lead + 1)]).current_dir(folder.path());
+        let ahead = folder.path().join("ahead");
         let mut seen = Vec::new();
         // On a clock that stays at the start: the sink's wait would spend a real deadline, and a loaded machine would
         // then drop lines for the deadline, not for the sink. Each wait for a line is still bounded by WAIT.
         let start = Instant::now();
         let output = run_until(command, start + WAIT, &|| start, &mut |line| {
             if seen.is_empty() {
-                // The first line waits for the child to have written them all. On a thread, so a run that never gets
-                // there fails the test instead of hanging it.
-                let (written, all_written) = (written.clone(), all_written.clone());
-                thread::spawn(move || all_written.send(fs::read(written).is_ok()));
-                assert_eq!(child_done.recv_timeout(WAIT), Ok(true));
+                // The first line waits for the child to be ahead. A file, not a FIFO: on a loaded Mac a FIFO's reader
+                // can miss its end when the writer opens and closes at once, and wait for good (#5374).
+                let end = Instant::now() + WAIT;
+                while !ahead.exists() {
+                    assert!(Instant::now() < end, "the child never got ahead of the sink");
+                    thread::sleep(Duration::from_millis(1));
+                }
             }
             seen.push(line.to_string());
         })
         .unwrap();
-        let all: Vec<String> = (1..=2000).map(|line| line.to_string()).collect();
+        let all: Vec<String> = (1..=last).map(|line| line.to_string()).collect();
         assert_eq!(seen, all);
         assert_eq!((output.code, output.timed_out), (Some(0), false));
     }
@@ -1300,11 +1302,10 @@ mod tests {
     }
 
     #[test]
-    fn only_five_shapes_of_stderr_are_logged_as_they_come() {
+    fn only_four_shapes_of_stderr_are_logged_as_they_come() {
         let longest = format!("sound: {}", "A".repeat(32));
         let longest_notify = format!("notify: {}", "A".repeat(32));
         let longest_voice = format!("voice: {}", "A".repeat(32));
-        let longest_screen = format!("screen: {}", "A".repeat(32));
         for line in [
             "tabs stream replaced",
             "sound: DEVICE_OFFLINE",
@@ -1322,18 +1323,12 @@ mod tests {
             "voice: FAILED",
             "voice: A",
             &longest_voice,
-            "screen: NO_DIAL",
-            "screen: NO_ANSWER",
-            "screen: FAILED",
-            "screen: A",
-            &longest_screen,
         ] {
             assert!(logged_stderr(line.as_bytes()), "{line}");
         }
         let too_long = format!("sound: {}", "A".repeat(33));
         let too_long_notify = format!("notify: {}", "A".repeat(33));
         let too_long_voice = format!("voice: {}", "A".repeat(33));
-        let too_long_screen = format!("screen: {}", "A".repeat(33));
         let refused = [
             "",
             "sound: ",
@@ -1368,23 +1363,12 @@ mod tests {
             "voice: /Users/person",
             "voice: person@example.com",
             &too_long_voice,
-            "screen: ",
-            "screen:NO_DIAL",
-            " screen: NO_DIAL",
-            "screen: NO_DIAL ",
-            "screen: no dial",
-            "Screen: NO_DIAL",
-            "screen: inbox",
-            "screen: /Users/person",
-            "screen: person@example.com",
-            &too_long_screen,
         ];
         for line in refused {
             assert!(!logged_stderr(line.as_bytes()), "{line}");
         }
         assert!(!logged_stderr(b"sound: \xff"));
         assert!(!logged_stderr(b"voice: \xff"));
-        assert!(!logged_stderr(b"screen: \xff"));
     }
 
     #[cfg(unix)]
@@ -1453,31 +1437,6 @@ mod tests {
         assert_eq!(
             fake.log().lines(),
             ["harness hardware watch --json: voice: DEVICE_OFFLINE", "harness hardware watch --json: killed"]
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_watch_logs_a_screen_code_as_it_comes_and_no_other_stderr() {
-        let fake = Fake::new();
-        fake.script(
-            "hardware watch --json",
-            &[
-                "@err screen: NO_DIAL",
-                "@err screen: /Users/person/x",
-                "@err screen: Connect the VPN",
-                "started",
-                "@hang",
-            ],
-        );
-        let mut child = fake.cli().spawn(&WATCH).unwrap();
-        assert_eq!(child.line(WAIT), Ok(Some("started".into())));
-        // Its end waits for stderr's, so the line, logged as it is read, comes first.
-        child.killer().kill();
-        assert_eq!(child.exit(WAIT), Ok(None));
-        assert_eq!(
-            fake.log().lines(),
-            ["harness hardware watch --json: screen: NO_DIAL", "harness hardware watch --json: killed"]
         );
     }
 

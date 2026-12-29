@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/services.dart';
 
@@ -1137,7 +1138,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
             Expanded(
               child: Text(
                 widget.tabMode
-                    ? 'People you invite see a notice in Harness.'
+                    ? 'People you invite see a notice in Tim.'
                     : 'Keep your machine online.',
                 style: DesktopChrome.metadata(),
               ),
@@ -1449,7 +1450,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                                 _spans.isNotEmpty) ...[
                               ShareControlHistoryList(
                                 spans: _spans,
-                                now: DateTime.now(),
+                                now: clock.now(),
                               ),
                               const SizedBox(height: DesktopChrome.controlGap),
                             ],

@@ -395,3 +395,29 @@ export async function backfillMachinePresenceTurnsStarted(): Promise<void> {
     logger.error('machine_daily_presence.turnsStarted backfill failed — continuing (retried next boot)', err)
   }
 }
+
+// ── agent_message_tabs leader fields (one-time, #5165) ─────────────────────────────────────────────
+// The tab leader is gone and nothing reads `leaderMachineId` or `leaderAgentId` any more. Unset both on every row that
+// still holds either, explicit nulls included: an older release created rows with both null. The marker keeps a later
+// boot from scanning the collection again (no index serves `$exists`); a failure writes none, so the next boot retries.
+// The log carries counts only, no ids.
+const AGENT_MESSAGE_TAB_LEADERS_UNSET_ID = 'agent-message-tab-leaders-unset-v1'
+
+export async function unsetAgentMessageTabLeaders(): Promise<void> {
+  try {
+    if (await migrationApplied(AGENT_MESSAGE_TAB_LEADERS_UNSET_ID)) return
+    const res = (await prisma.$runCommandRaw({
+      update: 'agent_message_tabs',
+      updates: [{
+        q: { $or: [{ leaderMachineId: { $exists: true } }, { leaderAgentId: { $exists: true } }] },
+        u: { $unset: { leaderMachineId: '', leaderAgentId: '' } },
+        multi: true,
+      }],
+    } as never)) as { n?: number; nModified?: number }
+    // Logged before the marker: a marker write that fails still leaves the counts of the unset that ran.
+    logger.info('agent_message_tabs leader fields unset', { matched: res.n ?? 0, modified: res.nModified ?? 0 })
+    await markMigrationApplied(AGENT_MESSAGE_TAB_LEADERS_UNSET_ID)
+  } catch (err) {
+    logger.error('agent_message_tabs leader unset failed — continuing (stored leaders are never read; retried next boot)', err)
+  }
+}

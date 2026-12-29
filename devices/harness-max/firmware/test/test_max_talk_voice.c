@@ -46,7 +46,7 @@ bool pro_cable_connected(void) { CHECK(depth == 0); return true; }
 // ---- the recorder: the capture and sender tasks are flags the test flips -------------------------------------------
 static struct {
     bool refuse, active, recording, mic_tried, heard;
-    unsigned level;
+    uint32_t envelope;
     int starts, stops, aborts, aborts_quiet, cancels;
     char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24], cancel_id[24], reply[24];   // reply "": none
 } REC;
@@ -58,7 +58,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     REC.starts++;
     REC.active = REC.recording = true;
     REC.mic_tried = REC.heard = false;
-    REC.level = 0;
+    REC.envelope = 0;
     snprintf(REC.agent, sizeof REC.agent, "%s", agent);
     snprintf(REC.lang, sizeof REC.lang, "%s", lang);
     snprintf(REC.upload, sizeof REC.upload, "%s", upload);
@@ -85,7 +85,7 @@ bool pro_rec_recording(void) { CHECK(depth == 0); return REC.recording; }
 // Read under the Max's lock by design (pro_voice_start_pending, the silence rule, the wave): atomics on the device.
 bool pro_rec_mic_tried(void) { return REC.mic_tried; }
 bool pro_rec_heard(void) { return REC.heard; }
-unsigned pro_rec_level(void) { return REC.level; }
+uint32_t pro_rec_envelope(void) { return REC.envelope; }
 // The sender finished with the clip.
 static void sender_done(void) { REC.active = REC.recording = false; }
 
@@ -115,7 +115,7 @@ static max_talk_do_t page_tap(const pod_agent_t *a)
     const max_talk_do_t todo = max_talk_start(&T, a, pro_voice_open(), now);
     unlock();
     if (todo == MAX_TALK_DO_BEGIN) {
-        pro_voice_begin(a->id, NULL);
+        pro_voice_begin(a->id, NULL, NULL);
         if (AFTER_BEGIN) AFTER_BEGIN();
         lock();
         max_talk_begun(&T, pro_voice_open(), now);
@@ -140,7 +140,7 @@ static void step(void)
     pro_voice_tick(now);
     lock();
     const max_voice_t v = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
-                           pro_rec_level()};
+                           pro_rec_envelope()};
     const max_talk_do_t todo = max_talk_tick(&T, &v, now);
     unlock();
     if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);
@@ -293,7 +293,7 @@ static void refused(void)
 static void still_sending(void)
 {
     fresh();
-    pro_voice_begin("a2", NULL);
+    pro_voice_begin("a2", NULL, NULL);
     REC.mic_tried = true;
     pro_voice_end(true);
     CHECK(pro_voice_waiting() && REC.stops == 1);
@@ -451,7 +451,7 @@ static void close_then_late_result(void)
 static void orphan(void)
 {
     fresh();
-    pro_voice_begin("a1", NULL);
+    pro_voice_begin("a1", NULL, NULL);
     CHECK(pro_voice_open() && REC.starts == 1);
     now += 100;
     step();
@@ -532,7 +532,7 @@ static void feed_step(void)
     if (BEFORE_LOCK) BEFORE_LOCK();
     lock();
     const max_voice_t v = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
-                           pro_rec_level()};
+                           pro_rec_envelope()};
     const max_talk_do_t todo = max_feed_talk_tick(&F, &v, now);
     max_feed_card_tick(&F, now);
     unlock();
@@ -560,7 +560,7 @@ static void end_gate(void)
 // it reads the voice, and a start opens the voice before it reads the hold, so one of the two always sees the other.
 static void feed_begin(const char *agent, const char *reply)
 {
-    pro_voice_begin(agent, reply[0] ? reply : NULL);
+    pro_voice_begin(agent, reply[0] ? reply : NULL, NULL);
     if (AFTER_BEGIN) AFTER_BEGIN();
     lock();
     const bool held = F.update.held;
@@ -634,7 +634,7 @@ static void feed_fresh(void)
 static void card_on_the_glass(void)
 {
     feed_fresh();
-    max_feed_needs_on(&F, true, true);
+    max_feed_needs_on(&F, true, true, false);
     ht_need_t c1;
     memset(&c1, 0, sizeof c1);
     snprintf(c1.id, sizeof c1.id, "c1");
@@ -645,7 +645,7 @@ static void card_on_the_glass(void)
     c1.act = HT_NEED_VOICE;
     c1.take = true;
     lock();
-    max_feed_needs(&F, &c1, 1, 1, now);
+    max_feed_needs(&F, &c1, 1, now);
     unlock();
     feed_step();
     CHECK(F.card.up && !F.card.replying);
@@ -659,7 +659,8 @@ static uint32_t card_reply_listening(void)
     const uint32_t begin = now;
     CHECK(reply_tap("c1") == MAX_TALK_DO_BEGIN);
     CHECK(strcmp(REC.reply, "c1") == 0 && strcmp(REC.agent, "a1") == 0 && REC.starts == 1);
-    CHECK(F.card.replying && strcmp(F.talk.reply, "c1") == 0 && strcmp(F.talk.quote, "Ship it?") == 0);
+    CHECK(F.card.replying && strcmp(F.talk.reply, "c1") == 0 &&
+          strcmp(F.talk.host, pod_model_find(&M, "a1")->host) == 0);
     CHECK(F.talk.phase == MAX_TALK_STARTING && !F.talk.begin_pending && pro_voice_open());
     REC.mic_tried = true;
     now += 100;
@@ -696,7 +697,7 @@ static void card_reply_reached(void)
 static void needs_off(void)
 {
     lock();
-    max_feed_needs_on(&F, false, false);
+    max_feed_needs_on(&F, false, false, false);
     unlock();
 }
 

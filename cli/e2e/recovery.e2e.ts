@@ -6,7 +6,7 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
-import { LocalClient, type Frame } from './harness/client.js'
+import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 
 type Engine = 'claude' | 'codex'
@@ -29,12 +29,6 @@ const back = (client: LocalClient, agent: Record<string, any>) =>
     const now = await row(client, agent.id)
     return now?.status === 'active' && now.sessionId === agent.sessionId ? now : null
   }, 60_000, 500)
-const isTurn = (type: string, agentId: string) => (frame: Frame) => frame.type === type && frame.agentId === agentId
-async function turn(client: LocalClient, agentId: string, content: string): Promise<void> {
-  const ended = client.next(isTurn('turn_ended', agentId), 45_000, `turn_ended (${content})`)
-  client.send('message', { agentId, content })
-  await ended
-}
 
 describe('coming back', () => {
   let daemon: IsolatedDaemon | undefined
@@ -52,13 +46,18 @@ describe('coming back', () => {
     let client = await LocalClient.connect(d)
     const agents = [await create(d, client, 'claude', 'restarts-claude'), await create(d, client, 'codex', 'restarts-codex')]
     for (let restart = 1; restart <= 5; restart++) {
-      // A turn in flight as the daemon goes, every other time.
-      if (restart % 2) client.send('message', { agentId: agents[0].id, content: '!slow 3000' })
+      // A turn in flight as the daemon goes, every other time. In flight: words typed and not yet entered as it goes hold up
+      // the next message until the person sends or clears them (#6058, messageOverRestart.e2e.ts).
+      if (restart % 2) {
+        const started = client.next((frame) => frame.type === 'turn_started' && frame.agentId === agents[0].id, 45_000, `the turn before restart ${restart}`)
+        client.send('message', { agentId: agents[0].id, content: '!slow 3000' })
+        await started
+      }
       client.close()
       await d.restart()
       client = await LocalClient.connect(d)
       for (const agent of agents) await back(client, agent)
-      await Promise.all(agents.map((agent) => turn(client, agent.id, `after restart ${restart}`)))
+      await Promise.all(agents.map((agent) => client.turn(agent.id, `after restart ${restart}`)))
     }
     client.close()
   })
@@ -75,7 +74,7 @@ describe('coming back', () => {
     await d.start()
     const again = await LocalClient.connect(d)
     for (const agent of agents) await back(again, agent)
-    await Promise.all(agents.map((agent) => turn(again, agent.id, 'after the master was killed')))
+    await Promise.all(agents.map((agent) => again.turn(agent.id, 'after the master was killed')))
     again.close()
   })
 
@@ -93,7 +92,7 @@ describe('coming back', () => {
     expect(created.held.detail).toContain('executable')
     expect((await client.request('agents_list', { includeStopped: true })).agents).toEqual([])
     const claude = await create(d, client, 'claude', 'still-claude')
-    await turn(client, claude.id, 'claude is still here')
+    await client.turn(claude.id, 'claude is still here')
     renameSync(executable + '.unavailable', executable)
     const recovered = await until('the original missing-engine request to recover', async () => {
       const reply = await client.request('agent_create_status', { creationId: payload.creationId })
@@ -101,7 +100,7 @@ describe('coming back', () => {
     }, 60_000, 250)
     await until('the recovered Codex conversation to bind', async () => (await row(client, recovered.agent.id))?.sessionId || null)
     expect(await client.request('agent_create', payload)).toMatchObject({ state: 'created', agent: { id: recovered.agent.id } })
-    await turn(client, recovered.agent.id, 'the held launch recovered')
+    await client.turn(recovered.agent.id, 'the held launch recovered')
     expect(d.coresStarted()).toBe(1)
     client.close()
   })
@@ -115,7 +114,7 @@ describe('coming back', () => {
     await d.start()
     const client = await LocalClient.connect(d)
     const agent = await create(d, client, 'codex', 'after-a-stale-lock')
-    await turn(client, agent.id, 'the registry took the write')
+    await client.turn(agent.id, 'the registry took the write')
     await d.restart()
     const again = await LocalClient.connect(d)
     await back(again, agent)

@@ -13,6 +13,7 @@ vi.mock('./bus.js', () => ({ publishDown: m.down, subscribeUp: m.up, subscribeSh
 vi.mock('./hub.js', () => ({ trackSocketLiveness: m.live }))
 vi.mock('./wsServer.js', () => ({ WS_LIMITS: { web: 1 }, createWss: () => ({ handleUpgrade: m.upgrade }) }))
 import { attachObserver, handleObserverUpgrade } from './observerWs.js'
+import { droppedFrames } from './wsFrame.test-support.js'
 const user = { sub: 'ken', email: ' Ken@Example.com ', autonomousEnv: 'prod' as const, role: 'user' }
 // As recipientShare and recipientLink return them: an invitation ends; a link does not.
 const share = { id: '11111111-1111-4111-8111-111111111111', machineId: 'm', agentId: 'a', ownerId: 'owner', expiresAt: new Date(Date.UTC(2099, 0)) }
@@ -151,6 +152,17 @@ describe('isolated observer WebSocket boundary', () => {
     }
     ws = new Socket(); await attach(); hello(); await flush(); hello(); await flush()
     expect(ws.close).toHaveBeenCalledWith(1008, expect.any(String))
+  })
+  it('closes 1008 on a message that parses to something other than a plain object, as on one that does not parse', async () => {
+    for (const text of ['null', '1', '"x"', '[]']) {
+      ws = new Socket(); await attach()
+      const before = await droppedFrames('observer')
+      ws.emit('message', Buffer.from(text), false); await flush()
+      expect(ws.close.mock.calls).toEqual([[1008, 'Invalid observer message']])
+      expect(await droppedFrames('observer')).toBe(before + 1)
+    }
+    // Each socket's own close is all that went down.
+    expect(m.down.mock.calls.map(([, message]) => message.frame.type)).toEqual(Array(4).fill('observer_close'))
   })
   it('bounds rate, resets the window and preserves message order across async publication', async () => {
     await attach(); hello(); await flush()

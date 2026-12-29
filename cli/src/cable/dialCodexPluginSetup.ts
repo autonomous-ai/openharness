@@ -41,6 +41,7 @@ import type { CodexRun } from '../devices/codexRunning.js'
 import { CODEX_NOT_SET_UP, listable, MAX_HOMES, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
 import { outsideRacyWindow } from '../engines/kit/identityScan.js'
 import type { DialCodexPluginState, DialCodexVersion } from '../lib/dialUsageContract.js'
+import { oneAtATime } from './dialPluginSetup.js'
 
 /** What a day's tally counts of the Codex plugin's setup: what Claude Code's counts, a folder left for Codex to ask
  *  about, and a home whose marketplace is the person's own. */
@@ -132,7 +133,6 @@ interface Stamp { stats: string; kept: boolean }
 export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): DialCodexPluginSetup {
   /** When the start's grace began: the setup is created as the devices start. */
   const startedAt = deps.now()
-  let running = false
   let shellAt = -Infinity
   /** The homes as last listed, and those by real path. */
   let listed: readonly string[] = []
@@ -590,9 +590,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   }
 
   const setup: DialCodexPluginSetup = {
-    async pass(attached = false) {
-      if (running) return
-      running = true
+    pass: oneAtATime(async (attached) => {
       heldNow = false
       turnHeld = false
       wantedNow = undefined
@@ -630,14 +628,13 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       } catch {
         deps.count('failed', 'error')
       } finally {
-        running = false
         if (busySince !== undefined && !turnHeld) {
           deps.log(`${BUSY_ENDED} · ${took(deps.now() - busySince)}`)
           busySince = undefined
         }
         if (turnHeld && !freeing) whenFree()
       }
-    },
+    }),
   }
   return setup
 }

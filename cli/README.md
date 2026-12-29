@@ -12,7 +12,7 @@ folder per agent, and yours can join them.
 - Every supported agent process under a configured terminal backend shows up as one agent you can talk to from the browser.
 - Turns, tool calls, todo lists and sub-agents stream out as they happen.
 - The browser channel is end-to-end encrypted (see `src/lib/e2ee/`).
-- One self-contained bundle with no Node native dependencies. Node ≥ 20 plus tmux is required.
+- One self-contained bundle with no Node native dependencies. Node 22.15 to 26 plus tmux is required.
 
 ## Supported platforms
 
@@ -22,7 +22,7 @@ native module to compile — the same `cli.js` runs everywhere.
 
 | Requirement | Notes |
 |---|---|
-| **Node ≥ 20** | On Ubuntu the distro `nodejs` package is too old (24.04 ships 18.19, 22.04 ships 12.22). Install from [NodeSource](https://github.com/nodesource/distributions) or `nvm install 20`. |
+| **Node 22.15 to 26** | `cli/package.json`'s `engines.node`. On Ubuntu the distro `nodejs` package is too old (24.04 ships 18.19, 22.04 ships 12.22). Install from [NodeSource](https://github.com/nodesource/distributions) or `nvm install 24`. |
 | **tmux** | How agents are discovered. Not preinstalled on Ubuntu Server: `sudo apt install tmux`. |
 | **`sqlite3` CLI** | Only for the store-backed engines (`opencode`, `kilo`, `hermes`, `devin`), which keep conversations in SQLite instead of a transcript file. Present by default on macOS, **not** on Ubuntu: `sudo apt install sqlite3`. Every other engine works without it, and the daemon says so at startup if it is missing. |
 
@@ -42,18 +42,19 @@ harness send api,web --text-file /tmp/note.md   # a longer message; a bare name 
 harness send api "The build" --file /tmp/build.zip   # a file (up to 20 MB) with it, from the temporary folder
 harness send web --fyi "Staging is free until 15:00"   # news: it starts no turn of theirs
 harness show api-1a2b                 # its state and last turn, on whichever computer it runs
-harness keys api-1a2b 2 Enter         # from a harness that leads a tab: press 2, then Enter, in api's pane
+harness keys api-1a2b 2 Enter         # press 2, then Enter, in api's pane
 ```
 
 A harness is named `Name-xxxx`, its name and the first 4 characters of its id, in every command, list and error. The
 pane says who is sending, and the tab it came from when that is another; a message goes to any harness of the account
 that is in a tab, on this machine or another of the owner's paired machines, while the account has Agent Messages on
 (as each of the two computers last read it). In a tab shared with another account, its harnesses are reached in that
-tab only. A working agent reads a message at its next tool call, through Harness's PostToolUse hook, with nothing
-typed into its pane; an idle agent gets it as a prompt, typed only into an empty composer. Each message arrives under
-one header line naming its sender, never as the person's words, and waits until it is delivered. `harness keys` goes
-from a harness that leads a tab into one that leads none, on the account's own computers, and never presses `C-c`;
-the computer of the pane checks it. See the [design](../docs/design/2026-10-10-agent-messages.md).
+tab only. An idle agent gets a message as a prompt, typed only into an empty composer. A working Claude Code or Codex
+gets it the same way, or at its next tool call through Harness's PostToolUse hook, whichever comes first; a
+working Antigravity gets it the same way, read at its next step, or when its turn ends where Harness can't send it
+sooner ([when](../docs/in-flight-agent-input.md#engine-behavior)); any other working agent, when its turn ends. Each
+message arrives under one header line naming its sender, never as the person's words, and waits until it is delivered. `harness keys` goes from any harness of the account into another, on the
+account's own computers, and never presses `C-c`; the computer of the pane checks it. See the [design](../docs/design/2026-10-10-agent-messages.md).
 
 ## Remote media previews
 
@@ -301,8 +302,8 @@ report all fields.
 | `TERMINAL_BACKENDS` | *(auto)* | pin the set: `tmux`, `ptyhost`, or both (auto: `ptyhost` on Windows, `tmux` elsewhere); a retired `herdr` is dropped with a warning |
 | `HARNESS_PTY_DIR` | `~/.harness/pty` | the PTY host's home (`run/`, `logs/`) |
 | `HARNESS_PTY_BIN` | *(bundled)* | the `harness-pty` binary to run, used as it is |
-| `TERMINAL_RECONCILE_INTERVAL_MS` | `5000` | backend-neutral discovery interval; minimum 5000 ms |
-| `TMUX_REAP_INTERVAL_MS` | `5000` | process discovery interval (removal requires two confirmed misses) |
+| `TERMINAL_RECONCILE_INTERVAL_MS` | `30000` | the most a discovery pass waits with no activity (with activity, a pass within 5 s); minimum 5000 ms |
+| `TMUX_REAP_INTERVAL_MS` | `30000` | its legacy name (removal requires two confirmed misses, the second within 5 s of the first) |
 | `ADAPTER_UPDATE_URL` | `…/adapter/metadata.json` | GCS release manifest the daemon polls for a newer build |
 | `ADAPTER_UPDATE_KEY` | `cli` | manifest key for this CLI |
 | `ADAPTER_UPDATE_CHECK_MS` | `60000` | how often (ms) to poll for a newer build (no check on start — `harness start` already staged the newest) |

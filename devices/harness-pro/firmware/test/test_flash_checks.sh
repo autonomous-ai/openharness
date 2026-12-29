@@ -22,17 +22,27 @@ printf '#!/bin/sh\necho "$*" >> "%s/harness.log"\n' "$T" > "$T/bin/harness"
 printf '#!/bin/sh\ncase "$*" in -s) echo "$FAKE_OS" ;; -m) echo "$FAKE_ARCH" ;; *) exec /usr/bin/uname "$@" ;; esac\n' \
     > "$T/bin/uname"
 # One fake esptool per build the flasher can pick, each logging which it is. It reads a unit that is not one of
-# flash.sh's: the run ends at exit 2 before any write.
+# flash.sh's: the run ends at exit 2 before any write. Each is cached as the flasher keeps it, as the vendor's archive,
+# which the flasher checks against its pin on every run (#5167). No archive made here has the vendor's sha256, so the
+# shasum on PATH reports each build's pin for its own archive, and every other file's real one.
+REAL_SHASUM="$(command -v shasum)"
 for build in macos-arm64 macos-amd64 linux-aarch64; do
-    mkdir -p "$T/cache/esptool-v5.3.1-$build/esptool-$build"
+    mkdir -p "$T/tarsrc-$build/esptool-$build" "$T/cache"
     printf '#!/bin/sh\necho "%s $*" >> "%s/esptool.log"\necho "Chip is ESP32-P4 (revision v3.2)"\necho "MAC: 00:00:00:00:00:01"\n' \
-        "$build" "$T" > "$T/cache/esptool-v5.3.1-$build/esptool-$build/esptool"
-    chmod +x "$T/cache/esptool-v5.3.1-$build/esptool-$build/esptool"
+        "$build" "$T" > "$T/tarsrc-$build/esptool-$build/esptool"
+    chmod +x "$T/tarsrc-$build/esptool-$build/esptool"
+    tar -czf "$T/cache/esptool-v5.3.1-$build.tar.gz" -C "$T/tarsrc-$build" "esptool-$build"
+    printf '%s %s\n' "$("$REAL_SHASUM" -a 256 "$T/cache/esptool-v5.3.1-$build.tar.gz" | awk '{print $1}')" \
+        "$(sed -n "s/.*esptool-v5\.3\.1-$build\.tar\.gz) *echo \([0-9a-f]\{64\}\).*/\1/p" "$FLASHER")" >> "$T/pins"
 done
+cat > "$T/bin/shasum" <<SH
+#!/bin/sh
+"$REAL_SHASUM" "\$@" | awk 'NR == FNR { pin[\$1] = \$2; next } \$1 in pin { \$1 = pin[\$1] } { print }' "$T/pins" -
+SH
 # An ESPTOOL a shell happens to export: never run.
 printf '#!/bin/sh\necho "$*" >> "%s/exported.log"\n' "$T" > "$T/bin/exported-esptool"
 mkdir "$T/empty"
-chmod +x "$T/bin/ioreg" "$T/bin/harness" "$T/bin/uname" "$T/bin/exported-esptool"
+chmod +x "$T/bin/ioreg" "$T/bin/harness" "$T/bin/uname" "$T/bin/exported-esptool" "$T/bin/shasum"
 unset ESPTOOL_VERSION GCS_BUCKET GCS_PUBLIC_BASE_URL FLASHER_BASE   # a maintainer's shell may export them
 export PATH="$T/bin:$PATH" HOME="$T/home" FLASH_PORT=/dev/cu.usbmodem31101 FAKE_OS=Darwin FAKE_ARCH=arm64 \
     HARNESS_FLASHER_CACHE="$T/cache" FLASHER_BASE=http://127.0.0.1:9 ESPTOOL_RELEASE_BASE=http://127.0.0.1:9

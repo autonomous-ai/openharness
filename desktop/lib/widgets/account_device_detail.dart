@@ -8,6 +8,8 @@ import '../shared/widgets/app_dialog.dart';
 import '../shared/widgets/fingerprint_text.dart';
 import '../state/account_devices.dart';
 import '../state/app_state.dart';
+import '../state/machine_devices.dart'
+    show deviceUnsavedMessage, removalAskedMessage;
 import '../theme/app_theme.dart';
 
 /// What removing a device does, said in the confirm and nowhere else so the two entry points (the list
@@ -58,41 +60,21 @@ Future<bool> confirmDeviceAction(
     false;
 
 /// One device in full: its facts, its whole key code to compare on that device, and what to do about
-/// it. [device] is the row the list already holds; without it (the banner and the notification only
-/// know the key) the account's list is read, and until then — or when it cannot be — the new-device
-/// notice for [pub] stands in. [isNew] offers "It’s mine"; [onMine] tells the caller it was used.
+/// it.
 Future<void> showAccountDeviceDetail(
   BuildContext context,
   AppNotifier app, {
   required String pub,
-  AccountDevice? device,
-  bool isNew = false,
-  VoidCallback? onMine,
 }) => showAppDialog<void>(
   context: context,
-  builder: (context) => _AccountDeviceDetail(
-    app: app,
-    pub: pub,
-    device: device,
-    isNew: isNew,
-    onMine: onMine,
-  ),
+  builder: (context) => _AccountDeviceDetail(app: app, pub: pub),
 );
 
 class _AccountDeviceDetail extends StatefulWidget {
-  const _AccountDeviceDetail({
-    required this.app,
-    required this.pub,
-    required this.device,
-    required this.isNew,
-    required this.onMine,
-  });
+  const _AccountDeviceDetail({required this.app, required this.pub});
 
   final AppNotifier app;
   final String pub;
-  final AccountDevice? device;
-  final bool isNew;
-  final VoidCallback? onMine;
 
   @override
   State<_AccountDeviceDetail> createState() => _AccountDeviceDetailState();
@@ -100,45 +82,53 @@ class _AccountDeviceDetail extends StatefulWidget {
 
 class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
   AccountDevice? _device;
-  bool _loading = false;
+  AccountDevices? _list;
+
+  /// What it was called when it was last on the list.
+  String _name = 'this device';
+  bool _loading = true, _failed = false, _saving = false;
+  int _revision = 0;
   bool _removing = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _device = widget.device;
-    if (_device == null) {
-      _loading = true;
-      unawaited(_load());
-    }
+    widget.app.addListener(_changed);
+    unawaited(_load());
   }
 
+  @override
+  void dispose() {
+    widget.app.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (widget.app.devicesRevision != _revision) unawaited(_load());
+  }
+
+  /// Read again as the account's devices change. One that is gone says so; a list that cannot be read
+  /// changes nothing on screen, and says so when nothing is.
   Future<void> _load() async {
-    // A list that cannot be read leaves the notice standing in (or "no longer on your account"),
-    // never a dialog stuck on Loading….
+    final revision = _revision = widget.app.devicesRevision;
     AccountDevices? devices;
     try {
       devices = await widget.app.loadDevices();
     } catch (_) {
       devices = null;
     }
-    if (!mounted) return;
+    if (!mounted || revision != _revision) return;
     setState(() {
       _loading = false;
+      _failed = devices == null;
       if (devices != null) {
-        for (final d in devices.devices) {
-          if (d.pub == widget.pub) _device = d;
-        }
+        _list = devices;
+        _device = devices.devices.where((d) => d.pub == widget.pub).firstOrNull;
+        final name = _device?.label.trim() ?? '';
+        if (name.isNotEmpty) _name = name;
       }
     });
-  }
-
-  NewDeviceNotice? get _notice {
-    for (final n in widget.app.newDevices) {
-      if (n.pub == widget.pub) return n;
-    }
-    return null;
   }
 
   Future<void> _remove(String name) async {
@@ -154,7 +144,10 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
       _removing = true;
       _error = null;
     });
-    final error = await widget.app.removeDevice(widget.pub);
+    final error = await widget.app.removeDevice(
+      widget.pub,
+      machineId: _device?.machineId ?? '',
+    );
     if (!mounted) return;
     if (error == null) {
       Navigator.pop(context);
@@ -162,26 +155,42 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
     }
     setState(() {
       _removing = false;
+      // Said for as long as the list leaves it open.
+      if (error == AppNotifier.removalUnconfirmed) return;
       _error = 'Couldn’t remove $name ($error). Try again.';
     });
   }
 
-  void _mine() {
-    // Only a suspension this dialog SHOWS is lifted. Before the device has loaded (opened from the
-    // banner or a notification) it dismisses the way the banner's own button does, which keeps it.
-    widget.app.dismissNewDevice(
+  Future<void> _mine() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final saved = await widget.app.dismissNewDevice(
       widget.pub,
       liftSuspension: _device?.suspended == true,
     );
-    widget.onMine?.call();
-    Navigator.pop(context);
+    if (!mounted) return;
+    if (saved) {
+      // Closed while it was being saved: what is under it stays.
+      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
+      return;
+    }
+    setState(() {
+      _saving = false;
+      _error = deviceUnsavedMessage;
+    });
+  }
+
+  void _retry() {
+    setState(() => _loading = true);
+    unawaited(_load());
   }
 
   @override
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
     final device = _device;
-    final notice = _notice;
     final closeButton = TextButton(
       key: const Key('device-detail-close'),
       onPressed: () => Navigator.pop(context),
@@ -191,29 +200,49 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
       ),
       child: const Text('Close'),
     );
-    if (device == null && notice == null) {
+    if (device == null) {
+      final asked =
+          !_loading && !_failed && widget.app.removalAsked(widget.pub, _list);
       return AlertDialog(
         title: const Text('Device'),
         content: SizedBox(
           width: 420,
           child: Text(
-            _loading ? 'Loading…' : 'This device is no longer on your account.',
+            _loading
+                ? 'Loading…'
+                : _failed
+                ? 'Couldn’t load this device. Try again.'
+                : asked
+                ? removalAskedMessage(_name)
+                : 'This device is no longer on your account.',
             key: const Key('device-detail-gone'),
-            style: grid.AppType.body(color: grid.AppPalette.textSecondary),
+            style: grid.AppType.body(
+              color: asked
+                  ? grid.AppPalette.warn
+                  : grid.AppPalette.textSecondary,
+            ),
           ),
         ),
-        actions: [closeButton],
+        actions: [
+          closeButton,
+          if (_failed && !_loading)
+            TextButton(
+              key: const Key('device-detail-retry'),
+              onPressed: _retry,
+              child: const Text('Try again'),
+            ),
+        ],
       );
     }
-    // The list's row when there is one; the notice when the list could not say (it has no times).
-    final label = (device?.label ?? notice!.label).trim();
-    final name = label.isEmpty ? 'Unnamed device' : label;
-    final isMachine = device?.isMachine ?? notice!.kind == 'machine';
-    final fp = device?.fingerprint ?? notice!.fingerprint;
-    final machineId = device?.machineId ?? '';
-    final lastSeen = device?.lastSeen;
+    final name = device.label.trim().isEmpty
+        ? 'Unnamed device'
+        : device.label.trim();
+    final isMachine = device.isMachine;
+    final waits = widget.app.waitsForLink(device);
+    final fp = device.fingerprint;
+    final machineId = device.machineId;
+    final lastSeen = device.lastSeen;
     final now = DateTime.now();
-    final self = device?.self ?? false;
     return AlertDialog(
       title: Text(name),
       content: SizedBox(
@@ -224,7 +253,7 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _Fact('Kind', isMachine ? 'Computer' : 'App'),
-              if (device != null) _Fact('Added', fullDateTime(device.addedAt)),
+              _Fact('Added', fullDateTime(device.addedAt)),
               if (lastSeen != null)
                 _Fact('Last active', relativeAgo(lastSeen, now)),
               if (isMachine && machineId.isNotEmpty)
@@ -235,9 +264,8 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
                     machineId.length < 8 ? machineId.length : 8,
                   ),
                 ),
-              // Another of the person's devices said "It's mine" for it while it was new here: where
-              // the banner would have been, the list says where it was settled.
-              if (device?.confirmedOn case final on?)
+              // Another of the person's devices said "It's mine" for it while it was new here.
+              if (device.confirmedOn case final on?)
                 _Fact(
                   'Confirmed',
                   'on ${on.trim().isEmpty ? 'another device' : on.trim()}',
@@ -259,7 +287,7 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
                   ),
                 ),
               ],
-              if (device?.suspended ?? false) ...[
+              if (device.suspended) ...[
                 const SizedBox(height: 12),
                 Text(
                   'Not trusted here: added after this device’s list and another’s split. '
@@ -269,6 +297,23 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
                     color: grid.AppPalette.warn,
                     height: 1.4,
                   ),
+                ),
+              ],
+              if (waits) ...[
+                const SizedBox(height: 12),
+                Text(
+                  device.waitsSentence(name),
+                  style: grid.AppType.body(color: grid.AppPalette.warn),
+                ),
+              ],
+              if (_error == null &&
+                  !_removing &&
+                  widget.app.removalAsked(widget.pub, _list)) ...[
+                const SizedBox(height: 12),
+                Text(
+                  removalAskedMessage(name),
+                  key: const Key('device-detail-asked'),
+                  style: grid.AppType.body(color: grid.AppPalette.warn),
                 ),
               ],
               if (_error case final error?) ...[
@@ -286,22 +331,22 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
       ),
       actions: [
         closeButton,
-        // New by the caller's word, or by the list's own once it has loaded (a notification's click can
-        // land before the banner has been rebuilt from the log).
-        if (widget.isNew || device?.pending == true)
+        if (device.pending && !device.self && !waits)
           TextButton(
             key: const Key('device-detail-mine'),
-            onPressed: _removing ? null : _mine,
+            onPressed: _removing || _saving ? null : () => unawaited(_mine()),
             child: const Text('It’s mine'),
           ),
-        if (!self)
+        if (!device.self)
           FilledButton(
             key: const Key('device-detail-remove'),
             style: FilledButton.styleFrom(
               backgroundColor: grid.AppPalette.dangerFill,
               overlayColor: const Color(0x1FFFFFFF),
             ),
-            onPressed: _removing ? null : () => unawaited(_remove(name)),
+            onPressed: _removing || _saving
+                ? null
+                : () => unawaited(_remove(name)),
             child: Text(_removing ? 'Removing…' : 'Remove'),
           ),
       ],

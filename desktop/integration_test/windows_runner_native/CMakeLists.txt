@@ -24,3 +24,13 @@ foreach(scenario successor deadline delayed-listen never-listens)
     COMMAND single_instance_test --scenario ${scenario})
   set_tests_properties(single-instance-${scenario} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 endforeach()
+
+# The session lock's reading of SessionFlags against Microsoft's documented
+# values (#5553). The function is header only, without Flutter.
+add_executable(session_lock_flags_test session_lock_flags_test.cpp)
+target_include_directories(session_lock_flags_test PRIVATE
+  "${CMAKE_CURRENT_LIST_DIR}/../../windows/runner")
+target_compile_features(session_lock_flags_test PRIVATE cxx_std_17)
+target_compile_definitions(session_lock_flags_test PRIVATE NOMINMAX UNICODE _UNICODE)
+add_test(NAME session-lock-flags COMMAND session_lock_flags_test)
+set_tests_properties(session-lock-flags PROPERTIES TIMEOUT 30)

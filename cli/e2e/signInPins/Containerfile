@@ -1,0 +1,45 @@
+# The weekly sign-in pin guard (#5412): the latest Claude Code and Codex, their logins run with no network
+# (cli/scripts/sign-in-pins.ts). Built by run.sh, the only step with network: everything the check needs is in the
+# image, and the container runs with --network none.
+# Pinned by digest (node:24-bookworm on 2026-12-15), as cli/assets/browser/Containerfile pins its base: a moved tag
+# never changes what this builds. Move it by hand.
+FROM docker.io/library/node:24-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
+
+# xdg-utils: Claude Code hands its localhost page to xdg-open, which with no display honours BROWSER, as on a Linux
+# computer the daemon runs on (lib/engineSignIn.ts `startEngineLogin`).
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xdg-utils ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+# The versions the workflow read from npm, checked there as plain versions. Each engine's linux-x64 package, its own
+# executable inside: no install script runs (--ignore-scripts; Claude Code's main package has a postinstall, which only
+# places that same executable, so it is not installed at all).
+ARG CLAUDE_VERSION
+ARG CODEX_VERSION
+RUN npm install --ignore-scripts --no-audit --no-fund --no-package-lock --prefix /opt/engines \
+      "@anthropic-ai/claude-code-linux-x64@${CLAUDE_VERSION}" "@openai/codex@${CODEX_VERSION}-linux-x64" \
+ && mkdir -p /opt/engines/bin \
+ && ln -s /opt/engines/node_modules/@anthropic-ai/claude-code-linux-x64/claude /opt/engines/bin/claude \
+ && ln -s /opt/engines/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex /opt/engines/bin/codex \
+ && test -x /opt/engines/bin/claude && test -x /opt/engines/bin/codex
+
+RUN mkdir -p /deps /work /out && chown node:node /deps /work /out
+USER node
+
+# The CLI's packages, for tsx and the daemon's sign-in code: a mounted checkout cannot hold Linux packages. From its
+# lockfile, with no install script either: esbuild (under tsx) runs from its platform package, which npm installs.
+COPY --chown=node:node package.json package-lock.json /deps/
+RUN cd /deps && npm ci --ignore-scripts --no-audit --no-fund
+
+# A throwaway home, the engines first on the search path, no display: as the daemon starts a login on Linux.
+ENV HOME=/tmp/home \
+    PATH=/opt/engines/bin:/usr/local/bin:/usr/bin:/bin \
+    TMPDIR=/tmp \
+    LANG=C.UTF-8
+
+# The checkout is mounted read-only at /repo: its cli/ is copied without its packages and build, and run from /work.
+CMD ["sh", "-c", "set -e; mkdir -p \"$HOME\"; \
+  tar -C /repo --exclude=cli/node_modules --exclude=cli/dist -cf - cli | tar -C /work -xf -; \
+  ln -s /deps/node_modules /work/cli/node_modules; \
+  cd /work/cli; \
+  exec timeout -k 10 300 npx tsx scripts/sign-in-pins.ts /out/result.json"]

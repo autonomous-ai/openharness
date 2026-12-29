@@ -24,39 +24,52 @@ it.
 
 From the repository root, on a clean checkout of `origin/main`:
 
-- `make release-device`: bump the patch, tag this commit `vX.Y.Z_device`, push the tag and start
-  `release-device.yml` on it with `publish=true`.
-- `ARGS="--dry-run"`: print the version, the notes and what it would run; tag, push and start nothing.
-- `ARGS="--prepare"`: build, sign and check `origin/main`'s tip with `publish=false`; tag and publish nothing.
-- `ARGS="--minor"`: `X.(Y+1).1` instead of the patch bump.
-- `ARGS="X.Y.Z"`: an explicit version.
-- `ARGS="--notes-file f.md"`: hand-written notes instead of the commits since the last tag that touch `device-app/`,
-  at most 100.
-- `ARGS="--wait"`: follow the run it started to its end (`gh run watch`).
-- `ARGS="--allow-older"`: a rollback, older code under a higher version.
-- `ARGS="--allow-no-manifest"`: the first release only, while the bucket holds no manifest; refused once any
+1. `make release-device ARGS="--dry-run"`: lists the commits since the last tag that touch `device-app/`, at most 100
+   (20 when there is no tag). They are what to write the notes from, not the notes.
+2. Write the notes in a file outside the repository, so the tree stays clean. Good notes say what a person gets, one
+   line each, with no issue numbers, tests or internal work. The `/device` page shows the first 6 lines that start with
+   `- `, so the most useful come first.
+3. `make release-device ARGS="--notes-file f.md --dry-run"`: checks the notes and prints them, the version and what it
+   would run.
+4. `make release-device ARGS="--notes-file f.md"`: bump the patch, tag this commit `vX.Y.Z_device` with the notes as
+   its message, push the tag and start `release-device.yml` on it with `publish=true`.
+
+The flags:
+
+- `--notes-file f.md`: the notes. A release without it stops; `--dry-run` and `--prepare` need none.
+- `--dry-run`: tag, push and start nothing.
+- `--prepare`: build, sign and check `origin/main`'s tip with `publish=false`; tag and publish nothing.
+- `--minor`: `X.(Y+1).1` instead of the patch bump.
+- `X.Y.Z`: an explicit version.
+- `--wait`: follow the run it started to its end (`gh run watch`).
+- `--allow-older`: a rollback, older code under a higher version.
+- `--allow-no-manifest`: the first release only, while the bucket holds no manifest; refused once any
   `v*_device` tag exists.
-- `ARGS="--platforms all"`: Windows and Linux too (the workflow's `platforms` input); `macos` by default. Temporary,
+- `--platforms all`: Windows and Linux too (the workflow's `platforms` input); `macos` by default. Temporary,
   as above.
 
 The next version is the patch bump of max(highest `v*_device` tag, the live manifest's `version`); `.99` rolls to the
 next minor at `.1`. The tag is the version; `_device` only keeps it apart from the other products' tags. The script
 refuses a dirty tree, a commit not on `origin/main`, a tag that exists, a version not above the live one, and a commit
-that does not contain the last release's tag (unless `--allow-older`). The rules live in `scripts/device-manifest.py`;
+that does not contain the last release's tag (unless `--allow-older`). It also refuses notes with a line that has an
+issue or pull request number or link, has a commit title's form (`fix: …`, `Revert "…`, `Merge branch …`), starts with
+the app's own name as its area (`Device app: …`, `Harness Device on Windows: …`) or is the title of a commit in the
+release, and names every such line at once. The rules live in `scripts/device-manifest.py`;
 `python3 -m unittest discover -s scripts -p 'test_*.py'` tests them.
 
 The first release, with Diego's go. The bucket holds no manifest yet, so both name the version and pass the flag:
 
 1. `make release-device ARGS="--prepare 0.1.0 --allow-no-manifest"`: proves the signing and both notarizations,
    publishes nothing.
-2. `make release-device ARGS="0.1.0 --allow-no-manifest"`: the release.
+2. `make release-device ARGS="0.1.0 --allow-no-manifest --notes-file f.md"`: the release.
 
 The first Windows and Linux release:
 
 1. `make release-device ARGS="--prepare --platforms all"`: the first run of `sign-windows`, whose bundle takes the exe
    and the Tauri CLI from other jobs, and of Azure's signing in this workflow; no test runs either. Then the real-PC
    checks of [Windows code signing](../docs/windows-code-signing.md#first-run-and-rollout) on its installers.
-2. `make release-device ARGS="--platforms all"`: the release. From then on `publish` refuses a macOS-only one.
+2. `make release-device ARGS="--platforms all --notes-file f.md"`: the release. From then on `publish` refuses a
+   macOS-only one.
 
 ## What CI does
 
@@ -72,7 +85,7 @@ The first Windows and Linux release:
 | `sign-windows` | windows, with `all` | Signs both exes, then bundles each installer with that Tauri CLI, whose sign command (`scripts/windows-sign.ps1`) signs the plugin DLLs, the uninstaller and the installer; then writes their update signatures and records their sums; keeps them for 7 days. Compiles and installs nothing. |
 | `check-windows` | windows, with `all` | Checks the installers `sign-windows` made; hands nothing on. |
 | `build-linux` | ubuntu-22.04 x64 and ubuntu-22.04-arm, with `all` | Compiles, bundles the AppImage, then signs it as an update in a step of its own, checks it; keeps it for 7 days. |
-| `publish` | ubuntu, only with `publish=true` | Checks each artifact against the sums its build recorded, uploads to GCS, writes the manifest, verifies the public downloads. With `all` it waits for every build, and uploads the one-line Linux installer after the version checks, before the manifest. |
+| `publish` | ubuntu, only with `publish=true` | Checks that each artifact brings only its own files, with the sums its build recorded, uploads to GCS, writes the manifest, verifies the public downloads. With `all` it waits for every build, and uploads the one-line Linux installer after the version checks, before the manifest. |
 
 - **Every run's commit is on `main`.** With `publish=true` the run's ref must be `refs/tags/v<version>_device`; without
   it, `refs/heads/main`. Only `main` may be prepared: the repository is public, so anyone can download a run's
@@ -93,9 +106,11 @@ The first Windows and Linux release:
   signature, last, over the bytes that ship. This job runs no build code: the Tauri CLI comes from
   `tauri-cli-windows`, which checks out no app code, so a crate's build script or an npm package cannot replace the
   program that runs beside the signing identity and the updater key. The sums `publish` checks are recorded here too,
-  as the files are made. A job that runs build code could still replace another job's artifact, so the CLI's sha256
-  and the sums' travel as job outputs, which only the job that made them can set: `sign-windows` runs the CLI, and
-  `publish` takes the Windows sums, only when they match.
+  as the files are made.
+- **Each job takes only the files the job before it recorded.** The sha256 of the Tauri CLI, of each unsigned exe and of
+  each part's sums (macOS, Windows, each Linux) travel as job outputs, which only the job that made them can set:
+  `sign-windows` runs the CLI and signs the exes, and `publish` takes a part, only when they match. When one is missing,
+  the job says which job owed it and what to re-run.
 - **Each AppImage builds on its own arch**, on the oldest Ubuntu the desktop app supports: an AppImage carries the
   libraries of the machine that bundled it.
 - **Two notarizations.** Tauri notarizes and staples the app; it signs the dmg but does not notarize it, so the
@@ -212,10 +227,8 @@ A red run names its step.
   to the version's own folder before it writes the manifest. A transient failure (Apple's notary service or stapler, the
   network, the runner) gets **Re-run failed jobs** on the same run: the same commit, and `publish` takes the same
   artifact. The dmg's staple already tries six times over about 8 minutes first.
-- **A fix that needs a new commit:** once a manifest is live, cut a higher version (the bump passes the failed tag).
-  While none is live (the first release), `--allow-no-manifest` refuses once a tag exists: delete the unreleased tag
-  (`git push origin :refs/tags/v0.1.0_device`, then `git tag -d v0.1.0_device`) and cut it again. Never move or delete
-  a tag a manifest has named.
+- **A fix that needs a new commit:** cut a higher version; the bump passes the failed tag. A pushed tag is never moved
+  or deleted.
 - **A failed `Verify`** comes after `Publish` wrote the manifest: it already names the new release. **Re-run failed
   jobs**: `publish` finds this build live under its version, writes nothing and goes on to `Verify` again (other files
   under that version are refused). Still failing: download the dmg it names from the CDN and compare its sha256 with
@@ -240,10 +253,11 @@ check tries again, but a version whose download, signature or install failed wai
 and a newer version is tried at once.
 
 On Windows the installer ends the app the moment it starts, so the app downloads and checks the update at once, then
-holds the install until nothing a relaunch waits for runs. The installer (NSIS, passive) replaces the app in its folder
-and starts it again; the login item's Run value stays, since the installer in update mode (`/UPDATE`) does not run the
-old uninstaller, so nothing deletes it. The app also sets it again at every launch when it is missing, after an
-uninstall and a reinstall or a hand deletion; one Startup Apps turned off stays off.
+holds the install until nothing a relaunch waits for runs. The installer (NSIS, quiet: `/S`, no window) replaces the app
+in its folder and starts it again; the login item's Run value stays, since the installer in update mode (`/UPDATE`) does
+not run the old uninstaller, so nothing deletes it. The app also sets it again at every launch when it is missing, after
+an uninstall and a reinstall or a hand deletion; one turned off, in Startup Apps or the menu, stays off. On macOS and
+Linux an update leaves the login item as it is.
 
 Its log has one line per step, never a URL. The folder: `~/Library/Logs/ai.autonomous.harness.device/` on macOS,
 `%LOCALAPPDATA%\ai.autonomous.harness.device\logs\` on Windows, `~/.local/share/ai.autonomous.harness.device/logs/`

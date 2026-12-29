@@ -213,6 +213,19 @@ const messagesAnswer: Answer = (ws, frame) => {
   ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId, ...reply } }))
 }
 
+/** The accounts service's side of `harness accounts` and `harness switch`, for an agent in the pane p2:%1. */
+const accountsAnswer: Answer = (ws, { type, payload }) => {
+  if (type === 'machine_select') return ws.send(JSON.stringify({ type: 'connected', payload: {} }))
+  const resetsAt = Date.now() + 3_600_000
+  const replies: Record<string, object> = {
+    agents_list: { agents: [{ id: 'agent-1', name: 'lead', engine: 'claude', status: 'active', tmuxPane: '%1', terminal: { runtimes: [{ backend: 'ptyhost', instance: 'p2', paneId: '%1' }] } }] },
+    accounts_list: payload.agents ? { labels: true, cursor: 0, agents: [], events: [] }
+      : { labels: true, engines: [{ engine: 'claude', accounts: [{ label: 'Personal', state: 'ready', fiveHour: { usedPercent: 10, resetsAt }, agents: ['lead'], yours: true }] }] },
+    accounts_switch: { error: 'NO_ROOM', account: 'Work 2', resetsAt },
+  }
+  if (replies[type]) ws.send(JSON.stringify({ type: `${type}_result`, payload: { requestId: payload.requestId, ...replies[type] } }))
+}
+
 /** Every host started was the installed one, and at least one was. */
 function onlyInstalled({ installed, named }: { installed: string; named: string[] }): void {
   expect(hosts.started.filter(({ host }) => named.includes(host))).toEqual([])
@@ -242,6 +255,26 @@ describe.each(['HARNESS_PTY_BIN', 'runtime folders'] as const)('with a host the 
     expect(await sendCommand(argv(file), { out: (line) => out.push(line), err: (line) => err.push(line) })).toBe(0)
     expect(err).toEqual([])
     expect(out.join('\n')).toContain('m1 → bob: delivered')
+    onlyInstalled(planted)
+  })
+
+  it.each([
+    ['accounts', [], 0, /\n {4}Personal {3}5h 10% used, resets \S.*\n {6}you$/],
+    ['switch', ['lead', '--account', 'Work 2'], 5, /^Work 2 is at its limit until \S/],
+  ] as const)('harness %s runs only the installed host, every time it starts one, and no program it finds by name', async (verb, argv, code, said) => {
+    const planted = plant(how)
+    await windowsDaemon(accountsAnswer)
+    vi.stubEnv('ADAPTER_COMPUTER_ID', 'c1')
+    vi.stubEnv('HARNESS_AUTH_DIR', folder('command-host-auth-'))
+    const { command, connectSocket, openDaemon } = await loadAsWindows(async () => {
+      const [accounts, moves, daemon] = [await import('./agentClient/accounts.js'), await import('./agentClient/switch.js'), await import('./agentClient/daemon.js')]
+      return { command: verb === 'accounts' ? accounts.accountsCommand : moves.switchCommand, ...daemon }
+    })
+    const lines: string[] = [], say = (line: string): void => { lines.push(line) }
+    const open = (where: Parameters<typeof openDaemon>[0], machineId?: string) => openDaemon(where, machineId, (at) => connectSocket(at, { platform: 'win32' }))
+    expect(await command([...argv], { pane: 'p2:%1', open, machines: async () => [], out: say, err: say })).toBe(code)
+    expect(lines.join('\n')).toMatch(said)
+    expect(hosts.byName).toEqual([])
     onlyInstalled(planted)
   })
 

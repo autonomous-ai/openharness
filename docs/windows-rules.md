@@ -299,8 +299,10 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
 - **A watch hears no write to a file another process holds open.** A probe wrote 5 lines into a file a second process
   held open: `fs.watch` saw none of them, and one event once the file was closed; `fs.watchFile` saw all 5 (VM,
   2026-11-20). VS Code holds its output channel's file open, so the gate's scroll cases timed out. To follow such a
-  file, read its size (`watchFile`). Test: the real-VS Code gate's scroll and page cases
-  (`plugins/harness-device-vscode/gate/realVscode.gate.ts`).
+  file, read its size (`watchFile`). Codex holds its rollout open from its creation, so the core's Watcher follows every
+  tailed transcript by its size on Windows, one timer for all (#6110). Tests: the real-VS Code gate's scroll and page
+  cases (`plugins/harness-device-vscode/gate/realVscode.gate.ts`), the "following by size" cases of
+  `cli/src/watcher/watcher.spec.ts`, and `cli/e2e/codexTurnsWindows.e2e.ts`.
 - **A folder watched by an 8.3 short name aborts the process at its first change.** libuv asserts that each change's
   long path starts with the folder it watches (`Assertion failed: !_wcsnicmp(filename, dir, dirlen)`,
   `src\win\fs-event.c`). A console session's TEMP was `C:\Users\HXDIAL~1\AppData\Local\Temp`, and the core, which runs

@@ -1,4 +1,4 @@
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:xterm/src/base/observable.dart';
 import 'package:xterm/src/core/buffer/buffer.dart';
@@ -66,7 +66,7 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   /// The callback that is called when the terminal receives a unrecognized
   /// escape sequence.
-  void Function(String code, List<String> args)? onPrivateOSC;
+  void Function(String code, List<String> args, {bool wrapped})? onPrivateOSC;
 
   /// Flag to toggle os specific behaviors.
   final TerminalTargetPlatform platform;
@@ -247,7 +247,25 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
     bool alt = false,
     bool ctrl = false,
   }) {
-    final output = inputHandler?.call(
+    final output = keyOutput(key, shift: shift, alt: alt, ctrl: ctrl);
+
+    if (output != null) {
+      onOutput?.call(output);
+      return true;
+    }
+
+    return false;
+  }
+
+  /// What [keyInput] would send for [key] in the terminal's state now, without sending it; null
+  /// when the terminal has no answer to it.
+  String? keyOutput(
+    TerminalKey key, {
+    bool shift = false,
+    bool alt = false,
+    bool ctrl = false,
+  }) {
+    return inputHandler?.call(
       TerminalKeyboardEvent(
         key: key,
         shift: shift,
@@ -258,13 +276,6 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
         platform: platform,
       ),
     );
-
-    if (output != null) {
-      onOutput?.call(output);
-      return true;
-    }
-
-    return false;
   }
 
   /// Similary to [keyInput], but takes a character as input instead of a
@@ -332,18 +343,28 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
     }
   }
 
-  // Handle a mouse event and return true if it was handled.
+  // Handle a mouse event and return true if it was handled. [motion]: the
+  // pointer entered [position] with [button] down. [shift], [alt], [ctrl]: the
+  // keys held with it, which the program is told of.
   bool mouseInput(
     TerminalMouseButton button,
     TerminalMouseButtonState buttonState,
-    CellOffset position,
-  ) {
+    CellOffset position, {
+    bool motion = false,
+    bool shift = false,
+    bool alt = false,
+    bool ctrl = false,
+  }) {
     final output = mouseHandler?.call(TerminalMouseEvent(
       button: button,
       buttonState: buttonState,
       position: position,
       state: this,
       platform: platform,
+      motion: motion,
+      shift: shift,
+      alt: alt,
+      ctrl: ctrl,
     ));
     if (output != null) {
       onOutput?.call(output);
@@ -366,7 +387,6 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
   }
 
   /// Resize the screen and notify local observers after buffer reflow.
-  @override
   void resize(
     int newWidth,
     int newHeight, [
@@ -509,10 +529,21 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
       return;
     }
 
+    // AUTONOMOUS PATCH (#5817): repeats at most to the end of the cursor's
+    // line, as tmux 3.7 does, so a count of two billion ends at once.
+    count = min(count, _buffer.columnsToEnd);
     for (var i = 0; i < count; i++) {
       _buffer.writeChar(_precedingCodepoint);
     }
   }
+
+  // AUTONOMOUS PATCH (#5817): every other count a sequence carries is capped
+  // at the screen's size along its axis before it runs, so none can make a
+  // command work past what the screen holds. A position (CUP, CHA, HPA, VPA)
+  // is clamped to the screen by the buffer.
+  int _columns(int count) => count.clamp(-viewWidth, viewWidth);
+
+  int _rows(int count) => count.clamp(-viewHeight, viewHeight);
 
   @override
   void setCursor(int x, int y) {
@@ -531,12 +562,12 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   @override
   void moveCursorX(int offset) {
-    _buffer.moveCursorX(offset);
+    _buffer.moveCursorX(_columns(offset));
   }
 
   @override
   void moveCursorY(int n) {
-    _buffer.moveCursorY(n);
+    _buffer.moveCursorY(_rows(n));
   }
 
   @override
@@ -578,18 +609,28 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   @override
   void setMargins(int top, [int? bottom]) {
-    _buffer.setVerticalMargins(top, bottom ?? viewHeight - 1);
+    // As tmux: clamped to the screen, a region with no room to scroll is
+    // ignored, and a region set homes the cursor to the screen's top-left,
+    // even in origin mode.
+    final last = viewHeight - 1;
+    final upper = min(top, last);
+    final lower = min(bottom ?? last, last);
+    if (upper >= lower) return;
+
+    _buffer.setVerticalMargins(upper, lower);
+    _buffer.setCursorX(0);
+    _buffer.setCursorY(0);
   }
 
   @override
   void cursorNextLine(int amount) {
-    _buffer.moveCursorY(amount);
+    _buffer.moveCursorY(_rows(amount));
     _buffer.setCursorX(0);
   }
 
   @override
   void cursorPrecedingLine(int amount) {
-    _buffer.moveCursorY(-amount);
+    _buffer.moveCursorY(-_rows(amount));
     _buffer.setCursorX(0);
   }
 
@@ -630,37 +671,37 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   @override
   void insertLines(int amount) {
-    _buffer.insertLines(amount);
+    _buffer.insertLines(_rows(amount));
   }
 
   @override
   void deleteLines(int amount) {
-    _buffer.deleteLines(amount);
+    _buffer.deleteLines(_rows(amount));
   }
 
   @override
   void deleteChars(int amount) {
-    _buffer.deleteChars(amount);
+    _buffer.deleteChars(_columns(amount));
   }
 
   @override
   void scrollUp(int amount) {
-    _buffer.scrollUp(amount);
+    _buffer.scrollUp(_rows(amount));
   }
 
   @override
   void scrollDown(int amount) {
-    _buffer.scrollDown(amount);
+    _buffer.scrollDown(_rows(amount));
   }
 
   @override
   void eraseChars(int amount) {
-    _buffer.eraseChars(amount);
+    _buffer.eraseChars(_columns(amount));
   }
 
   @override
   void insertBlankChars(int amount) {
-    _buffer.insertBlankChars(amount);
+    _buffer.insertBlankChars(_columns(amount));
   }
 
   @override
@@ -927,7 +968,7 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
   }
 
   @override
-  void unknownOSC(String ps, List<String> pt) {
-    onPrivateOSC?.call(ps, pt);
+  void unknownOSC(String ps, List<String> pt, {bool wrapped = false}) {
+    onPrivateOSC?.call(ps, pt, wrapped: wrapped);
   }
 }

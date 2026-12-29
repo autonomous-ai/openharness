@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_RETIRED_METRICS, DIAL_USAGE_AGENTS_MAX,
+  DIAL_WAITING_AGENTS,
   type DialFileMetric, type DialSkillEngine, type DialUsageSink, type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
 import {
@@ -43,8 +44,24 @@ function rig(agents: Record<string, DialAgent> = { a: tmuxClaude, b: orcaCodex }
   const away = new Set<string>()
   // The engines whose skills folder holds Harness's skill file now.
   const installed = new Set<DialSkillEngine>()
+  // By account: the dials attached, the one whose input is handled now, the guests' agents, and what was counted for each.
+  const account = { attached: ['pro'], dial: 'pro' as string | undefined, guests: new Set<string>(), shown: new Set<string>(), added: [] as string[] }
   const usage = createDialUsage({
     sink,
+    account: {
+      dial: () => account.dial,
+      attached: () => account.attached,
+      connected: () => { for (const dial of account.attached) account.added.push(`${dial} connected`) },
+      count: (dial, name) => { if (dial) account.added.push(`${dial} ${name}`) },
+      agent: (agentId, describe) => {
+        const shown = account.shown.has(agentId) ? undefined : describe()
+        if (!shown) return
+        account.shown.add(agentId)
+        account.added.push(`${agentId} ${shown.engine}/${shown.host}`)
+      },
+      turn: () => { account.added.push('turn') },
+    },
+    guest: id => account.guests.has(id),
     now: Date.now,
     after: (ms, run) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) },
     describe: id => agents[id],
@@ -55,7 +72,7 @@ function rig(agents: Record<string, DialAgent> = { a: tmuxClaude, b: orcaCodex }
   })
   const count = (metric: string) => added.filter(m => m === metric).length
   const prefixed = (prefix: string) => added.filter(m => m.startsWith(prefix))
-  return { usage, added, count, prefixed, agents, logs, working, away, installed }
+  return { usage, added, count, prefixed, agents, logs, working, away, installed, account }
 }
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0) })
@@ -133,6 +150,111 @@ describe('createDialUsage', () => {
     usage.used()
     expect(count('dial_used_installation_days')).toBe(5)
     expect(count('dial_first_use_installations')).toBe(1)
+  })
+
+  it('the funnel base beside each connected: attach, midnight, use, a notice shown (#5604)', () => {
+    const { usage, count } = rig()
+    const both = (n: number) => {
+      expect(count('dial_connected_installation_days')).toBe(n)
+      expect(count('dial_funnel_connected_installation_days')).toBe(n)
+    }
+    usage.attached(true)
+    both(1)
+    vi.advanceTimersByTime(DAY_MS - T0 % DAY_MS)
+    both(2)
+    // No timer runs: a sleep.
+    vi.setSystemTime(Date.now() + DAY_MS)
+    usage.used()
+    both(3)
+    vi.setSystemTime(Date.now() + DAY_MS)
+    usage.noticed('claude', 'shown', 'waiting')
+    both(4)
+  })
+
+  it('active on a day the dial is used or a notice is shown on it, connected though a sleep held the midnight (#5604)', () => {
+    const used = rig()
+    used.usage.attached(true)
+    expect(used.count('dial_active_installation_days')).toBe(0)
+    used.usage.used()
+    expect(used.count('dial_active_installation_days')).toBe(1)
+
+    const rang = rig()
+    rang.usage.attached(true)
+    vi.setSystemTime(T0 + DAY_MS)
+    rang.usage.noticed('codex', 'shown', 'proceeding')
+    expect(rang.count('dial_connected_installation_days')).toBe(2)
+    expect(rang.count('dial_funnel_connected_installation_days')).toBe(2)
+    expect(rang.count('dial_active_installation_days')).toBe(1)
+    // A notice is no use.
+    expect(rang.prefixed('dial_used_')).toEqual([])
+    expect(rang.prefixed('dial_first_use_')).toEqual([])
+  })
+
+  it('no dial, limited, not needed, or shown with no dial attached is not active (#5604)', () => {
+    const { usage, count } = rig()
+    const none = () => {
+      expect(count('dial_active_installation_days')).toBe(0)
+      expect(count('dial_connected_installation_days')).toBe(0)
+      expect(count('dial_funnel_connected_installation_days')).toBe(0)
+    }
+    usage.noticed('claude', 'shown', 'waiting')
+    usage.used()
+    none()
+    usage.attached(true)
+    usage.noticed('claude', 'no dial', 'waiting')
+    usage.noticed('claude', 'limited', 'waiting')
+    usage.noticed('claude', 'not needed', 'waiting')
+    expect(count('dial_active_installation_days')).toBe(0)
+    usage.attached(false)
+    usage.noticed('claude', 'shown', 'waiting')
+    expect(count('dial_active_installation_days')).toBe(0)
+    // The same notice with the dial back is active: the zeros above are the guards', not a flag never set.
+    usage.attached(true)
+    usage.noticed('claude', 'shown', 'waiting')
+    expect(count('dial_active_installation_days')).toBe(1)
+  })
+
+  it('a new dial on the day it is first plugged in, with no agent running, unplugged before any, once ever (#5604)', () => {
+    const s = fileSink()
+    const r = rig(undefined, s)
+    r.usage.attached(true)
+    expect(r.count('dial_first_attach_installations')).toBe(1)
+    // Past the first agent's hour with none ever running: no first agent, and still the day's new dial.
+    r.usage.attached(false)
+    vi.advanceTimersByTime(3_600_001)
+    expect(r.prefixed('dial_first_agent_first_')).toEqual([])
+    expect(r.count('dial_first_attach_installations')).toBe(1)
+    r.usage.attached(true)
+    vi.setSystemTime(Date.now() + DAY_MS)
+    r.usage.attached(false)
+    r.usage.attached(true)
+    r.usage.used()
+    r.usage.noticed('claude', 'shown', 'waiting')
+    expect(r.count('dial_first_attach_installations')).toBe(1)
+    // A restart: the sink outlives the process, and its one flag is the one from before.
+    r.usage.stop()
+    const next = rig(undefined, s)
+    next.usage.attached(true)
+    next.usage.connectedToday()
+    expect(next.count('dial_first_attach_installations')).toBe(1)
+  })
+
+  it('the first plug-in at the sign-in read, and never on a computer whose mark is spent (#5604)', () => {
+    const read = rig()
+    read.usage.connectedToday()
+    expect(read.count('dial_first_attach_installations')).toBe(1)
+
+    const s = fileSink()
+    s.sink.firstEver('attached')
+    const { usage, count } = rig(undefined, s)
+    usage.attached(true)
+    vi.advanceTimersByTime(DAY_MS - Date.now() % DAY_MS)
+    usage.used()
+    usage.noticed('codex', 'shown', 'proceeding')
+    usage.connectedToday()
+    expect(count('dial_first_attach_installations')).toBe(0)
+    // Each of the five still says connected, as before.
+    expect(count('dial_connected_installation_days')).toBe(5)
   })
 
   it('first agent buckets at 59 999, 60 000, 180 000, 600 000 ms and none_1h', () => {
@@ -1786,6 +1908,76 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  // docs/plans/2026-12-16-turn-without-end-design.md: a count by engine and place, with no id, agent or line.
+  it('stopped adds dial_stopped_<engine>_<where> at each stop', () => {
+    const { usage, added } = rig()
+    usage.stopped('claude', 'pane')
+    usage.stopped('claude', 'pane')
+    usage.stopped('codex', 'outside')
+    usage.stopped('claude', 'outside')
+    usage.stopped('codex', 'pane')
+    expect(added).toEqual(['dial_stopped_claude_pane', 'dial_stopped_claude_pane', 'dial_stopped_codex_outside',
+      'dial_stopped_claude_outside', 'dial_stopped_codex_pane'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // docs/plans/2026-12-11-pro-needs-ignore-design.md, "Measures": a count by row kind, with no id, agent, line or app.
+  it('counts each Needs you row a dial cleared by its kind alone, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.needsIgnored('wait')
+    usage.needsIgnored('wait')
+    expect(added).toEqual(['dial_needs_ignored_wait', 'dial_needs_ignored_wait'])
+    usage.needsIgnored('card')
+    usage.needsIgnored('pane')
+    expect(added).toEqual(['dial_needs_ignored_wait', 'dial_needs_ignored_wait', 'dial_needs_ignored_card',
+      'dial_needs_ignored_pane'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure": a ring by dialog kind, with no id, agent, line or app.
+  it('counts each dialog ring by its kind alone, with no dial attached (#5479)', () => {
+    const { usage, added } = rig()
+    usage.needsDialog('trust')
+    usage.needsDialog('trust')
+    expect(added).toEqual(['dial_needs_dialog_trust', 'dial_needs_dialog_trust'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // docs/plans/2026-12-18-remote-needs-rows-design.md, "Measures and logs": a linked computer's row by kind alone, with
+  // no id, agent, line or place.
+  it('counts a linked computer\'s rows on the host and their posts on the agent\'s computer, with no dial attached (#5683)', () => {
+    const { usage, added } = rig()
+    usage.remoteRow('menu', 'shown')
+    usage.remoteRow('menu', 'rang')
+    usage.remoteRow('stopped', 'closed')
+    usage.rowPosted('quota')
+    usage.rowPosted('quota')
+    usage.rowPostFailed()
+    expect(added).toEqual(['dial_remote_row_menu_shown', 'dial_remote_row_menu_rang', 'dial_remote_row_stopped_closed',
+      'dial_row_post_quota', 'dial_row_post_quota', 'dial_row_post_failed'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures": the kind alone, with no id, command or
+  // session.
+  it('counts what ended each outside wait by its kind alone, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.waitCleared('process')
+    usage.waitCleared('transcript')
+    expect(added).toEqual(['dial_wait_cleared_process', 'dial_wait_cleared_transcript'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // docs/plans/2026-12-16-codex-queued-question-design.md, "The measure": a ring by kind, with no id, agent, words or
+  // engine version.
+  it('counts each queued question ring by its kind alone, with no dial attached (#5520)', () => {
+    const { usage, added } = rig()
+    usage.needsQuestion('queued')
+    usage.needsQuestion('queued')
+    expect(added).toEqual(['dial_needs_question_queued', 'dial_needs_question_queued'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()
@@ -1811,6 +2003,8 @@ describe('a waiting card: what it became', () => {
     cleared: ['maybe', 'none'],
     // Its agent left, and a new card took its place at the desk's forty: nobody answered it, as at its 24 hours.
     crowded: ['maybe', 'none'],
+    // The person cleared it from a dial: nobody answered it, as when it goes.
+    ignored: ['maybe', 'none'],
     // Its own Voice, that reached.
     replied: ['answered_under_30s', 'answered_under_30s'],
     // No waiting card has these: its agent's leaving keeps it, and the dial's words mark it prompted (2026-12-07).
@@ -1832,6 +2026,7 @@ describe('a waiting card: what it became', () => {
     expired: ['unknown', 'unknown'],
     cleared: ['unknown', 'unknown'],
     crowded: ['unknown', 'unknown'],
+    ignored: ['unknown', 'unknown'],
     replied: ['answered_under_30s', 'answered_under_30s'],
     said: ['unknown', 'unknown'],
     prompted: ['unknown', 'unknown'],
@@ -1864,6 +2059,14 @@ describe('a waiting card: what it became', () => {
       expect(outcomes).toHaveLength(6 * TIMES.length)
       expect(outcomes.filter((outcome) => outcome.startsWith('answered_'))).toEqual([])
     })
+
+    // docs/plans/2026-12-11-pro-needs-ignore-design.md: a card the person cleared from a dial was answered by nobody.
+    it.each(DIAL_WAITING_AGENTS.flatMap((agent) => [[agent, true], [agent, false]] as const))(
+      '%s, prompted %s: ignored is what gone is', (agent, prompted) => {
+        for (const [ms] of TIMES) {
+          expect(waitingOutcome(agent, 'ignored', prompted, ms)).toBe(waitingOutcome(agent, 'gone', prompted, ms))
+        }
+      })
 
     it.each(TIMES)('answered %s ms after it was shown: %s', (ms, time) => {
       expect(waitingOutcome('claude', 'done', true, ms)).toBe(`answered_${time}`)
@@ -1917,5 +2120,186 @@ describe('a waiting card: what it became', () => {
     const names = DIAL_DEVICE_METRICS.filter((metric) => metric.startsWith('dial_notice_waiting_')).sort()
     expect(names).toHaveLength(45)
     expect([...new Set(added)].sort()).toEqual(names)
+  })
+})
+
+describe('by account (#6375)', () => {
+  beforeEach(() => { vi.useFakeTimers({ now: T0 }) })
+  afterEach(() => { vi.useRealTimers() })
+  /** A rig with its dials attached, and what was counted since. */
+  const desk = (...dials: string[]) => {
+    const r = rig()
+    r.account.attached = dials
+    r.usage.attached(true)
+    r.account.added.length = 0
+    /** What [run] counts as that dial's own input. */
+    const on = (dial: string | undefined, run: () => void) => { r.account.dial = dial; run(); r.account.dial = undefined }
+    return { ...r, on, got: () => r.account.added.filter((n) => !n.endsWith(' connected')).sort() }
+  }
+  const sent = (agentId = 'a', over: object = {}) => ({ outcome: 'sent' as const, agentId, since: Date.now(), spoken: Date.now(), ...over })
+
+  it('says the attached dials are connected, at the attach and as the day turns', () => {
+    const { usage, account } = rig()
+    usage.attached(true)
+    expect(account.added).toEqual(['pro connected'])
+    vi.advanceTimersByTime(DAY_MS)
+    expect(account.added).toEqual(['pro connected', 'pro connected'])
+  })
+
+  it('a voice is its dial\'s: delivered with its length and language', () => {
+    const { usage, on, got } = desk('pro', 'max')
+    on('max', () => usage.voiceEnded(sent('a', { seconds: 4.9, lang: 'vi' })))
+    // The turn starts from the core, in no dial's input.
+    usage.turnStarted('a')
+    expect(got()).toEqual(['max used', 'max voice_delivered', 'max voice_lang_vi', 'max voice_short'])
+  })
+
+  it.each([[4.99, 'short'], [5, 'middle'], [20, 'middle'], [20.01, 'long']])('%s s is %s', (seconds, length) => {
+    const { usage, on, got } = desk('pro')
+    on('pro', () => usage.voiceEnded(sent('a', { seconds })))
+    expect(got()).toContain(`pro voice_${length}`)
+  })
+
+  it.each([[undefined, 'unknown'], ['tlh', 'other'], ['en', 'en']])('a language %s is %s', (lang, name) => {
+    const { usage, on, got } = desk('pro')
+    on('pro', () => usage.voiceEnded(sent('a', { lang })))
+    usage.turnStarted('a')
+    expect(got().filter((n) => n.includes('lang'))).toEqual([`pro voice_lang_${name}`])
+  })
+
+  it('a voice that failed, was cancelled, or was held behind a turn has its outcome and no language', () => {
+    const { usage, on, got, working } = desk('pro')
+    on('pro', () => {
+      usage.voiceEnded({ outcome: 'failed', code: 'refused', agentId: 'a' })
+      usage.voiceEnded({ outcome: 'cancelled', agentId: 'a' })
+      working.add('b'); usage.voiceEnded(sent('b', { seconds: 1, lang: 'en' }))
+    })
+    vi.advanceTimersByTime(10_000)
+    expect(got()).toEqual(['pro used', 'pro used', 'pro used', 'pro voice_cancelled', 'pro voice_failed', 'pro voice_failed_refused', 'pro voice_queued', 'pro voice_short'])
+  })
+
+  it('a ring is every attached dial\'s; the one that answered has the answer', () => {
+    const { usage, on, got } = desk('pro', 'max')
+    usage.waitOpened('w', 'a')
+    vi.advanceTimersByTime(60_000)
+    on('max', () => usage.answeredOnDial('w'))
+    usage.waitEnded('w', 'answered')
+    expect(got()).toEqual(['max answered_dial_30s_to_2m', 'max rings', 'pro answered_elsewhere_30s_to_2m', 'pro rings'])
+  })
+
+  it('answered at the computer, or not at all, is that on each dial', () => {
+    const { usage, got } = desk('pro')
+    usage.waitOpened('w', 'a'); usage.waitEnded('w', 'answered')
+    usage.waitOpened('x', 'a'); usage.waitEnded('x', 'gone')
+    vi.advanceTimersByTime(10_000)
+    expect(got()).toEqual(['pro answered_elsewhere_under_30s', 'pro answered_none', 'pro rings', 'pro rings'])
+  })
+
+  it('words that answer a wait already over are their dial\'s answer', () => {
+    const { usage, on, got } = desk('pro', 'max')
+    usage.waitOpened('w', 'a')
+    vi.advanceTimersByTime(1_000)
+    const words = sent('a')
+    usage.waitEnded('w', 'answered')
+    on('pro', () => usage.voiceEnded(words))
+    usage.turnStarted('a')
+    expect(got().filter((n) => n.includes('answered'))).toEqual(['max answered_elsewhere_under_30s', 'pro answered_dial_under_30s'])
+  })
+
+  it('a question still open as the dial comes back is no second ring, and has its answer', () => {
+    const { usage, on, got } = desk('pro')
+    usage.waitOpened('w', 'a')
+    usage.attached(false); usage.attached(true)
+    usage.waitOpened('w', 'a')
+    on('pro', () => usage.answeredOnDial('w'))
+    usage.waitEnded('w', 'answered')
+    expect(got()).toEqual(['pro answered_dial_under_30s', 'pro rings'])
+  })
+
+  // A card and an outside agent's prompt are never told again as the dial comes back: only a pane's question is.
+  it.each<[string, (d: ReturnType<typeof desk>) => void]>([
+    ['its card', ({ usage, on }) => on('pro', () => usage.answeredOnDial('w'))],
+    ['a tap on its agent', ({ usage, on }) => on('pro', () => usage.tapped('a'))],
+    ['words before its end', ({ usage, on }) => { on('pro', () => usage.voiceEnded(sent('a'))); usage.turnStarted('a') }],
+  ])('a ring not told again as the dial comes back is answered on it, by %s', (_, answer) => {
+    const d = desk('pro')
+    d.usage.waitOpened('w', 'a')
+    d.usage.attached(false); d.usage.attached(true)
+    answer(d)
+    d.usage.waitEnded('w', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(d.got().filter((n) => /answered|rings/.test(n))).toEqual(['pro answered_dial_under_30s', 'pro rings'])
+    expect(d.added.filter((n) => n.startsWith('dial_wait_'))).toEqual([])
+  })
+
+  it('a ring not told again as the dial comes back is answered on it, by words whose turn starts after its end', () => {
+    const { usage, on, got, added } = desk('pro')
+    usage.waitOpened('w', 'a')
+    usage.attached(false); usage.attached(true)
+    vi.advanceTimersByTime(1_000)
+    const words = sent('a')
+    usage.waitEnded('w', 'answered')
+    on('pro', () => usage.voiceEnded(words))
+    usage.turnStarted('a')
+    vi.advanceTimersByTime(10_000)
+    expect(got().filter((n) => n.includes('answered'))).toEqual(['pro answered_dial_under_30s'])
+    expect(added.filter((n) => n.startsWith('dial_wait_'))).toEqual([])
+  })
+
+  it('a ring answered while its dial is away was answered elsewhere', () => {
+    const { usage, got } = desk('pro')
+    usage.waitOpened('w', 'a'); usage.waitOpened('x', 'a')
+    usage.attached(false)
+    vi.advanceTimersByTime(60_000)
+    usage.waitEnded('w', 'answered'); usage.waitEnded('x', 'gone')
+    expect(got()).toEqual(['pro answered_elsewhere_30s_to_2m', 'pro answered_none', 'pro rings', 'pro rings'])
+  })
+
+  it('a question told and never rung is no ring', () => {
+    const { usage, got } = desk('pro')
+    usage.waitOpened('w', 'a', false, false, false); usage.waitEnded('w', 'gone')
+    expect(got()).toEqual([])
+  })
+
+  it('a card the limits kept quiet is no ring', () => {
+    const { usage, got } = desk('pro')
+    usage.waitOpened('w', 'a', true, true); usage.waitEnded('w', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(got()).toEqual([])
+  })
+
+  it('counts a press, an open and each agent shown', () => {
+    const { usage, on, got } = desk('pro')
+    on('pro', () => {
+      usage.pressed('allow', 'a')
+      usage.opened('a', { outcome: 'ok' }); usage.opened('a', { outcome: 'failed', code: 'not_opened' })
+      usage.voiceEnded(sent('a', { card: true }))
+    })
+    usage.shown('b')
+    expect(got()).toEqual(['b codex/orca', 'pro open_failed', 'pro open_ok', 'pro press_allow', 'pro press_reply', 'pro used', 'pro used', 'pro used'])
+  })
+
+  it('a press refused counts no reply', () => {
+    const { usage, on, got } = desk('pro')
+    on('pro', () => usage.voiceEnded({ outcome: 'failed', code: 'refused', agentId: 'a' }))
+    expect(got()).not.toContain('pro press_reply')
+  })
+
+  it('counts a turn with no dial attached', () => {
+    const { usage, account } = rig()
+    usage.turned('a')
+    expect(account.added).toEqual(['turn'])
+  })
+
+  it('nothing of a guest\'s agent is counted', () => {
+    const { usage, on, got, account } = desk('pro')
+    account.guests.add('a')
+    usage.turned('a'); usage.shown('a'); usage.waitOpened('w', 'a')
+    on('pro', () => {
+      usage.voiceEnded(sent('a', { seconds: 1, lang: 'en', card: true })); usage.opened('a', { outcome: 'ok' })
+      usage.pressed('deny', 'a'); usage.answeredOnDial('w')
+    })
+    usage.turnStarted('a'); usage.waitEnded('w', 'answered')
+    expect(got()).toEqual(['pro used', 'pro used'])
   })
 })

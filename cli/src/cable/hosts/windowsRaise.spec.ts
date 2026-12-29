@@ -255,12 +255,19 @@ describe('createWindowsRaise counts', () => {
 
 describe('harnessDesktopLauncher', () => {
   const LOCAL = "C:\\Users\\Nguyễn Văn A' & 100%\\AppData\\Local"
-  const AT = `${LOCAL}\\Programs\\Harness\\Harness.exe`
+  const AT = `${LOCAL}\\Programs\\Tim\\Tim.exe`
+  const LEGACY = `${LOCAL}\\Programs\\Harness\\Harness.exe`
 
   it('is the launcher in this account\'s programs folder when it is there', () => {
     const asked: string[] = []
     expect(harnessDesktopLauncher({ LOCALAPPDATA: LOCAL }, (file) => (asked.push(file), true))).toBe(AT)
     expect(asked).toEqual([AT])
+  })
+
+  it('is the Harness launcher of an install that has not moved to Tim yet', () => {
+    const asked: string[] = []
+    expect(harnessDesktopLauncher({ LOCALAPPDATA: LOCAL }, (file) => (asked.push(file), file === LEGACY))).toBe(LEGACY)
+    expect(asked).toEqual([AT, LEGACY])
   })
 
   it('is null when the launcher is not there', () => {

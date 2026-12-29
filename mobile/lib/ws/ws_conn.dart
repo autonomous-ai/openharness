@@ -70,6 +70,7 @@ class WsRequestFailure implements Exception {
     this.detail,
     this.hold,
     this.message,
+    this.payload = const {},
   });
 
   /// The frame that carried the refusal — `agent_create_result`, say.
@@ -90,10 +91,25 @@ class WsRequestFailure implements Exception {
   /// "That is not the computer's password.", say (CLI osDevice.ts).
   final String? message;
 
+  /// The whole refusal, for what else it says: why an account switch was refused, say. Never to be logged.
+  final Map<String, dynamic> payload;
+
   @override
   String toString() => detail == null || detail!.isEmpty
       ? '$responseType: $code'
       : '$responseType: $code — $detail';
+}
+
+/// The longest [reconnectDelay] waits.
+const maxReconnectDelay = Duration(seconds: 30);
+
+/// How long the [attempt]th try in a row waits: 1 s, doubling, up to [maxReconnectDelay]. A dropped connection's
+/// redial, and a watched terminal's reopen after another app took it (`TerminalSession`).
+Duration reconnectDelay(int attempt) {
+  final exponent = min(max(attempt - 1, 0), 5);
+  return Duration(
+    milliseconds: min(maxReconnectDelay.inMilliseconds, 1000 * (1 << exponent)),
+  );
 }
 
 /// One SSO-authenticated, machine-scoped connection to `/api/web-ws`.
@@ -123,6 +139,13 @@ class WsConn {
   /// debug or simulator build, so the backend's count of the phone's opens can tell them apart. Asked at
   /// every dial, with the credential; null: nothing is said, as an older app.
   final Future<ClientBuild> Function()? clientBuild;
+
+  /// A connection of its own for one purpose, beside the app's own to the same machine: another
+  /// account's harness carried by this machine (`sharing/shared_window.dart`). The relay sends it only
+  /// what is addressed to it (`relayIsolation`), as a daemon's background relay, so it hears none of
+  /// the machine's broadcasts twice; and refuses an offline machine at once (`offline: 'refuse'`), so
+  /// the window can try another of the account's computers rather than wait on this one.
+  final bool isolated;
 
   Future<Map<String, dynamic>> Function(
     String type,
@@ -195,18 +218,34 @@ class WsConn {
 
   bool get isReady => _ready && _channel != null;
 
-  /// When this connection last opened a frame its MACHINE sealed — proof the end-to-end session
-  /// with the machine is alive, as against the relay merely being up. Null until the first.
+  /// When this connection last opened a frame its MACHINE sealed, over the relay or the P2P link —
+  /// proof the machine itself is alive, as against the relay merely being up. Null until the first.
   ///
   /// ⚠️ **Sealed frames only, never the relay's own.** `node_status`, `machines_status` and the
   /// handshake come from the backend, and keep coming while the session behind them is dead (the
   /// machine's Harness restarted and dropped it); counted, they would make a stale session look
-  /// like a slow one. Read by a terminal's open watchdog (`TerminalSession.lastHeardFromMachine`)
-  /// and by the agent-list timeout, to tell a machine that is slow from one that is gone.
+  /// like a slow one. Read by a terminal's open watchdog (`TerminalSession.lastHeardFromMachine`),
+  /// the stale-socket redial and the agent-list timeout, which want to know the machine answers by
+  /// either path.
   DateTime? get lastHeardFromMachineAt => _lastHeardFromMachineAt;
   DateTime? _lastHeardFromMachineAt;
 
+  /// When this connection last opened a frame its machine sealed AND the relay carried — the relay
+  /// session's own proof of life. A terminal on the P2P link moves [lastHeardFromMachineAt], never
+  /// this: the relay session is what goes stale, and P2P bytes say nothing about it. Read by the
+  /// silence watch and its probe, to tell a stale relay session from a quiet or slow one.
+  DateTime? get lastHeardOverRelayAt => _lastHeardOverRelayAt;
+  DateTime? _lastHeardOverRelayAt;
+
+  /// When the oldest request still waiting for its answer was asked; null while none waits. The
+  /// machine answers one connection's requests in order, so what is asked now waits behind it.
+  DateTime? get waitingSince => _pending.values.firstOrNull?.asked;
+
   void _heardFromMachine() => _lastHeardFromMachineAt = DateTime.now();
+
+  /// A sealed frame the relay carried: both times, from one clock read, so they compare equal.
+  void _heardOverRelay() =>
+      _lastHeardFromMachineAt = _lastHeardOverRelayAt = DateTime.now();
 
   /// Wait for this machine's handshake without queuing a request or changing
   /// its timeout. Callers can then start independent RPCs with their own budgets.
@@ -258,6 +297,7 @@ class WsConn {
     this.relayCodecs,
     this.transportPlugins,
     this.clientBuild,
+    this.isolated = false,
   });
 
   /// [clientBuild], bounded and never failing: a dial does not wait on its own bookkeeping.
@@ -461,7 +501,10 @@ class WsConn {
       appLog.debug('ws', '→ machine_select $machineId');
       final selected = await _enqueueFrame({
         'type': 'machine_select',
-        'payload': {'machineId': machineId},
+        'payload': {
+          'machineId': machineId,
+          if (isolated) ...{'relayIsolation': true, 'offline': 'refuse'},
+        },
       });
       // ⚠️ **The hello goes right behind the select, not on its ack (owner, 2026-10-01).** The
       // relay takes a socket's frames strictly in order (`backend/src/lib/orderedInbox.ts`), so it
@@ -617,7 +660,7 @@ class WsConn {
             final local = codec == null ? bytes : codec.decodeBinary(bytes);
             if (local == null) return;
             // Every relay binary frame is sealed by the machine — see [lastHeardFromMachineAt].
-            if (codec != null) _heardFromMachine();
+            if (codec != null) _heardOverRelay();
             await _plugin?.observeWsBinary(local);
             await onBinaryFrame?.call(local);
           })
@@ -696,7 +739,7 @@ class WsConn {
           if (isE2ee && onE2eeFrame != null) {
             await _handleE2ee(normalized);
           } else {
-            await _dispatch(normalized);
+            await _dispatch(normalized, sealed: false);
           }
         })
         .catchError((_) {
@@ -883,6 +926,19 @@ class WsConn {
       case 'e2e_rekey':
         codec.handleRekey(payload);
         return;
+      // The machine holds no session for this connection any more: its 64 were full and this one
+      // went, or this phone was unpaired. It detached a shared window with it and drops whatever is
+      // sealed here unread, and nothing else redials an isolated connection (the app's own hear
+      // their machine through `node_status`), so it dials a new session, as the CLI's relay does
+      // (`remoteRelay.ts`): a fresh handshake, or the machine's refusal.
+      case 'e2e_session_unknown' when isolated:
+        if (!_ready) return;
+        appLog.info(
+          'ws',
+          'session gone · ${_short(machineId)}; dialling again',
+        );
+        unawaited(forceReconnect());
+        return;
     }
     // A large sealed payload is opened off the UI isolate, by a codec that can.
     final clear = codec is OffThreadRelayDecoder
@@ -891,13 +947,15 @@ class WsConn {
     if (clear == null) return;
     // Only a frame that arrived sealed and opened: the relay's own frames pass through
     // [RelayCodec.decodeFrame] in the clear — see [lastHeardFromMachineAt].
-    if (payload['__e2e'] is Map) _heardFromMachine();
+    if (payload['__e2e'] is Map) _heardOverRelay();
     final plain = <String, dynamic>{
       ...clear,
       'payload': (clear['payload'] as Map<String, dynamic>?) ?? {},
     };
     final plugin = _plugin;
     final type = plain['type'];
+    // The backend's, in the clear. A sealed one is a machine's word, which says no policy.
+    if (type == 'p2p_policy' && payload['__e2e'] is Map) return;
     if (plugin != null && type is String && plugin.consumesInbound(type)) {
       await plugin.handleInbound(
         type,
@@ -905,11 +963,11 @@ class WsConn {
       );
       return;
     }
-    await _dispatch(plain);
+    await _dispatch(plain, sealed: payload['__e2e'] is Map);
     // After, not before: for `terminal_ready` the session learns its streamId from
     // the frame itself, and anything the plugin derives from it (its own
     // `terminal_link_mode`) must land once that has happened.
-    await _plugin?.observeWsFrame(plain);
+    await _plugin?.observeWsFrame(plain, sealed: sealNumber(message));
   }
 
   /// The machine is reachable but this device may not talk to it: never linked, the link revoked
@@ -932,10 +990,59 @@ class WsConn {
     unawaited(_channel?.sink.close());
   }
 
-  Future<void> _dispatch(Map<String, dynamic> message) async {
+  /// What only the machine says of a shared window (`cli/src/sharing/remoteWindows.ts`, whose owner
+  /// never names one): that it opened, and that it ended. One that arrived in the clear, which the relay could have
+  /// written, is heard only as the refusal of an open: a daemon from before them refuses in the clear.
+  /// And what became of a message (#6057): the relay's word for it is no word.
+  static const _sealedOnly = {
+    'shared_window_open_result',
+    'shared_window_closed',
+    'message_outcome',
+  };
+
+  /// What a shared window acts on itself, on the connection of its own that carries it
+  /// (`sharing/shared_window.dart`): a shares read, typing stopped, a terminal ended; and a shared
+  /// agent's chat, whose pages, pushes, answers and gaps the phone shows as the owner's. The computer
+  /// seals all it passes on of a window (remoteWindows.ts `toClient`), so one in the clear is the
+  /// relay's, and goes nowhere (#5592 security review).
+  static const _isolatedSealedOnly = {
+    'observer_share_changed',
+    'terminal_closed',
+    'terminal_error',
+    'observer_chat_page',
+    'observer_chat_events',
+    'observer_chat_read_result',
+    'observer_chat_send_result',
+    'observer_chat_gap',
+  };
+
+  /// [sealed]: the frame was opened with this connection's E2EE session, so the machine sent it.
+  Future<void> _dispatch(
+    Map<String, dynamic> message, {
+    required bool sealed,
+  }) async {
     final payload = (message['payload'] as Map<String, dynamic>?) ?? {};
     final requestId = payload['requestId'];
-    if (requestId is String && _pending.containsKey(requestId)) {
+    final type = message['type'];
+    final by = requestId is String ? _pending[requestId]?.answeredBy : null;
+    final answers =
+        requestId is String &&
+        _pending.containsKey(requestId) &&
+        (by == null || type == by);
+    if (answers && by != null && !sealed && payload['error'] == null) {
+      appLog.warn('ws', 'dropped $type in the clear · ${_short(machineId)}');
+      return;
+    }
+    if (!sealed &&
+        (_sealedOnly.contains(type) ||
+            (isolated && _isolatedSealedOnly.contains(type))) &&
+        !(type == 'shared_window_open_result' &&
+            answers &&
+            payload['error'] != null)) {
+      appLog.warn('ws', 'dropped $type in the clear · ${_short(machineId)}');
+      return;
+    }
+    if (answers) {
       final pending = _pending.remove(requestId)!;
       pending.timer.cancel();
       if (payload['error'] != null) {
@@ -952,6 +1059,7 @@ class WsConn {
             detail: detail is String && detail.isNotEmpty ? detail : null,
             hold: hold is String && hold.isNotEmpty ? hold : null,
             message: said is String && said.isNotEmpty ? said : null,
+            payload: Map.unmodifiable(payload),
           ),
         );
       } else {
@@ -961,7 +1069,14 @@ class WsConn {
     }
     final eventType = message['type'];
     if (eventType is String && worthLogging(eventType)) {
-      appLog.debug('ws', '↓ $eventType ${_summaryOf(eventType, payload)}');
+      // An isolated connection carries another account's harness, whose frames name that account's
+      // people (`heldBy`, `takenBy`): its type alone.
+      appLog.debug(
+        'ws',
+        isolated
+            ? '↓ $eventType'
+            : '↓ $eventType ${summaryOf(eventType, payload)}',
+      );
     }
     await onEvent({...message, 'payload': payload});
   }
@@ -974,7 +1089,8 @@ class WsConn {
   /// whole agent — project, git context, model — turned into 1,200 characters on the UI thread,
   /// four thousand lines a day of it. Which agent, and whether it is up, is what the timeline is
   /// read for.
-  static String _summaryOf(String type, Map<String, dynamic> payload) {
+  @visibleForTesting
+  static String summaryOf(String type, Map<String, dynamic> payload) {
     switch (type) {
       case 'agent_synced':
         final agent = payload['agent'];
@@ -988,13 +1104,61 @@ class WsConn {
         final activity = payload['activity'];
         return '{agentId: ${payload['agentId']}'
             '${activity is Map ? ', state: ${activity['state']}' : ''}}';
+      // Never to which account.
+      case 'accounts_switch':
+        return '{agentId: ${payload['agentId']}, action: ${payload['action']}}';
+      // Nor whose, or what it is called.
+      case 'accounts_update':
+        return '{engine: ${payload['engine']}, action: ${payload['action']}}';
+      case 'accounts_remove':
+        return '{id: <redacted>}';
+      // The read after a sign-in names the account just added.
+      case 'accounts_list' when payload.containsKey('refresh'):
+        return summariseForLog({...payload, 'refresh': '<redacted>'});
+      // A question's words and an answer's keys are the agent's: a command, a path, what it was told (#6150). Which
+      // one, and how many rows.
+      case 'question_response':
+        return '{agentId: ${payload['agentId']}, requestId: ${payload['requestId']}}';
+      case 'commander_question':
+        final questions = payload['questions'];
+        final first = questions is List && questions.isNotEmpty
+            ? questions.first
+            : null;
+        final options = first is Map ? first['options'] : null;
+        final permission = payload['permission'];
+        return '{agentId: ${payload['agentId']}, requestId: ${payload['requestId']}'
+            '${options is List ? ', options: ${options.length}' : ''}'
+            '${permission is Map && permission['whole'] is bool ? ', whole: ${permission['whole']}' : ''}}';
     }
     return summariseForLog(payload);
   }
 
+  /// [answer] for the log line of a [type] request's answer.
+  ///
+  /// An account's answers name it (cli/src/services/accounts.ts): `accounts_add`'s is the whole account, its id and its
+  /// folder, whose path holds the computer's user's name; `accounts_list`'s for an agent the id it is on. Of every
+  /// `accounts_` answer the line keeps how it ended and how many, which is what someone reading it acts on: its words
+  /// below, a yes or no, a number, a list as its count, and a null (on no account). Anything else is `<redacted>`, so a
+  /// field added later is too.
+  @visibleForTesting
+  static String answerOf(String type, Map<String, dynamic> answer) {
+    if (!type.startsWith('accounts_')) return summariseForLog(answer);
+    return summariseForLog({
+      for (final MapEntry(:key, :value) in answer.entries)
+        key: switch (value) {
+          null || List() || bool() || num() => value,
+          String() when _accountWords.contains(key) => value,
+          _ => '<redacted>',
+        },
+    });
+  }
+
+  /// The fields of an account's answer that are words of Harness's own: a refusal's code and why, a switch's state.
+  static const _accountWords = {'requestId', 'error', 'why', 'state'};
+
   Future<void> _handleE2ee(Map<String, dynamic> frame) async {
     final decrypted = await onE2eeFrame!(frame);
-    if (decrypted != null) await _dispatch(decrypted);
+    if (decrypted != null) await _dispatch(decrypted, sealed: true);
   }
 
   /// Frame types deliberately kept OUT of the log.
@@ -1008,12 +1172,30 @@ class WsConn {
     // File paths and media contents are user data, not frame diagnostics.
     'agent_read_file',
     'agent_read_file_result',
+    // A folder's path, its README and its last commit.
+    'project_preview',
+    'project_preview_result',
     'terminal_output',
     'terminal_input',
     'terminal_resize',
     'terminal_sync',
     'dial_scroll',
     'dial_focus',
+    // Which share of another account's, on whose machine: never written to this phone's log.
+    'shared_window_open',
+    // A shared agent's chat on that window: the owner's transcript, and what the guest typed.
+    'observer_chat_read',
+    'observer_chat_read_result',
+    'observer_chat_page',
+    'observer_chat_events',
+    'observer_chat_send',
+    'observer_chat_send_result',
+    'observer_chat_gap',
+    // Harness's words for a message name what the agent was doing, and the end of a conversation, read to look for a
+    // message, is what was asked and answered.
+    'message_outcome',
+    'session_tail',
+    'session_tail_result',
     'ping',
     'pong',
     // Every agent's live chat, pushed to every client selecting the machine
@@ -1035,7 +1217,10 @@ class WsConn {
   };
 
   @visibleForTesting
-  static bool worthLogging(String type) => !_unlogged.contains(type);
+  static bool worthLogging(String type) =>
+      !_unlogged.contains(type) &&
+      // An account's sign-in: its page, what the page returned, and its codes.
+      !type.startsWith('engine_sign_in');
 
   /// The requests this phone sends that a machine's daemon counts by who sent them — of `actions` and
   /// `message` in cli/src/lib/productUsageSignals.ts, the ones it sends (never a type it does not:
@@ -1070,8 +1255,31 @@ class WsConn {
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) {
-    final requestId = _newRequestId();
+  }) => _request(_newRequestId(), type, payload, timeout, null);
+
+  /// [request] under [id], for a request the machine knows by its own id: `question_response` names the question it
+  /// answers so, and its reply comes back under it (cli core/questions.ts). One still waiting for its reply is not sent
+  /// again.
+  ///
+  /// ⚠️ **The id is not the phone's alone.** The question's own frames carry it too (`commander_question`, its close):
+  /// only the request's result is its reply, and only sealed by the machine, but for an error, so a frame nobody sealed
+  /// can't say an answer went in.
+  Future<Map<String, dynamic>> requestAs(
+    String id,
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) => _pending.containsKey(id)
+      ? Future.error(StateError('WS request already waiting: $type'))
+      : _request(id, type, payload, timeout, '${type}_result');
+
+  Future<Map<String, dynamic>> _request(
+    String requestId,
+    String type,
+    Map<String, dynamic> payload,
+    Duration timeout,
+    String? answeredBy,
+  ) {
     final completer = Completer<Map<String, dynamic>>();
     final timer = Timer(timeout, () {
       _pending.remove(requestId);
@@ -1083,14 +1291,14 @@ class WsConn {
         completer.completeError(WsRequestTimeout(type));
       }
     });
-    _pending[requestId] = _PendingRpc(completer, timer);
+    _pending[requestId] = _PendingRpc(completer, timer, answeredBy);
     if (worthLogging(type)) {
-      appLog.debug('ws', '→ $type ${summariseForLog(payload)}');
+      appLog.debug('ws', '→ $type ${summaryOf(type, payload)}');
       // A second listener on the same future purely to record how it ended. It
       // handles its own error, so the caller's handling is unchanged and nothing
       // becomes an unhandled rejection.
       completer.future.then(
-        (value) => appLog.debug('ws', '← $type ${summariseForLog(value)}'),
+        (value) => appLog.debug('ws', '← $type ${answerOf(type, value)}'),
         onError: (Object error) =>
             appLog.warn('ws', '← $type failed', error: error),
       );
@@ -1355,9 +1563,7 @@ class WsConn {
     _attempt++;
     onStatus(ConnectionStatus.reconnecting);
     _reconnectTimer?.cancel();
-    final exponent = min(max(_attempt - 1, 0), 5);
-    final delay = Duration(milliseconds: min(30000, 1000 * (1 << exponent)));
-    _reconnectTimer = Timer(delay, connect);
+    _reconnectTimer = Timer(reconnectDelay(_attempt), connect);
   }
 
   /// Stops waiting out the backoff and dials now — the app has just come back to the foreground,
@@ -1521,10 +1727,11 @@ class _PluginHost implements TerminalTransportHost {
   }
 
   @override
+  // Opened from the data channel with this session's keys: the machine's own, as on the relay.
   Future<void> dispatch(Map<String, dynamic> plain) => _conn._dispatch({
     ...plain,
     'payload': (plain['payload'] as Map<String, dynamic>?) ?? {},
-  });
+  }, sealed: true);
 
   @override
   Future<void> deliverBinary(Uint8List localFrame) async {
@@ -1535,7 +1742,11 @@ class _PluginHost implements TerminalTransportHost {
 }
 
 class _PendingRpc {
+  final DateTime asked = DateTime.now();
   final Completer<Map<String, dynamic>> completer;
   final Timer timer;
-  _PendingRpc(this.completer, this.timer);
+
+  /// The one type that answers it, sealed but for an error ([WsConn.requestAs]); null: any frame under its id.
+  final String? answeredBy;
+  _PendingRpc(this.completer, this.timer, [this.answeredBy]);
 }

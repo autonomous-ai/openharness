@@ -10,7 +10,6 @@
  * backend, which answers the account's experiments and its tabs (there are none), and turned on where a test needs it.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -18,6 +17,7 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
+import { mcp } from './harness/mcp.js'
 import { AGENTS_START_AGENTS_OFF } from '../src/agentClient/commands.js'
 import { HARNESS_SHELL_VERBS } from '../src/engines/facets/hooks.js'
 
@@ -39,32 +39,6 @@ function harness(d: IsolatedDaemon, pane: string, args: string[], extra: Record<
     child.stderr.on('data', (chunk) => { err += chunk })
     child.on('close', (code) => done({ code: code ?? -1, out, err }))
   })
-}
-
-/** `harness mcp` as an MCP client starts it: requests in on stdin, answers by id from stdout. */
-function mcp(d: IsolatedDaemon, extra: Record<string, string> = {}) {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], {
-    cwd: CLI_ROOT, env: { ...d.env, TMUX_PANE: '', ...extra }, stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  const waiting = new Map<number, (reply: Record<string, any>) => void>()
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    const reply = JSON.parse(line)
-    waiting.get(reply.id)?.(reply)
-  })
-  let next = 1
-  return {
-    request(method: string, params: Record<string, unknown> = {}): Promise<Record<string, any>> {
-      const id = next++
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
-      return new Promise((done) => waiting.set(id, done))
-    },
-    notify(method: string): void { child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method })}\n`) },
-    async call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
-      const reply = await this.request('tools/call', { name, arguments: args })
-      return { text: reply.result.content.map((c: { text: string }) => c.text).join('\n'), isError: reply.result.isError === true }
-    },
-    close(): void { child.stdin.end() },
-  }
 }
 
 /** The account's agent experiments as [d] keeps them (lib/agentSettings.ts), once it has read them. */
@@ -183,7 +157,7 @@ describe('Harness for agents, end to end', () => {
     await run('wait', 'kid', '--timeout', '2m')
     const closed = await run('close', 'kid')
     expect(closed.code, closed.err).toBe(0)
-    expect(closed.out.trim()).toMatch(/^kid on .+: closed\. Its conversation is kept; the person can resume it\.\nNext: nothing; you have 0 open of 8\.$/)
+    expect(closed.out.trim()).toMatch(/^kid on .+: closed\. Its conversation is kept; the person can resume it\.\nNext: nothing; you have 0 open\.$/)
     const after = await run('ps', '--all', '--json')
     expect(JSON.parse(after.out).harnesses).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'kid', state: 'stopped', startedBy: 'you' })]))
 
@@ -200,7 +174,7 @@ describe('Harness for agents, end to end', () => {
   })
 
   // `harness wait` follows the harness it waits on by what the daemon pushes when it changes (core/toolWatches.ts), and
-  // looks once a minute while it works, not every 3 s (docs/design/2026-11-12-hachi.md, "push, not poll"). The count is
+  // looks once a minute while it works, not every 3 s: push, not poll. The count is
   // what the pull request reports as requests per waiting agent per minute.
   it('an agent\'s wait hears its harness\'s turn end as it is pushed, and asks the daemon nothing every 3 s', async () => {
     const { d } = await signedIn({ agents_start_agents: true }, { env: { LOG_FRAMES: 'true' } })
@@ -297,8 +271,15 @@ describe('Harness for agents, end to end', () => {
     const again = await client.request('agent_close', { agentId: kid.id, sessionId: kid.sessionId, createdAt: kid.createdAt, mode: 'idle' }, 60_000)
     expect(again, JSON.stringify(again)).toMatchObject({ closed: true })
 
-    // The person closes lead2 from a terminal: the one they typed into stays, the other closes.
-    const byPerson = await harness(d, '', ['close', 'lead2', '--now'])
+    // The person closes lead2 from a terminal. With no terminal to ask on and no word on what it started, the close is
+    // refused and closes nothing (#5704): the one they typed into is theirs and not counted.
+    const unsaid = await harness(d, '', ['close', 'lead2', '--now'])
+    expect(unsaid.code, unsaid.out + unsaid.err).toBe(5)
+    expect(unsaid.err).toContain('lead2 started 1 harness here. Add --with-children to close it too, or --only to keep it.')
+    expect(await stateOf(second)).toBe('active')
+    expect(await stateOf(left)).toBe('active')
+    // With --with-children: the one they typed into stays, the other closes.
+    const byPerson = await harness(d, '', ['close', 'lead2', '--now', '--with-children'])
     expect(byPerson.code, byPerson.out + byPerson.err).toBe(0)
     await until('left to close with lead2', async () => (await stateOf(left)) === 'stopped' || null, 60_000, 500)
     expect(await stateOf(joined)).toBe('active')
@@ -361,7 +342,7 @@ describe('Harness for agents, end to end', () => {
     // Nothing can message an agent with no pane: no `send` in what to do next.
     expect(started.out).toContain('Next: harness wait helper  (until it has answered; then read it: harness show helper)')
     // No pane to open it beside.
-    expect(started.out).toContain('The person sees it in Harness.\n')
+    expect(started.out).toContain('The person sees it in Tim.\n')
     expect(started.out).not.toContain('harness send')
     // Started lines: a create the machine answers pending first also writes a pending one (agentClient/ledger.ts).
     const ledger = readFileSync(join(d.dataDir, 'agent-client', 'started.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((row) => row.child)
@@ -395,8 +376,8 @@ describe('Harness for agents, end to end', () => {
   // takes 400 ms, as a slow first run's does, so the launch script's probe is still running when discovery first reads
   // the pane (CLI end to end run 43746252131, shard 4).
   it.each([
-    ['binds its conversation a few seconds in', 6_000, /^pong on .+: closed\. Its conversation is kept; the person can resume it\.\nNext: nothing; you have 0 open of 8\.$/],
-    ['never binds while the close waits', 120_000, /^pong on .+: closed\. It had not started a conversation, so none was kept\.\nNext: nothing; you have 0 open of 8\.$/],
+    ['binds its conversation a few seconds in', 6_000, /^pong on .+: closed\. Its conversation is kept; the person can resume it\.\nNext: nothing; you have 0 open\.$/],
+    ['never binds while the close waits', 120_000, /^pong on .+: closed\. It had not started a conversation, so none was kept\.\nNext: nothing; you have 0 open\.$/],
   ] as const)('an agent closes a Codex it started a second ago, which %s', async (_, unboundMs, said) => {
     const module = pathToFileURL(join(CLI_ROOT, 'e2e', 'harness', 'fakeEngine.mjs')).href
     const { d } = await signedIn({ agents_start_agents: true }, { before: (d) => {
@@ -442,7 +423,7 @@ describe('Harness for agents, end to end', () => {
     expect(hello.result.instructions).toContain('Never give work to, or close, a harness you did not start')
     server.notify('notifications/initialized')
     const tools = (await server.request('tools/list')).result.tools.map((t: { name: string }) => t.name)
-    expect(tools).toEqual(['harness_whoami', 'harness_list', 'harness_search', 'harness_machines', 'harness_start', 'harness_wait', 'harness_read', 'harness_settings', 'harness_close'])
+    expect(tools).toEqual(['harness_whoami', 'harness_list', 'harness_search', 'harness_machines', 'harness_accounts', 'harness_start', 'harness_wait', 'harness_read', 'harness_switch', 'harness_settings', 'harness_close'])
 
     // An empty folder of its own: refused, with the project it can ask for instead.
     const scratch = join(d.root, 'tmp', 'mcp-scratch')
@@ -472,7 +453,7 @@ describe('Harness for agents, end to end', () => {
     expect(refused).toEqual({ text: 'You did not start theirs, so you may not close it. Only the person can.', isError: false })
     const closed = await server.call('harness_close', { name: 'mcpkid' })
     expect(closed.isError).toBe(false)
-    expect(closed.text).toMatch(/^mcpkid on .+: closed\. Its conversation is kept; the person can resume it\.\nNext: nothing; you have 0 open of 8\.$/)
+    expect(closed.text).toMatch(/^mcpkid on .+: closed\. Its conversation is kept; the person can resume it\.\nNext: nothing; you have 0 open\.$/)
     server.close()
     client.close()
   })
@@ -495,7 +476,7 @@ describe('Harness for agents, end to end', () => {
     await d.start()
     await until('Harness to allow its commands in Claude Code and Codex', () => existsSync(rules)
       && readFileSync(settings, 'utf8').includes('mcp__plugin_harness_harness__harness_send'), 30_000)
-    const tools: Record<string, string> = { whoami: 'harness_whoami', ps: 'harness_list', search: 'harness_search', machines: 'harness_machines', show: 'harness_read', wait: 'harness_wait', new: 'harness_start', close: 'harness_close', send: 'harness_send', tell: 'harness_tell' }
+    const tools: Record<string, string> = { whoami: 'harness_whoami', ps: 'harness_list', search: 'harness_search', machines: 'harness_machines', show: 'harness_read', wait: 'harness_wait', new: 'harness_start', close: 'harness_close', send: 'harness_send', tell: 'harness_tell', accounts: 'harness_accounts', switch: 'harness_switch' }
     // The shell-only verbs (`browser`, `keys`): their two `Bash` rules and no MCP tool. Read from the source, so a new
     // one does not leave this test behind (#4886 added `keys` and this list, hard-coded, failed).
     const verbs = [...Object.keys(tools), ...HARNESS_SHELL_VERBS]

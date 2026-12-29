@@ -36,7 +36,7 @@ export function evalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 const ACTIONS = new Set(['new', 'show', 'wait', 'close', 'send'])
 const LOOKS = new Set(['ps', 'whoami', 'settings', 'machines', 'version', 'help', '--help', 'status'])
-const REFUSED = /may not start|Close one you are done with|the most allowed|in 10 minutes|turns on "Agents can start/i
+const REFUSED = /may not start|full: a tab holds|in 10 minutes|turns on "Agents can start/i
 
 /** The verb of each `harness` in a shell command, in order, by any path, inside quotes too: agents join them with &&. */
 export function harnessVerbs(command: string): string[] {

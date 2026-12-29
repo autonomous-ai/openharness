@@ -33,7 +33,10 @@ import { startCoreProcess } from './coreProcess.js'
 import { backendHttpBase } from './lib/backendHttpBase.js'
 import { GRID_MINT_TIMEOUT_MS, requestJson, postJson, controlPlaneAuth } from './lib/controlPlane.js'
 import { LEGACY_LOG_FILE, MACHINE_NAME_FILE, tildify, computerId, thisDeviceLabel, DAEMON_LOG_FILE, HARNESSD_STATUS_FILE, daemonPort, failForegroundStart, isAlive, readPid } from './lib/daemonState.js'
-import { onError } from './lib/commandFailure.js'
+import { onError, onErrorExit } from './lib/commandFailure.js'
+import { endHere } from './lib/processEnd.js'
+import { BACKEND_LINES } from './lib/backendLine.js'
+import { knownCode, lineOf, shownLine } from './lib/knownLine.js'
 import { LocalPathRefused, refusedPath } from './config/localPath.js'
 import { ComputerIdUnreadable } from './lib/computerIdentity.js'
 import { START_READ_MS, daemonCame, notWorkingLines, startExitCode } from './lib/startReport.js'
@@ -58,7 +61,7 @@ import { infoBlockFooter } from './lib/infoBlockFooter.js'
 import { readMoveRecord } from './homeMove/record.js'
 import { moveStatusLine } from './homeMove/statusLine.js'
 import { flashCommand } from './lib/flash.js'
-import { awaitLoginCallback, extractCallbackParams, LOGIN_TIMEOUT_MESSAGE, type LoginCallbackParams } from './lib/loginCallback.js'
+import { awaitLoginCallback, extractCallbackParams, LOGIN_LINES, LoginLine, ssoRefusal, type LoginCallbackParams } from './lib/loginCallback.js'
 import { ancestorsOnce, removeSignIn, SIGN_OUT_BUTTON_FLAG, signOutAsked, type Asker, type SignOutAsked } from './lib/signOut.js'
 import { AUTH_DIR, AuthSessionError, knownSsoClientId, recordMachineId, newSignInEpoch, readAuthSession, readSignedOut, ssoClientIdFor, updateAuthSession, writeSignIn, type AuthSession } from './lib/authSession.js'
 import { AuthSessionManager, harnessSessionRequest } from './lib/authRefresh.js'
@@ -80,6 +83,7 @@ import { apiCommand, apiUsage } from './lib/apiCommand.js'
 import { connectionsCommand, connectionsUsage } from './lib/connectors/command.js'
 // Static, not import(): --help prints DEVICE_USAGE, so the module loads at start anyway, and the core and services never load cli.ts.
 import { DEVICE_USAGE, runDeviceCommand } from './deviceClaude/command.js'
+import { EYE_USAGE, runEye } from './eye/command.js'
 import { writeStdoutLine } from './deviceClaude/inboxCommand.js'
 import { vscodeExtensionDeps } from './devices/vscodeExtension.js'
 import { carriedClaudePlugin, claudeRun, claudeRunIn } from './devices/claudePlugin.js'
@@ -106,14 +110,16 @@ import { newerPtyForUpdate } from './lib/windows/ptyUpdateCommand.js'
 import { runUpdateSteps } from './lib/updateCommand.js'
 import { PTY_PROTOCOL } from './lib/ptyHost/protocol.js'
 import { runAutonomousDeviceCommand } from './lib/autonomous-device/command.js'
-import { E2eeStore, identitySpent, peekIdentityPub, REMOTE_PASSWORD_NOT_DELETED } from './lib/e2ee/store.js'
+import { E2eeStore, identitySpent, linkedByPerson, peekIdentityPub, REMOTE_PASSWORD_NOT_DELETED } from './lib/e2ee/store.js'
 import { deleteHeld, errnoOf, SecretNotDeleted } from './lib/deleteSecretFile.js'
-import { confirmsRemoval, deviceRegistration, deviceStatusValue, formatDeviceDetail, formatDeviceHistory, formatDeviceList, logOrder, removeConfirmation } from './lib/e2ee/deviceDisplay.js'
+import type { DevLogToldBy } from './lib/e2ee/deviceHistory.js'
+import { confirmsRemoval, deviceRegistration, deviceStatusValue, formatDeviceDetail, formatDeviceHistory, formatDeviceList, logOrder, removeConfirmation, waitsForLink } from './lib/e2ee/deviceDisplay.js'
 import { b64e } from './lib/e2ee/core.js'
 import { MachinePeerStore } from './lib/e2ee/machinePeers.js'
 import { connectWithPassword, type PwConnectProgress } from './lib/e2ee/relayClient.js'
 import type { LinkedPeer } from './lib/e2ee/manager.js'
 import { DeviceLogStore } from './lib/e2ee/deviceLogStore.js'
+import { DEVLOG_LINES, DEVLOG_REFUSALS, type DevLogLineKind } from './lib/e2ee/deviceLog.js'
 import { StateFileUnreadable } from './lib/secureState.js'
 import { unreadableTrustLines } from './lib/trustFiles.js'
 import { TrustGroupStore } from './lib/e2ee/trustGroup.js'
@@ -153,6 +159,7 @@ Usage: harness start [options]
 
 The data folder is ~/.harness/cli/data under the HOME this runs with (or ADAPTER_DATA_DIR).`
 
+// Ends by itself, not by process.exit, which can hang for good (lib/processEnd.ts, #5784).
 function usage(exitCode = 0): never {
   // An agent is pointed to its own help first (agentClient/help.ts); one that asks gets it before the rest.
   console.log(helpFor(process.env, `harness v${VERSION} — connect this computer to your machine
@@ -169,8 +176,8 @@ Machine:
   harness login                sign in (asks: Google or Apple in your browser, or scan a QR with your phone)
   harness login --google       sign in with Google in your browser, without asking
   harness login --apple        sign in with Apple in your browser, without asking
-  harness login --qr           sign in by scanning a QR with Harness on your phone, without asking
-  harness login --code         for a device with no screen: say a short code the person types into Harness
+  harness login --qr           sign in by scanning a QR with Tim on your phone, without asking
+  harness login --code         for a device with no screen: say a short code the person types into Tim
                                (phone: Settings ▸ Sign in a computer ▸ Type a code instead; desktop or web:
                                Machines ▸ Approve a device); with --json the code is an event
   harness login --force        stop the daemon and sign in with a different account
@@ -219,8 +226,8 @@ Machine:
                                every harness, live or stopped (--limit=N, --json)
   harness send <name> "text"   from an agent's pane: message a harness of your account (Agent Messages,
                                Settings ▸ Experimental); \`harness send\` alone lists them
-  harness keys <name> <key>... from a harness that leads a tab: press Enter, Esc, an arrow, Tab or a digit
-                               in a harness of your account that leads none; \`harness keys --help\` lists them
+  harness keys <name> <key>... press Enter, Esc, an arrow, Tab or a digit in another harness of your
+                               account; \`harness keys --help\` lists them
   harness whoami               who you are to Harness: which agent, which machine, whether you may start harnesses
   harness ps [--all]           the harnesses here: state, who started each, what each is about
   harness show <name>          a harness's state and last turn: what it was asked and what it answered;
@@ -230,12 +237,16 @@ Machine:
   harness close <name> [--now] save a harness's screen and stop it; an agent closes only what it started
   harness delete <name>        stop a harness and erase its conversation and what Harness kept of it
   harness tell <name> -- <w>   from an agent's pane: more work for a harness it started (agents-tell-agents)
-  harness goal open|done|list  Hachi's goals: the one its harnesses are started for (new --goal), and when it is done
+  harness accounts             your Claude Code and Codex accounts on each machine: how much of their limits is used,
+                               and which harnesses run on each (--next <claude|codex>: the one with room)
+  harness switch [<name>] --account <label>
+                               move a Claude Code agent to another of your accounts, same conversation;
+                               see \`harness switch --help\`
   harness reply <name> -- <w>  say words to a cloud harness (Devin Cloud, Cursor Cloud, Fo): its answer or what next
   harness route [--send] -- <w>  which harness words belong to, or new work; --send types them into an idle one (programs-reply)
   harness resume <name>        open a closed harness again, with its conversation, for a program to reply to (programs-reply)
-                               new, ps, show, wait, watch, tell, reply, route, resume and close take --machine <name> for another of your
-                               machines: \`harness show --machine office x\`
+                               new, ps, show, wait, watch, tell, reply, route, resume, accounts, switch and close take --machine <name>
+                               for another of your machines: \`harness show --machine office x\`
   harness mcp                  the agent verbs as an MCP server on stdin/stdout, for agents that use MCP
   harness help agents          the agent commands, states, exit codes and rules on one screen
   harness settings [<name> on|off]  what agents may do (agents-start-agents, agents-tell-agents, pull-request-line, agent-messages): your account's experiments in Settings ▸ Experimental, each off by default
@@ -246,7 +257,7 @@ Machine:
                                ask another of your machines now which engines it has: installed, signed in, first prompt
   harness e2e plan             which coding tools have a new version out (the grid-switch e2e trigger)
   harness e2e grid-switch      move a fresh agent subscription -> grid -> back home with its tool + MCP; leaves a review bundle
-  harness remote               from a Harness terminal tile: open a terminal on another of your machines and move this tile to it
+  harness remote               from a Tim terminal tile: open a terminal on another of your machines and move this tile to it
   harness version              print the installed version (v${VERSION})
   harness update [--force]     update to the latest build now (it also self-updates in the background;
                                neither touches a local install-cli.sh build without --force)
@@ -273,6 +284,9 @@ ${apiUsage}
 ${connectionsUsage}
 
 ${DEVICE_USAGE}
+
+Harness Eye:
+  ${EYE_USAGE}
 
 Browser end-to-end encryption:
   harness autonomous-device <command>     pair/status/list/revoke an Autonomous device; addon state/propose/proposal
@@ -318,7 +332,7 @@ no durable home, a container or CI job, pin ADAPTER_COMPUTER_ID instead.
 
 Env: BACKEND_WS_URL (${env.BACKEND_WS_URL}), WEB_URL (${env.WEB_URL}), ADAPTER_DATA_DIR,
      ADAPTER_COMPUTER_ID, CLAUDE_PROJECTS_DIR, PORT`))
-  process.exit(exitCode)
+  endHere(exitCode)
 }
 
 /** The `supervisor` row: who keeps the daemon running when it is not `harness start`. */
@@ -392,6 +406,15 @@ function thisDeviceFingerprint(create: boolean): string | null {
     const pub = create ? b64e(new E2eeStore().init().pub) : peekIdentityPub()
     return pub ? e2eeCoreFingerprint(e2eeCoreDecode(pub)) : null
   } catch { return null }
+}
+
+/** Whether the account's device list, as last read here, names this machine's key: on it, or removed. */
+function listKnowsThisDevice(): boolean {
+  try {
+    const pub = peekIdentityPub()
+    const { state } = new DeviceLogStore().read()
+    return !!pub && !!state && (!!state.active[pub] || state.removed.includes(pub))
+  } catch { return false }
 }
 
 /** `harness auth status --json` — one JSON line, always exit 0; logged-out is a valid answer, not a
@@ -539,8 +562,9 @@ async function loginCommand(
   const succeed = async (alreadySignedIn: boolean, email?: string): Promise<SignInOutcome> => {
     if (opts.chained) return { signedIn: true, alreadySignedIn }
     // The key code is what the person compares on their other devices, so it is said at the moment the
-    // machine joins them. Left out when it cannot be computed: the line is then exactly what it was.
-    const fp = thisDeviceFingerprint(true)
+    // machine joins them. Left out when it cannot be computed: the line is then exactly what it was. So it is for a key
+    // the list knows already, which this sign-in may replace (lib/e2ee/ownKeys.ts): its code would match nothing.
+    const fp = !alreadySignedIn && listKnowsThisDevice() ? null : thisDeviceFingerprint(true)
     const device = fp ? ` · ${fp}` : ''
     if (json) emit(alreadySignedIn ? { type: 'result', status: 'success', alreadySignedIn: true, ...(fp ? { fingerprint: fp } : {}) } : { type: 'result', status: 'success', ...(email ? { email } : {}), ...(fp ? { fingerprint: fp } : {}) })
     else {
@@ -617,12 +641,9 @@ async function loginCommand(
         // An `AuthSessionError` is passed on rather than coded here: it is not the backend failing, it
         // is THIS computer's harness session, and only the caller knows which of the two sign-ins the
         // person should be sent to. `harness login` is unaffected — it never caught this before either.
-        if (json && !(err instanceof AuthSessionError)) {
-          emit({ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: (err as Error).message })
-          process.exitCode = 1
-          return { signedIn: false }
-        }
-        throw err
+        if (err instanceof AuthSessionError) throw err
+        // The backend's own message is another program's words: the person reads a fixed line (#5366).
+        return signInFailure(json, emit)('BACKEND_ERROR', shownLine(err, BACKEND_LINES.unreachable).line)
       }
       stuck = true
     }
@@ -747,7 +768,7 @@ async function qrSignInCommand(
         if (json) { emit({ type: 'code', code, expiresIn }); return }
         if (shown) return
         shown = true
-        console.log(`\n  On your phone, open Harness ▸ Settings ▸ Sign in a computer ▸ Type a code instead (or Machines ▸ Approve a device on a computer), and enter:\n\n    ${code.slice(0, 4)} ${code.slice(4)}\n`)
+        console.log(`\n  On your phone, open Tim ▸ Settings ▸ Sign in a computer ▸ Type a code instead (or Machines ▸ Approve a device on a computer), and enter:\n\n    ${code.slice(0, 4)} ${code.slice(4)}\n`)
         console.log('  Waiting for your phone…')
       },
     } : {}),
@@ -755,7 +776,7 @@ async function qrSignInCommand(
       if (json) { emit({ type: 'qr', url: link, expiresIn }); return }
       if (shown) return
       shown = true
-      console.log('\n  On your phone, open Harness ▸ Settings ▸ Sign in a computer, and scan:\n')
+      console.log('\n  On your phone, open Tim ▸ Settings ▸ Sign in a computer, and scan:\n')
       console.log(terminalQr(link).split('\n').map((l) => `    ${l}`).join('\n'))
       console.log('\n  Waiting for your phone…')
     },
@@ -835,16 +856,17 @@ async function saveSignIn(
   try {
     await resolveComputerMachine()
   } catch (err) {
-    return await unresolved((err as Error).message)
+    // A fixed line, never the backend's words (#5366).
+    return await unresolved(shownLine(err, BACKEND_LINES.unreachable).line)
   }
   return await succeed(tokens.email)
 }
 
 /**
  * The browser half of a sign-in: a loopback callback server, the SSO page, the code exchange, and
- * the new session — machine id included — on disk. Under --json every failure is a result line and
- * an exit code (`emit`); on the human path it is thrown. `succeed` finishes the job once the
- * session is on disk. `provider` is the account the page opens on (Google, Apple); without one it
+ * the new session — machine id included — on disk. Every refusal is a fixed line (#5366) and an exit
+ * code: a result line under --json, a line on stderr otherwise (`signInFailure`). `succeed` finishes
+ * the job once the session is on disk. `provider` is the account the page opens on (Google, Apple); without one it
  * is the page's own chooser. The sign-in is made as [entryPoint]'s own auth-service client
  * (`ssoClientIdFor`), and the session keeps the client the backend says the tokens were issued to.
  */
@@ -855,6 +877,7 @@ async function browserSignIn(
   { entryPoint, provider }: { entryPoint: string; provider?: SignInProvider },
   hooks: Pick<SignInHooks, 'onCommitted'> = {},
 ): Promise<SignInOutcome> {
+  const fail = signInFailure(json, emit)
   const callback = createServer()
   await new Promise<void>((resolve, reject) => {
     callback.once('error', reject)
@@ -877,8 +900,8 @@ async function browserSignIn(
       })
       if (!start.authorizeUrl || !start.tx) throw new Error('Backend did not return an SSO authorize URL')
     } catch (err) {
-      if (json) { emit({ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      // In both modes, a fixed line: the backend's message, or SSO's, is another program's words (#5366).
+      return fail('BACKEND_ERROR', shownLine(err, BACKEND_LINES.unreachable).line)
     }
     const authorizeUrl = withSignInProvider(start.authorizeUrl, provider)
     if (json) {
@@ -897,9 +920,8 @@ async function browserSignIn(
     try {
       callbackResult = await awaitLoginCallback({ server: callback, redirectUri, manual: manual?.promise ?? null, timeoutMs: 5 * 60_000, entryPoint })
     } catch (err) {
-      const timedOut = (err as Error).message === LOGIN_TIMEOUT_MESSAGE
-      if (json) { emit({ type: 'result', status: 'error', code: timedOut ? 'TIMEOUT' : 'CALLBACK_ERROR', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      const timedOut = err instanceof LoginLine && err.kind === 'timed_out'
+      return fail(timedOut ? 'TIMEOUT' : 'CALLBACK_ERROR', shownLine(err, LOGIN_LINES.failed).line)
     } finally {
       manual?.cancel()
     }
@@ -918,8 +940,7 @@ async function browserSignIn(
       })
       if (!exchanged.token) throw new Error('SSO exchange returned no access token')
     } catch (err) {
-      if (json) { emit({ type: 'result', status: 'error', code: 'EXCHANGE_FAILED', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      return fail('EXCHANGE_FAILED', shownLine(err, BACKEND_LINES.unreachable).line)
     }
     const id = computerId()
     const signInEpoch = newSignInEpoch()
@@ -941,8 +962,7 @@ async function browserSignIn(
     try {
       await resolveComputerMachine()
     } catch (err) {
-      if (json) { emit({ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      return fail('BACKEND_ERROR', shownLine(err, BACKEND_LINES.unreachable).line)
     }
     return await succeed()
   } finally {
@@ -1095,7 +1115,8 @@ function promptForCallbackUrl(redirectUri: string): {
           const trimmed = answer.trim()
           if (!trimmed) { ask(); return }
           const { code, state, error, attribution } = extractCallbackParams(trimmed, redirectUri)
-          if (error) { reject(new Error(`SSO login failed: ${error}`)); return }
+          // A pasted `?error=` is anyone's words: it only picks a fixed line (#5366).
+          if (error) { reject(ssoRefusal(error)); return }
           if (!code || !state) {
             console.log('  No login code found in that — paste the full callback URL or its code=...&state=... part.')
             ask()
@@ -1290,10 +1311,10 @@ function daemonIdentity(): string {
   return readAuthSession()?.machineId || computerId()
 }
 
-/** [daemonIdentity] for the commands that cannot go on without it: a failure ends the command, said as `onError` says
- *  it (most read it while making their arguments, outside the promise whose `catch` would). */
+/** [daemonIdentity] for the commands that cannot go on without it: a failure ends the command, said as `onErrorExit`
+ *  says it (most read it while making their arguments, outside the promise whose `catch` would). */
 function wantedDaemonIdentity(): string {
-  try { return daemonIdentity() } catch (error) { return onError(error) }
+  try { return daemonIdentity() } catch (error) { return onErrorExit(error) }
 }
 
 /** Whether a daemon that serves `machineId` serves this sign-in. A computer-id that cannot be read says nothing
@@ -2281,6 +2302,7 @@ function humanizeLinkError(error: string, machine: string, retryAt?: number): st
     SELECT_FAILED: `Could not find machine ${machine}, or it isn't reachable right now. Check the id and that it has run \`harness start\`.`,
     PAIR_FAILED: `Linking failed on ${machine}'s side. Try again; if it persists, check its status there with \`harness status\`.`,
     PROTOCOL_ERROR: 'Something unexpected happened during the handshake. Try again; if it persists, update harness on both machines.',
+    TOO_MANY: 'Your account has too many devices. Remove ones you no longer use.',
     CONNECTION_ERROR: 'Could not reach the relay. Check your network connection and try again.',
   }
   return messages[error] ?? `Linking failed (${error}). Try again; if it persists, check both machines are on the latest harness version.`
@@ -2347,6 +2369,9 @@ async function linkMachineWithPassword(
 ): Promise<{ ok: true; fingerprint: string; mutual: boolean } | { ok: false; error: string; message: string; retryAt?: number }> {
   const session = readAuthSession()
   if (!session) return { ok: false, error: 'NOT_SIGNED_IN', message: 'Not signed in. Run: harness login' }
+  const store = new E2eeStore()
+  store.init()
+  if (!roomToLink(machineId, store)) return { ok: false, error: 'TOO_MANY', message: humanizeLinkError('TOO_MANY', machineId) }
   const auth = new AuthSessionManager(backendHttpBase())
   let accessToken: string
   try {
@@ -2355,8 +2380,6 @@ async function linkMachineWithPassword(
     const detail = err instanceof Error ? err.message : String(err)
     return { ok: false, error: 'AUTH_FAILED', message: `Could not refresh this computer's SSO session (${detail}). Run: harness login` }
   }
-  const store = new E2eeStore()
-  store.init()
   const result = await connectWithPassword({
     targetMachineId: machineId,
     password,
@@ -2369,10 +2392,22 @@ async function linkMachineWithPassword(
   })
   if (!result.ok) return { ok: false, error: result.error, message: humanizeLinkError(result.error, displayName || machineId, result.retryAt), retryAt: result.retryAt }
   const label = displayName || machineId
-  new MachinePeerStore().pin(machineId, b64e(result.peerPub), label, Date.now())
+  const peerPub = b64e(result.peerPub)
+  new MachinePeerStore().pin(machineId, peerPub, label, new TrustGroupStore().linkStamp(peerPub))
   const mutual = result.mutual && !!session.machineId
   if (mutual) await trustLinkedMachine({ pub: b64e(result.peerPub), machineId, kind: 'machine', label })
   return { ok: true, fingerprint: result.fingerprint, mutual }
+}
+
+/** Whether the account's device list and this computer have room for one more. Yes while either cannot be read: the link
+ *  itself then says so. */
+function roomToLink(machineId: string, store: E2eeStore): boolean {
+  try {
+    const active = new DeviceLogStore().read().state?.active ?? {}
+    return new MachinePeerStore().keys(linkedByPerson(store.list())).roomFor(machineId, Object.values(active))
+  } catch {
+    return true
+  }
 }
 
 /** Trust a just-linked machine as a client of THIS one. The running daemon holds paired.json in memory
@@ -2472,31 +2507,50 @@ async function groupCommand(sub: string | undefined, arg: string | undefined, js
   process.exit(1)
 }
 
+
+/** The running Harness's answer on the device list; with none running, that is said and the command ends. */
+async function deviceCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+  try {
+    const { res, json } = await daemonCall(method, path, body)
+    return { status: res.status, json }
+  } catch (error) {
+    console.error(`\n  ✗ ${daemonUnreachableText((error as { cause?: unknown }).cause ?? error)}\n`)
+    process.exit(1)
+  }
+}
+
+/** Take a device's key off the list. Ends the command, saying why (then `after`), unless the list has taken it. */
+async function removeDeviceKey(target: { pub: string; label: string }, after = ''): Promise<void> {
+  const { status, json: out } = await deviceCall('POST', '/api/devices/remove', { pub: target.pub })
+  if (status === 200) return
+  // REFUSED's detail is the backend's code, shown only when the device log lists it; any other detail is the daemon's
+  // code for one of the device log's own lines (an unreadable devlog.json, and what to do about it). No word the
+  // daemon sent is shown (#5366).
+  const detail = out.error === 'REFUSED' ? knownCode(DEVLOG_REFUSALS, out.detail, 'REFUSED')
+    : typeof out.detail === 'string' && Object.hasOwn(DEVLOG_LINES, out.detail) ? lineOf(DEVLOG_LINES, out.detail as DevLogLineKind) : ''
+  // No answer in time, to the gateway or to the core: it may be done, so it is never told as failed.
+  const unanswered = out.error === 'UNCONFIRMED' || out.error === 'GATEWAY_UNAVAILABLE'
+  console.error(`${unanswered ? `\n  ⚠ Asked to remove ${target.label}, not confirmed yet. Check the list: harness devices list`
+    : `\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail && detail ? ` (${detail})` : ''}`}${after && `\n    ${after}`}\n`)
+  process.exit(1)
+}
+
 /** `harness devices list|show|remove|history|dismiss|rebaseline` — the account's device key log, as this machine verified it. */
 async function devicesCommand(sub: string | undefined, arg: string | undefined, flags: string[]): Promise<void> {
   const json = flags.includes('--json')
-  const call = async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> => {
-    try {
-      const { res, json: out } = await daemonCall(method, path, body)
-      return { status: res.status, json: out }
-    } catch (error) {
-      console.error(`\n  ✗ ${daemonUnreachableText((error as { cause?: unknown }).cause ?? error)}\n`)
-      process.exit(1)
-    }
-  }
   /** A route an older running daemon does not have answers 404: it needs restarting onto this version. */
   const needsNewerDaemon = (status: number): void => {
     if (status !== 404) return
     console.error('\n  ✗ This needs a newer Harness running here. Restart it: harness stop && harness start\n')
     process.exit(1)
   }
-  type Row = { pub: string; label: string; kind: string; machineId: string; addedAt: number; fingerprint: string; self: boolean; seq?: number; firstSeen?: number; pending?: boolean; suspended?: boolean }
+  type Row = { pub: string; label: string; kind: string; machineId: string; addedAt: number; fingerprint: string; self: boolean; seq?: number; firstSeen?: number; pending?: boolean; suspended?: boolean; otherKey?: boolean }
   const listing = async (): Promise<{
     members: Row[]; frozen: { reason: string } | null; frozenPeers: string[]; lastSeen?: Record<string, number>
     pending?: string[]; suspended?: string[]; conflict?: { pub: string; label: string; fingerprint: string; addedAt: number; afterJoin: boolean } | null
-    departed?: Array<{ pub: string; label: string; fingerprint: string; removedBy: string; removedByLabel: string; selfRemoved: boolean }>
+    departed?: Array<{ pub: string; label: string; fingerprint: string; removedBy: string; removedByLabel: string; selfRemoved: boolean; toldBy?: DevLogToldBy }>
   }> => {
-    const { status, json: out } = await call('GET', '/api/devices')
+    const { status, json: out } = await deviceCall('GET', '/api/devices')
     if (status !== 200) { console.error('\n  ✗ The device list is not available (is this machine signed in?).\n'); process.exit(1) }
     return out as never
   }
@@ -2561,13 +2615,12 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
       const answer = await askLine(`\n  Remove "${target.label || '(no name)'}"  ${target.fingerprint}?  It is signed out and its key is spent. [y/N] `)
       if (!confirmsRemoval(answer)) { console.log('\n  Cancelled — nothing removed.\n'); process.exit(0) }
     }
-    const { status, json: out } = await call('POST', '/api/devices/remove', { pub: target.pub })
-    if (status !== 200) { console.error(`\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail ? ` (${String(out.detail)})` : ''}\n`); process.exit(1) }
+    await removeDeviceKey(target)
     console.log(`\n  ✓ Removed ${target.label}. Every device stops trusting it; it is signed out.\n`)
     process.exit(0)
   }
   if (sub === 'history') {
-    const { status, json: out } = await call('GET', '/api/devices/history')
+    const { status, json: out } = await deviceCall('GET', '/api/devices/history')
     needsNewerDaemon(status)
     if (status !== 200) { console.error('\n  ✗ The device history is not available (is this machine signed in?).\n'); process.exit(1) }
     if (json) { console.log(JSON.stringify(out)); process.exit(0) }
@@ -2575,7 +2628,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     process.exit(0)
   }
   if (sub === 'dismiss') {
-    let target: { pub: string; label: string } | null = null
+    let target: { pub: string; label: string; machineId?: string; otherKey?: boolean } | null = null
     if (arg) {
       const out = await listing()
       // A key that joined and left before anyone looked is no longer in the list: named by its key code.
@@ -2586,11 +2639,15 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     }
     // One device named is "It's mine" for it: the account's other devices are told too, and stop showing
     // it as new. Every device at once is only "seen here" — nobody vouched for each one.
-    const { status, json: out } = await call('POST', '/api/devices/dismiss', target ? { pub: target.pub, confirm: true } : {})
+    const { status, json: out } = await deviceCall('POST', '/api/devices/dismiss', target ? { pub: target.pub, confirm: true } : {})
     needsNewerDaemon(status)
-    if (status !== 200) { console.error(`\n  ✗ Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).\n`); process.exit(1) }
+    if (status !== 200) {
+      console.error(`\n  ✗ ${target?.machineId && out.error === 'WAITS_FOR_LINK' ? waitsForLink({ ...target, machineId: target.machineId }) : `Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).`}\n`)
+      process.exit(1)
+    }
     const name = target?.label || '(no name)'
     console.log(!target ? '\n  ✓ Marked every device as seen.\n'
+      : target.machineId && out.waits === true ? `\n  ✓ Trusted again. ${waitsForLink({ ...target, machineId: target.machineId })}\n`
       : out.shared === true ? `\n  ✓ Marked ${name} as yours, here and on your other devices.\n`
         : `\n  ✓ Marked ${name} as seen.\n`)
     process.exit(0)
@@ -2602,7 +2659,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     // The backend serves another account's list under this sign-in: a review does not switch accounts.
     const otherAccount = (s: number, body: unknown): boolean => s === 409 && (body as { error?: unknown } | null)?.error === 'OTHER_ACCOUNT'
     const OTHER_ACCOUNT = '\n  ✗ The device list now belongs to a different account than the one you signed in with. Sign in again (harness login) to switch accounts.\n'
-    const { status, json: out } = await call('POST', '/api/devices/rebaseline', { confirm: false })
+    const { status, json: out } = await deviceCall('POST', '/api/devices/rebaseline', { confirm: false })
     if (otherAccount(status, out)) { console.error(OTHER_ACCOUNT); process.exit(1) }
     if (status !== 200) { console.error('\n  ✗ Could not read a valid device list from the backend.\n'); process.exit(1) }
     const r = out as { head?: { seq: number; hash: string }; added: Row[]; removed: Row[] }
@@ -2615,7 +2672,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
       console.log('\n  Only if every device listed is yours: harness devices rebaseline --yes\n')
       process.exit(0)
     }
-    const done = await call('POST', '/api/devices/rebaseline', { confirm: true, ...(r.head ? { head: r.head } : {}) })
+    const done = await deviceCall('POST', '/api/devices/rebaseline', { confirm: true, ...(r.head ? { head: r.head } : {}) })
     if (otherAccount(done.status, done.json)) { console.error(OTHER_ACCOUNT); process.exit(1) }
     if (done.status === 409) { console.error('\n  ✗ The device list changed while you were reviewing it. Run it again.\n'); process.exit(1) }
     if (done.status !== 200) { console.error('\n  ✗ Could not read a valid device list from the backend.\n'); process.exit(1) }
@@ -2768,7 +2825,24 @@ async function machinesDeleteCommand(id: string | undefined, assumeYes: boolean)
       process.exit(1)
     }
   }
-  await requestJson('DELETE', `/api/machines/${target.machineId}`, undefined, headers)
+  // Its key first: once the record is gone, nothing here names that computer to take its key off the list by.
+  const { status, json: list } = await deviceCall('GET', '/api/devices')
+  // No head: not read yet, so its key may be on it.
+  if (status !== 200 || !list.head) {
+    console.error('\n  ✗ The device list is not available yet. Nothing was deleted. Try again.\n')
+    process.exitCode = 1
+    return
+  }
+  for (const key of (list.members as Array<{ pub: string; label: string; kind: string; machineId: string }>)) {
+    if (key.kind === 'machine' && key.machineId === target.machineId) await removeDeviceKey({ pub: key.pub, label: machineLabel(target) }, 'Still in your machines. Try again.')
+  }
+  try {
+    await requestJson('DELETE', `/api/machines/${target.machineId}`, undefined, headers)
+  } catch (error) {
+    console.error(`\n  ✗ ${machineLabel(target)} is signed out, but still in your machines (${error instanceof Error ? error.message : 'no answer'}). Try again.\n`)
+    process.exitCode = 1
+    return
+  }
   console.log(`\n  ✓ Deleted ${target.machineId.slice(0, 8)} (${machineLabel(target)}).`)
   console.log('    If that computer is running the daemon it signs out and stops on its own.\n')
   process.exit(0)
@@ -2864,15 +2938,20 @@ import { paneOwner, sendCommand, sendPane } from './messages/command.js'
 import { keysCommand } from './messages/keysCommand.js'
 import { ensureCommand } from './agentClient/ensure.js'
 import { ensureDaemonForProgram } from './lib/programDaemon.js'
-import { agentOrigin, closeCommand, deleteCommand, goalCommand, psCommand, replyCommand, resumeCommand, routeCommand, showCommand, tellCommand, waitCommand, watchCommand, whoamiCommand } from './agentClient/commands.js'
+import { agentOrigin, closeCommand, deleteCommand, psCommand, replyCommand, resumeCommand, routeCommand, showCommand, tellCommand, waitCommand, watchCommand, whoamiCommand } from './agentClient/commands.js'
 import { agentsHelp, helpFor } from './agentClient/help.js'
+import { accountsCommand } from './agentClient/accounts.js'
+import { switchCommand } from './agentClient/switch.js'
 import { openUrlCommand } from './agentClient/openUrl.js'
+import { deskDoor } from './agentClient/deskTab.js'
+import { whereFor } from './agentClient/daemon.js'
 import { harnessRunner, mcpCommand } from './agentClient/mcp.js'
 import { settingsCommand } from './agentClient/settings.js'
 import { mcpServersCommand } from './agentClient/mcpServers.js'
 import { computerUseCommand } from './agentClient/computerUse.js'
 import { browserCommand } from './agentClient/browser.js'
 import { accountHome } from './lib/accountHome.js'
+import { generalHelpAsked } from './lib/helpAsked.js'
 
 // ── arg parse ──────────────────────────────────────────────────────────────────────────────────
 // `hn` is the terminal client's short name (like tmux, fzf): the same CLI, entered at `tui`. A call
@@ -2896,22 +2975,27 @@ function withoutFirst(argv: string[], token: string): string[] {
   return at < 0 ? argv : [...argv.slice(0, at), ...argv.slice(at + 1)]
 }
 
-if (cmd === 'help' && args[0] === 'agents') { console.log(agentsHelp()); process.exit(0) }
+if (cmd === 'help' && args[0] === 'agents') { console.log(agentsHelp()); endHere(0) }
 if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') usage()
 // `--json` adds the terminal host protocol this build needs: the updater's canary reads it (lib/selfUpdate.ts
 // `runCanary`) to hold a build back until a host of that protocol is installed. A build from before prints its
 // version alone either way, which the canary reads as protocol 2.
 if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
   console.log(flags.includes('--json') ? JSON.stringify({ version: VERSION, ptyProtocol: PTY_PROTOCOL }) : VERSION)
-  process.exit(0)
+  endHere(0)
 }
+// Before anything a command does: help at any position runs nothing (lib/helpAsked.ts, #5974).
+if (generalHelpAsked(cmd, rest)) usage()
 // On Windows a command reads the process table through the terminal host this account installed, never one its
 // environment names; harnessd's own processes read their host's (lib/windows/commandProcessTable.ts).
 commandProcessTable(cmd)
 
+/** The desk through the daemon `harness new` starts on, at the port it runs on now. */
+const newCommandDesk = () => deskDoor({ ...whereFor(undefined), port: daemonPort() })
+
 switch (cmd) {
   case 'privacy':
-    privacyCommand(args[0], flags.includes('--json')).catch(onError)
+    privacyCommand(args[0], flags.includes('--json')).catch(onErrorExit)
     break
   case 'send':
     sendCommand(rest).then(code => { process.exitCode = code }).catch(onError)
@@ -2947,11 +3031,11 @@ switch (cmd) {
   }
   case 'browser':
     // An agent drives the browser its person started for it (agentClient/browser.ts).
-    browserCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    browserCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'mcp': {
-    const pane = sendPane(process.env)
-    mcpCommand({ run: harnessRunner(SCRIPT_PATH), inPane: !!pane && (!pane.startsWith('%') || !!paneOwner(pane)) }).then(code => { process.exitCode = code }).catch(onError)
+    const pane = sendPane(process.env), run = harnessRunner(SCRIPT_PATH)
+    mcpCommand({ run, letGo: run.letGo, inPane: !!pane && (!pane.startsWith('%') || !!paneOwner(pane)) }).then(code => { process.exitCode = code }).catch(onError)
     break
   }
   case 'show':
@@ -2975,18 +3059,21 @@ switch (cmd) {
   case 'watch':
     watchCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
     break
+  case 'accounts':
+    // The account's own machines: one that someone else shares has their accounts.
+    accountsCommand(rest, { machines: ownedMachines }).then(code => { process.exitCode = code }).catch(onErrorExit)
+    break
+  case 'switch':
+    switchCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onErrorExit)
+    break
   case 'close':
-    closeCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    closeCommand(rest, { machines: usableMachines, ask: askLine, terminal: process.stdin.isTTY === true && process.stdout.isTTY === true }).then(code => { process.exitCode = code }).catch(onError)
     break
   case 'delete':
-    deleteCommand(rest).then(code => { process.exitCode = code }).catch(onError)
-    break
-  // Hachi's goals (services/goals.ts): the daemon answers Hachi alone, so this needs no machine list.
-  case 'goal':
-    goalCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    deleteCommand(rest, { ask: askLine, terminal: process.stdin.isTTY === true && process.stdout.isTTY === true }).then(code => { process.exitCode = code }).catch(onError)
     break
   case 'orchestrator':
-    orchestratorCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    orchestratorCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'login': {
     // The result line goes out FIRST (loginCommand prints it), then the daemon is swapped onto the
@@ -3000,15 +3087,15 @@ switch (cmd) {
         method: signInMethodFlag(flags) ?? (flags.includes('--json') || !process.stdin.isTTY ? undefined : 'ask'),
       })
         .then((outcome) => outcome.signedIn ? restartDaemonForIdentity(outcome.stoppedDaemon || daemonWasRunning) : undefined))
-      .catch(onError)
+      .catch(onErrorExit)
     break
   }
   case 'auth':
     if (args[0] !== 'status') { console.error('Unknown command: auth ' + (args[0] ?? '')); usage(1) }
-    else authStatusCommand(flags.includes('--json')).catch(onError)
+    else authStatusCommand(flags.includes('--json')).catch(onErrorExit)
     break
   case 'logout':
-    logout().catch(onError)
+    logout().catch(onErrorExit)
     break
   case 'start': {
     // Reading the options never starts, stops or touches anything.
@@ -3018,10 +3105,10 @@ switch (cmd) {
     const dump = flags.find((f) => f === '--device-dump' || f.startsWith('--device-dump='))
     // Checked where it resolves: a relative file typed in a folder on another computer is on it too.
     const dumpFile = dump?.startsWith('--device-dump=') ? resolve(dump.slice('--device-dump='.length)) : null
-    if (dumpFile !== null && refusedPath(dumpFile)) onError(new LocalPathRefused('--device-dump'))
+    if (dumpFile !== null && refusedPath(dumpFile)) onErrorExit(new LocalPathRefused('--device-dump'))
     if (dump) process.env.HARNESS_DEVICE_DUMP = dumpFile ?? '1'
     startCommand(foreground, repair, flags.includes('--if-down'), flags.includes(AT_LOGON_FLAG), flags.includes('--restart'))
-      .catch(foreground ? failForegroundStart : onError)
+      .catch(foreground ? failForegroundStart : onErrorExit)
     break
   }
   case 'join':
@@ -3042,7 +3129,7 @@ switch (cmd) {
     startCoreProcess(SCRIPT_PATH)
     break
   case 'autonomous-device':
-    runAutonomousDeviceCommand(rest, env.ADAPTER_DATA_DIR, daemonPort()).then(code => { process.exitCode = code }).catch(onError)
+    runAutonomousDeviceCommand(rest, env.ADAPTER_DATA_DIR, daemonPort()).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'hardware': {
     const daemon: DevicesClientDeps = {
@@ -3053,11 +3140,11 @@ switch (cmd) {
     const run = rest[0] === 'watch'
       ? runDialWatch(rest.slice(1), { ...daemon, stdin: process.stdin, print: (line) => console.log(line), printError: (line) => console.error(line) })
       : runDevicesCommand(rest, daemon)
-    run.then(code => { process.exitCode = code }).catch(onError)
+    run.then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   }
   case 'pair':
-    pairCommand(args[0]).catch(onError)
+    pairCommand(args[0]).catch(onErrorExit)
     break
   case 'browser-link':
   case 'e2ee-link':
@@ -3066,10 +3153,10 @@ switch (cmd) {
     console.error(`\n  ✗ harness ${cmd} was removed: the web client is retired. Use the desktop or phone app.\n`)
     process.exit(1)
   case 'pairings':
-    pairingsCommand().catch(onError)
+    pairingsCommand().catch(onErrorExit)
     break
   case 'grid':
-    if (args[0] === 'login') gridLoginCommand(flags.includes('--force'), flags.includes('--json')).catch(onError)
+    if (args[0] === 'login') gridLoginCommand(flags.includes('--force'), flags.includes('--json')).catch(onErrorExit)
     else if (args[0] === 'setup') {
       gridSetupCommand({
         port: daemonPort(),
@@ -3078,27 +3165,27 @@ switch (cmd) {
         connect: (url, headers) => new NewCommandSocket(url, { headers }),
         output: (line) => console.log(line),
         error: (line) => console.error(line),
-      }).then((code) => { process.exitCode = code }).catch(onError)
+      }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     }
     // Everything but the verb, in the order it was typed — a passthrough that allow-listed flags
     // would be a second place that has to know what `grid logout` accepts. Only the FIRST `logout`
     // token goes: filtering by value instead would eat an option's *value* the day `grid logout`
     // takes one, forwarding the flag with nothing behind it.
-    else if (args[0] === 'logout') gridLogoutCommand(withoutFirst(rest, 'logout')).catch(onError)
-    else if (args[0] === 'env') gridEnvCommand(args[1]).catch(onError)
+    else if (args[0] === 'logout') gridLogoutCommand(withoutFirst(rest, 'logout')).catch(onErrorExit)
+    else if (args[0] === 'env') gridEnvCommand(args[1]).catch(onErrorExit)
     else { console.error(`Unknown command: grid ${args[0] ?? ''}`); usage(1) }
     break
   case 'dsh':
     dshCommand(args[0], args[0] === undefined ? rest : withoutFirst(rest, args[0]))
       .then((code) => { process.exitCode = code })
-      .catch(onError)
+      .catch(onErrorExit)
     break
   case 'api':
     apiCommand(rest, new ApiConnections(env.ADAPTER_DATA_DIR))
-      .then(code => { process.exitCode = code }).catch(onError)
+      .then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'connections':
-    connectionsCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    connectionsCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'new':
     // `rest`, not args/flags: a first message and a folder are words in the order they were typed.
@@ -3114,7 +3201,8 @@ switch (cmd) {
       output: (line) => console.log(line),
       error: (line) => console.error(line),
       origin: () => agentOrigin(),
-    }).then((code) => { process.exitCode = code }).catch(onError)
+      desk: newCommandDesk,
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'ensure': {
     // A program's own harness, kept across its tasks (#4393): `harness new`'s own launch, behind the program's token,
@@ -3131,17 +3219,18 @@ switch (cmd) {
           daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(), listMachines: usableMachines,
           connect: (url, headers) => new NewCommandSocket(url, { headers }),
           output: (line) => lines.push(line), error: (line) => lines.push(line),
+          desk: newCommandDesk,
         })
         return { code, lines }
       },
-    }).then((code) => { process.exitCode = code }).catch(onError)
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   }
   case 'shell-launch':
-    import('./shellLaunch.js').then(({ shellLaunch }) => shellLaunch(rest)).then((code) => { process.exitCode = code }).catch(onError)
+    import('./shellLaunch.js').then(({ shellLaunch }) => shellLaunch(rest)).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'tui':
-    tuiCommand(rest, { port: env.PORT, dataDir: env.ADAPTER_DATA_DIR, identity: wantedDaemonIdentity }).then((code) => { process.exitCode = code }).catch(onError)
+    tuiCommand(rest, { port: env.PORT, dataDir: env.ADAPTER_DATA_DIR, identity: wantedDaemonIdentity }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'remote':
     remoteCommand({
@@ -3156,7 +3245,7 @@ switch (cmd) {
       input: process.stdin,
       output: process.stdout,
       error: (line) => console.error(line),
-    }).then((code) => { process.exitCode = code }).catch(onError)
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'search':
     process.exitCode = searchCommand({
@@ -3176,22 +3265,22 @@ switch (cmd) {
       import('./e2e/runGridSwitchTrace.js')
         .then(({ runGridSwitch }) => runGridSwitch())
         .then((r) => { process.exitCode = r.error || r.stuck ? 1 : 0 })
-        .catch(onError)
+        .catch(onErrorExit)
     } else if (args[0] === 'plan') {
-      import('./e2e/plan.js').then(({ planCommand }) => planCommand(flags.includes('--json'))).catch(onError)
+      import('./e2e/plan.js').then(({ planCommand }) => planCommand(flags.includes('--json'))).catch(onErrorExit)
     } else { console.error(`Unknown command: e2e ${args[0] ?? ''} (grid-switch | plan)`); usage(1) }
     break
   case 'machines':
-    if (!args[0]) machinesListCommand(flags.includes('--json')).catch(onError)
-    else if (args[0] === 'list') machinesListCommand(flags.includes('--json')).catch(onError)
+    if (!args[0]) machinesListCommand(flags.includes('--json')).catch(onErrorExit)
+    else if (args[0] === 'list') machinesListCommand(flags.includes('--json')).catch(onErrorExit)
     else if (args[0] === 'delete' || args[0] === 'rm') {
-      machinesDeleteCommand(args[1], flags.includes('--yes')).catch(onError)
+      machinesDeleteCommand(args[1], flags.includes('--yes')).catch(onErrorExit)
     } else if (args[0] === 'engines') {
       // The raw words after `engines`: `--engine <name>` takes a value the args/flags split would separate.
       import('./lib/machineEngines.js')
         .then(({ runMachinesEngines }) => runMachinesEngines(rest.slice(rest.indexOf('engines') + 1), env.ADAPTER_DATA_DIR, daemonPort()))
         .then((code) => { process.exitCode = code })
-        .catch(onError)
+        .catch(onErrorExit)
     } else { console.error(`Unknown command: machines ${args[0]}`); usage(1) }
     break
   case 'link':
@@ -3199,17 +3288,17 @@ switch (cmd) {
     // the positional machine id, and a machine's display name routinely contains spaces.
     if (args[0] === 'connect') {
       const displayName = flags.find((flag) => flag.startsWith('--name='))?.slice('--name='.length)
-      linkConnectCommand(args[1], flags.includes('--stdin'), flags.includes('--json'), displayName).catch(onError)
+      linkConnectCommand(args[1], flags.includes('--stdin'), flags.includes('--json'), displayName).catch(onErrorExit)
     }
-    else if (args[0] === 'list') linkListCommand().catch(onError)
-    else if (args[0] === 'unlink') linkUnlinkCommand(args[1]).catch(onError)
+    else if (args[0] === 'list') linkListCommand().catch(onErrorExit)
+    else if (args[0] === 'unlink') linkUnlinkCommand(args[1]).catch(onErrorExit)
     else { console.error(`Unknown command: link ${args[0] ?? ''}`); usage(1) }
     break
   case 'group':
-    groupCommand(args[0], args[1], flags.includes('--json')).catch(onError)
+    groupCommand(args[0], args[1], flags.includes('--json')).catch(onErrorExit)
     break
   case 'devices':
-    devicesCommand(args[0], args[1], flags).catch(onError)
+    devicesCommand(args[0], args[1], flags).catch(onErrorExit)
     break
   case 'device':
     runDeviceCommand(rest, {
@@ -3235,35 +3324,44 @@ switch (cmd) {
       err: (line) => console.error(line),
     }).then((code) => { process.exitCode = code }).catch(onError)
     break
+  case 'eye':
+    // An agent in a Harness pane asks the Eye to see or hear the device under test (eye/command.ts).
+    runEye(rest, {
+      dataDir: env.ADAPTER_DATA_DIR,
+      env: process.env,
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
+    break
   case 'remote-password':
-    if (args[0] === 'set') remotePasswordSetCommand(flags.includes('--json'), flags.includes('--stdin')).catch(onError)
-    else if (args[0] === 'clear') remotePasswordClearCommand(flags.includes('--json')).catch(onError)
-    else if (args[0] === 'status') remotePasswordStatusCommand(flags.includes('--json')).catch(onError)
+    if (args[0] === 'set') remotePasswordSetCommand(flags.includes('--json'), flags.includes('--stdin')).catch(onErrorExit)
+    else if (args[0] === 'clear') remotePasswordClearCommand(flags.includes('--json')).catch(onErrorExit)
+    else if (args[0] === 'status') remotePasswordStatusCommand(flags.includes('--json')).catch(onErrorExit)
     else { console.error(`Unknown command: remote-password ${args[0] ?? ''}`); usage(1) }
     break
   case 'unpair':
-    unpairCommand(args[0], flags.includes('--all') || flags.includes('-a')).catch(onError)
+    unpairCommand(args[0], flags.includes('--all') || flags.includes('-a')).catch(onErrorExit)
     break
   // Hidden deprecated aliases (superseded by pairings / unpair) — kept so early scripts don't break.
   case 'pairs':
   case 'list-pairs':
     console.error(`(note: "${cmd}" is deprecated — use "harness pairings")`)
-    pairingsCommand().catch(onError)
+    pairingsCommand().catch(onErrorExit)
     break
   case 'revoke':
     console.error('(note: "revoke" is deprecated — use "harness unpair <#|fingerprint>")')
-    unpairCommand(args[0], false).catch(onError)
+    unpairCommand(args[0], false).catch(onErrorExit)
     break
   case 'revoke-all':
     console.error('(note: "revoke-all" is deprecated — use "harness unpair --all")')
-    unpairCommand(undefined, true).catch(onError)
+    unpairCommand(undefined, true).catch(onErrorExit)
     break
   case 'stop':
-    stop().catch(onError)
+    stop().catch(onErrorExit)
     break
   case 'service':
     serviceCommand(rest, serviceCommandDeps({ relaunch: () => launch(false), tildify }))
-      .then((code) => { process.exitCode = code }).catch(onError)
+      .then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case '__remove-team-account': // internal: Desktop asks the person, then runs this hidden (team/remove.ts)
     import('./team/remove.js')
@@ -3271,10 +3369,10 @@ switch (cmd) {
         const result = await removeTeamAccount(teamRemovalDeps())
         console.log(JSON.stringify(result))
         process.exitCode = result.ok ? 0 : 1
-      }).catch(onError)
+      }).catch(onErrorExit)
     break
   case 'reset':
-    resetCommand().catch(onError)
+    resetCommand().catch(onErrorExit)
     break
   case 'uninstall':
     // Loaded only here: the engines' hook declarations and the Windows helpers are not every command's. Exits as soon
@@ -3291,10 +3389,10 @@ switch (cmd) {
       })
     break
   case 'status':
-    status().catch(onError)
+    status().catch(onErrorExit)
     break
   case 'hooks': // loaded only here: the engines' hook declarations are not every command's
-    import('./engines/hooksCommand.js').then(({ hooksCommand }) => { process.exitCode = hooksCommand(args[0], daemonPort()) }).catch(onError)
+    import('./engines/hooksCommand.js').then(({ hooksCommand }) => { process.exitCode = hooksCommand(args[0], daemonPort()) }).catch(onErrorExit)
     break
   case 'logs':
     if (args[0] === 'export') {
@@ -3306,18 +3404,18 @@ switch (cmd) {
           env: process.env, nodeVersion: process.version, osRelease: release(), exists: existsSync, run: runCommand,
         }),
         out: (line) => console.log(line),
-      }).then(() => process.exit(0)).catch(onError)
+      }).then(() => process.exit(0)).catch(onErrorExit)
     } else { console.error(`Unknown command: logs ${args[0] ?? ''}`); usage(1) }
     break
   case 'update':
-    updateCommand(flags.includes('--force')).catch(onError)
+    updateCommand(flags.includes('--force')).catch(onErrorExit)
     break
   case 'flash':
     // Everything after `flash` belongs to the flasher, not to us — see lib/flash.ts on why the flags
     // are not parsed here. Its exit code is ours, so `harness flash --detect-only` works in a script.
     flashCommand(process.argv.slice(3))
       .then((code) => { process.exitCode = code })
-      .catch(onError)
+      .catch(onErrorExit)
     break
   default:
     console.error(`Unknown command: ${cmd}`)

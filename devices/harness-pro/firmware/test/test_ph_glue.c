@@ -1411,11 +1411,12 @@ static void toast_swipe_up_dismisses(void) {
     CHECK(U.nav.depth == 3 && top()->view == POD_V_RECAP && U.ban_on);
 }
 static void toast_not_here(void) {
-    // not over Home or Notices (covered by no_toast_on_home_pets); not for the agent on screen, awake or not
+    // not over Home or Notices (covered by no_toast_on_home_pets); not for the agent on screen, awake or not. Its alert
+    // still beeps (#5494: presence never quiets a need), and is read at once where it shows.
     fresh();
     calm();
     to_agent(0, 2);
-    CHECK(!pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && !U.ban_on);
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && !U.ban_on && !pod_model_unread_find(&U.model, "a3"));
     CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, false, 1100) && !U.ban_on);
     CHECK(pod_model_unread_find(&U.model, "a3"));
     // a room over Notices (opened from a notice) shows toasts for the others
@@ -1907,12 +1908,13 @@ static void home_page(void) {
     CHECK(tap_(h->x + h->w / 2, h->y + h->h / 2, 1400).fx == POD_FX_AGENT_OPEN && !strcmp(top()->agent, "a3"));
 }
 
-// A notice for the agent already on screen is shown in place: no beep or wake (false), no toast, and its entry is read at once.
-// Dark (not awake), the same screen is not looked at: the entry stays and the glass is to be lit.
+// A notice for the agent already on screen is shown in place: no toast, and its entry is read at once; its alert still
+// beeps (true: #5494, presence never quiets a need). Dark (not awake), the same screen is not looked at: the entry stays
+// and the glass is to be lit.
 static void notify_while_looking(void) {
     fresh();
     to_agent(0, 2);   // a3, Recap
-    CHECK(!pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000));
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000));
     CHECK(pod_model_unread_find(&U.model, "a3") == NULL && !U.ban_on);
     CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, false, 1100));
     CHECK(pod_model_unread_find(&U.model, "a3") != NULL);
@@ -2398,16 +2400,25 @@ static ht_need_t need_(const char *id, const char *agent, uint8_t kind, uint8_t 
     r.take = take;
     return r;
 }
-// C1 and C3 may take the screen; C2 waits in Notices.
+// C1 and C3 may take the screen; C2 waits in Notices. The daemon does not take needs.ignore: the ✕ sets aside.
 static ht_need_t C1, C2, C3;
 static void needs_fresh(void) {
     fresh();
-    pod_ui_needs_on(&U, true, true, 0);
+    pod_ui_needs_on(&U, true, true, false, 0);
     C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     C2 = need_("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false);
     C3 = need_("c3", "a4", HT_NEED_CARD, HT_NEED_VOICE, true);
 }
-static bool feed(int n, const ht_need_t *rows, uint32_t t) { return pod_ui_needs(&U, rows, n, n, t); }
+// The same with a daemon that takes needs.ignore: the ✕ clears its row.
+static void needs_ignoring(void) {
+    needs_fresh();
+    pod_ui_needs_on(&U, true, true, true, 0);
+}
+static bool feed(int n, const ht_need_t *rows, uint32_t t) { return pod_ui_needs(&U, rows, n, t); }
+static bool holds(const char *id) {
+    for (int i = 0; i < U.model.needs.count; i++) if (!strcmp(U.model.needs.row[i].id, id)) return true;
+    return false;
+}
 static const char *page_id(void) { const ht_need_t *p = ht_needs_page(&U.model.needs); return p ? p->id : ""; }
 static char asked[2][16];
 static int asks(uint32_t t) { return pod_ui_take_text_asks(&U, t, asked); }
@@ -2434,7 +2445,7 @@ static void take_and_guards(void) {
     CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a2"));          // the stack stays under it
     // A row while the card is up raises N alone.
     feed(2, (ht_need_t[]){C3, C1}, 4000);
-    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && U.model.needs.total == 2 && !pod_ui_needs_take(&U, 9000));
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !pod_ui_needs_take(&U, 9000));
     // Set aside, the row that waited takes the screen; set aside too, neither opens by itself again.
     CHECK(pod_ui_card_aside(&U, 9000) && !pod_ui_card_up(&U));
     CHECK(pod_ui_needs_take(&U, 9000) && !strcmp(page_id(), "c3"));
@@ -2539,7 +2550,7 @@ static void front_app_guards(void) {
         if (g == 1) pod_ui_ota(&U, "0.1.1", "0.1.2", 10, false);
         if (g == 2) act(POD_A_TALK, 0);
         if (g == 3) {
-            pod_ui_needs_on(&U, true, true, 200);
+            pod_ui_needs_on(&U, true, true, false, 200);
             feed(1, (ht_need_t[]){need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true)}, 200);
             CHECK(pod_ui_needs_take(&U, 200) && pod_ui_card_up(&U));
         }
@@ -2567,8 +2578,8 @@ static void ring_returns_true(void) {
     needs_fresh();
     ht_need_t r = C1;
     r.ring = true;
-    CHECK(pod_ui_needs(&U, &r, 1, 1, 1000));
-    CHECK(!pod_ui_needs(&U, &C1, 1, 1, 2000));
+    CHECK(pod_ui_needs(&U, &r, 1, 1000));
+    CHECK(!pod_ui_needs(&U, &C1, 1, 2000));
 }
 
 // While the card is up, a host focus, the window's tab and the start change only the stack under it.
@@ -2591,10 +2602,10 @@ static void card_over_stack(void) {
     // The start.
     feed_pets();
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 1000);
+    pod_ui_needs_on(&U, true, true, false, 1000);
     feed_roster();
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE, true);
-    pod_ui_needs(&U, &r, 1, 1, 1000);
+    pod_ui_needs(&U, &r, 1, 1000);
     CHECK(pod_ui_needs_take(&U, 1000) && U.nav.depth == 1);
     feed_swarms(2);
     CHECK(pod_ui_start(&U, 2000) && U.nav.depth == 3 && pod_ui_card_up(&U));
@@ -2649,15 +2660,27 @@ static void needs_off(void) {
     CHECK(pod_ui_needs_take(&U, 1000) && asks(1000) == 2);
     pod_ui_needs_text(&U, "c1", "The whole text.");
     CHECK(held_text("c1"));
-    pod_ui_needs_on(&U, false, false, 1500);
+    pod_ui_needs_on(&U, false, false, false, 1500);
     CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && no_slots());
-    pod_ui_needs_on(&U, true, true, 1500);
+    pod_ui_needs_on(&U, true, true, false, 1500);
     feed(2, (ht_need_t[]){C1, C2}, 2000);
     CHECK(pod_ui_needs_take(&U, 2000));   // its asks wait for the next take
-    pod_ui_needs_on(&U, true, false, 2000);
+    pod_ui_needs_on(&U, true, false, false, 2000);
     CHECK(pod_ui_card_up(&U) && no_slots() && asks(2000) == 0 && asks(5000) == 0);
     feed(2, (ht_need_t[]){C1, C2}, 6000);
     CHECK(no_slots() && asks(6000) == 0);
+}
+
+// The ✕ clears its row while the last welcome, the keepalive's too, named needs and needsIgnore.
+static void ignore_follows_welcome(void) {
+    needs_ignoring();
+    CHECK(U.nav.card.ignore_on);
+    pod_ui_needs_on(&U, true, true, false, 1000);
+    CHECK(!U.nav.card.ignore_on);
+    pod_ui_needs_on(&U, false, false, true, 2000);
+    CHECK(!U.nav.card.ignore_on);
+    pod_ui_needs_on(&U, true, true, true, 3000);
+    CHECK(U.nav.card.ignore_on);
 }
 
 static void text_asks(void) {
@@ -2739,9 +2762,9 @@ static void wake_edges(void) {
 
 // ---- Needs you cards: touch on the card screen ----
 #define LETTER_Y 150                      // in the letter of a one-line page
-#define X_TAP 654, 52                     // ✕
-#define REPLY_TAP 205, 646                // Reply beside Clarify
-#define CLARIFY_TAP 515, 646
+#define X_TAP 556, 52                     // Dismiss (#5603), its left end: the name row's, before, under the ✕'s 612..695
+#define CLARIFY_TAP 205, 646              // Clarify left, Reply right (#6092)
+#define REPLY_TAP 515, 646                // Reply beside Clarify
 static char LONG[960];
 static int scroll_of(void) { return ht_needs_page(&U.model.needs)->scroll; }
 static const pod_hit_t *need_hit(const char *id) {
@@ -2827,10 +2850,10 @@ static void drag_clamps(void) {
 static void drag_from_button_presses_nothing(void) {
     card_long();
     t_(true, REPLY_TAP, 2000);
-    t_(true, 205, 590, 2050);
+    t_(true, 515, 590, 2050);
     CHECK(t_(false, REPLY_TAP, 2100).fx == POD_FX_NONE);   // back on Reply
     t_(true, CLARIFY_TAP, 3000);
-    t_(true, 560, 646, 3050);
+    t_(true, 250, 646, 3050);
     CHECK(t_(false, CLARIFY_TAP, 3100).fx == POD_FX_NONE);   // back on Clarify
     CHECK(!U.nav.card.replying && !U.model.needs.sending[0] && scroll_of() == 0 && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
 }
@@ -2857,15 +2880,98 @@ static void bottom_edge_aside(void) {
     drag(400, 300, 2000);
     swipe(360, 600, 360, 450, 3000);   // above the bottom edge: nothing
     CHECK(pod_ui_card_up(&U) && scroll_of() == 100);
-    swipe(205, 650, 205, 520, 4000);   // from the bottom edge, on Reply
+    swipe(515, 650, 515, 520, 4000);   // from the bottom edge, on Reply
     CHECK(!pod_ui_card_up(&U) && !U.nav.card.replying && U.model.needs.row[0].scroll == 0);
     CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
 }
 
-static void x_aside(void) {
+// A daemon that does not take needs.ignore: the ✕ sets the card aside, its row kept.
+static void x_aside_older_daemon(void) {
     card_short();
-    CHECK(tap_(X_TAP, 2000).fx == POD_FX_NONE && !pod_ui_card_up(&U));
+    CHECK(tap_(X_TAP, 2000).fx == POD_FX_NONE && !pod_ui_card_up(&U) && holds("c1"));
     CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+}
+
+// To a daemon that takes needs.ignore, from a1's room under c1's page of these rows, which came by itself at 1000:
+// the ✕, lifted at 2050.
+static pod_out_t x_on_c1(int n, const ht_need_t *rows) {
+    to_agent(0, 0);
+    feed(n, rows, 1000);
+    CHECK(U.nav.card.ignore_on && pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    render(2000);
+    return tap_(X_TAP, 2000);
+}
+
+// The ✕ clears c1: needs.ignore for it, and the next page comes by itself, k/N one less, over the same room.
+static void x_ignore_next(void) {
+    needs_ignoring();
+    const pod_out_t o = x_on_c1(3, (ht_need_t[]){C1, C3, C2});
+    CHECK(o.fx == POD_FX_NEEDS_IGNORE && !strcmp(o.row, "c1") && !o.agent[0]);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && U.model.needs.by_itself && !holds("c1"));
+    CHECK(U.model.needs.count == 2);
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+}
+
+// The after-send rule: a row that waited in Notices alone follows too, and nothing takes the screen after it.
+static void x_ignore_notices_row(void) {
+    needs_ignoring();
+    CHECK(x_on_c1(2, (ht_need_t[]){C1, C2}).fx == POD_FX_NEEDS_IGNORE);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.model.needs.by_itself);
+    CHECK(!pod_ui_needs_take(&U, 2100) && !strcmp(page_id(), "c2"));
+}
+
+// The last row: the screen closes to the room under it, not to the agent's.
+static void x_ignore_last(void) {
+    needs_ignoring();
+    CHECK(x_on_c1(1, (ht_need_t[]){C1}).fx == POD_FX_NEEDS_IGNORE);
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0);
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+}
+
+// Review Focus 1: a second tap on the ✕ lands on c3, which came by itself at the first one's lift (2050). Its dead time
+// holds it, so c3 stays; a tap 700 ms after it came clears c3.
+static void x_ignore_double_tap(void) {
+    x_ignore_next();
+    render(2100);
+    CHECK(tap_(X_TAP, 2600).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && holds("c3"));
+    const pod_out_t o = tap_(X_TAP, 2750);
+    CHECK(o.fx == POD_FX_NEEDS_IGNORE && !strcmp(o.row, "c3") && !o.agent[0] && !holds("c3"));
+}
+
+// The glass as the ✕ on c1 left it: c3's page, or after the last row none.
+static bool as_left(bool last) { return last ? !pod_ui_card_up(&U) : pod_ui_card_up(&U) && !strcmp(page_id(), "c3"); }
+// Review Focus 3: a frame sent before the daemon took the ✕ brings c1 back for a moment (taking, as any frame after its
+// first, with no ring). It moves nothing on the glass and takes no screen; the answer's list takes it away.
+static void x_ignore_frame_in_flight(void) {
+    for (int last = 0; last < 2; last++) {
+        needs_ignoring();
+        const ht_need_t old[2] = {C1, C3};
+        const int n = last ? 1 : 2;
+        CHECK(x_on_c1(n, old).fx == POD_FX_NEEDS_IGNORE && as_left(last));
+        CHECK(!feed(n, old, 2100) && holds("c1") && as_left(last));
+        CHECK(!pod_ui_needs_take(&U, 2110) && as_left(last));
+        feed(n - 1, old + 1, 2150);
+        CHECK(!holds("c1") && as_left(last));
+    }
+}
+
+// The side button and the swipe up from the bottom edge set aside, to a daemon that takes needs.ignore too: the row stays.
+static void aside_with_ignore(void) {
+    for (int edge = 0; edge < 2; edge++) {
+        needs_ignoring();
+        to_agent(0, 0);
+        feed(1, (ht_need_t[]){C1}, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        if (edge) {
+            t_(true, 205, 650, 2000);
+            t_(true, 205, 585, 2040);
+            CHECK(t_(false, 205, 520, 2080).fx == POD_FX_NONE);
+        } else {
+            CHECK(pod_ui_card_aside(&U, 2000));
+        }
+        CHECK(!pod_ui_card_up(&U) && holds("c1"));
+    }
 }
 
 static void pull_down_nothing(void) {
@@ -2915,6 +3021,73 @@ static void tap_pane_row(void) {
     o = tap_(360, LETTER_Y, 2000);
     CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "zz") && !strcmp(o.row, "p2"));
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "p2") && !strcmp(top()->agent, "a1"));
+}
+
+// Told `Tap to open`, a person taps the words, or the room between them and a short letter: the letter's own tap (#5823).
+static void tap_words_open(void) {
+    static const int AT[] = {400, 646};
+    for (unsigned i = 0; i < sizeof AT / sizeof AT[0]; i++) {
+        needs_fresh();
+        to_agent(0, 0);
+        const ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+        feed(1, &p, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        const pod_out_t o = tap_(360, AT[i], 2000);
+        CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && !pod_ui_card_up(&U) && !strcmp(top()->agent, "a3"));
+    }
+}
+
+// A finger that rolls over the letter's edge is still one tap on the page (#5823).
+static void tap_over_letter_edge(void) {
+    for (int up = 0; up < 2; up++) {
+        needs_fresh();
+        to_agent(0, 0);
+        const ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+        feed(1, &p, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        int edge = 0;
+        for (int i = 0; i < U.frame.hit_count; i++)
+            if (U.frame.hits[i].action == POD_A_NEED_OPEN_ROOM) edge = U.frame.hits[i].y;
+        CHECK(edge > 100);
+        t_(true, 360, edge + (up ? 2 : -2), 2000);
+        const pod_out_t o = t_(false, 360, edge + (up ? -2 : 2), 2050);
+        CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3"));
+    }
+}
+
+// Under the letter only a tap is the page's: a swipe up from the bottom edge scrolls no text on its way, and a sideways
+// swipe, however uneven, turns the page as it did (#5823).
+static void room_under_letter_swipes(void) {
+    ht_need_t w = need_("w1", "a2", HT_NEED_CARD, 0, true);
+    strcpy(w.where, "Ghostty");
+    needs_fresh();
+    to_agent(0, 0);
+    feed(2, (ht_need_t[]){w, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "w1"));
+    LONG[0] = 0;
+    for (int i = 0; i < 100; i++) strcat(LONG, "Ship it? ");
+    LONG[strlen(LONG) - 1] = 0;
+    pod_ui_needs_text(&U, "w1", LONG);
+    render(2000);
+    drag(650, 600, 2000);   // too short to set it aside
+    CHECK(pod_ui_card_up(&U) && scroll_of() == 0);
+    drag(400, 350, 3000);   // the letter's own still scrolls
+    CHECK(scroll_of() == 50);
+    render(4000);
+    t_(true, 600, 560, 4000);
+    t_(true, 590, 530, 4040);
+    t_(false, 400, 520, 4080);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    // Where it is answered elsewhere, the tap on those words names the row, and the page stays.
+    needs_fresh();
+    to_agent(0, 0);
+    feed(1, &w, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    const pod_out_t o = tap_(360, 646, 2000);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a2") && !strcmp(o.row, "w1") && pod_ui_card_up(&U));
 }
 
 static void dead_time(void) {
@@ -2984,6 +3157,46 @@ static void clarify_tap(void) {
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0] && !U.nav.card.replying);
 }
 
+// Claude Code's usage-limit menu (#5326), clicked through as a person does: a tap on a choice sends nothing and lights
+// Send; a tap on Send sends that row's key; a second tap while it is on its way sends nothing; the next list frees it.
+static void menu_pick_then_send(void) {
+    static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+    needs_fresh();
+    ht_need_t u = need_("u1", "a2", HT_NEED_PANE, HT_NEED_PICK, true);
+    for (int i = 0; i < 3; i++) {
+        u.opt[i].key = (uint8_t)i;
+        snprintf(u.opt[i].label, sizeof u.opt[i].label, "%s", labels[i]);
+    }
+    u.opts = 3;
+    to_agent(0, 0);
+    feed(1, &u, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    CHECK(!find(POD_A_NEED_SEND) && find(POD_A_NEED_PICK));
+    pod_hit_t wait = {0};
+    for (int i = 0; i < U.frame.hit_count; i++)
+        if (U.frame.hits[i].action == POD_A_NEED_PICK && U.frame.hits[i].arg == 1) wait = U.frame.hits[i];
+    CHECK(wait.w > 0);
+    CHECK(tap_hit(&wait, 2000).fx == POD_FX_NONE && U.model.needs.row[0].pick == 2 && !U.model.needs.sending[0]);
+    render(2200);
+    pod_out_t o = tap_on(POD_A_NEED_SEND, 2300);
+    CHECK(o.fx == POD_FX_NEEDS_PICK && !strcmp(o.row, "u1") && !strcmp(o.agent, "wait"));
+    CHECK(pod_ui_card_up(&U) && !strcmp(U.model.needs.sending, "u1"));
+    // The frame drawn before it still has Send under the finger: a second tap sends nothing. Drawn again, it has none.
+    CHECK(tap_on(POD_A_NEED_SEND, 2500).fx == POD_FX_NONE);
+    render(2600);
+    CHECK(!find(POD_A_NEED_SEND) && !find(POD_A_NEED_PICK));
+    // A list while its frame waits on the link is not its answer; once it went, the daemon's next list is: the row says
+    // what came of it, and its choices take a tap again.
+    feed(1, &u, 2650);
+    CHECK(!strcmp(U.model.needs.sending, "u1") && U.model.needs.row[0].pick == 2);
+    pod_ui_pick_sent(&U, "u1", true);
+    snprintf(u.text, sizeof u.text, "Upgrade on your computer.");
+    feed(1, &u, 2700);
+    render(2800);
+    CHECK(!U.model.needs.sending[0] && find(POD_A_NEED_PICK) && !find(POD_A_NEED_SEND) && pod_ui_card_up(&U));
+}
+
 static void dim_presses_nothing(void) {
     card_short();
     CHECK(ht_needs_send(&U.model.needs, "c1", HT_NEED_CLARIFY, "c-1", 1500));
@@ -3045,7 +3258,7 @@ static void relink_resent_rows_wait(void) {
     CHECK(feed(1, &r, 1000) && pod_ui_needs_take(&U, 1000));
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 2000);   // the welcome
+    pod_ui_needs_on(&U, true, true, false, 2000);   // the welcome
     act(POD_A_INBOX, 0);
     U.touched = true;
     U.last_touch_ms = 8500;
@@ -3186,7 +3399,7 @@ static void row_gone_under_reply(void) {
     CHECK(pod_ui_card_up(&U) && pod_ui_replying(&U));
     render(2600);
     const pod_hit_t *h = find(POD_A_TALK);
-    CHECK(h && h->w == POD_W && !find(POD_A_NEED_ASIDE));   // the scene, recording
+    CHECK(h && h->w == POD_W && !find(POD_A_NEED_IGNORE));   // the scene, recording
     CHECK(tap_(MID_X, MID_Y, 3000).fx == POD_FX_VOICE_END);
     feed(0, NULL, 3500);
     CHECK(pod_ui_card_up(&U) && pod_ui_replying(&U) && U.nav.card.reply_sending);
@@ -3350,7 +3563,7 @@ static void link_down_ends_the_clarify(void) {
     clarify_out(2000, REQ);
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 30000);
+    pod_ui_needs_on(&U, true, true, false, 30000);
     pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 30000);
     CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_card_up(&U));
 }
@@ -3382,8 +3595,8 @@ static void talk_over_ends_reply(void) {
     }
 }
 
-// The card screen wakes for what it draws, not for the screen under it: over a still Home, a page waits a minute and a
-// Reply's listening scene steps at its own rate.
+// The card screen wakes for what it draws, not for the screen under it: over a still Home, a page waits for its age's
+// next turnover (#5735: asked at 1000, "1m" at 61000) and a Reply's listening scene steps at its own rate.
 static void reply_scene_wakes(void) {
     needs_fresh();
     calm();   // Home under the card: no pet, no equaliser (the row's agent is not held, so no tab asks)
@@ -3393,11 +3606,32 @@ static void reply_scene_wakes(void) {
     pod_ui_needs_text(&U, "z1", "Ship it?");   // no text retry to wake for
     render(2000);
     CHECK(top()->view == POD_V_TABS && !pod_ui_pet_on_screen(&U));
-    CHECK(pod_ui_wake_ms(&U, 2000) == 60000);
+    CHECK(pod_ui_wake_ms(&U, 2000) == 59000);
     reply_up();
     for (uint32_t t = 2100; t < 3100; t += 7) CHECK(pod_ui_wake_ms(&U, t) == ph_need_next_ms(&U.nav, &U.model, t));
     uint32_t mn;
     CHECK(wakes_in(2100, 1000, &mn) > 10 && mn < 100);
+}
+
+// #5735: an age past 99 days never turns over: the card and Notices wait a day at most, not a wrapped edge that makes
+// every tick due (the render loop's second).
+static void ages_past_99_days_wait(void) {
+    for (int notices = 0; notices < 2; notices++) {
+        needs_fresh();
+        calm();
+        ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE, !notices);
+        z.age_s = HT_NEEDS_AGE_MAX_S;
+        feed(1, &z, 1000);
+        if (notices) act(POD_A_INBOX, 0);
+        else CHECK(pod_ui_needs_take(&U, 1000));
+        pod_ui_needs_text(&U, "z1", "Ship it?");   // no text retry to wake for
+        CHECK(pod_ui_card_up(&U) == !notices && (!notices || top()->view == POD_V_INBOX));
+        render(2000);
+        const uint32_t w = pod_ui_wake_ms(&U, 2000);
+        CHECK(w > 60000 && w <= 86400000u);   // the age's own edge (no row's minute), a day at most
+        pod_ui_clock_tick(&U, 2000);
+        CHECK(!pod_ui_clock_tick(&U, 3000));
+    }
 }
 
 // News of the agent whose room is under the card is not looked at, as the card covers it: it alerts and stays unread.
@@ -3445,14 +3679,14 @@ static void clarify_focus_moves_nothing(void) {
     // The start, on the next link.
     feed_pets();
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 1000);
+    pod_ui_needs_on(&U, true, true, false, 1000);
     feed_roster();
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
-    pod_ui_needs(&U, &r, 1, 1, 1000);
+    pod_ui_needs(&U, &r, 1, 1000);
     CHECK(pod_ui_needs_take(&U, 1000) && U.nav.depth == 1);
     render(2000);
     CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "c9", "b", REQ, 2060));
-    pod_ui_needs(&U, NULL, 0, 0, 3000);
+    pod_ui_needs(&U, NULL, 0, 3000);
     CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && U.nav.depth == 1);
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
@@ -3532,16 +3766,16 @@ static void clarify_button_or_gone_moves_nothing(void) {
     // The room under the closed card went: its tab lists nobody now, and the stack gives way to Home.
     feed_pets();
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 1000);
+    pod_ui_needs_on(&U, true, true, false, 1000);
     feed_roster();
     feed_swarms(2);
     CHECK(pod_ui_start(&U, 1000) && on_agent("a"));
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
-    pod_ui_needs(&U, &r, 1, 1, 1000);
+    pod_ui_needs(&U, &r, 1, 1000);
     CHECK(pod_ui_needs_take(&U, 1000));
     render(2000);
     CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "c9", "b", REQ, 2060));
-    pod_ui_needs(&U, NULL, 0, 0, 3000);
+    pod_ui_needs(&U, NULL, 0, 3000);
     CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a"));
     // Build names b alone now. Every tab's ids are known, so "a" is in no tab: a tab with a count and no ids would be a
     // trimmed frame, whose front tab keeps a Harness agent no tab names (pod_nav.c unplaced).
@@ -3560,7 +3794,7 @@ static void clarify_button_or_gone_moves_nothing(void) {
 // (pod_nav_sync): another screen by itself, at the same depth. Its answer moves nothing from it.
 static void clarify_room_moved_moves_nothing(void) {
     in_codex_room();   // ChatGPT's room on a5
-    pod_ui_needs_on(&U, true, true, 0);
+    pod_ui_needs_on(&U, true, true, false, 0);
     C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     feed(1, (ht_need_t[]){C1}, 1000);
     CHECK(pod_ui_needs_take(&U, 1000));
@@ -3998,308 +4232,9 @@ static void band_recap_bubble_talks(void) {
     }
 }
 
-// ---- the Inbox mode (the Needs mode): the glue over its nav and views ----
-static uint32_t s_draws;
-static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Orbit, StandBy with the wall clock
-// needs_fresh()'s model and rows in the Inbox mode, with the wall clock; Recents: far (an agent the ring does not hold, working), then
-// a2. The nav at its root, the calm screen, its scene the first draw (StandBy), as B10's switch will set them.
-static void needs_mode_fresh(void) {
-    needs_fresh();
-    pod_model_wall(&U.model, 1796812920u, 0, true, 0);
-    const pod_talked_t r[2] = {{"far", "Faraway", "codex", "", POD_TALKED_WORKING}, {"a2", "Beta", "codex", "", POD_TALKED_IDLE}};
-    pod_model_talked(&U.model, r, 2);
-    s_draws = 0;
-    pod_model_random(draw_next);
-    pod_model_mode(&U.model, POD_MODE_NEEDS);
-    pod_nav_init_needs(&U.nav, &U.model);
-}
-// The glass wakes for what the screen draws (pod_view_next_ms), on the calm screen, a Talk list and Talk's frame as on a page.
-static void needs_wakes_for_what_it_draws(void) {
-    needs_mode_fresh();
-    CHECK(top()->view == POD_V_CALM && U.nav.calm == POD_CALM_STANDBY);
-    for (uint32_t t = 1000; t < 1400; t += 37) CHECK(pod_ui_wake_ms(&U, t) == pod_view_next_ms(&U.nav, &U.model, t));
-    act(POD_A_NEEDS_TALK, 0);   // far works: its equaliser beats
-    render(1000);
-    CHECK(top()->view == POD_V_TALK_LIST);
-    for (uint32_t t = 1000; t < 1400; t += 37) CHECK(pod_ui_wake_ms(&U, t) == pod_view_next_ms(&U.nav, &U.model, t));
-    act(POD_A_TALK_TO, 1);   // a2: Pets' listening screen
-    CHECK(top()->view == POD_V_TALK);
-    for (uint32_t t = 1000; t < 1400; t += 37) CHECK(pod_ui_wake_ms(&U, t) == pod_view_next_ms(&U.nav, &U.model, t));
-    pod_model_random(NULL);
-}
-
-// The glass's wake lands on the 33 ms frame (POD_PET_STEP_MS), never between, on what is drawn from the clock alone (#5086): the calm
-// screen in each style while something moves, and listening's waves. The Talk list's equaliser keeps the 66 ms beat.
-static bool on_frame(uint32_t t) { const uint32_t w = pod_ui_wake_ms(&U, t); return w >= 1 && w <= POD_PET_STEP_MS && (t + w) % POD_PET_STEP_MS == 0; }
-static void needs_clock_scenes_every_frame(void) {
-    for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
-        needs_mode_fresh();
-        U.nav.calm = (pod_calm_t)c;
-        render(1000);
-        CHECK(top()->view == POD_V_CALM && pod_home_working(&U.model) > 0);
-        for (uint32_t t = 1000; t < 1400; t += 7) CHECK(on_frame(t));
-    }
-    act(POD_A_NEEDS_TALK, 0);   // far works: its equaliser beats
-    render(1000);
-    CHECK(top()->view == POD_V_TALK_LIST);
-    for (uint32_t t = 1000; t < 1400; t += 7) CHECK(pod_ui_wake_ms(&U, t) == POD_PH_ANIM_MS);
-    act(POD_A_TALK_TO, 1);   // a2: Pets' listening screen
-    CHECK(top()->view == POD_V_TALK && !U.nav.sending);
-    for (uint32_t t = 1000; t < 1400; t += 7) CHECK(on_frame(t));
-    pod_model_random(NULL);
-}
-
-// A still list and an unlinked Orbit wait for the minute edge, not a second: every feed that changes them is a model change the
-// caller redraws on (pod_ui_take_changed, as pro_app's settle reads it), and one that makes something move brings the beat back
-// at once (pod_ui_clock_tick's sooner edge).
-static void needs_still_screens_wait_for_a_feed(void) {
-    needs_mode_fresh();
-    const pod_talked_t idle[1] = {{"a2", "Beta", "codex", "", POD_TALKED_IDLE}};
-    pod_model_talked(&U.model, idle, 1);
-    act(POD_A_NEEDS_TALK, 0);
-    render(1000);
-    (void)pod_ui_take_changed(&U);
-    CHECK(top()->view == POD_V_TALK_LIST && pod_ui_wake_ms(&U, 1000) == 60000);
-    CHECK(pod_ui_clock_tick(&U, 1000) && !pod_ui_clock_tick(&U, 2000) && !pod_ui_take_changed(&U));
-    // Recents: a2 works now, so its equaliser beats from the next tick
-    const pod_talked_t working[1] = {{"a2", "Beta", "codex", "", POD_TALKED_WORKING}};
-    pod_model_talked(&U.model, working, 1);
-    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 2100) == POD_PH_ANIM_MS && pod_ui_clock_tick(&U, 2100));
-    pod_model_talked(&U.model, idle, 1);
-    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 2200) == 60000);
-    // Apps, the Needs you rows (the band), the wall clock and the link: each a change to redraw on
-    const pod_app_t apps[1] = {{"vscode", "VS Code", 1, 0, 0}};
-    (void)pod_ui_apps(&U, apps, 1, "vscode", 2300);
-    CHECK(pod_ui_take_changed(&U));
-    (void)feed(1, &C1, 2400);
-    CHECK(U.model.needs.count == 1 && pod_ui_take_changed(&U));
-    pod_model_wall(&U.model, 1796812980u, 0, true, 2500);
-    CHECK(pod_ui_take_changed(&U));
-    (void)pod_ui_link(&U, false);
-    CHECK(pod_ui_take_changed(&U));
-    (void)pod_ui_link(&U, true);
-    CHECK(pod_ui_take_changed(&U));
-    // Orbit with nobody working is Claude asleep, on its 200 ms step; unlinked it holds still, and the link brings the step back
-    needs_mode_fresh();
-    U.nav.calm = POD_CALM_ORBIT;
-    pod_model_turn(&U.model, "a1", "done", NULL, 0, 900);
-    render(1000);
-    (void)pod_ui_take_changed(&U);
-    CHECK(top()->view == POD_V_CALM && pod_home_working(&U.model) == 0 && pod_ui_wake_ms(&U, 1000) == 200);
-    (void)pod_ui_link(&U, false);
-    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 1100) == 60000);
-    CHECK(pod_ui_clock_tick(&U, 1100) && !pod_ui_clock_tick(&U, 2000));
-    (void)pod_ui_link(&U, true);
-    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 2100) == 100 && pod_ui_clock_tick(&U, 2100));
-    pod_model_random(NULL);
-}
-
-static const pod_hit_t *hit_id(pod_action_t a, const char *id) {
-    for (int i = 0; i < U.frame.hit_count; i++)
-        if (U.frame.hits[i].action == a && !strcmp(U.frame.hits[i].id, id)) return &U.frame.hits[i];
-    return NULL;
-}
-// A vertical drag from y0 to y1 in the list's window, then the lift.
-static void list_drag(int y0, int y1, uint32_t t) { t_(true, MID_X, y0, t); t_(true, MID_X, (y0 + y1) / 2, t + 30); t_(true, MID_X, y1, t + 60); t_(false, MID_X, y1, t + 90); }
-static void talk_list_full(pod_talked_t r[POD_TALKED_MAX]) {   // Talk over ten Recents (r0..r9) and three apps
-    needs_mode_fresh();
-    memset(r, 0, POD_TALKED_MAX * sizeof r[0]);
-    for (int i = 0; i < POD_TALKED_MAX; i++) {
-        snprintf(r[i].id, sizeof r[i].id, "r%d", i);
-        snprintf(r[i].name, sizeof r[i].name, "Recent %d", i);
-        snprintf(r[i].engine, sizeof r[i].engine, "codex");
-        r[i].state = POD_TALKED_IDLE;
-    }
-    pod_model_talked(&U.model, r, POD_TALKED_MAX);
-    const pod_app_t apps[3] = {{"harness", "Harness", 4, 0, 0}, {"codex", "ChatGPT", 2, 0, 0}, {"vscode", "VS Code", 1, 0, 0}};
-    pod_model_apps(&U.model, apps, 3, "harness");
-    act(POD_A_NEEDS_TALK, 0);
-}
-// Talk's lists land on whole rows after a vertical drag (ph.h: 100 px, 112 on an agents list), the nearest to where the finger left
-// them, up to the list's last row (pod_scroll_max). A tap picks the row drawn under the finger, and the agent drawn there even when
-// the list moved since.
-static void needs_lists_scroll(void) {
-    pod_talked_t r[POD_TALKED_MAX];
-    talk_list_full(r);
-    CHECK(pod_scroll_pitch(&U.nav) == 100);
-    render(1000);
-    const int last = pod_scroll_max(&U.nav, &U.model);
-    CHECK(last > 3 && !find(POD_A_SCROLL));
-    list_drag(600, 300, 2000);   // 300 px: three rows
-    CHECK(top()->scroll == 3 && top()->view == POD_V_TALK_LIST);
-    for (int i = 0; i < 4; i++) list_drag(650, 150, 3000 + 1000 * i);
-    CHECK(top()->scroll == last);
-    list_drag(200, 350, 8000);   // back 150 px from the end (846): 696, nearest row 7
-    CHECK(top()->scroll == last - 2);
-    render(9000);
-    // A tap on a Recents row on the glass: Talk's frame for that agent, the list's order changed since the draw or not
-    const pod_hit_t *h = hit_id(POD_A_TALK_TO, "r8");
-    CHECK(h && h->arg == 8);
-    const pod_hit_t row = *h;
-    const pod_talked_t r8 = r[8];
-    memmove(&r[1], &r[0], 8 * sizeof r[0]);   // r8 first: what the row drew is r7 now
-    r[0] = r8;
-    pod_model_talked(&U.model, r, POD_TALKED_MAX);
-    pod_out_t o = tap_hit(&row, 10000);
-    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "r8") && top()->view == POD_V_TALK && !strcmp(top()->agent, "r8"));
-    CHECK(U.nav.depth == 3 && U.nav.stack[1].view == POD_V_TALK_LIST && U.nav.stack[1].scroll == last - 2);
-    // Listening: a drag scrolls nothing under it
-    render(10100);
-    list_drag(600, 300, 11000);
-    CHECK(U.nav.stack[1].scroll == last - 2 && top()->view == POD_V_TALK);
-    pod_model_random(NULL);
-
-    // Harness's Tabs: rows of 100. A tab's agents: rows of 112, so 160 px is one row (it would be two of 100).
-    needs_mode_fresh();
-    for (int i = 0; i < 8; i++) {
-        char id[8], name[16];
-        snprintf(id, sizeof id, "b%d", i);
-        snprintf(name, sizeof name, "Builder %d", i);
-        pod_model_agent(&U.model, id, name, "claude", "mac");
-    }
-    pod_model_agents_end(&U.model);
-    static const char *b[] = {"b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"};
-    const char *const *ids[1] = {b};
-    uint8_t cnt[1] = {8};
-    cable_swarm_t it[1] = {{"s9", "Crew", 8, 8}};
-    pod_model_swarms(&U.model, it, ids, cnt, 1, "s9", NULL, 0);
-    act(POD_A_NEEDS_TALK, 0);
-    act(POD_A_TABS_LIST, 0);
-    CHECK(top()->view == POD_V_TABS_LIST && pod_scroll_pitch(&U.nav) == 100);
-    act(POD_A_TAB_AGENTS, 0);
-    CHECK(top()->view == POD_V_AGENTS_LIST && pod_scroll_pitch(&U.nav) == 112);
-    render(1000);
-    CHECK(pod_scroll_max(&U.nav, &U.model) == 3);   // eight rows of 112 and the 40 px end in the 614 px window: 322 px over
-    list_drag(600, 440, 2000);
-    CHECK(top()->scroll == 1);
-    render(2500);
-    h = hit_id(POD_A_TALK_TO, "b3");
-    CHECK(h && tap_hit(h, 3000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && !strcmp(top()->agent, "b3"));
-    pod_model_random(NULL);
-}
-
-// While a finger drags one of the Inbox mode's lists, the list follows it by the px (#5086), not in rows: every move redraws, the rows
-// where the finger put them (a row's hit moves with it), and the lift lands on the nearest whole row. A drag pulls neither end past its
-// place, and coming back from one moves the list at once.
-static int row_y(const char *id) { const pod_hit_t *h = hit_id(POD_A_TALK_TO, id); return h ? h->y : -1; }
 static bool move_(int y, uint32_t t) { bool c = false; pod_ui_touch(&U, true, MID_X, y, t, &c); return c; }
 static bool lift_(int y, uint32_t t) { bool c = false; pod_ui_touch(&U, false, MID_X, y, t, &c); return c; }
-static void needs_list_follows_the_finger(void) {
-    pod_talked_t r[POD_TALKED_MAX];
-    talk_list_full(r);
-    render(1000);
-    const int y0 = row_y("r2"), last = pod_scroll_max(&U.nav, &U.model);
-    CHECK(y0 > 0 && top()->scroll == 0 && last == 9);
-    t_(true, MID_X, 600, 2000);
-    CHECK(move_(570, 2016));   // past the tap's slop: the drag begins, and the list moves the 30 px it went
-    render(2017);
-    CHECK(row_y("r2") == y0 - 30);
-    for (int i = 1; i <= 10; i++) {   // ten moves of 10 px: each one redraws, the rows 10 px further up
-        CHECK(move_(570 - 10 * i, 2016 + 16 * (uint32_t)i));
-        render(2017 + 16 * (uint32_t)i);
-        CHECK(row_y("r2") == y0 - 30 - 10 * i);
-    }
-    CHECK(lift_(470, 2300) && top()->scroll == 1);   // 130 px: the nearest row is the first one down
-    render(2301);
-    CHECK(row_y("r2") == y0 - 100);
-    t_(true, MID_X, 600, 3000);
-    CHECK(move_(540, 3016));   // 60 px more: 160, nearer the second row
-    CHECK(lift_(540, 3032) && top()->scroll == 2);
-    render(3033);
-    CHECK(row_y("r2") == y0 - 200);
-    // Pulled past the top: the list stops on its first row; 10 px back up moves it 10 px at once, and the lift lands on row 0.
-    t_(true, MID_X, 200, 4000);
-    CHECK(move_(650, 4016));
-    render(4017);
-    CHECK(row_y("r2") == y0);
-    CHECK(!move_(700, 4032));   // further down: nothing more to show
-    CHECK(move_(690, 4048));
-    render(4049);
-    CHECK(row_y("r2") == y0 - 10);
-    CHECK(lift_(690, 4064) && top()->scroll == 0);
-    // At its end the last row rests where the content's end meets the glass (846 px, short of 9 x 100). Pushed further, nothing moves;
-    // 10 px back down moves it 10 px at once, and the lift lands on the row nearest that: the last.
-    for (int i = 0; i < 4; i++) list_drag(650, 150, 5000 + 1000 * (uint32_t)i);
-    CHECK(top()->scroll == last);
-    render(9000);
-    const int ye = row_y("r9");
-    CHECK(ye > 0);
-    t_(true, MID_X, 600, 10000);
-    CHECK(!move_(300, 10016));
-    render(10017);
-    CHECK(row_y("r9") == ye);
-    CHECK(move_(310, 10032));
-    render(10033);
-    CHECK(row_y("r9") == ye + 10);
-    CHECK(lift_(310, 10048) && top()->scroll == last);
-    render(10049);
-    CHECK(row_y("r9") == ye);
-    // A drag is never a tap: its lift talks to nobody.
-    t_(true, MID_X, 600, 11000);
-    CHECK(move_(640, 11016));
-    t_(false, MID_X, 640, 11032);
-    CHECK(top()->view == POD_V_TALK_LIST);
-    pod_model_random(NULL);
-}
-
-// A cancelled contact (the touch chip's reset, an update coming up) lands the list it held as a lift does: on the nearest row.
-static void needs_list_lands_on_cancel(void) {
-    pod_talked_t r[POD_TALKED_MAX];
-    talk_list_full(r);
-    render(1000);
-    const int y0 = row_y("r2");
-    t_(true, MID_X, 600, 2000);
-    CHECK(move_(570, 2016) && move_(470, 2032));   // 130 px
-    render(2033);
-    CHECK(row_y("r2") == y0 - 130);
-    pod_ui_touch_cancel(&U);
-    CHECK(top()->scroll == 1 && U.dirty);
-    render(2050);
-    CHECK(row_y("r2") == y0 - 100);
-    CHECK(U.nav.drag_px == 0);
-    pod_model_random(NULL);
-}
-
-// A drag holds only its own list: a screen put on top under the finger (as a feed does) is drawn at its own rest, not where the
-// finger held the list under it.
-static void needs_list_drag_stays_with_its_list(void) {
-    pod_talked_t r[POD_TALKED_MAX];
-    talk_list_full(r);
-    for (int i = 0; i < 8; i++) {
-        char id[8], name[16];
-        snprintf(id, sizeof id, "b%d", i);
-        snprintf(name, sizeof name, "Builder %d", i);
-        pod_model_agent(&U.model, id, name, "claude", "mac");
-    }
-    pod_model_agents_end(&U.model);
-    static const char *b[] = {"b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"};
-    const char *const *ids[1] = {b};
-    uint8_t cnt[1] = {8};
-    cable_swarm_t it[1] = {{"s9", "Crew", 8, 8}};
-    pod_model_swarms(&U.model, it, ids, cnt, 1, "s9", NULL, 0);
-    act(POD_A_TABS_LIST, 0);
-    act(POD_A_TAB_AGENTS, 0);
-    render(1000);
-    const int yb = row_y("b0");
-    CHECK(yb > 0 && pod_scroll_max(&U.nav, &U.model) > 1);
-    act(POD_A_BACK, 0);
-    act(POD_A_BACK, 0);
-    render(1500);
-    CHECK(top()->view == POD_V_TALK_LIST);
-    const int y0 = row_y("r2");
-    t_(true, MID_X, 600, 2000);
-    CHECK(move_(570, 2016) && move_(470, 2032));   // 130 px
-    render(2033);
-    CHECK(row_y("r2") == y0 - 130);
-    act(POD_A_TABS_LIST, 0);   // a tab's agents come up under the finger
-    act(POD_A_TAB_AGENTS, 0);
-    render(2050);
-    CHECK(top()->view == POD_V_AGENTS_LIST && top()->scroll == 0 && row_y("b0") == yb);
-    CHECK(U.nav.drag_px == 0);
-    pod_model_random(NULL);
-}
-
-// Pets' lists keep their whole-row steps (#5086 is the Inbox mode's): on Notices a move short of half a row (85 px) redraws nothing and
+// Pets' lists keep their whole-row steps: on Notices a move short of half a row (85 px) redraws nothing and
 // leaves the rows where they are; past half a row it steps one row.
 static void pets_list_steps_rows(void) {
     fresh();
@@ -4325,369 +4260,612 @@ static void pets_list_steps_rows(void) {
     CHECK(!lift_(510, 2216) && top()->scroll == 1);
 }
 
-// The edges (plan B9): the top edge's swipe down goes back to the Inbox from Talk (a list or Talk's frame) and is never armed on the
-// calm screen or a page (Notices are not reached, D12); the bottom zone's swipe up (from y 620, 80 px, vertical) opens Talk from the
-// calm screen and a page alone.
-static void needs_edge_zones(void) {
-    needs_mode_fresh();
-    render(1000);
-    t_(true, MID_X, 20, 1000);
-    CHECK(!U.bar && !U.edge);
-    t_(false, MID_X, 200, 1100);
-    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
-    t_(true, MID_X, 610, 2000);   // above the bottom zone
-    CHECK(!U.edge);
-    t_(false, MID_X, 400, 2100);
-    CHECK(U.nav.depth == 1);
-    t_(true, 300, 650, 3000);   // mostly sideways
-    t_(false, 460, 560, 3100);
-    CHECK(U.nav.depth == 1);
-    t_(true, MID_X, 650, 4000);
-    CHECK(!U.bar && U.edge);
-    t_(false, MID_X, 570, 4100);
-    CHECK(U.nav.depth == 2 && top()->view == POD_V_TALK_LIST);
-    render(4200);
-    t_(true, MID_X, 650, 5000);   // Talk's own bottom: its list
-    CHECK(!U.edge);
-    t_(false, MID_X, 560, 5100);
-    CHECK(U.nav.depth == 2);
-    t_(true, MID_X, 20, 6000);
-    CHECK(U.bar && !U.edge);
-    t_(false, MID_X, 79 + 20, 6100);   // 79 px: not yet
-    CHECK(U.nav.depth == 2);
-    t_(true, MID_X, 20, 7000);
-    t_(false, MID_X, 100, 7100);
-    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
-    // Listening: its swipe down ends it at the Inbox, the voice aborted
-    act(POD_A_NEEDS_TALK, 0);
-    act(POD_A_TALK_TO, 1);
-    render(8000);
-    t_(true, MID_X, 20, 8000);
-    CHECK(U.bar && !U.edge);
-    pod_out_t o = t_(false, MID_X, 130, 8100);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && U.nav.depth == 1 && top()->view == POD_V_CALM);
-    // A page: no top edge; the bottom zone's swipe up sets it aside for Talk's list
-    feed(1, (ht_need_t[]){C2}, 9000);
-    CHECK(!pod_ui_needs_take(&U, 9000) && pod_ui_card_up(&U));
-    render(9000);
-    t_(true, MID_X, 20, 10000);
-    CHECK(!U.bar && !U.edge);
-    t_(false, MID_X, 200, 10100);
-    CHECK(pod_ui_card_up(&U) && U.nav.depth == 1);
-    t_(true, MID_X, 650, 11000);
-    CHECK(!U.bar && U.edge);
-    t_(false, MID_X, 560, 11100);
-    CHECK(!pod_ui_card_up(&U) && U.nav.depth == 2 && top()->view == POD_V_TALK_LIST);
-    CHECK(ht_needs_waiting(&U.model.needs, NULL) == 1);   // its row still waits: the band counts it
-    pod_model_random(NULL);
+// ---- the rest screen (#5465, #5553): 10 min unchanged, or the unlock lighting a dark glass, shows the clock, unless a
+// Needs you card is up or waits ----
+// The rest screen: counts only, no hit, nothing of the stack under it (a1 works in fresh(); the wall is not set).
+static bool rest_drawn(uint32_t t) {
+    render(t);
+    return text_of("1 working") && U.frame.hit_count == 0 && !text_of("Alpha") && !text_of("Proceed?");
 }
 
-// Unlinked, the calm screen is the Inbox mode's first screen alone, as Pets' Home is: its swipe up opens no Talk, whose way back is
-// the linked top edge.
-static void needs_unlinked_stays_calm(void) {
-    needs_mode_fresh();
-    pod_ui_link(&U, false);
-    render(1000);
-    t_(true, MID_X, 650, 1000);
-    t_(false, MID_X, 560, 1100);
-    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
-    pod_ui_link(&U, true);
-    t_(true, MID_X, 650, 2000);
-    t_(false, MID_X, 560, 2100);
-    CHECK(U.nav.depth == 2 && top()->view == POD_V_TALK_LIST);
-    pod_model_random(NULL);
-}
-
-// The Inbox's root is its pages while a row waits (D2), else the calm screen. A row shows there once nothing stands in its way,
-// whether it may take the screen or not, the quiet after a touch or not; the page the person is on stays put under a new row; the
-// calm screen the pages give way to is drawn afresh (D3). A row that may take the screen takes it from Talk's lists, after the quiet,
-// and the stack pops to the root; never over listening.
-static void needs_root_shows_pages(void) {
-    needs_mode_fresh();
-    CHECK(U.nav.calm == POD_CALM_STANDBY);
-    U.touched = true;
-    U.last_touch_ms = 1000;
-    CHECK(!feed(1, (ht_need_t[]){C2}, 1000) && !pod_ui_card_up(&U));   // the frame alone opens nothing
-    CHECK(!pod_ui_needs_take(&U, 1000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
-    feed(2, (ht_need_t[]){C3, C2}, 2000);
-    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
-    CHECK(!pod_ui_needs_take(&U, 5000) && !strcmp(page_id(), "c2"));
-    feed(0, NULL, 6000);
-    CHECK(!pod_ui_card_up(&U) && top()->view == POD_V_CALM && U.nav.calm != POD_CALM_STANDBY);
-    // A finger on the glass holds it back to its lift
-    t_(true, MID_X, 300, 7000);
-    feed(1, (ht_need_t[]){C2}, 7000);
-    CHECK(!pod_ui_needs_take(&U, 7000) && !pod_ui_card_up(&U));
-    t_(false, MID_X, 300, 7050);
-    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
-    // From Talk's list: the quiet, then the root
-    feed(0, NULL, 8000);
-    act(POD_A_NEEDS_TALK, 0);
-    U.last_touch_ms = 8000;
-    feed(1, (ht_need_t[]){C1}, 8000);
-    CHECK(!pod_ui_needs_take(&U, 9999) && !pod_ui_card_up(&U) && top()->view == POD_V_TALK_LIST);
-    CHECK(pod_ui_needs_take(&U, 10000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && U.nav.depth == 1);
-    // Listening holds it back, the quiet long over
-    needs_mode_fresh();
-    act(POD_A_NEEDS_TALK, 0);
-    act(POD_A_TALK_TO, 1);
-    feed(1, (ht_need_t[]){C1}, 1000);
-    CHECK(!pod_ui_needs_take(&U, 9000) && !pod_ui_card_up(&U) && top()->view == POD_V_TALK && U.nav.depth == 3);
-    pod_model_random(NULL);
-}
-
-// The host's moves have no screen in the Inbox mode: a focus and an app the Mac brings forward move nothing on a list or a page. A
-// pane row's open asks the Mac for the agent and its page stays (no room to show). A link drop ends at the root, listening with it.
-static void needs_host_moves_nothing(void) {
-    static pod_nav_t n0;
-    static const pod_app_t apps[2] = {{"harness", "Harness", 4, 0, 0}, {"codex", "ChatGPT", 2, 0, 0}};
-    needs_mode_fresh();
-    act(POD_A_NEEDS_TALK, 0);
-    act(POD_A_TABS_LIST, 0);
-    memcpy(&n0, &U.nav, sizeof n0);
-    pod_ui_focus(&U, "a1", 10000);
-    pod_ui_apps(&U, apps, 2, "codex", 10000);
-    pod_ui_focus(&U, "a1", 10100);
-    CHECK(!memcmp(&U.nav, &n0, sizeof n0) && !U.pending_focus[0]);
-    needs_mode_fresh();
-    ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
-    feed(1, &p, 1000);
-    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "p1"));
-    pod_ui_focus(&U, "a1", 1500);
-    CHECK(pod_ui_card_up(&U) && U.nav.depth == 1);
-    render(2000);
-    pod_out_t o = tap_(360, LETTER_Y, 2000);
-    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3"));
-    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "p1") && U.nav.depth == 1);
-    // The link drops from Tabs' list, and from listening
-    needs_mode_fresh();
-    act(POD_A_NEEDS_TALK, 0);
-    act(POD_A_TABS_LIST, 0);
-    pod_ui_link(&U, false);
-    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
-    pod_ui_link(&U, true);
-    act(POD_A_NEEDS_TALK, 0);
-    act(POD_A_TALK_TO, 1);
-    pod_ui_link(&U, false);
-    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
-    pod_model_random(NULL);
-}
-
-// The sent check after a Reply (D18): reached, it shows over the next page, no agent's screen (the Inbox mode has none). It holds
-// 900 ms, the glass waking for its end, and nothing takes the screen under it; then the Inbox's root: the next page, or the calm
-// screen, where the answered row is no page while the daemon has yet to drop it.
-static void needs_sent_check(void) {
-    needs_mode_fresh();
-    feed(2, (ht_need_t[]){C1, C2}, 1000);
-    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
-    render(2000);
-    pod_out_t o = tap_on(POD_A_NEED_REPLY, 2000);
-    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1"));
-    render(2100);
-    CHECK(tap_(360, 360, 2200).fx == POD_FX_VOICE_END);
-    CHECK(pod_ui_reply_reached(&U, "a2", 3000));
-    CHECK(U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
-    CHECK(pod_ui_talking(&U) && pod_ui_wake_ms(&U, 3000) <= PH_NEEDS_SENT_MS && pod_ui_wake_ms(&U, 3500) <= 400);
-    (void)pod_ui_clock_tick(&U, 3899);
-    CHECK(U.nav.card.sent_check);
-    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
-    // c1 went. The last page's: nothing takes the screen under the check; then the next row that waits, not the answered one
-    feed(1, (ht_need_t[]){C2}, 4000);
-    render(5000);
-    tap_on(POD_A_NEED_REPLY, 5000);
-    render(5100);
-    tap_(360, 360, 5200);
-    CHECK(pod_ui_reply_reached(&U, "a3", 7300) && U.nav.card.sent_check && !pod_ui_card_up(&U));
-    feed(2, (ht_need_t[]){C2, C3}, 7400);
-    CHECK(!pod_ui_needs_take(&U, 7500) && !pod_ui_card_up(&U));
-    CHECK(pod_ui_clock_tick(&U, 8200) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
-    // The calm screen, the answered row lingering; once it went, a row by that id is a new one
-    needs_mode_fresh();
-    feed(1, (ht_need_t[]){C2}, 1000);
-    CHECK(!pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c2"));
-    render(2000);
-    tap_on(POD_A_NEED_REPLY, 2000);
-    render(2100);
-    tap_(360, 360, 2200);
-    CHECK(pod_ui_reply_reached(&U, "a3", 3000) && U.nav.card.sent_check && !pod_ui_card_up(&U));
-    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && !pod_ui_card_up(&U) && top()->view == POD_V_CALM);
-    CHECK(!pod_ui_needs_take(&U, 4000) && !pod_ui_card_up(&U));
-    feed(0, NULL, 4100);
-    feed(1, (ht_need_t[]){C2}, 4200);
-    CHECK(!pod_ui_needs_take(&U, 4300) && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
-    pod_model_random(NULL);
-}
-
-// Talk's frame's first contact can come before its scene is drawn, the glass's hits still the list's: after the row's tap the next is
-// the whole screen's send tap (hands free), not a row's pick nor the band's way back, and the top edge's swipe down still ends it.
-static void needs_listening_first_tap_sends(void) {
-    needs_mode_fresh();
-    act(POD_A_NEEDS_TALK, 0);
-    render(1000);
-    CHECK(hit_id(POD_A_TALK_TO, "a2") && hit_id(POD_A_TALK_TO, "far"));
-    const pod_hit_t a2 = *hit_id(POD_A_TALK_TO, "a2"), far = *hit_id(POD_A_TALK_TO, "far");
-    CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && U.hands_free);
-    pod_out_t o = tap_hit(&far, 2200);
-    CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && U.nav.sending && top()->view == POD_V_TALK && !strcmp(top()->agent, "a2"));
-    // The band drawn over the list
-    needs_mode_fresh();
-    feed(1, (ht_need_t[]){C2}, 500);
-    act(POD_A_NEEDS_TALK, 0);
-    render(1000);
-    CHECK(find(POD_A_NEED_BAND) && hit_id(POD_A_TALK_TO, "a2"));
-    const pod_hit_t band = *find(POD_A_NEED_BAND), row = *hit_id(POD_A_TALK_TO, "a2");
-    CHECK(tap_hit(&row, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
-    o = tap_hit(&band, 2200);
-    CHECK(o.fx == POD_FX_VOICE_END && U.nav.sending && U.nav.depth == 3 && !pod_ui_card_up(&U));
-    // The top edge's swipe down
-    needs_mode_fresh();
-    act(POD_A_NEEDS_TALK, 0);
-    render(1000);
-    CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
-    t_(true, 100, 20, 2200);
-    o = t_(false, 100, 130, 2300);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && U.nav.depth == 1 && top()->view == POD_V_CALM);
-    pod_model_random(NULL);
-}
-
-// The ‹ on every screen Talk opened (#5127): drawn last, so its hit wins over listening's full-screen send tap, it pops to the list
-// the row was on, aborting the voice while it records or sends; from the room and the recap it only pops. A row's tap, then Pets'
-// own flow: the send, the room while the agent works, its recap once done.
-static void needs_back_button_on_talk_frames(void) {
-    for (int from = 0; from < 4; from++) {   // listening, sending, the room, the recap
-        needs_mode_fresh();
-        act(POD_A_NEEDS_TALK, 0);
-        render(1000);
-        const pod_hit_t a2 = *hit_id(POD_A_TALK_TO, "a2");
-        CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && U.nav.depth == 3);
-        if (from >= 1) { render(2100); CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END && U.nav.sending); }
-        if (from >= 2) { pod_model_turn(&U.model, "a2", "started", NULL, 0, 3000); render(3500); }   // its turn: the room
-        if (from == 3) { pod_model_turn(&U.model, "a2", "done", NULL, 0, 4000); pod_model_recap(&U.model, "a2", "Done. Tests pass.", false); }
-        render(5000);
-        static const pod_view_t want[4] = {POD_V_TALK, POD_V_TALK, POD_V_AGENT, POD_V_RECAP};
-        const pod_hit_t *back = &U.frame.hits[U.frame.hit_count - 1];
-        CHECK(top()->view == want[from] && back->action == POD_A_BACK && back->x == 28 && back->y == 24 && back->w == 60 && back->h == 60);
-        pod_out_t o = tap_(58, 54, 6000);
-        CHECK(o.fx == (from < 2 ? POD_FX_VOICE_ABORT : POD_FX_NONE) && (from >= 2 || !strcmp(o.agent, "a2")));
-        CHECK(U.nav.depth == 2 && top()->view == POD_V_TALK_LIST && !U.nav.sending && !pod_ui_talking(&U));
-    }
-    pod_model_random(NULL);
-}
-
-// No toast in the Inbox mode (D22a: its tap would open Notices, which the mode has not), over Talk's room either (#5127): an alert
-// there chimes alone, and a toast Pets raised just before the switch is not drawn there. The ‹ stays the last hit.
-static void needs_no_toast_over_talk_room(void) {
-    for (int carried = 0; carried < 2; carried++) {
-        if (carried) {   // Pets' toast over a1's room, then the switch to the Inbox mode
-            fresh();
-            to_agent(0, 0);
-            CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && U.ban_on);
-            const pod_talked_t r[1] = {{"a2", "Beta", "codex", "", POD_TALKED_IDLE}};
-            pod_model_talked(&U.model, r, 1);
-            pod_ui_screen(&U, POD_MODE_NEEDS, 1100);
-        } else {
-            needs_mode_fresh();
-        }
-        act(POD_A_NEEDS_TALK, 0);
-        render(1200);
-        const pod_hit_t a2 = *hit_id(POD_A_TALK_TO, "a2");
-        CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN);
-        render(2100);
-        CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END);
-        pod_model_turn(&U.model, "a2", "started", NULL, 0, 3000);
-        render(3500);
-        CHECK(top()->view == POD_V_AGENT);
-        if (!carried) CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 3600) && !U.ban_on);   // the chime alone
-        render(3700);
-        CHECK(!U.frame.banner && !find(POD_A_BANNER) && U.frame.hits[U.frame.hit_count - 1].action == POD_A_BACK);
-    }
-    pod_model_random(NULL);
-}
-
-// A mode switch ends Pets' toast, as the glass moving by itself does (the entry stays unread): the Inbox mode keeps no hidden toast,
-// and back in Pets within its time no room shows it again.
-static void mode_switch_ends_the_toast(void) {
+static void rest_begins_and_ends(void) {
     fresh();
-    to_agent(0, 0);
-    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && U.ban_on);
-    render(1050);
-    CHECK(U.frame.banner && find(POD_A_BANNER));
-    pod_ui_screen(&U, POD_MODE_NEEDS, 1100);
-    render(1150);
-    CHECK(!U.ban_on && !U.frame.banner);
-    pod_ui_screen(&U, POD_MODE_PETS, 1300);
-    to_agent(0, 0);
-    render(1400);
-    CHECK(!U.frame.banner && !find(POD_A_BANNER) && pod_model_unread_find(&U.model, "a3"));
-}
-
-// While Talk's frame sends, a tap on the band the list drew (its scene not drawn yet) is still the way back to the Inbox's page: the
-// voice it leaves is aborted, not left open with no screen.
-static void needs_band_tap_aborts_the_voice_it_leaves(void) {
-    needs_mode_fresh();
-    feed(1, (ht_need_t[]){C2}, 500);
-    act(POD_A_NEEDS_TALK, 0);
-    render(1000);
-    CHECK(find(POD_A_NEED_BAND) && hit_id(POD_A_TALK_TO, "a2"));
-    const pod_hit_t band = *find(POD_A_NEED_BAND), row = *hit_id(POD_A_TALK_TO, "a2");
-    CHECK(tap_hit(&row, 2000).fx == POD_FX_VOICE_BEGIN);
-    CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END && U.nav.sending);
-    pod_out_t o = tap_hit(&band, 2400);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && U.nav.depth == 1 && !pod_ui_talking(&U));
-    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
-    pod_model_random(NULL);
-}
-
-// The machine of the agent Talk records for went offline before the send: as in Pets, the voice is aborted (nothing sent), the
-// notice says why, and Talk's frame goes back to the list it came from.
-static void needs_offline_at_send_aborts(void) {
-    needs_mode_fresh();
-    act(POD_A_NEEDS_TALK, 0);
-    CHECK(act(POD_A_TALK_TO, 0).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && !strcmp(top()->agent, "far"));   // a Recents agent the ring does not hold
-    static cable_swarm_members_t mem;
-    memset(&mem, 0, sizeof mem);
-    const cable_swarm_t sw[1] = {{"s1", "Build", 4, 4}};
-    mem.count[0] = 4;
-    strcpy(mem.id[0][0], "a1"); strcpy(mem.id[0][1], "a2"); strcpy(mem.id[0][2], "a3"); strcpy(mem.id[0][3], "far");
-    mem.meta[0][3] = (cable_swarm_member_meta_t){"Faraway", "codex", "Far Mac", true, false};
-    pod_ui_swarms(&U, sw, 1, &mem, "s1", NULL, 0);   // far, a member on an offline machine
-    CHECK(pod_model_find(&U.model, "far") && pod_model_find(&U.model, "far")->state == POD_OFFLINE && top()->view == POD_V_TALK);
-    render(1000);
-    pod_out_t o = tap_(MID_X, 400, 2000);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "far") && !pod_ui_talking(&U) && U.nav.depth == 2 && top()->view == POD_V_TALK_LIST);
-    CHECK(U.notice_on && !strcmp(U.notice, "That machine is offline"));
-    pod_model_random(NULL);
-}
-
-// The check covers the glass (D18): a contact under it takes nothing from the page below, neither the swipe up to Talk nor, past the
-// page's dead time, a sideways turn. Once it ends, the page is as it was and the same swipe turns it.
-static void needs_check_takes_no_touch(void) {
-    needs_mode_fresh();
-    feed(3, (ht_need_t[]){C1, C2, C3}, 1000);
-    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
-    render(2000);
-    tap_on(POD_A_NEED_REPLY, 2000);
+    CHECK(!pod_ui_resting(&U));
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(pod_ui_resting(&U) && pod_ui_take_changed(&U) && rest_drawn(1000));
+    // The touch that ends it is not for the screen under it, nor is the rest of that contact: with no Needs you card
+    // waiting, the screen under the clock shows.
+    const int depth = U.nav.depth;
+    bool redraw = false;
+    CHECK(pod_ui_touch(&U, true, 360, 360, 2000, &redraw).fx == POD_FX_NONE);
+    CHECK(!pod_ui_resting(&U) && redraw && !pod_ui_card_up(&U));
+    CHECK(t_(false, 360, 360, 2050).fx == POD_FX_NONE && U.nav.depth == depth);
     render(2100);
-    CHECK(tap_(360, 360, 2200).fx == POD_FX_VOICE_END);
-    CHECK(pod_ui_reply_reached(&U, "a2", 3000) && U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
-    render(3000);
-    t_(true, MID_X, 650, 3100);   // the bottom zone's swipe up
-    CHECK(t_(false, MID_X, 560, 3150).fx == POD_FX_NONE && U.nav.card.sent_check);
-    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
-    t_(true, 500, 300, 3700);     // past the page's 700 ms: a sideways swipe
-    t_(true, 400, 302, 3720);
-    CHECK(t_(false, 300, 305, 3740).fx == POD_FX_NONE && U.nav.card.sent_check && !strcmp(page_id(), "c2"));
-    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
-    render(4000);
-    t_(true, 500, 300, 4000);
-    t_(true, 400, 302, 4020);
-    t_(false, 300, 305, 4040);
-    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
-    pod_model_random(NULL);
+    CHECK(!text_of("1 working") || U.frame.hit_count > 0);   // the stack is back, with its hits
+    // pod_ui_rest_end (a change: a press, an alert, a row, a turn) ends it too.
+    pod_ui_rest_begin(&U, 3000);
+    pod_ui_rest_end(&U);
+    CHECK(!pod_ui_resting(&U));
 }
 
+// A tap on the drawn card's Reply, down at t and up 50 ms later: what its lift does.
+static pod_out_t tap_reply(uint32_t t) {
+    const pod_hit_t *h = find(POD_A_NEED_REPLY);
+    CHECK(h);
+    const int x = h->x + h->w / 2, y = h->y + h->h / 2;
+    CHECK(t_(true, x, y, t).fx == POD_FX_NONE);
+    return t_(false, x, y, t + 50);
+}
+
+// Diego (2026-12-17, #5553): the rest due with a Needs you waiting shows its card, never the clock: the first waiting
+// row, one in Notices or set aside alike, drawn at once with its whole text asked. Nobody asked for it, so it comes by
+// itself, as a row that takes the screen: its first 0.7 s take no tap and no press. A row that waits on nobody is no
+// card waiting: the clock.
+static void rest_shows_the_waiting_card(void) {
+    needs_fresh();
+    feed(1, (ht_need_t[]){C2}, 100);   // in Notices: it never took the screen
+    render(500);
+    (void)pod_ui_take_changed(&U);
+    (void)asks(500);
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c2"));
+    CHECK(pod_ui_take_changed(&U) && asks(1000) == 1 && !strcmp(asked[0], "c2"));
+    render(1000);
+    CHECK(find(POD_A_NEED_REPLY) && !text_of("1 working"));
+    CHECK(!pod_ui_card_aside(&U, 1699) && tap_reply(1699).fx == POD_FX_NONE && !pod_ui_replying(&U));
+    CHECK(pod_ui_card_up(&U) && tap_reply(1800).fx == POD_FX_VOICE_BEGIN && pod_ui_replying(&U));
+    pod_ui_reply_over(&U, NULL, 1900);   // back on its page, which came by itself again
+    // Set aside: the next rest shows it again.
+    CHECK(pod_ui_card_aside(&U, 2600) && !pod_ui_card_up(&U));
+    pod_ui_rest_begin(&U, 4000);   // the tap's quiet is over
+    CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c2"));
+    // Two waiting: the first of the list.
+    CHECK(pod_ui_card_aside(&U, 5000));
+    const ht_need_t c5 = need_("c5", "a1", HT_NEED_CARD, HT_NEED_VOICE, false);
+    feed(2, (ht_need_t[]){c5, C2}, 5500);
+    pod_ui_rest_begin(&U, 6000);
+    CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c5"));
+    // A row with no button and nowhere to answer it waits on nobody: the clock.
+    needs_fresh();
+    const ht_need_t told = need_("c6", "a2", HT_NEED_CARD, 0, false);
+    feed(1, &told, 100);
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(pod_ui_resting(&U) && !pod_ui_card_up(&U) && rest_drawn(1000));
+}
+
+// A card up stays as it is, the first waiting row behind it too: it waits on the person.
+static void rest_keeps_the_card_up(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 100);
+    CHECK(pod_ui_needs_take(&U, 3000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+    pod_ui_rest_begin(&U, 4000);
+    CHECK(pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c1"));
+}
+
+// The update and Talk own the glass while they are up: no clock waits under them to show when they end, nor a card
+// that waits.
+static void rest_not_over_an_update_or_talk(void) {
+    needs_fresh();
+    feed(1, (ht_need_t[]){C2}, 100);
+    pod_ui_ota(&U, "0.1.38", "0.1.39", 40, false);
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(!pod_ui_resting(&U) && !pod_ui_card_up(&U));
+    needs_fresh();
+    feed(1, (ht_need_t[]){C2}, 100);
+    to_agent(0, 0);
+    CHECK(act(POD_A_TALK, 0).fx == POD_FX_VOICE_BEGIN && pod_ui_talking(&U));
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(!pod_ui_resting(&U) && !pod_ui_card_up(&U) && pod_ui_talking(&U));
+}
+
+// A tap on the clock with a Needs you card waiting shows that card, never the screen under the clock (Diego, 2026-12-16,
+// #5553): the first waiting row, as the band's tap would open it. The tap is the clock's: its lift does nothing on the
+// card. A row that waits on nobody is no card waiting. The rest itself shows a card that waits in the clock's place
+// (rest_shows_the_waiting_card), and so does the take (rest_gives_way_to_a_row_that_comes_to_wait): here the rows come
+// under the clock, and no take runs.
+static void rest_tap_shows_the_waiting_card(void) {
+    needs_fresh();
+    pod_ui_rest_begin(&U, 50);
+    feed(1, (ht_need_t[]){C2}, 100);   // in Notices: it never took the screen
+    render(1000);
+    const int depth = U.nav.depth;
+    CHECK(t_(true, 360, 360, 2000).fx == POD_FX_NONE);
+    CHECK(!pod_ui_resting(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    CHECK(t_(false, 360, 360, 2050).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    CHECK(U.nav.depth == depth);
+    render(2060);
+    CHECK(tap_reply(2100).fx == POD_FX_VOICE_BEGIN && pod_ui_replying(&U));   // the person's open: its Reply at once
+    // Two waiting: the first of the list.
+    needs_fresh();
+    pod_ui_rest_begin(&U, 50);
+    const ht_need_t c5 = need_("c5", "a1", HT_NEED_CARD, HT_NEED_VOICE, false);
+    feed(2, (ht_need_t[]){c5, C2}, 100);
+    render(1000);
+    t_(true, 360, 360, 2000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c5"));
+    t_(false, 360, 360, 2050);
+    // A row with no button and nowhere to answer it waits on nobody: the screen under the clock.
+    needs_fresh();
+    const ht_need_t told = need_("c6", "a2", HT_NEED_CARD, 0, false);
+    feed(1, &told, 100);
+    pod_ui_rest_begin(&U, 500);
+    render(1000);
+    t_(true, 360, 360, 2000);
+    CHECK(!pod_ui_resting(&U) && !pod_ui_card_up(&U));
+    t_(false, 360, 360, 2050);
+}
+
+// A row held under the clock that comes to wait on the person (the daemon gives it a button: no new row) replaces the
+// clock as a row that takes the screen does (Diego, 2026-12-17, #5553): pod_ui_needs_take opens it by itself, its first
+// 0.7 s with no touch, at its frame or, held back, at the quiet's end, the wake's edge. A row that still waits on nobody
+// leaves the clock up.
+static void rest_gives_way_to_a_row_that_comes_to_wait(void) {
+    needs_fresh();
+    act(POD_A_INBOX, 0);   // Notices: its own beat, so the quiet's end is the edge
+    ht_need_t told = need_("c6", "a2", HT_NEED_CARD, 0, false);
+    feed(1, &told, 100);
+    pod_ui_rest_begin(&U, 1000);
+    CHECK(pod_ui_resting(&U) && !pod_ui_needs_take(&U, 1000) && pod_ui_resting(&U));
+    told.act = HT_NEED_VOICE;
+    feed(1, &told, 5000);
+    CHECK(pod_ui_needs_take(&U, 5000) && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c6"));
+    render(5000);
+    CHECK(!rest_drawn(5000) && tap_reply(5699).fx == POD_FX_NONE && pod_ui_card_up(&U) && !pod_ui_replying(&U));
+    CHECK(!pod_ui_card_aside(&U, 5699) && pod_ui_card_aside(&U, 5700) && !pod_ui_card_up(&U));
+    // Held back by a touch under 2 s old: the clock stays, and the card comes at the quiet's end.
+    needs_fresh();
+    act(POD_A_INBOX, 0);
+    told.act = 0;
+    feed(1, &told, 100);
+    pod_ui_rest_begin(&U, 1000);
+    U.touched = true;
+    U.last_touch_ms = 8500;
+    CHECK(pod_ui_wake_ms(&U, 10000) > 500);
+    told.act = HT_NEED_VOICE;
+    feed(1, &told, 10000);
+    CHECK(!pod_ui_needs_take(&U, 10000) && pod_ui_resting(&U) && !pod_ui_card_up(&U));
+    CHECK(pod_ui_wake_ms(&U, 10000) == 500);
+    CHECK(!pod_ui_needs_take(&U, 10499) && pod_ui_resting(&U));
+    CHECK(pod_ui_needs_take(&U, 10500) && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page_id(), "c6"));
+}
+
+// ---- the pet's two asks (#5643): a hold on the pet opens Status and Needs me, a tap on one sends it ------------------------
+
+static const pod_hit_t *find_arg(pod_action_t a, int arg) {
+    for (int i = 0; i < U.frame.hit_count; i++) if (U.frame.hits[i].action == a && U.frame.hits[i].arg == arg) return &U.frame.hits[i];
+    return NULL;
+}
+static int mid_x(const pod_hit_t *h) { return h->x + h->w / 2; }
+static int mid_y(const pod_hit_t *h) { return h->y + h->h / 2; }
+// The welcome lists `ask`, and tab 0's agent idx is on the glass: 0 a1 working (its room), 1 a2 resting (its room), 2 a3
+// done (its Recap).
+static void asks_screen(int idx) {
+    fresh();
+    pod_ui_asks_on(&U, true);
+    to_agent(0, idx);
+    render(1000);
+}
+// A finger still on (x, y) from t, read every 20 ms (the touch task's held reads) until t + ms; not lifted. Every read
+// returns no effect; true when one of them changed the scene.
+static bool hold_(int x, int y, uint32_t t, uint32_t ms) {
+    bool any = false, c = false;
+    for (uint32_t at = t; at <= t + ms; at += 20) {
+        CHECK(pod_ui_touch(&U, true, x, y, at, &c).fx == POD_FX_NONE);
+        any |= c;
+    }
+    return any;
+}
+// The hold on the pet of the screen drawn, from t to t + POD_ASK_HOLD_MS, and the lift 100 ms on: the two open, drawn.
+// Returns the lift's time.
+static uint32_t asks_hold_here(uint32_t t) {
+    const pod_hit_t *pet = find(POD_A_PET);
+    CHECK(pet);
+    const int x = mid_x(pet), y = mid_y(pet);
+    hold_(x, y, t, POD_ASK_HOLD_MS);
+    CHECK(t_(false, x, y, t + POD_ASK_HOLD_MS + 100).fx == POD_FX_NONE && U.ask_open);
+    render(t + POD_ASK_HOLD_MS + 100);
+    return t + POD_ASK_HOLD_MS + 100;
+}
+// asks_screen, then the hold on the pet from 1000 to 2000 and the lift at 2100: the two open. Returns the lift's time.
+static uint32_t asks_opened(int idx) {
+    asks_screen(idx);
+    return asks_hold_here(1000);
+}
+
+// A still finger on the pet for 1 s opens the two, records nothing and ends there; after the lift they stay open, drawn as
+// two hits where the pet's was.
+static void asks_hold_opens_the_two(void) {
+    asks_screen(1);   // a2 rests in its room
+    CHECK(top()->view == POD_V_AGENT && U.frame.asks == POD_ASKS_ON && !find(POD_A_ASK));
+    const pod_hit_t *pet = find(POD_A_PET);
+    CHECK(pet && pet->w > 0 && pet->h > 0);
+    const int x = mid_x(pet), y = mid_y(pet);
+    CHECK(!hold_(x, y, 1000, POD_ASK_HOLD_MS - 20) && !U.ask_open);   // under 1 s: nothing yet
+    bool c = false;
+    CHECK(pod_ui_touch(&U, true, x, y, 1000 + POD_ASK_HOLD_MS, &c).fx == POD_FX_NONE && c && U.ask_open);
+    CHECK(!U.talk_armed && !pod_ui_talking(&U));
+    CHECK(t_(false, x, y, 2300).fx == POD_FX_NONE);   // the lift: no recording
+    CHECK(U.ask_open && top()->view == POD_V_AGENT && !pod_ui_talking(&U) && !U.hands_free);
+    render(2400);
+    const pod_hit_t *st = find_arg(POD_A_ASK, 0), *nd = find_arg(POD_A_ASK, 1);
+    CHECK(U.frame.asks == POD_ASKS_OPEN && st && nd && !find(POD_A_PET));
+    CHECK(mid_y(st) < y && mid_y(nd) < y && mid_x(st) < x && mid_x(nd) > x);   // fanned above the pet as its thought
+    // The working room's pet does the same.
+    asks_opened(0);
+    CHECK(top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && U.frame.asks == POD_ASKS_OPEN && !pod_ui_talking(&U));
+}
+
+// A tap on Status sends the ask for the agent on the glass, its button pressed while the finger is on it, and Talk's
+// sending screen shows; Needs me sends "needs".
+static void asks_tap_sends(void) {
+    uint32_t t = asks_opened(1);
+    const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+    CHECK(st);
+    const int x = mid_x(st), y = mid_y(st);
+    bool c = false;
+    CHECK(pod_ui_touch(&U, true, x, y, t + 400, &c).fx == POD_FX_NONE && c);
+    render(t + 410);
+    CHECK(U.frame.asks == POD_ASKS_STATUS && U.ask_open);
+    pod_out_t o = t_(false, x, y, t + 460);
+    CHECK(o.fx == POD_FX_ASK && !strcmp(o.agent, "a2") && !strcmp(o.row, "status"));
+    CHECK(!U.ask_open && top()->view == POD_V_TALK && U.nav.sending && !strcmp(U.nav.sent_agent, "a2") && U.nav.talk_prev == POD_V_AGENT);
+    CHECK(!U.hands_free && U.asks_status == 0 && U.asks_needs == 0 && U.asks_closed == 0);   // sent once the cable took it
+    pod_ui_ask_went(&U, "status");
+    CHECK(U.asks_status == 1 && U.asks_needs == 0 && U.asks_failed == 0);
+    render(t + 500);
+    CHECK(U.frame.asks == POD_ASKS_OFF && !find(POD_A_ASK));   // Talk's SEND: no asks there
+    t = asks_opened(0);
+    const pod_hit_t *nd = find_arg(POD_A_ASK, 1);
+    CHECK(nd);
+    t_(true, mid_x(nd), mid_y(nd), t + 400);
+    render(t + 410);
+    CHECK(U.frame.asks == POD_ASKS_NEEDS);
+    o = t_(false, mid_x(nd), mid_y(nd), t + 450);
+    CHECK(o.fx == POD_FX_ASK && !strcmp(o.agent, "a1") && !strcmp(o.row, "needs") && U.asks_needs == 0);
+    pod_ui_ask_went(&U, "needs");
+    CHECK(U.asks_status == 0 && U.asks_needs == 1);
+    CHECK(top()->view == POD_V_TALK && U.nav.sending && !strcmp(U.nav.sent_agent, "a1"));
+}
+
+// A finger that slides off the button sends nothing: the press goes, the two stay open.
+static void asks_slide_off_sends_nothing(void) {
+    const uint32_t t = asks_opened(1);
+    const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+    const int x = mid_x(st), y = mid_y(st);
+    t_(true, x, y, t + 400);
+    bool c = false;
+    CHECK(pod_ui_touch(&U, true, x + 120, y, t + 440, &c).fx == POD_FX_NONE && c);   // off it: no longer pressed
+    render(t + 450);
+    CHECK(U.frame.asks == POD_ASKS_OPEN);
+    CHECK(t_(false, x + 120, y, t + 480).fx == POD_FX_NONE);
+    CHECK(U.ask_open && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
+    CHECK(U.asks_status == 0 && U.asks_needs == 0 && U.asks_closed == 0);
+}
+
+// A tap elsewhere closes the two and does nothing more: no recording, no scroll. The next tap there talks again.
+static void asks_tap_elsewhere_closes(void) {
+    const uint32_t t = asks_opened(1);
+    CHECK(tap_(620, 560, t + 400).fx == POD_FX_NONE);
+    CHECK(!U.ask_open && top()->view == POD_V_AGENT && !pod_ui_talking(&U) && !U.hands_free && U.asks_closed == 1);
+    render(t + 500);
+    CHECK(U.frame.asks == POD_ASKS_ON && find(POD_A_PET) && !find(POD_A_ASK));
+    pod_out_t o = tap_(620, 560, t + 600);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2"));
+}
+
+// What else a contact there would do it does not while they are open: it only closes them. A tap on the header opens no
+// app, a swipe up from the bottom zone goes not Home, a tap on the Needs you band opens no card, one on the toast no
+// Notices. The same contact once they are closed does each.
+static void asks_elsewhere_only_closes(void) {
+    uint32_t t = asks_opened(1);
+    CHECK(tap_(360, 20, t + 400).fx == POD_FX_NONE);   // the header
+    CHECK(!U.ask_open && U.asks_closed == 1 && U.nav.depth == 3 && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
+    render(t + 500);
+    CHECK(tap_(360, 20, t + 600).fx == POD_FX_AGENT_OPEN);
+    t = asks_opened(1);
+    swipe(360, 700, 360, 560, t + 400);   // up from the bottom zone
+    CHECK(!U.ask_open && U.asks_closed == 1 && U.nav.depth == 3 && top()->view == POD_V_AGENT && sc_events == 0);
+    render(t + 500);
+    swipe(360, 700, 360, 560, t + 600);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    needs_fresh();   // a4's row waits in the band
+    pod_ui_asks_on(&U, true);
+    to_agent(0, 1);
+    const ht_need_t c4 = need_("c4", "a4", HT_NEED_CARD, HT_NEED_VOICE, false);
+    feed(1, &c4, 1000);
+    render(1000);
+    t = asks_hold_here(1000);
+    const pod_hit_t *band = find(POD_A_NEED_BAND);
+    CHECK(band);
+    const int bx = mid_x(band), by = mid_y(band);
+    CHECK(tap_(bx, by, t + 400).fx == POD_FX_NONE);
+    CHECK(!U.ask_open && U.asks_closed == 1 && !pod_ui_card_up(&U) && top()->view == POD_V_AGENT);
+    render(t + 500);
+    CHECK(tap_(bx, by, t + 600).fx == POD_FX_NONE && pod_ui_card_up(&U));
+    asks_screen(1);   // a1's toast over a2's room
+    pod_ui_notify(&U, "a1", POD_TIER_ALERT, true, 1000);
+    render(1000);
+    t = asks_hold_here(1000);
+    const pod_hit_t *toast = find(POD_A_BANNER);
+    CHECK(toast && U.frame.banner);
+    const int tx = mid_x(toast), ty = mid_y(toast);
+    CHECK(tap_(tx, ty, t + 400).fx == POD_FX_NONE);
+    CHECK(!U.ask_open && U.asks_closed == 1 && U.nav.depth == 3 && top()->view == POD_V_AGENT);
+    render(t + 500);
+    CHECK(tap_(tx, ty, t + 600).fx == POD_FX_NONE && top()->view == POD_V_INBOX);
+}
+
+// The link drops while the ask's sending screen waits for its answer: Home, the ask forgotten and counted as failed once,
+// and no "Not sent" when its answer time runs out, nor for an answer of the last link. A drop with no ask out counts none.
+static void asks_link_drop_forgets(void) {
+    const uint32_t t = asks_opened(1);
+    const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+    CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK && pod_ui_ask_sending(&U));
+    const uint32_t due = U.ask_out_ms + POD_ASK_ANSWER_MS;
+    pod_ui_link(&U, false);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_talking(&U) && !U.ask_out[0]);
+    CHECK(U.asks_failed == 1);
+    pod_ui_clock_tick(&U, due);
+    CHECK(!U.notice_on && U.asks_failed == 1);
+    pod_ui_link(&U, true);
+    pod_ui_ask_done(&U, "a2", "status", false, due + 100);
+    CHECK(!U.notice_on && U.asks_failed == 1 && top()->view == POD_V_TABS);
+    pod_ui_link(&U, false);
+    CHECK(U.asks_failed == 1);
+}
+
+// Five seconds with no finger on the glass close the two, and the clock wakes for it.
+static void asks_close_after_five_seconds(void) {
+    const uint32_t t = asks_opened(1);
+    CHECK(pod_ui_wake_ms(&U, t + POD_ASK_IDLE_MS - 10) <= 10);   // whatever the pet's next step
+    pod_ui_clock_tick(&U, t + POD_ASK_IDLE_MS - 1);
+    CHECK(U.ask_open);
+    CHECK(pod_ui_clock_tick(&U, t + POD_ASK_IDLE_MS) && !U.ask_open && U.asks_closed == 1);
+    render(t + POD_ASK_IDLE_MS);
+    CHECK(U.frame.asks == POD_ASKS_ON && find(POD_A_PET));
+}
+
+// A tap on one that lands as their 5 s run out, the glass not yet drawn again, finds them closed and does nothing more:
+// the button its last frame drew neither sends nor talks. The same after the clock's tick closed them.
+static void asks_tap_as_they_close(void) {
+    for (int ticked = 0; ticked < 2; ticked++) {
+        const uint32_t t = asks_opened(1);
+        const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+        CHECK(st);
+        const int x = mid_x(st), y = mid_y(st);
+        if (ticked) CHECK(pod_ui_clock_tick(&U, t + POD_ASK_IDLE_MS) && !U.ask_open);
+        CHECK(t_(true, x, y, t + POD_ASK_IDLE_MS + 10 * ticked).fx == POD_FX_NONE && !U.ask_open && U.asks_closed == 1);
+        CHECK(t_(false, x, y, t + POD_ASK_IDLE_MS + 60).fx == POD_FX_NONE);
+        CHECK(top()->view == POD_V_AGENT && !pod_ui_talking(&U) && !U.hands_free && !U.ask_out[0]);
+    }
+}
+
+// Every other press records as today: a 1 s press off the pet talks on its lift, and so does a quick tap on the pet.
+static void asks_other_presses_still_talk(void) {
+    asks_screen(1);
+    const pod_hit_t *pet = find(POD_A_PET);
+    CHECK(pet && (620 < pet->x || 620 >= pet->x + pet->w));
+    hold_(620, 560, 1000, POD_ASK_HOLD_MS + 200);
+    pod_out_t o = t_(false, 620, 560, 2300);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && !U.ask_open && top()->view == POD_V_TALK);
+    asks_screen(1);
+    pet = find(POD_A_PET);
+    o = tap_(mid_x(pet), mid_y(pet), 1000);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && !U.ask_open && top()->view == POD_V_TALK && U.hands_free);
+}
+
+// Without `ask` in the welcome no pet hit is drawn, and a 1 s hold where the pet stands talks on its lift, as before; a
+// welcome that drops it closes the two that are open.
+static void asks_off_is_today(void) {
+    fresh();
+    to_agent(0, 1);
+    render(1000);
+    CHECK(U.frame.asks == POD_ASKS_OFF && !find(POD_A_PET));
+    hold_(360, 470, 1000, POD_ASK_HOLD_MS + 200);
+    pod_out_t o = t_(false, 360, 470, 2300);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && !U.ask_open);
+    asks_opened(1);
+    pod_ui_asks_on(&U, false);
+    render(2200);
+    CHECK(!U.ask_open && U.frame.asks == POD_ASKS_OFF && !find(POD_A_ASK) && !find(POD_A_PET));
+}
+
+// An agent whose app takes no voice (no POD_CAP_V) takes no ask either: no pet hit, and a hold where the pet stands
+// says where to see it on its lift, as any press in its room. Open ones close when the app stops taking voice.
+static void asks_not_without_voice(void) {
+    fresh();
+    pod_ui_asks_on(&U, true);
+    pod_model_agent_app(&U.model, "a2", "codex", POD_CAP_S | POD_CAP_F);
+    to_agent(0, 1);
+    render(1000);
+    CHECK(U.frame.asks == POD_ASKS_OFF && !find(POD_A_PET));
+    hold_(360, 470, 1000, POD_ASK_HOLD_MS + 200);
+    CHECK(!U.ask_open);
+    CHECK(t_(false, 360, 470, 2300).fx == POD_FX_NONE && !U.ask_open && top()->view == POD_V_AGENT);
+    CHECK(U.notice_on && !strcmp(U.notice, "See it in ChatGPT"));
+    asks_opened(1);
+    pod_model_agent_app(&U.model, "a2", "codex", POD_CAP_S | POD_CAP_F);
+    render(2200);
+    CHECK(!U.ask_open && U.frame.asks == POD_ASKS_OFF && !find(POD_A_ASK));
+}
+
+// The Recap's small pet beside the name: its hold opens the two beside it, and a tap sends for that agent.
+static void asks_recap_small_pet(void) {
+    asks_screen(2);   // a3 is done: its Recap
+    CHECK(top()->view == POD_V_RECAP);
+    const pod_hit_t *pet = find(POD_A_PET);
+    CHECK(pet && pet->x == 16 && pet->w == 150 && pet->h == 150);
+    const int py = pet->y, ph = pet->h;
+    const uint32_t t = asks_opened(2);
+    const pod_hit_t *st = find_arg(POD_A_ASK, 0), *nd = find_arg(POD_A_ASK, 1);
+    CHECK(st && nd && mid_y(st) > py && mid_y(st) < py + ph && mid_x(st) > 166 && mid_x(nd) > mid_x(st));   // beside it
+    pod_out_t o = tap_(mid_x(nd), mid_y(nd), t + 400);
+    CHECK(o.fx == POD_FX_ASK && !strcmp(o.agent, "a3") && !strcmp(o.row, "needs"));
+    CHECK(top()->view == POD_V_TALK && U.nav.sending && U.nav.talk_prev == POD_V_RECAP);
+}
+
+// A swipe that starts on the pet swipes as today, and a drag that starts there scrolls the pane: neither opens the two.
+static void asks_swipe_from_the_pet(void) {
+    asks_screen(0);
+    const pod_hit_t *pet = find(POD_A_PET);
+    const int x = mid_x(pet), y = mid_y(pet);
+    t_(true, x, y, 1000);
+    t_(true, x - 60, y + 2, 1050);
+    t_(true, x - 120, y + 4, 1100);
+    pod_out_t o = t_(false, x - 140, y + 4, 1150);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && o.swipe && !strcmp(o.agent, "a2") && !U.ask_open);
+    asks_screen(0);
+    pet = find(POD_A_PET);
+    t_(true, mid_x(pet), mid_y(pet), 1000);
+    t_(true, mid_x(pet), mid_y(pet) - 40, 1100);
+    hold_(mid_x(pet), mid_y(pet) - 40, 1120, POD_ASK_HOLD_MS);
+    CHECK(t_(false, mid_x(pet), mid_y(pet) - 40, 2300).fx == POD_FX_NONE && !U.ask_open && sc_events > 0);
+}
+
+// Not while the agent asks (no pet hit), during the update, over a card or Talk; open, they close when the screen goes
+// (another agent, another view), the agent comes to ask, the update starts or the glass goes dark.
+static void asks_guards(void) {
+    fresh();
+    pod_ui_asks_on(&U, true);
+    to_agent(1, 0);   // a4 asks
+    render(1000);
+    CHECK(U.frame.asks == POD_ASKS_OFF && !find(POD_A_PET));
+    asks_opened(1);
+    act(POD_A_TABS, 0);
+    render(2200);
+    CHECK(!U.ask_open && U.asks_closed == 1);
+    asks_opened(1);
+    act(POD_A_NEXT, 0);   // a3, on its Recap
+    render(2200);
+    CHECK(!U.ask_open && U.frame.asks == POD_ASKS_ON);
+    asks_opened(1);
+    pod_model_question(&U.model, "a2", "Proceed?");
+    render(2200);
+    CHECK(!U.ask_open && !find(POD_A_ASK) && !find(POD_A_PET));
+    asks_opened(1);   // a2's machine goes offline: they close, and its pet takes no hold
+    ((pod_agent_t *)pod_model_find(&U.model, "a2"))->state = POD_OFFLINE;
+    render(2200);
+    CHECK(!U.ask_open && U.frame.asks == POD_ASKS_OFF && !find(POD_A_ASK) && !find(POD_A_PET));
+    asks_opened(1);   // a Needs you card takes the screen
+    pod_ui_needs_on(&U, true, true, false, 2200);
+    ht_need_t card = need_("c9", "a1", HT_NEED_CARD, HT_NEED_VOICE, true);
+    pod_ui_needs(&U, &card, 1, 2200);
+    CHECK(pod_ui_needs_take(&U, 4200) && pod_ui_card_up(&U));
+    render(4200);
+    CHECK(!U.ask_open && U.frame.asks == POD_ASKS_OFF);
+    asks_opened(1);
+    CHECK(pod_ui_asks_close(&U) && !U.ask_open && !pod_ui_asks_close(&U));   // the glass went dark
+    asks_opened(1);
+    pod_ui_ota(&U, "0.1.0", "0.1.1", 5, false);
+    render(2200);
+    CHECK(!U.ask_open);
+    pod_ui_ota(&U, NULL, NULL, -1, false);
+    render(2300);
+    asks_screen(1);   // a hold that begins on the pet while the update is on does nothing
+    const pod_hit_t *pet = find(POD_A_PET);
+    const int x = mid_x(pet), y = mid_y(pet);
+    pod_ui_ota(&U, "0.1.0", "0.1.1", 5, false);
+    hold_(x, y, 1000, POD_ASK_HOLD_MS);
+    CHECK(!U.ask_open);
+    pod_ui_ota(&U, NULL, NULL, -1, false);
+    asks_screen(1);   // the link drops under the finger: no fan
+    pet = find(POD_A_PET);
+    t_(true, mid_x(pet), mid_y(pet), 1000);
+    pod_ui_link(&U, false);
+    hold_(mid_x(pet), mid_y(pet), 1020, POD_ASK_HOLD_MS);
+    CHECK(!U.ask_open);
+}
+
+// The answer to the ask: not ok, "Not sent" and back on the screen it came from (Talk's sending screen goes); ok, the
+// sending screen stays until the agent's turn begins; none within POD_ASK_ANSWER_MS, as not ok. An answer to another
+// agent or another ask does nothing.
+static void asks_answer(void) {
+    uint32_t t = asks_opened(1);
+    const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+    CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK && top()->view == POD_V_TALK);
+    pod_ui_ask_done(&U, "a2", "needs", false, t + 600);
+    pod_ui_ask_done(&U, "a1", "status", false, t + 600);
+    CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on && U.asks_failed == 0);
+    pod_ui_ask_done(&U, "a2", "status", false, t + 700);
+    CHECK(top()->view == POD_V_AGENT && !U.nav.sending && !pod_ui_talking(&U));
+    CHECK(U.notice_on && !strcmp(U.notice, "Not sent") && U.asks_failed == 1);   // counted once, as failed
+    t = asks_opened(1);
+    st = find_arg(POD_A_ASK, 0);
+    tap_(mid_x(st), mid_y(st), t + 400);
+    pod_ui_ask_done(&U, "a2", "status", true, t + 700);
+    render(t + 800);
+    CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on);
+    pod_ui_ask_done(&U, "a2", "status", false, t + 900);   // answered already: a second answer does nothing
+    CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on);
+    pod_ui_clock_tick(&U, t + 450 + POD_ASK_ANSWER_MS);   // nor does the answer's time
+    CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on && U.asks_failed == 0);
+    // No answer (a daemon that drops the ask): POD_ASK_ANSWER_MS after it went, "Not sent", and the clock wakes for it.
+    t = asks_opened(1);
+    st = find_arg(POD_A_ASK, 1);
+    CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK);   // it goes at t + 450
+    const uint32_t due = t + 450 + POD_ASK_ANSWER_MS;
+    CHECK(pod_ui_wake_ms(&U, due - 10) <= 10);
+    pod_ui_clock_tick(&U, due - 1);
+    CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on);
+    CHECK(pod_ui_clock_tick(&U, due));
+    CHECK(top()->view == POD_V_AGENT && !U.nav.sending && U.notice_on && !strcmp(U.notice, "Not sent") && U.asks_failed == 1);
+    pod_ui_ask_done(&U, "a2", "needs", true, due + 100);   // too late: nothing
+    CHECK(top()->view == POD_V_AGENT && !pod_ui_talking(&U) && U.asks_failed == 1);
+}
+
+// An ask's failure is its own sending screen's alone: a voice sent after it, to that agent or another, keeps its sending
+// screen when the ask's answer time runs out, and no "Not sent" comes over it, nor over a card's Reply. One ask at a time:
+// the pet's hold is not offered while one waits for its answer.
+static void asks_failure_spares_a_voice(void) {
+    for (int other = 0; other < 2; other++) {
+        const uint32_t t = asks_opened(1);   // a2
+        const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+        CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK);
+        const uint32_t due = U.ask_out_ms + POD_ASK_ANSWER_MS;
+        act(POD_A_TABS, 0);   // Home, then a2's room again, or a1's
+        to_agent(0, other ? 0 : 1);
+        render(t + 600);
+        CHECK(tap_(MID_X, MID_Y, t + 700).fx == POD_FX_VOICE_BEGIN);
+        render(t + 800);
+        CHECK(tap_(MID_X, MID_Y, t + 900).fx == POD_FX_VOICE_END && U.nav.sending);
+        pod_ui_clock_tick(&U, due);
+        CHECK(top()->view == POD_V_TALK && U.nav.sending && !strcmp(U.nav.sent_agent, other ? "a1" : "a2"));
+        CHECK(!U.notice_on && !U.ask_out[0]);
+    }
+    // A card's Reply records over Home when the ask's time runs out.
+    uint32_t t = asks_opened(1);
+    const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+    CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK);
+    const uint32_t due = U.ask_out_ms + POD_ASK_ANSWER_MS;
+    act(POD_A_TABS, 0);
+    pod_ui_needs_on(&U, true, true, false, t + 500);
+    ht_need_t card = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    pod_ui_needs(&U, &card, 1, t + 500);
+    CHECK(pod_ui_needs_take(&U, t + 2600) && pod_ui_card_up(&U));   // 2 s after the last touch
+    render(t + 3700);
+    CHECK(tap_(REPLY_TAP, t + 3700).fx == POD_FX_VOICE_BEGIN && pod_ui_replying(&U));
+    pod_ui_clock_tick(&U, due);
+    CHECK(pod_ui_replying(&U) && !U.notice_on && !U.ask_out[0]);
+    // While the ask waits, back in its room: no hold on the pet; it is offered again once the answer came.
+    t = asks_opened(1);
+    st = find_arg(POD_A_ASK, 0);
+    CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK);
+    act(POD_A_TABS, 0);
+    to_agent(0, 1);
+    render(t + 600);
+    CHECK(U.frame.asks == POD_ASKS_OFF && !find(POD_A_PET));
+    pod_ui_ask_done(&U, "a2", "status", true, t + 700);
+    render(t + 800);
+    CHECK(U.frame.asks == POD_ASKS_ON && find(POD_A_PET));
+}
 
 int main(void) {
+    rest_begins_and_ends();
+    rest_shows_the_waiting_card();
+    rest_keeps_the_card_up();
+    rest_not_over_an_update_or_talk();
+    rest_tap_shows_the_waiting_card();
+    rest_gives_way_to_a_row_that_comes_to_wait();
     notify_while_looking();
     overview_pages();
     bottom_up_goes_back();
@@ -4785,6 +4963,7 @@ int main(void) {
     row_gone_closes();
     row_replaced_cancels_contact();
     needs_off();
+    ignore_follows_welcome();
     text_asks();
     link_down_forgets_rows();
     no_toast_over_card();
@@ -4794,15 +4973,25 @@ int main(void) {
     drag_from_button_presses_nothing();
     swipe_turns();
     bottom_edge_aside();
-    x_aside();
+    x_aside_older_daemon();
+    x_ignore_next();
+    x_ignore_notices_row();
+    x_ignore_last();
+    x_ignore_double_tap();
+    x_ignore_frame_in_flight();
+    aside_with_ignore();
     pull_down_nothing();
     tap_letter_opens();
     card_band_tap_opens_no_room();
     tap_pane_row();
+    tap_words_open();
+    tap_over_letter_edge();
+    room_under_letter_swipes();
     dead_time();
     notices_row_opens_page();
     reply_tap();
     clarify_tap();
+    menu_pick_then_send();
     dim_presses_nothing();
     link_down_drops_the_contact();
     link_down_closes_the_card();
@@ -4821,6 +5010,7 @@ int main(void) {
     link_down_ends_the_reply();
     talk_over_ends_reply();
     reply_scene_wakes();
+    ages_past_99_days_wait();
     news_under_card();
     tap_pane_row_own_agent();
     clarify_focus_moves_nothing();
@@ -4849,26 +5039,23 @@ int main(void) {
     band_on_recap();
     band_on_long_recap();
     band_recap_bubble_talks();
-    needs_wakes_for_what_it_draws();
-    needs_clock_scenes_every_frame();
-    needs_still_screens_wait_for_a_feed();
-    needs_lists_scroll();
-    needs_list_follows_the_finger();
-    needs_list_lands_on_cancel();
-    needs_list_drag_stays_with_its_list();
     pets_list_steps_rows();
-    needs_edge_zones();
-    needs_unlinked_stays_calm();
-    needs_root_shows_pages();
-    needs_host_moves_nothing();
-    needs_sent_check();
-    needs_check_takes_no_touch();
-    needs_listening_first_tap_sends();
-    needs_back_button_on_talk_frames();
-    needs_no_toast_over_talk_room();
-    mode_switch_ends_the_toast();
-    needs_band_tap_aborts_the_voice_it_leaves();
-    needs_offline_at_send_aborts();
+    asks_hold_opens_the_two();
+    asks_tap_sends();
+    asks_slide_off_sends_nothing();
+    asks_tap_elsewhere_closes();
+    asks_elsewhere_only_closes();
+    asks_link_drop_forgets();
+    asks_close_after_five_seconds();
+    asks_tap_as_they_close();
+    asks_other_presses_still_talk();
+    asks_off_is_today();
+    asks_not_without_voice();
+    asks_recap_small_pet();
+    asks_swipe_from_the_pet();
+    asks_guards();
+    asks_answer();
+    asks_failure_spares_a_voice();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }

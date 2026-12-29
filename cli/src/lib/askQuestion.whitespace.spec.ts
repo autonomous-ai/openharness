@@ -59,6 +59,6 @@ describe('question parsing through terminal whitespace', () => {
     const padded = parseEngineQuestionPane(engine, raw.split('\n').map(line => line.padEnd(240)).join('\n')) as QuestionView
     expect(original.kind).toBe('question')
     expect(padded).toEqual(original)
-    expect(questionRequestId('same-session', padded)).toBe(questionRequestId('same-session', original))
+    expect(questionRequestId('same-session', padded, '1|a')).toBe(questionRequestId('same-session', original, '1|a'))
   })
 })

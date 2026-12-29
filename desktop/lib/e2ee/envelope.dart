@@ -87,6 +87,10 @@ const Set<String> encryptedDownTypes = {
   'agent_browser_close',
   'fs_list_dir',
   'project_preview',
+  // A clone followed and cancelled from its pane (`state/clone_pane_follow.dart`): the address a
+  // person typed and the repository it clones. A `MACHINE_REQUESTS` type in the CLI.
+  'project_clone_watch',
+  'project_clone_cancel',
   'git_project_info',
   // The harness's branch and pull-request history is a machine RPC too (applicationFrames.ts
   // `MACHINE_REQUESTS`): unsealed, the machine answers E2EE_REQUIRED.
@@ -101,6 +105,19 @@ const Set<String> encryptedDownTypes = {
   'cloud_agents',
   // The trust-group roster swap (`viewer/group_sync.dart`): the keys every member trusts.
   'group_sync',
+  // A computer's Claude Code and Codex accounts (CLI services/accounts.ts): names, emails and folders.
+  // `MACHINE_REQUESTS` types in the CLI.
+  'accounts_list',
+  'accounts_update',
+  'accounts_add',
+  'accounts_remove',
+  'accounts_choices',
+  'accounts_switch',
+  'claude_profiles_list',
+  'claude_profile_link',
+  // Claude Code or Codex signed in on a computer (CLI services/engineProbe.ts): its page, its redirect
+  // and its code.
+  'engine_sign_in',
   'codex_profiles_list',
   'codex_profile_link',
   // Asks the machine to read its OWN agent accounts' usage (cli/src/lib/accountUsage.ts). Missing

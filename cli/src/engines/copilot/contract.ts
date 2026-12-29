@@ -51,3 +51,8 @@ export const COPILOT_HOOK_SETTINGS = {
     "failed": "[hooks] failed to write Copilot hook file:"
   }
 } as const satisfies import('../kit/nativeHookSettings.js').NativeHookSettings
+
+/** The person's prompt is a `user.message` of its own, written as the turn begins, and an Esc writes `abort`
+ *  (normalizer.ts). So the core surely sees its turns, and a Stop presses its key once a turn, never with none open
+ *  (submissionPolicies.ts, #6216). */
+export const TURNS_SEEN = true

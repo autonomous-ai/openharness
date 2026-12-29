@@ -53,10 +53,8 @@ export function daemonAddress(core: Pick<CoreApi, 'daemon'>): Payload {
 }
 
 /** The services, not experiments, that ask how this daemon is reached: the add-ons of a device that is this machine
- *  (services/machineAddonsProcess.ts), for the account's machine id; Hachi's service (services/hachi.ts), which follows
- *  harnesses here and on the owner's other machines as a tool does; and the agent cleanup, which hands what Hachi
- *  started on another machine to the person there (services/hachiHandOver.ts). */
-const DAEMON_ASKERS: ReadonlySet<string> = new Set(['machineAddons', 'hachi', 'agentCleanup'])
+ *  (services/machineAddonsProcess.ts), for the account's machine id. */
+const DAEMON_ASKERS: ReadonlySet<string> = new Set(['machineAddons'])
 
 /** This daemon's address, to those services. Answered before the experiments' check, which would refuse it as
  *  NOT_AN_EXPERIMENT; any other query of theirs is not answered here. */
@@ -119,8 +117,7 @@ export async function answerExperimentQuery(core: Core, experiments: ReadonlySet
       return { ...await core.agents.create(request) }
     }
     case 'stop_turn':
-      if (text(payload.agentId)) core.turns.stop(text(payload.agentId))
-      return {}
+      return { ok: !!text(payload.agentId) && await core.turns.stop(text(payload.agentId), 'program') }
     case 'windows': {
       const frame = payload.frame as Payload | undefined
       // A change notice and nothing else: what the windows hear from the core itself is the core's to say.

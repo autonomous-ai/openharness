@@ -35,9 +35,9 @@
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
 
-// run.sh builds this test twice: as the Pro builds pro_cable.c (CABLE_SCREEN_MODES 1, the default), and as the Max does (0).
-#ifndef CABLE_SCREEN_MODES
-#define CABLE_SCREEN_MODES 1
+// run.sh builds this test twice: as the Pro builds pro_cable.c, and as the Max does (CABLE_BOARD "max").
+#ifndef CABLE_BOARD
+#define CABLE_BOARD "pro"
 #endif
 
 static int checks;
@@ -45,7 +45,8 @@ static int checks;
 
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
-       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_SCREEN, EV_WALL };
+       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST, EV_WAKE, EV_SLEEP,
+       EV_ASK };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -130,7 +131,11 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
 }
 void pro_app_question_close(const char *id, const char *request) { ev_t *e = add(EV_QCLOSE, id); put(e->a, request); }
 void pro_app_focus(const char *id) { add(EV_FOCUS, id); }
-void pro_app_voice_result(int kind, const char *text) { ev_t *e = add(EV_VOICE, NULL); e->n1 = kind; put(e->a, text); }
+void pro_app_voice_result(int kind, const char *text, const char *upload_id)
+{
+    ev_t *e = add(EV_VOICE, upload_id); e->n1 = kind; put(e->a, text);
+}
+void pro_app_toast(const char *text) { ev_t *e = add(EV_TOAST, NULL); put(e->a, text); }
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
 {
     ev_t *e = add(EV_MACHINES, NULL); e->n1 = count; put(e->a, selected);
@@ -154,9 +159,9 @@ static int hint_calls;
 static pod_link_hint_t hint_now;
 void pro_app_link_hint(pod_link_hint_t hint) { hint_calls++; hint_now = hint; }
 static ht_need_t rec_needs[HT_NEEDS_MAX];
-void pro_app_needs(const ht_need_t *rows, int count, int total)
+void pro_app_needs(const ht_need_t *rows, int count)
 {
-    ev_t *e = add(EV_NEEDS, NULL); e->n1 = count; e->n2 = total;
+    ev_t *e = add(EV_NEEDS, NULL); e->n1 = count;
     CHECK(count >= 0 && count <= HT_NEEDS_MAX);
     memcpy(rec_needs, rows, (size_t)count * sizeof *rows);
 }
@@ -165,26 +170,17 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 {
     ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
 }
-// pro_app_talked's calls, outside evs[] as apps_switch's: every new session empties Recents, and the checks that a welcome
-// makes one EV_LINK stay as they are. reset() zeroes the count.
-static int talked_calls;
-// The Inbox mode's feeds: only a build with CABLE_SCREEN_MODES 1 has them, so one with 0 (the Max's) cannot call them.
-#if CABLE_SCREEN_MODES
-void pro_app_screen(bool inbox) { ev_t *e = add(EV_SCREEN, NULL); e->n1 = inbox; }
-void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
+// The pet's asks (#5643): asks_on outside evs[] as needs_on, which every welcome calls too; ask.done in evs[].
+static int asks_on_calls, asks_on_at;
+static bool asks_on_on;
+void pro_app_asks_on(bool on) { asks_on_calls++; asks_on_on = on; asks_on_at = nev; }
+void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ev_t *e = add(EV_ASK, agent); put(e->a, ask); e->n1 = ok; }
+void pro_app_wall(uint32_t epoch_s, int offset_min)
 {
-    ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min; e->n3 = h24;
+    ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min;
 }
-static pod_talked_t rec_talked[POD_TALKED_MAX];   // the rows of the last pro_app_talked: the recents the Pro holds
-static int rec_talked_n = -1;                     // -1: none came
-void pro_app_talked(const pod_talked_t *rows, int n)
-{
-    talked_calls++;
-    CHECK(n >= 0 && n <= POD_TALKED_MAX && (rows || !n));
-    if (n) memcpy(rec_talked, rows, (size_t)n * sizeof *rows);
-    rec_talked_n = n;
-}
-#endif
+void pro_app_host_wake(void) { add(EV_WAKE, NULL); }
+void pro_app_host_sleep(void) { add(EV_SLEEP, NULL); }
 
 // ---- the hello task on a script (hello_run), on the kernel's own delay (1 ms ticks): a wake comes on the tick `t`
 // after the one the task called in, a few µs late by an amount that varies wake to wake, as on the chip. Each wake
@@ -217,10 +213,22 @@ bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len)
 }
 static uint32_t link_corrupt;
 void cable_link_counters(uint32_t *c, uint32_t *d) { *c = link_corrupt; *d = 0; }
+static int updates_sent;   // re-asks the reader's send queue may shed (#5472)
+bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t len)
+{
+    updates_sent++;
+    return cable_link_send(type, payload, len);
+}
 static int nowait_sent;
 bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t len)
 {
     nowait_sent++;
+    return cable_link_send(type, payload, len);
+}
+static int voice_sent;   // the voice sender's own path: its JSON and PCM in its order (#5475)
+bool cable_link_send_voice(uint8_t type, const uint8_t *payload, size_t len)
+{
+    voice_sent++;
     return cable_link_send(type, payload, len);
 }
 bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx) { (void)cb; (void)tick; (void)ctx; return true; }
@@ -280,10 +288,7 @@ bool config_load_muted(void) { return cfg_muted; }
 bool config_save_muted(bool m) { cfg_muted = m; return true; }
 void config_load_voicelang(char *o, size_t n) { snprintf(o, n, "%s", cfg_lang); }
 bool config_save_voicelang(const char *l) { snprintf(cfg_lang, sizeof cfg_lang, "%s", l); return true; }
-static uint8_t cfg_screen;   // 0: no key stored, which reads as pets
-static bool cfg_screen_fails;
-uint8_t config_load_screen(void) { return cfg_screen; }
-bool config_save_screen(uint8_t s) { if (cfg_screen_fails) return false; cfg_screen = s; return true; }
+void config_store_tick(void) {}
 void pro_app_set_brightness(uint8_t level) { panel_level = level; }
 
 // ---- fw_update recorders: this test is about ROUTING, so fw_update.c is not linked (its own test covers the logic) ----
@@ -346,7 +351,7 @@ void fw_update_abort(const char *why) { fw.aborts++; snprintf(fw.why, sizeof fw.
 void fw_update_tick(uint32_t now) { fw.ticks++; fw.now = now; }
 
 // ---- helpers -------------------------------------------------------------------------------------------
-static void reset(void) { nev = 0; nsent = 0; talked_calls = 0; }
+static void reset(void) { nev = 0; nsent = 0; }
 
 static void feed(const char *json)
 {
@@ -407,7 +412,8 @@ static void welcome(void)
 #define NEEDS_ELL "\\u2026"   // U+2026 as a \u escape, 3 B once parsed
 
 // The worst `needs` frame the daemon sends: 8 rows, every field at its limit in three-byte letters (each sent as a \u
-// escape), a `once` of 999999999999 and a `total` of 999. The caller frees it.
+// escape), an `ageS` of 99 days (8553600), a `once` of 999999999999 and a `total` of 999. The caller frees it.
+#define NEEDS_FRAME 8   // the rows the daemon puts in one frame
 static char *needs_worst_frame(void)
 {
     char *s = NULL;
@@ -415,11 +421,11 @@ static char *needs_worst_frame(void)
     FILE *f = open_memstream(&s, &len);
     CHECK(f);
     fputs("{\"t\":\"needs\",\"total\":999,\"items\":[", f);
-    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+    for (int i = 0; i < NEEDS_FRAME; i++) {
         char *id = repeat(NEEDS_ELL, 4), *agent = repeat(NEEDS_ELL, 15), *name = repeat(NEEDS_ELL, 13);
         char *engine = repeat(NEEDS_ELL, 3), *text = repeat(NEEDS_ELL, 79), *where = repeat(NEEDS_ELL, 7);
         fprintf(f, "%s{\"id\":\"%sr%dx\",\"agentId\":\"%sab\",\"name\":\"%s\",\"machine\":\"%s\",\"engine\":\"%sab\","
-                   "\"text\":\"%sab\",\"where\":\"%sab\",\"ageS\":86400,\"kind\":\"card\",\"act\":\"vc\",\"ring\":true,"
+                   "\"text\":\"%sab\",\"where\":\"%sab\",\"ageS\":8553600,\"kind\":\"card\",\"act\":\"vc\",\"ring\":true,"
                    "\"take\":true,\"once\":999999999999,\"app\":\"app-%011d\"}",
                 i ? "," : "", id, i, agent, name, name, engine, text, where, i);
         free(id); free(agent); free(name); free(engine); free(text); free(where);
@@ -429,38 +435,6 @@ static char *needs_worst_frame(void)
     CHECK(strlen(s) <= 8192);   // one frame
     return s;
 }
-
-#if CABLE_SCREEN_MODES
-// The worst `recents` frame: 10 items with every field at its limit (id 47 B, name 39 B as 39 escaped quotes or 13
-// three-byte letters, engine 11 B, host 15 B, the longest state, ageS 86400) and the daemon's `seq`. The caller frees it.
-static char *recents_worst_frame(int seq)
-{
-    char *s = NULL;
-    size_t len = 0;
-    FILE *f = open_memstream(&s, &len);
-    CHECK(f);
-    char *id = repeat("i", 45), *quotes = repeat("\\\"", 39), *letters = repeat("\xE2\x80\xA6", 13);
-    char *engine = repeat("e", 11), *host = repeat("h", 15);
-    fprintf(f, "{\"t\":\"recents\",\"seq\":%d,\"items\":[", seq);
-    for (int i = 0; i < POD_TALKED_MAX; i++)
-        fprintf(f, "%s{\"id\":\"%s%02d\",\"name\":\"%s\",\"engine\":\"%s\",\"host\":\"%s\",\"state\":\"working\","
-                   "\"ageS\":86400}", i ? "," : "", id, i, i % 2 ? letters : quotes, engine, host);
-    fputs("]}", f);
-    fclose(f);
-    free(id); free(quotes); free(letters); free(engine); free(host);
-    return s;
-}
-// Every item of the worst frame, whole.
-static void recents_whole(void)
-{
-    CHECK(rec_talked_n == POD_TALKED_MAX);
-    for (int i = 0; i < POD_TALKED_MAX; i++) {
-        const pod_talked_t *r = &rec_talked[i];
-        CHECK(strlen(r->id) == 47 && strlen(r->name) == 39 && utf8_ok(r->name) && (i % 2 || r->name[38] == '"'));
-        CHECK(strlen(r->engine) == 11 && strlen(r->app) == 15 && r->state == POD_TALKED_WORKING);
-    }
-}
-#endif
 
 static void pro_cable_test_turn_activity(void)
 {
@@ -681,7 +655,6 @@ static void pro_cable_test_ignores_round(void)
         "{\"t\":\"metrics.state\",\"requestId\":\"r\"}",
         "{\"t\":\"workspace.state\"}",
         "{\"t\":\"perf\"}",
-        "{\"t\":\"toast\",\"text\":\"hi\"}",
         "{\"t\":\"models\",\"agentId\":\"a\",\"items\":[]}",
         "{\"t\":\"speech.state\",\"agentId\":\"a\"}",
         "{\"t\":\"wifi.configure\",\"ssid\":\"x\",\"password\":\"y\"}",
@@ -728,6 +701,7 @@ static void pro_cable_test_no_session(void)
     feed("{\"t\":\"machines.begin\"}");
     feed("{\"t\":\"machines.end\"}");
     feed("{\"t\":\"agent.updated\",\"agentId\":\"a1\"}");
+    feed("{\"t\":\"toast\",\"text\":\"Sent to Alpha.\"}");
     CHECK(nev == 0 && nsent == 0);   // no pro_app call, no reply on the wire
     feed("{\"t\":\"ping\"}");
     CHECK(nev == 0 && nsent == 1 && strstr(sent[0], "pong"));   // the link's own keepalive still answers
@@ -764,8 +738,11 @@ static void test_session_machines_library_voice(void)
     feed("{\"t\":\"ping\"}");
     CHECK(nsent == 1 && strstr(sent[0], "pong"));
     reset();
+    updates_sent = 0;
     feed("{\"t\":\"agent.updated\",\"agentId\":\"a\"}");
-    CHECK(nsent == 1 && strstr(sent[0], "agents.list"));
+    CHECK(nsent == 1 && strstr(sent[0], "agents.list") && updates_sent == 1);   // a re-ask: sheddable
+    feed("{\"t\":\"ping\"}");
+    CHECK(nsent == 2 && updates_sent == 1);   // the pong is awaited: never shed
 
     // machines: an identical list is not re-delivered; an update that changes a row is.
     reset();
@@ -841,8 +818,10 @@ static void test_session_machines_library_voice(void)
     CHECK(!pro_cable_send_open("", NULL, false));
     CHECK(nowait_sent == 2);   // both scroll echoes went out without waiting; the open (a tap) may wait
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 3 && strstr(sent[nsent - 1], "player.library.get"));
-    CHECK(pro_cable_voice_pcm((const uint8_t *)"ab", 2) && pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short")
-          && pro_cable_voice_cancel("up1"));
+    voice_sent = 0;
+    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL) && pro_cable_voice_pcm((const uint8_t *)"ab", 2) &&
+          pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
+    CHECK(voice_sent == 5);   // all on the voice sender's own path, never the queue: no PCM frame overtakes its voice.begin
 
     // the link goes quiet for SILENCE_MS: the session ends, and everything the daemon said is withdrawn
     reset();
@@ -890,12 +869,6 @@ static void *parse_heavy(void *arg)
         char *apps = apps_frame(CABLE_APPS_MAX, 23);
         feed(apps);
         free(apps);
-#if CABLE_SCREEN_MODES
-        char *recents = recents_worst_frame(round);
-        feed(recents);
-        free(recents);
-        recents_whole();
-#endif
     }
     free(big); free(needs); free(card); free(id15); free(req23); free(m119);
     CHECK(nev > 10);
@@ -1100,7 +1073,9 @@ static void test_notifications(void)
 
     // notif.read goes out with the token, and never without a valid one.
     reset();
+    updates_sent = 0;
     CHECK(pro_cable_send_notif_read("a", "tok_1-x"));
+    CHECK(updates_sent == 1);   // a read receipt never waits: a full queue drops it (tx_shed), it is no person's action (#5475)
     CHECK(nsent == 1 && strstr(sent[0], "\"t\":\"notif.read\"") && strstr(sent[0], "\"agentId\":\"a\"") && strstr(sent[0], "\"readToken\":\"tok_1-x\""));
     reset();
     CHECK(!pro_cable_send_notif_read("a", "") && !pro_cable_send_notif_read("a", NULL) && !pro_cable_send_notif_read("", "t") &&
@@ -1259,9 +1234,11 @@ static void link_resync_with(const char *welcome_json, bool new_daemon)
     feed(welcome_json); reset();
     now_us += 10000 * 1000;   // clear the previous window
     pro_cable_tick(NULL); CHECK(nsent == 0);                  // counter unchanged
+    updates_sent = 0;
     link_corrupt++; pro_cable_tick(NULL);
-    if (new_daemon) CHECK(nsent == 1 && !strcmp(sent[0], "{\"t\":\"resync\"}"));
-    else CHECK(nsent == 2 && strstr(sent[0], "swarms.list") && strstr(sent[1], "agents.list"));
+    // `resync` names the seqs to replay, so it is never shed; the old refresh is two re-asks.
+    if (new_daemon) CHECK(nsent == 1 && !strcmp(sent[0], "{\"t\":\"resync\"}") && updates_sent == 0);
+    else CHECK(nsent == 2 && strstr(sent[0], "swarms.list") && strstr(sent[1], "agents.list") && updates_sent == 2);
     const int per = nsent;
     reset(); link_corrupt++; now_us += 1999 * 1000; pro_cable_tick(NULL); CHECK(nsent == 0);
     now_us += 1000 * 1000; pro_cable_tick(NULL);               // past 2 s: the pending loss is answered
@@ -2330,6 +2307,16 @@ static void features_needs(void)
                       "\"visit\",\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"settings\"]}") ==
           (CABLE_FEATURE_PLAYER_LIBRARY | CABLE_FEATURE_RESYNC | CABLE_FEATURE_APPS_SWITCH | CABLE_FEATURE_QUESTION_TIER |
            CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
+    CHECK(features_of("{\"features\":[\"needsIgnore\"]}") == CABLE_FEATURE_NEEDS_IGNORE);
+    CHECK(features_of("{\"features\":[\"needs.ignore\",\"needsignore\"]}") == 0);
+    // With needsIgnore after needsText: 14 names, still under the 16 the parser reads.
+    CHECK(features_of("{\"features\":[\"voice.draft\",\"agents.refresh\",\"player.library\",\"resync\",\"form\",\"selection\","
+                      "\"visit\",\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"needsIgnore\","
+                      "\"settings\"]}") ==
+          (CABLE_FEATURE_PLAYER_LIBRARY | CABLE_FEATURE_RESYNC | CABLE_FEATURE_APPS_SWITCH | CABLE_FEATURE_QUESTION_TIER |
+           CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT | CABLE_FEATURE_NEEDS_IGNORE));
+    CHECK(features_of("{\"features\":[\"needs\",\"needsText\",\"needsIgnore\",\"a\",\"b\",\"c\",\"d\",\"e\",\"f\","
+                      "\"g\",\"h\",\"i\",\"j\",\"k\",\"l\",\"m\",\"n\"]}") == 0);
 }
 
 // Every welcome says needs again, before the link of a first one; a keepalive welcome without it turns it off, so the app
@@ -2383,6 +2370,53 @@ static char *quoted(const char *unit, int times)
     return s;
 }
 
+// One frame of list `list`: `count` rows of `row` from the place `offset`, `more` or the last.
+static void needs_part(int list, int offset, int count, bool more, const char *row)
+{
+    char *s = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&s, &len);
+    CHECK(f);
+    fprintf(f, "{\"t\":\"needs\",\"total\":20,\"list\":%d,\"offset\":%d,%s\"items\":[", list, offset, more ? "\"more\":true," : "");
+    for (int i = 0; i < count; i++) fprintf(f, "%s%s", i ? "," : "", row);
+    fputs("]}", f);
+    fclose(f);
+    feed(s);
+    free(s);
+}
+
+// A list of twenty comes in three frames and lands once, whole, with the last (#5826). One with a frame missing, or with
+// another list's, lands nothing: the rows there are stay, and the next whole list is taken.
+static void needs_parts(void)
+{
+    feed(NEEDS_WELCOME);
+    char *a = need_row(0, "\"aa\""), *b = need_row(0, "\"bb\""), *c = need_row(0, "\"cc\"");
+    reset();
+    needs_part(1, 0, 8, true, a);
+    needs_part(1, 8, 8, true, b);
+    CHECK(nev == 0);
+    needs_part(1, 16, 4, false, c);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 20);
+    CHECK(!strcmp(rec_needs[0].id, "aa") && !strcmp(rec_needs[7].id, "aa") && !strcmp(rec_needs[8].id, "bb"));
+    CHECK(!strcmp(rec_needs[15].id, "bb") && !strcmp(rec_needs[16].id, "cc") && !strcmp(rec_needs[19].id, "cc"));
+    reset();
+    needs_part(2, 0, 8, true, a);    // its second is lost
+    needs_part(2, 16, 4, false, c);
+    needs_part(3, 0, 8, true, a);    // its second is lost, and the next list's first
+    needs_part(4, 8, 8, true, b);
+    needs_part(3, 8, 8, true, b);    // nothing of a list that was given up is taken after
+    needs_part(3, 16, 4, false, c);
+    needs_part(5, 0, 8, true, a);    // the last one again: its end came already
+    needs_part(5, 8, 2, false, b);
+    needs_part(5, 8, 2, false, b);
+    CHECK(nev == 1 && evs[0].n1 == 10);
+    reset();
+    needs_part(6, 0, 8, true, a);    // a new list takes the place of a half-built one
+    needs_part(7, 0, 1, false, c);
+    CHECK(nev == 1 && evs[0].n1 == 1 && !strcmp(rec_needs[0].id, "cc"));
+    free(a); free(b); free(c);
+}
+
 static void needs_rows(void)
 {
     feed(NEEDS_WELCOME);
@@ -2393,7 +2427,7 @@ static void needs_rows(void)
          "{\"id\":\"w2\",\"agentId\":\"a2\",\"text\":\"Waiting on you\",\"ageS\":86400,\"kind\":\"wait\",\"act\":\"v\"},"
          "{\"id\":\"p3\",\"agentId\":\"a3\",\"name\":\"Gamma\",\"engine\":\"codex\",\"text\":\"Allow?\",\"where\":\"Terminal\","
          "\"ageS\":7,\"kind\":\"pane\",\"act\":\"xc\",\"ring\":false}]}");
-    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 3 && evs[0].n2 == 4);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 3);
     const ht_need_t *r = rec_needs;
     CHECK(!strcmp(r[0].id, "c1") && !strcmp(r[0].agent, "a1") && !strcmp(r[0].name, "Alpha") && !strcmp(r[0].engine, "claude"));
     CHECK(!strcmp(r[0].text, "Ship it?") && !strcmp(r[0].where, "") && r[0].kind == HT_NEED_CARD);
@@ -2402,6 +2436,15 @@ static void needs_rows(void)
     CHECK(r[1].act == HT_NEED_VOICE && !r[1].ring && !r[1].take);
     CHECK(!strcmp(r[2].id, "p3") && !strcmp(r[2].where, "Terminal") && r[2].kind == HT_NEED_PANE);
     CHECK(r[2].act == HT_NEED_CLARIFY);   // an unknown letter is a later daemon's button: ignored
+    CHECK(r[0].age_s == 0 && r[1].age_s == 86400 && r[2].age_s == 7 && !r[0].got_ms);   // the age kept as sent (#5735)
+    // needsAge (#5735): past a day, to 99 days (25 and 50 of them, and the 99th whole); one second more drops its row.
+    char *d25 = need_row(NEED_AGE, "2160000"), *d50 = need_row(NEED_AGE, "4320000"), *d99 = need_row(NEED_AGE, "8553600");
+    char *d99_1 = need_row(NEED_AGE, "8553601");
+    reset();
+    feedf("{\"t\":\"needs\",\"total\":4,\"items\":[%s,%s,%s,%s]}", d25, d50, d99, d99_1);
+    CHECK(nev == 1 && evs[0].n1 == 3 && rec_needs[0].age_s == 2160000 && rec_needs[1].age_s == 4320000);
+    CHECK(rec_needs[2].age_s == 8553600);
+    free(d25); free(d50); free(d99); free(d99_1);
 
     // A field missing or too long drops its row whole; the good row beside it lands.
     char *id16 = quoted("i", 16), *agent48 = quoted("a", 48), *name40 = quoted("n", 40), *machine40 = quoted("m", 40);
@@ -2409,7 +2452,7 @@ static void needs_rows(void)
     const struct { int key; const char *value; } bad[] = {
         {NEED_ID, "\"\""}, {NEED_ID, id16}, {NEED_ID, NULL}, {NEED_ID, "7"}, {NEED_AGENT, "\"\""}, {NEED_AGENT, agent48},
         {NEED_NAME, name40}, {NEED_MACHINE, machine40}, {NEED_ENGINE, engine12}, {NEED_TEXT, "\"\""}, {NEED_TEXT, text240},
-        {NEED_TEXT, NULL}, {NEED_WHERE, where24}, {NEED_AGE, "-1"}, {NEED_AGE, "86401"}, {NEED_AGE, "\"5\""}, {NEED_AGE, NULL},
+        {NEED_TEXT, NULL}, {NEED_WHERE, where24}, {NEED_AGE, "-1"}, {NEED_AGE, "8553601"}, {NEED_AGE, "\"5\""}, {NEED_AGE, NULL},
         {NEED_KIND, "\"other\""}, {NEED_KIND, NULL}, {NEED_NAME, "3"},
     };
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
@@ -2438,12 +2481,11 @@ static void needs_rows(void)
     feed("{\"t\":\"needs\",\"total\":1}");
     feed("{\"t\":\"needs\",\"total\":1,\"items\":{}}");
     CHECK(nev == 0);
-    // More than 8 rows: the first 8.
+    // More rows than are held: the first HT_NEEDS_MAX.
     char *good = need_row(-1, NULL);
     reset();
-    feedf("{\"t\":\"needs\",\"total\":9,\"items\":[%s,%s,%s,%s,%s,%s,%s,%s,%s]}", good, good, good, good, good, good, good,
-          good, good);
-    CHECK(nev == 1 && evs[0].n1 == HT_NEEDS_MAX && evs[0].n2 == 9);
+    needs_part(1, 0, HT_NEEDS_MAX + 1, false, good);
+    CHECK(nev == 1 && evs[0].n1 == HT_NEEDS_MAX);
     // Without the feature: nothing.
     welcome();
     reset();
@@ -2452,7 +2494,7 @@ static void needs_rows(void)
     free(good);
 }
 
-// All 8 rows of the worst frame land whole (Review Focus 5).
+// All the rows of the worst frame land whole (Review Focus 5).
 static void needs_worst_case(void)
 {
     feed(NEEDS_WELCOME);
@@ -2460,47 +2502,85 @@ static void needs_worst_case(void)
     reset();
     feed(s);
     free(s);
-    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == HT_NEEDS_MAX && evs[0].n2 == 999);
-    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == NEEDS_FRAME);
+    for (int i = 0; i < NEEDS_FRAME; i++) {
         const ht_need_t *r = &rec_needs[i];
         CHECK(strlen(r->id) == 15 && strlen(r->agent) == 47 && strlen(r->name) == 39 && strlen(r->engine) == 11);
         CHECK(strlen(r->text) == 239 && strlen(r->where) == 23 && utf8_ok(r->text) && r->ring && r->take);
-        CHECK(strlen(r->app) == 15 && r->age_s == 86400);
     }
 }
 
-// A row keeps the daemon's `ageS` and when it came, so the screen counts the age on from there (B3).
-static void needs_row_keeps_age_and_receipt(void)
+// An old daemon's row may carry `app` (the Inbox mode read it, #5339): the row lands as the same row without it, and an
+// `ageS` past 99 days still drops it whole.
+static void needs_row_ignores_app(void)
 {
     feed(NEEDS_WELCOME);
-    char *a = need_row(NEED_AGE, "0"), *b = need_row(NEED_AGE, "86400"), *c = need_row(NEED_AGE, "42");
-    now_us += 1234567;   // forward only: the clock never runs back
-    const uint32_t at_ms = (uint32_t)(now_us / 1000);
+    char *with = need_row(NEED_APP, "\"orca\""), *without = need_row(-1, NULL), *old = need_row(NEED_AGE, "8553601");
+    char *old_app = NULL;
+    CHECK(asprintf(&old_app, "%.*s,\"app\":\"orca\"}", (int)strlen(old) - 1, old) > 0);
     reset();
-    feedf("{\"t\":\"needs\",\"total\":3,\"items\":[%s,%s,%s]}", a, b, c);
+    feedf("{\"t\":\"needs\",\"total\":3,\"items\":[%s,%s,%s]}", with, without, old_app);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 2);
+    CHECK(!strcmp(rec_needs[0].id, "ok") && !memcmp(&rec_needs[0], &rec_needs[1], sizeof rec_needs[0]));
+    free(with); free(without); free(old); free(old_app);
+}
+
+// Claude Code's usage-limit menu (#5326): a pane row with act `m` and three whole opts is a menu, its choices in order.
+// Any other opts (none, too many, an unknown key, a label of 0 or 42 B, not objects) leave the pane row it is without
+// them, its act 0: today's "Tap to open". So does `m` on a card.
+#define MENU_ROW(kind, act, opts) "{\"id\":\"u1\",\"agentId\":\"a1\",\"text\":\"Usage limit reached\",\"ageS\":0," \
+                                  "\"kind\":\"" kind "\",\"act\":\"" act "\"" opts "}"
+#define MENU_OPTS ",\"opts\":[{\"key\":\"stop\",\"label\":\"Stop and wait\"},{\"key\":\"wait\",\"label\":" \
+                  "\"Wait, then continue at Dec 17 12:50 PM\"},{\"key\":\"upgrade\",\"label\":\"Upgrade\"}]"
+static void needs_menu_rows(void)
+{
+    feed(NEEDS_WELCOME);
+    reset();
+    feed("{\"t\":\"needs\",\"total\":1,\"items\":[" MENU_ROW("pane", "m", MENU_OPTS) "]}");
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 1);
+    const ht_need_t *r = rec_needs;
+    CHECK(r->kind == HT_NEED_PANE && r->act == HT_NEED_PICK && r->opts == 3 && !r->pick);
+    CHECK(r->opt[0].key == HT_PICK_STOP && !strcmp(r->opt[0].label, "Stop and wait"));
+    CHECK(r->opt[1].key == HT_PICK_WAIT && !strcmp(r->opt[1].label, "Wait, then continue at Dec 17 12:50 PM"));
+    CHECK(r->opt[2].key == HT_PICK_UPGRADE && !strcmp(r->opt[2].label, "Upgrade"));
+    // Fewer choices are a menu too; a label at its 41 B is kept whole.
+    char *label41 = repeat("l", 41), *label42 = repeat("l", 42), *frame = NULL;
+    reset();
+    feedf("{\"t\":\"needs\",\"total\":1,\"items\":[" MENU_ROW("pane", "m", ",\"opts\":[{\"key\":\"upgrade\",\"label\":\"%s\"}]")
+          "]}", label41);
+    CHECK(nev == 1 && rec_needs[0].act == HT_NEED_PICK && rec_needs[0].opts == 1 && strlen(rec_needs[0].opt[0].label) == 41);
+    // Malformed: the row lands as the pane row it is, with no choice.
+    char *long_label = NULL;
+    CHECK(asprintf(&long_label, ",\"opts\":[{\"key\":\"stop\",\"label\":\"%s\"}]", label42) > 0);
+    const char *const bad[] = {
+        "", ",\"opts\":[]", ",\"opts\":{}", ",\"opts\":\"stop\"", ",\"opts\":[1]", ",\"opts\":[{\"key\":\"stop\"}]",
+        ",\"opts\":[{\"label\":\"Stop\"}]", ",\"opts\":[{\"key\":\"later\",\"label\":\"Later\"}]",
+        ",\"opts\":[{\"key\":\"stop\",\"label\":\"\"}]", ",\"opts\":[{\"key\":\"stop\",\"label\":7}]",
+        ",\"opts\":[{\"key\":\"stop\",\"label\":\"Stop\"},{\"key\":\"wait\",\"label\":\"Wait\"},"
+        "{\"key\":\"upgrade\",\"label\":\"Upgrade\"},{\"key\":\"stop\",\"label\":\"Stop\"}]",
+        ",\"opts\":[{\"key\":\"stop\",\"label\":\"Stop\"},{\"key\":\"wait\",\"label\":\"\"}]", long_label,
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        reset();
+        CHECK(asprintf(&frame, "{\"t\":\"needs\",\"total\":1,\"items\":[" MENU_ROW("pane", "m", "%s") "]}", bad[i]) > 0);
+        feed(frame);
+        free(frame);
+        r = rec_needs;
+        CHECK(nev == 1 && evs[0].n1 == 1 && r->kind == HT_NEED_PANE && !r->act && !r->opts);
+        for (int k = 0; k < HT_NEED_OPTS; k++) CHECK(!r->opt[k].label[0]);
+    }
+    // `m` on a card is no menu; opts without `m` are none; other letters beside it keep theirs.
+    reset();
+    feed("{\"t\":\"needs\",\"total\":3,\"items\":[" MENU_ROW("card", "m", MENU_OPTS) ","
+         "{\"id\":\"u2\",\"agentId\":\"a1\",\"text\":\"t\",\"ageS\":0,\"kind\":\"pane\",\"act\":\"\"" MENU_OPTS "},"
+         "{\"id\":\"u3\",\"agentId\":\"a1\",\"text\":\"t\",\"ageS\":0,\"kind\":\"pane\",\"act\":\"vm\"" MENU_OPTS "}]}");
     CHECK(nev == 1 && evs[0].n1 == 3);
-    CHECK(rec_needs[0].age_s == 0 && rec_needs[1].age_s == 86400 && rec_needs[2].age_s == 42);
-    for (int i = 0; i < 3; i++) CHECK(at_ms > 0 && rec_needs[i].got_ms == at_ms);
-    free(a); free(b); free(c);
+    CHECK(!rec_needs[0].act && !rec_needs[0].opts && !rec_needs[1].act && !rec_needs[1].opts);
+    CHECK(rec_needs[2].act == (HT_NEED_VOICE | HT_NEED_PICK) && rec_needs[2].opts == 3);
+    free(label41); free(label42); free(long_label);
 }
 
-// `app` is optional (D15): a row keeps it; without it, not a string or 16 B and more, the row is kept with "".
-static void needs_row_app_optional(void)
-{
-    feed(NEEDS_WELCOME);
-    char *app16 = quoted("p", 16), *app15 = quoted("p", 15);
-    char *with = need_row(NEED_APP, "\"github\""), *without = need_row(-1, NULL), *num = need_row(NEED_APP, "7");
-    char *longer = need_row(NEED_APP, app16), *limit = need_row(NEED_APP, app15);
-    reset();
-    feedf("{\"t\":\"needs\",\"total\":5,\"items\":[%s,%s,%s,%s,%s]}", with, without, num, longer, limit);
-    CHECK(nev == 1 && evs[0].n1 == 5);
-    CHECK(!strcmp(rec_needs[0].app, "github") && !strcmp(rec_needs[1].app, "") && !strcmp(rec_needs[2].app, ""));
-    CHECK(!strcmp(rec_needs[3].app, "") && strlen(rec_needs[4].app) == 15);
-    for (int i = 0; i < 5; i++) CHECK(!strcmp(rec_needs[i].id, "ok"));
-    free(app16); free(app15); free(with); free(without); free(num); free(longer); free(limit);
-}
-
-// The guard's refusal line (`W: frame refused by the guard: <recents|clock|other> · <reason> · <n> B`) since log_clear:
+// The guard's refusal line (`W: frame refused by the guard: <clock|other>, <reason>, <n> B`) since log_clear:
 // the last one, NULL with none.
 static const char *guard_line(void)
 {
@@ -2510,34 +2590,35 @@ static const char *guard_line(void)
         if (!strncmp(log_ring[i], "W: frame refused by the guard: ", 31)) last = log_ring[i];
     return last;
 }
-// The frame's type and the guard's reason, never what the frame says: a name or an id in it is not in the line.
-static void guard_refusal_names_recents_and_tokens(void)
+// The frame's type and the guard's reason, never what the frame says: a name or an id in it is not in the line. An old
+// daemon's `recents` frame is "other", as any frame the Pro does not read.
+static void guard_refusal_names_clock_and_tokens(void)
 {
     char *zeros = repeat("0,", 599), *deep = repeat("[", 40), *line = NULL, *recents = NULL;
     CHECK(asprintf(&recents, "{\"t\":\"recents\",\"items\":[%s0]}", zeros) > 0);   // 600 numbers: over 512 tokens
     log_clear();
     feed(recents);
-    CHECK(asprintf(&line, "W: frame refused by the guard: recents \u00b7 tokens \u00b7 %zu B", strlen(recents)) > 0);
+    CHECK(asprintf(&line, "W: frame refused by the guard: other, tokens, %zu B", strlen(recents)) > 0);
     CHECK(guard_line() && !strcmp(guard_line(), line));
     free(line); free(recents);
 
     const struct { const char *frame, *want; } cases[] = {
-        {"{\"t\":\"clock\",\"v\":%s", "clock \u00b7 depth"},
-        {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",\"v\":%s", "other \u00b7 depth"},
-        {"{\"name\":\"Secret Name\",\"t\":\"recents\",\"v\":%s", "other \u00b7 depth"},   // `t` not first: not peeked
-        {"{\"t\":\"recentsX\",\"v\":%s", "other \u00b7 depth"},
-        {"[\"Secret Name\"]%.0s", "other \u00b7 start"},
-        {"{\"t\":\"clock\"%.0s", "clock \u00b7 unfinished"},
-        {"{\"t\":\"clock\"}}%.0s", "clock \u00b7 trailing"},
-        {"{\"t\":\"clock\",\"v\":[}%.0s", "clock \u00b7 bracket"},
-        {"{\"t\":\"clock\",\"v\":\"a\tb\"}%.0s", "clock \u00b7 control"},
+        {"{\"t\":\"clock\",\"v\":%s", "clock, depth"},
+        {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",\"v\":%s", "other, depth"},
+        {"{\"name\":\"Secret Name\",\"t\":\"recents\",\"v\":%s", "other, depth"},   // `t` not first: not peeked
+        {"{\"t\":\"recentsX\",\"v\":%s", "other, depth"},
+        {"[\"Secret Name\"]%.0s", "other, start"},
+        {"{\"t\":\"clock\"%.0s", "clock, unfinished"},
+        {"{\"t\":\"clock\"}}%.0s", "clock, trailing"},
+        {"{\"t\":\"clock\",\"v\":[}%.0s", "clock, bracket"},
+        {"{\"t\":\"clock\",\"v\":\"a\tb\"}%.0s", "clock, control"},
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         char *frame = NULL;
         CHECK(asprintf(&frame, cases[i].frame, deep) > 0);
         log_clear();
         feed(frame);
-        CHECK(asprintf(&line, "W: frame refused by the guard: %s \u00b7 %zu B", cases[i].want, strlen(frame)) > 0);
+        CHECK(asprintf(&line, "W: frame refused by the guard: %s, %zu B", cases[i].want, strlen(frame)) > 0);
         const char *got = guard_line();
         CHECK(got && !strcmp(got, line));
         CHECK(got && !strstr(got, "ecret") && !strstr(got, "agent") && !strstr(got, "Name"));
@@ -2549,34 +2630,9 @@ static void guard_refusal_names_recents_and_tokens(void)
     memcpy(big, "{\"t\":\"recents\"}", 16);
     log_clear();
     pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_JSON, (const uint8_t *)big, CABLE_JSON_MAX, NULL);
-    CHECK(asprintf(&line, "W: frame refused by the guard: recents \u00b7 size \u00b7 %d B", (int)CABLE_JSON_MAX) > 0);
+    CHECK(asprintf(&line, "W: frame refused by the guard: other, size, %d B", (int)CABLE_JSON_MAX) > 0);
     CHECK(guard_line() && !strcmp(guard_line(), line));
     free(line); free(big); free(zeros); free(deep);
-}
-
-// A refused `recents` frame reaches no handler and is counted as bad: whatever the Pro holds stays as it was.
-static void guard_refusal_keeps_the_last_recents(void)
-{
-    feed(NEEDS_WELCOME);
-#if CABLE_SCREEN_MODES
-    reset();
-    feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"name\":\"Alpha\",\"engine\":\"claude\",\"host\":\"harness\","
-         "\"state\":\"working\",\"ageS\":5}]}");
-    CHECK(talked_calls == 1 && rec_talked_n == 1);
-    pod_talked_t kept[POD_TALKED_MAX];
-    memcpy(kept, rec_talked, sizeof kept);
-#endif
-    char *zeros = repeat("0,", 599);
-    uint32_t b0, b1, u0, u1;
-    pro_cable_counters(&b0, &u0);
-    reset();
-    feedf("{\"t\":\"recents\",\"items\":[%s0]}", zeros);
-    pro_cable_counters(&b1, &u1);
-    CHECK(nev == 0 && nsent == 0 && b1 == b0 + 1 && u1 == u0);
-#if CABLE_SCREEN_MODES
-    CHECK(rec_talked_n == 1 && !memcmp(kept, rec_talked, sizeof kept) && !strcmp(rec_talked[0].id, "a1"));
-#endif
-    free(zeros);
 }
 
 // A frame the guard passes and cJSON refuses is named as the guard's refusals are: its type, its size, never its words.
@@ -2584,13 +2640,13 @@ static void parse_failure_names_the_type(void)
 {
     welcome();
     const struct { const char *frame, *type; } cases[] = {
-        {"{\"t\":\"recents\",\"items\":[{\"id\":\"secret-id\",\"name\":\"Secret Name\"},]}", "recents"},
+        {"{\"t\":\"recents\",\"items\":[{\"id\":\"secret-id\",\"name\":\"Secret Name\"},]}", "other"},
         {"{\"t\":\"clock\",\"epochS\":tru}", "clock"},
         {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",}", "other"},
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         char *line = NULL;
-        CHECK(asprintf(&line, "W: frame did not parse: %s · %zu B", cases[i].type, strlen(cases[i].frame)) > 0);
+        CHECK(asprintf(&line, "W: frame did not parse: %s, %zu B", cases[i].type, strlen(cases[i].frame)) > 0);
         log_clear();
         feed(cases[i].frame);
         CHECK(log_count == 1 && !strcmp(log_ring[0], line) && !strstr(log_ring[0], "ecret"));
@@ -2598,7 +2654,7 @@ static void parse_failure_names_the_type(void)
     }
 }
 
-// ---- the Inbox mode: `screen`, `clock` and `recents` (CABLE_SCREEN_MODES; cable.md sections 1 and 2) ----
+// ---- the hello's settings and the wall clock (cable.md sections 1 and 2; the Pro's and the Max's alike) ----
 
 // The first hello a fresh hello task sends to a host that is there, parsed. The caller deletes it.
 static cJSON *a_hello(void)
@@ -2615,87 +2671,65 @@ static const char *settings_screen(const cJSON *frame)
     return cJSON_IsString(v) ? v->valuestring : NULL;
 }
 
-#if CABLE_SCREEN_MODES
-static void hello_says_clock_and_recents(void)
+// The hello offers the clock (the rest screen shows it) and no `recents`: the Pro has no Recents to fill.
+static void hello_says_clock_not_recents(void)
 {
     cJSON *hello = a_hello();
     const cJSON *clock = cJSON_GetObjectItemCaseSensitive(hello, "clock");
-    const cJSON *recents = cJSON_GetObjectItemCaseSensitive(hello, "recents");
     CHECK(cJSON_IsString(clock) && !strcmp(clock->valuestring, "v1"));
-    CHECK(cJSON_IsString(recents) && !strcmp(recents->valuestring, "v1"));
+    CHECK(cJSON_GetObjectItemCaseSensitive(hello, "recents") == NULL);
     cJSON_Delete(hello);
 }
 
-// The settings in the hello and in settings.state say the stored screen; a Pro with no key stored says pets.
-static void settings_report_screen(void)
+// Neither the hello's settings nor a settings.state has a `screen`: the Pro has one mode, so the menu has nothing to show.
+static void settings_never_report_screen(void)
 {
-    cfg_screen = 0;
     cJSON *hello = a_hello();
-    CHECK(settings_screen(hello) && !strcmp(settings_screen(hello), "pets"));
-    cJSON_Delete(hello);
-    CHECK(config_save_screen(1));
-    hello = a_hello();
-    CHECK(settings_screen(hello) && !strcmp(settings_screen(hello), "inbox"));
+    CHECK(cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(hello, "settings")) && !settings_screen(hello));
     cJSON_Delete(hello);
     welcome();
     reset();
     feed("{\"t\":\"settings.set\"}");
-    CHECK(nsent == 1 && strstr(sent[0], "\"t\":\"settings.state\"") && strstr(sent[0], "\"screen\":\"inbox\""));
-    cfg_screen = 0;
+    CHECK(nsent == 1 && strstr(sent[0], "\"t\":\"settings.state\"") && !strstr(sent[0], "\"screen\""));
 }
 
-// A set saves first, then tells pro_app; settings.state reads the stored value back.
-static void settings_set_screen_inbox_saves_and_calls_pro_app_screen(void)
+// An old app's set that still names a screen: the rest of the set is taken, and nothing else is called.
+static void settings_set_ignores_screen(void)
 {
-    cfg_screen = 0;
     welcome();
     reset();
-    feed("{\"t\":\"settings.set\",\"screen\":\"inbox\"}");
-    CHECK(cfg_screen == 1 && nev == 1 && evs[0].kind == EV_SCREEN && evs[0].n1 == 1);
-    CHECK(nsent == 1 && strstr(sent[0], "\"ok\":true") && strstr(sent[0], "\"screen\":\"inbox\""));
-    reset();
-    feed("{\"t\":\"settings.set\",\"screen\":\"pets\",\"muted\":true}");
-    CHECK(cfg_screen == 0 && nev == 1 && evs[0].kind == EV_SCREEN && evs[0].n1 == 0 && cfg_muted);
-    CHECK(nsent == 1 && strstr(sent[0], "\"ok\":true") && strstr(sent[0], "\"screen\":\"pets\""));
-    // Not saved: the mode stays, and the reply says so with the stored value.
-    cfg_screen_fails = true;
-    reset();
-    feed("{\"t\":\"settings.set\",\"screen\":\"inbox\"}");
-    CHECK(cfg_screen == 0 && nev == 0 && strstr(sent[0], "\"ok\":false") && strstr(sent[0], "\"screen\":\"pets\""));
-    cfg_screen_fails = false;
-    // A set refused for another key changes no screen.
-    reset();
-    feed("{\"t\":\"settings.set\",\"screen\":\"inbox\",\"quiet\":true}");
-    CHECK(cfg_screen == 0 && nev == 0 && strstr(sent[0], "\"ok\":false"));
+    feed("{\"t\":\"settings.set\",\"screen\":\"inbox\",\"brightness\":20}");
+    CHECK(cfg_bright == 51 && panel_level == 51 && nev == 0);
+    CHECK(nsent == 1 && strstr(sent[0], "\"ok\":true") && strstr(sent[0], "\"brightness\":20") && !strstr(sent[0], "\"screen\""));
+    cfg_bright = 220;
+    panel_level = 0;
 }
 
-// Any value but "pets" or "inbox" is ignored: nothing saved, nothing applied, and the rest of the set is taken.
-static void settings_set_screen_other_is_ignored(void)
+// An old daemon's well-formed `recents` frame: the Pro has no Recents, so it is only counted as unknown. No event, no reply.
+static void an_old_daemons_recents_is_unknown(void)
 {
-    cfg_screen = 1;
     welcome();
-    static const char *const others[] = {"\"tv\"", "\"\"", "\"Inbox\"", "1", "true", "null", "[\"pets\"]"};
-    for (unsigned i = 0; i < sizeof others / sizeof others[0]; i++) {
-        reset();
-        feedf("{\"t\":\"settings.set\",\"screen\":%s,\"muted\":false}", others[i]);
-        CHECK(cfg_screen == 1 && nev == 0 && !cfg_muted);
-        CHECK(nsent == 1 && strstr(sent[0], "\"ok\":true") && strstr(sent[0], "\"screen\":\"inbox\""));
-        cfg_muted = true;
-    }
-    cfg_screen = 0;
+    reset();
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"name\":\"Alpha\",\"engine\":\"claude\",\"host\":\"harness\",\"state\":\"working\",\"ageS\":5}]}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(unknown1 == unknown0 + 1 && bad1 == bad0);
+    CHECK(nev == 0 && nsent == 0);
 }
 
-// `clock` {epochS, offsetMin, h24} reaches pro_app whole; a frame with any field out of its range or type is dropped whole.
+// `clock` {epochS, offsetMin, h24} reaches pro_app whole, less h24 (read by nothing); a frame with any field out of its range or
+// type is dropped whole.
 static void clock_frame_reaches_the_model(void)
 {
     welcome();
     reset();
     feed("{\"t\":\"clock\",\"epochS\":1796812920,\"offsetMin\":420,\"h24\":false}");
-    CHECK(nev == 1 && evs[0].kind == EV_WALL && evs[0].n1 == 1796812920 && evs[0].n2 == 420 && evs[0].n3 == 0);
+    CHECK(nev == 1 && evs[0].kind == EV_WALL && evs[0].n1 == 1796812920 && evs[0].n2 == 420);
     reset();   // the range's ends are in it
     feed("{\"t\":\"clock\",\"epochS\":0,\"offsetMin\":-720,\"h24\":true}");
     feed("{\"t\":\"clock\",\"epochS\":4294967295,\"offsetMin\":840,\"h24\":true}");
-    CHECK(nev == 2 && evs[0].n1 == 0 && evs[0].n2 == -720 && evs[0].n3 == 1);
+    CHECK(nev == 2 && evs[0].n1 == 0 && evs[0].n2 == -720);
     CHECK(evs[1].n1 == 4294967295L && evs[1].n2 == 840);
     static const char *const bad[] = {
         "\"epochS\":1796812920,\"offsetMin\":-721,\"h24\":true",
@@ -2715,106 +2749,6 @@ static void clock_frame_reaches_the_model(void)
         feedf("{\"t\":\"clock\",%s}", bad[i]);
         CHECK(nev == 0 && nsent == 0);
     }
-}
-
-// An item of a `recents` frame as the daemon writes it.
-static void recents_item(FILE *f, int i, const char *id, const char *state)
-{
-    fprintf(f, "%s{\"id\":\"%s\",\"name\":\"Agent %d\",\"engine\":\"codex\",\"host\":\"vscode\",\"state\":\"%s\","
-               "\"ageS\":%d}", i ? "," : "", id, i, state, i * 60);
-}
-
-// `recents` {items}: newest first, the whole list replaced. An item with no id, or one too long to keep whole, is dropped
-// and the rest are kept; past 10 none is read.
-static void recents_frame_reaches_the_model(void)
-{
-    static const char *const states[] = {"needs", "working", "done", "idle"};
-    welcome();
-    char *s = NULL;
-    size_t len = 0;
-    FILE *f = open_memstream(&s, &len);
-    CHECK(f);
-    fputs("{\"t\":\"recents\",\"items\":[", f);
-    for (int i = 0; i < 12; i++) {
-        char id[8];
-        snprintf(id, sizeof id, "a%d", i);
-        recents_item(f, i, id, states[i % 4]);
-    }
-    fputs("]}", f);
-    fclose(f);
-    reset();
-    feed(s);
-    free(s);
-    CHECK(talked_calls == 1 && rec_talked_n == POD_TALKED_MAX);
-    for (int i = 0; i < POD_TALKED_MAX; i++) {
-        char id[8], name[16];
-        snprintf(id, sizeof id, "a%d", i);
-        snprintf(name, sizeof name, "Agent %d", i);
-        CHECK(!strcmp(rec_talked[i].id, id) && !strcmp(rec_talked[i].name, name));
-        CHECK(!strcmp(rec_talked[i].engine, "codex") && !strcmp(rec_talked[i].app, "vscode"));
-        CHECK(rec_talked[i].state == (pod_talked_state_t)(i % 4));
-    }
-
-    // No id, an empty one, one that is no text, or one of 48 B: that item goes, the rest stay in their order.
-    char *id48 = repeat("i", 48), *id47 = repeat("i", 47);
-    reset();
-    feedf("{\"t\":\"recents\",\"items\":[{\"name\":\"No id\",\"state\":\"idle\"},{\"id\":\"b1\",\"state\":\"done\"},"
-          "{\"id\":\"\",\"state\":\"idle\"},{\"id\":7,\"state\":\"idle\"},{\"id\":\"%s\"},\"b2\",{\"id\":\"%s\"}]}",
-          id48, id47);
-    CHECK(talked_calls == 1 && rec_talked_n == 2 && !strcmp(rec_talked[0].id, "b1") && !strcmp(rec_talked[1].id, id47));
-    CHECK(rec_talked[0].state == POD_TALKED_DONE && !rec_talked[0].name[0] && !rec_talked[0].app[0]);
-    free(id48); free(id47);
-
-    // A name or an engine too long is cut on a character; a host too long is none, never cut (a cut id names another app).
-    char *name = repeat("\\u00e9", 30), *engine = repeat("e", 20), *host = repeat("h", 16);
-    reset();
-    feedf("{\"t\":\"recents\",\"items\":[{\"id\":\"c1\",\"name\":\"%s\",\"engine\":\"%s\",\"host\":\"%s\",\"state\":\"needs\"}]}",
-          name, engine, host);
-    CHECK(talked_calls == 1 && rec_talked_n == 1 && !strcmp(rec_talked[0].id, "c1") && !rec_talked[0].app[0]);
-    CHECK(strlen(rec_talked[0].name) == 38 && utf8_ok(rec_talked[0].name) && strlen(rec_talked[0].engine) == 11);
-    free(name); free(engine); free(host);
-
-    // An empty list empties Recents; a list that is not an array keeps the last one.
-    reset();
-    feed("{\"t\":\"recents\",\"items\":[]}");
-    CHECK(talked_calls == 1 && rec_talked_n == 0);
-    reset();
-    feed("{\"t\":\"recents\",\"items\":{\"id\":\"d1\"}}");
-    feed("{\"t\":\"recents\"}");
-    CHECK(talked_calls == 0);
-}
-
-// The worst frame passes the guard and lands whole on a numbered session (the parser's stack is measured on it in
-// pro_cable_test_small_stack).
-static void recents_worst_case(void)
-{
-    feed(SEQ_WELCOME);
-    char *s = recents_worst_frame(1);
-    cable_guard_why_t why;
-    CHECK(cable_json_guard((const uint8_t *)s, strlen(s), &why) && why == CABLE_GUARD_OK);
-    uint32_t b0, b1, u0, u1;
-    const uint32_t gaps = pro_cable_seq_gaps();
-    pro_cable_counters(&b0, &u0);
-    rec_talked_n = -1;
-    reset();
-    feed(s);
-    free(s);
-    pro_cable_counters(&b1, &u1);
-    CHECK(talked_calls == 1 && b1 == b0 && u1 == u0 && pro_cable_seq_gaps() == gaps);   // no refusal, and its seq counted
-    recents_whole();
-    end_session();
-}
-
-// A state a later daemon adds, or none, reads as idle.
-static void recents_state_unknown_is_idle(void)
-{
-    welcome();
-    reset();
-    feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"state\":\"asleep\"},{\"id\":\"a2\"},{\"id\":\"a3\",\"state\":3},"
-         "{\"id\":\"a4\",\"state\":\"Working\"},{\"id\":\"a5\",\"state\":\"working\"}]}");
-    CHECK(talked_calls == 1 && rec_talked_n == 5);
-    for (int i = 0; i < 4; i++) CHECK(rec_talked[i].state == POD_TALKED_IDLE);
-    CHECK(rec_talked[4].state == POD_TALKED_WORKING);
 }
 
 // The one line since log_clear, which carries none of the frame's ids, names or text.
@@ -2849,93 +2783,125 @@ static void clock_drop_names_the_field(void)
     CHECK(log_count == 0);
 }
 
-// A `recents` frame that drops items counts them: what it kept and what it dropped (past 10 as well), never which.
-static void recents_drops_are_counted(void)
+// The computer unlocked (#5553): the hello offers `wake`, and the daemon's `wake` reaches pro_app once a session is up,
+// with no reply. Before the welcome, or after the session ended, it is counted as unknown, as any frame.
+static void hello_says_wake(void)
 {
-    welcome();
-    char *id48 = repeat("s", 48);
-    log_clear();
-    feedf("{\"t\":\"recents\",\"items\":[{\"name\":\"Secret Name\"},{\"id\":\"secret-1\",\"name\":\"Secret\"},{\"id\":\"%s\"}]}",
-          id48);
-    CHECK(rec_talked_n == 1 && !strcmp(only_line(), "recents: 1 kept · 2 dropped"));
-    free(id48);
-    char *s = NULL;
-    size_t len = 0;
-    FILE *f = open_memstream(&s, &len);
-    CHECK(f);
-    fputs("{\"t\":\"recents\",\"items\":[", f);
-    for (int i = 0; i < 12; i++) recents_item(f, i, "a1", "idle");
-    fputs("]}", f);
-    fclose(f);
-    log_clear();
-    feed(s);
-    free(s);
-    CHECK(rec_talked_n == POD_TALKED_MAX && !strcmp(only_line(), "recents: 10 kept · 2 dropped"));
-    log_clear();   // nothing dropped: no line
-    feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\"}]}");
-    feed("{\"t\":\"recents\",\"items\":[]}");
-    CHECK(rec_talked_n == 0 && log_count == 0);
-    // A list that is not an array drops the whole frame, the last list kept: the line names the field, as a dropped clock's does
-    static const char *const whole[] = {"{\"t\":\"recents\",\"items\":{\"id\":\"secret-1\",\"name\":\"Secret Name\"}}",
-                                        "{\"t\":\"recents\",\"items\":\"Secret\"}", "{\"t\":\"recents\"}"};
-    for (unsigned i = 0; i < sizeof whole / sizeof whole[0]; i++) {
-        log_clear();
-        reset();
-        feed(whole[i]);
-        CHECK(talked_calls == 0 && !strcmp(only_line(), "recents dropped: items"));
-    }
+    cJSON *hello = a_hello();
+    const cJSON *wake = cJSON_GetObjectItemCaseSensitive(hello, "wake");
+    CHECK(cJSON_IsString(wake) && !strcmp(wake->valuestring, "v1"));
+    cJSON_Delete(hello);
 }
 
-// Recents are the session's: an older daemon sends none, so a new session (after an unplug, or another computer on the
-// live link) starts with none until its daemon sends them. A keepalive welcome keeps them, and the wall clock stays.
-static void a_new_session_clears_recents(void)
+static void wake_in(void)
 {
-    static const char one[] = "{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"state\":\"idle\"}]}";
-    end_session();
-    welcome();
-    feed("{\"t\":\"clock\",\"epochS\":1796812920,\"offsetMin\":0,\"h24\":true}");
-    feed(one);
-    CHECK(rec_talked_n == 1);
+    if (pro_cable_connected()) end_session();
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
     reset();
-    welcome();   // a keepalive
-    CHECK(rec_talked_n == 1 && talked_calls == 0);
-    end_session();
+    feed("{\"t\":\"wake\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0 && unknown1 == unknown0 + 1 && bad1 == bad0);
     welcome();
-    CHECK(rec_talked_n == 0);
-    feed(one);
     reset();
-    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m2\",\"name\":\"Box\"}}");   // another computer on the live link
-    CHECK(rec_talked_n == 0);
-    for (int i = 0; i < nev; i++) CHECK(evs[i].kind != EV_WALL);
+    pro_cable_counters(&bad0, &unknown0);
+    feed("{\"t\":\"wake\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 1 && evs[0].kind == EV_WAKE && nsent == 0 && unknown1 == unknown0 && bad1 == bad0);
+    end_session();
+    reset();
+    feed("{\"t\":\"wake\"}");
+    CHECK(nev == 0 && nsent == 0);
+}
+
+// The computer locked (#5553): the hello says `glass` (the Pro takes `sleep` and never darkens on its own), and the
+// daemon's `sleep` reaches pro_app once a session is up, with no reply. Before the welcome, or after the session ended,
+// it is counted as unknown, as any frame.
+static void hello_says_glass(void)
+{
+    cJSON *hello = a_hello();
+    const cJSON *glass = cJSON_GetObjectItemCaseSensitive(hello, "glass");
+    CHECK(cJSON_IsString(glass) && !strcmp(glass->valuestring, "v1"));
+    cJSON_Delete(hello);
+}
+
+static void sleep_in(void)
+{
+    if (pro_cable_connected()) end_session();
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    reset();
+    feed("{\"t\":\"sleep\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0 && unknown1 == unknown0 + 1 && bad1 == bad0);
+    welcome();
+    reset();
+    pro_cable_counters(&bad0, &unknown0);
+    feed("{\"t\":\"sleep\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 1 && evs[0].kind == EV_SLEEP && nsent == 0 && unknown1 == unknown0 && bad1 == bad0);
+    end_session();
+    reset();
+    feed("{\"t\":\"sleep\"}");
+    CHECK(nev == 0 && nsent == 0);
+}
+
+// A discarded upload is the open one no more (#5666): its late replies are dropped. A cancel of an older upload leaves
+// the open one.
+static void voice_reply_of_a_discarded_upload(void)
+{
+    welcome();
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL) && pro_cable_voice_cancel("up1"));
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"x\"}");
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up1\",\"message\":\"Didn't catch that\"}");
+    CHECK(nev == 0);
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up2", NULL) && pro_cable_voice_abort("up2", "discarded"));
+    reset();
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up2\",\"message\":\"Didn't catch that\"}");
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up2\",\"agentId\":\"a\",\"text\":\"x\"}");
+    CHECK(nev == 0);
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up3", NULL) && pro_cable_voice_cancel("up2"));
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up3\",\"agentId\":\"a\",\"text\":\"x\"}");
+    CHECK(nev == 1 && evs[0].kind == EV_VOICE && !strcmp(evs[0].id, "up3"));
     end_session();
 }
-#else
-// The Max builds pro_cable.c with CABLE_SCREEN_MODES 0: its hello and settings are as before, and a `clock`, `recents` or
-// `screen` from a daemon reaches nothing. Its hello offers the update path (CABLE_HELLO_OTA 1, as run.sh builds it).
-static void max_hello_has_no_clock_recents_or_screen(void)
+
+// An old daemon's live words (#5804): a daemon from before #5804 still streams a Pro's Talk turn and sends voice.partial
+// while it is spoken. The Pro reads that frame no more: nothing reaches pro_app, whatever its shape, and it is counted
+// as any frame the Pro does not use (unknown, the heartbeat's msg_unknown), never as bad. voice.transcript's text draws
+// nothing either: pro_app gets its result alone.
+static void voice_partial_of_an_old_daemon(void)
 {
-    cfg_screen = 1;
+    welcome();
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL));
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    reset();
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":1,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"live\"}");
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":2,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"batch\"}");
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":0,\"text\":7}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0);
+    CHECK(unknown1 == unknown0 + 3 && bad1 == bad0);
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"Open a new pull request.\"}");
+    CHECK(nev == 1 && evs[0].kind == EV_VOICE && evs[0].n1 == PRO_VOICE_OK && !strcmp(evs[0].a, "a") && !strcmp(evs[0].id, "up1"));
+    end_session();
+}
+
+// Both boards build this file (#5320): the hello names the board it was built for and offers the update path.
+static void hello_names_its_board(void)
+{
     cJSON *hello = a_hello();
-    CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "clock") && !cJSON_GetObjectItemCaseSensitive(hello, "recents"));
-    CHECK(cJSON_GetObjectItemCaseSensitive(hello, "settings") && !settings_screen(hello));
-    const cJSON *board = cJSON_GetObjectItemCaseSensitive(hello, "board");   // run.sh builds it with the Max's board
+    const cJSON *board = cJSON_GetObjectItemCaseSensitive(hello, "board");
     const cJSON *ota = cJSON_GetObjectItemCaseSensitive(hello, "ota");
-    CHECK(cJSON_IsString(board) && !strcmp(board->valuestring, "max"));
+    CHECK(cJSON_IsString(board) && !strcmp(board->valuestring, CABLE_BOARD));
     CHECK(cJSON_IsString(ota) && !strcmp(ota->valuestring, "v1"));
     cJSON_Delete(hello);
-    welcome();
-    uint32_t b0, b1, u0, u1;
-    pro_cable_counters(&b0, &u0);
-    reset();
-    feed("{\"t\":\"clock\",\"epochS\":1796812920,\"offsetMin\":0,\"h24\":true}");
-    feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"state\":\"idle\"}]}");
-    pro_cable_counters(&b1, &u1);
-    CHECK(nev == 0 && nsent == 0 && b1 == b0 && u1 == u0 + 2);
-    feed("{\"t\":\"settings.set\",\"screen\":\"pets\"}");
-    CHECK(nev == 0 && cfg_screen == 1 && nsent == 1 && strstr(sent[0], "\"ok\":true") && !strstr(sent[0], "screen"));
-    cfg_screen = 0;
+    end_session();
 }
-#endif
 
 static void needs_text_in(void)
 {
@@ -2960,6 +2926,31 @@ static void needs_text_in(void)
     feed("{\"t\":\"needs.text\",\"id\":\"c1\",\"text\":\"x\"}");
     CHECK(nev == 0);
     free(body); free(id16); free(text960);
+}
+
+// The daemon's toast (#5364): its words reach pro_app_toast, cut to PRO_VERB_BYTES on a codepoint. A toast with no words,
+// or words that are not a string, is refused and counted.
+static void toast_in(void)
+{
+    welcome();
+    reset();
+    feed("{\"t\":\"toast\",\"text\":\"Queued for fix-login.\"}");
+    CHECK(nev == 1 && evs[0].kind == EV_TOAST && !strcmp(evs[0].a, "Queued for fix-login.") && nsent == 0);
+    reset();
+    feedf("{\"t\":\"toast\",\"text\":\"%s\"}", "\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026"
+          "\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026"
+          "\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026"
+          "\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026\\u2026");   // 50 three-byte letters, 150 B
+    CHECK(nev == 1 && evs[0].kind == EV_TOAST && strlen(evs[0].a) == 126);   // 42 whole letters under 128 B
+    for (size_t i = 0; i < 126; i += 3) CHECK(!memcmp(evs[0].a + i, "\xe2\x80\xa6", 3));
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    reset();
+    feed("{\"t\":\"toast\"}");
+    feed("{\"t\":\"toast\",\"text\":7}");
+    feed("{\"t\":\"toast\",\"text\":\"\"}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0 && bad1 == bad0 + 3 && unknown1 == unknown0);
 }
 
 static void clarify_result_in(void)
@@ -3023,7 +3014,9 @@ static void sends_needs(void)
     CHECK(pro_cable_clarify("0123456789abcde", "0123456789abcdefghijklm") && nsent == 2);
 
     reset();
+    updates_sent = 0;
     CHECK(pro_cable_needs_text("c1") && nsent == 1 && !strcmp(sent[0], "{\"t\":\"needs.text\",\"id\":\"c1\"}"));
+    CHECK(updates_sent == 1);   // a re-ask with its own retry: never waits, a full queue drops it (#5475)
     CHECK(!pro_cable_needs_text(NULL) && !pro_cable_needs_text("") && !pro_cable_needs_text("0123456789abcdef"));
     CHECK(pro_cable_needs_text("0123456789abcde") && nsent == 2);
     // Only of a daemon that answers it: both names in its welcome.
@@ -3036,6 +3029,48 @@ static void sends_needs(void)
     end_session();
     CHECK(!pro_cable_needs_text("c1"));
     for (int i = 0; i < nsent; i++) CHECK(!strstr(sent[i], "needs.text"));
+
+    // needs.ignore: only to a daemon that takes it (needs and needsIgnore in its welcome), id 1..15 B.
+#define IGNORE_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}," \
+                       "\"features\":[\"needs\",\"needsText\",\"needsIgnore\"]}"
+    feed(IGNORE_WELCOME);
+    reset();
+    CHECK(pro_cable_needs_ignore_supported());
+    CHECK(pro_cable_needs_ignore("c1") && nsent == 1 && !strcmp(sent[0], "{\"t\":\"needs.ignore\",\"id\":\"c1\"}"));
+    CHECK(!pro_cable_needs_ignore(NULL) && !pro_cable_needs_ignore("") && !pro_cable_needs_ignore("0123456789abcdef"));
+    CHECK(nsent == 1);
+    CHECK(pro_cable_needs_ignore("0123456789abcde") && nsent == 2);
+    reset();
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\"]}");
+    CHECK(!pro_cable_needs_ignore_supported() && !pro_cable_needs_ignore("c1"));
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needsIgnore\"]}");
+    CHECK(!pro_cable_needs_ignore_supported() && !pro_cable_needs_ignore("c1"));
+    feed(NEEDS_WELCOME);
+    CHECK(!pro_cable_needs_ignore_supported() && !pro_cable_needs_ignore("c1"));
+    feed(IGNORE_WELCOME);
+    end_session();
+    CHECK(!pro_cable_needs_ignore_supported() && !pro_cable_needs_ignore("c1"));
+#undef IGNORE_WELCOME
+    for (int i = 0; i < nsent; i++) CHECK(!strstr(sent[i], "needs.ignore"));
+
+    // needs.pick: Send on a menu row, to any daemon that said needs (it names no feature: one that sends an `m` row takes
+    // the pick), exactly {t, id, key}; an id of 1..15 B and a key the menu has, else nothing (#5326).
+    feed(NEEDS_WELCOME);
+    reset();
+    CHECK(pro_cable_needs_pick("u1", "wait") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"needs.pick\",\"id\":\"u1\",\"key\":\"wait\"}"));
+    CHECK(pro_cable_needs_pick("0123456789abcde", "stop") && pro_cable_needs_pick("u1", "upgrade") && nsent == 3);
+    CHECK(!strcmp(sent[2], "{\"t\":\"needs.pick\",\"id\":\"u1\",\"key\":\"upgrade\"}"));
+    CHECK(!pro_cable_needs_pick(NULL, "stop") && !pro_cable_needs_pick("", "stop") &&
+          !pro_cable_needs_pick("0123456789abcdef", "stop"));
+    CHECK(!pro_cable_needs_pick("u1", NULL) && !pro_cable_needs_pick("u1", "") && !pro_cable_needs_pick("u1", "later"));
+    CHECK(nsent == 3);
+    welcome();   // a daemon without needs: none
+    reset();
+    CHECK(!pro_cable_needs_pick("u1", "wait") && nsent == 0);
+    feed(NEEDS_WELCOME);
+    end_session();
+    CHECK(!pro_cable_needs_pick("u1", "wait") && nsent == 0);
 
     feed(NEEDS_WELCOME);
     reset();
@@ -3120,6 +3155,89 @@ static void a_transfer_drops_the_range(void)
     end_session();
 }
 
+// ---- the pet's two asks (#5643) ----
+#define ASK_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"ask\"]}"
+
+// `ask` is a welcome name of its own; with the fourteen a Pro gets it makes fifteen, under the 16 the parser reads.
+static void features_ask(void)
+{
+    CHECK(features_of("{\"features\":[\"ask\"]}") == CABLE_FEATURE_ASK);
+    CHECK(features_of("{\"features\":[\"Ask\",\"asks\",\"ask \",\"ask.done\"]}") == 0);
+    CHECK(features_of("{\"features\":[\"voice.draft\",\"agents.refresh\",\"player.library\",\"resync\",\"form\",\"selection\","
+                      "\"visit\",\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"needsIgnore\","
+                      "\"settings\",\"ask\"]}") ==
+          (CABLE_FEATURE_PLAYER_LIBRARY | CABLE_FEATURE_RESYNC | CABLE_FEATURE_APPS_SWITCH | CABLE_FEATURE_QUESTION_TIER |
+           CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT | CABLE_FEATURE_NEEDS_IGNORE | CABLE_FEATURE_ASK));
+}
+
+// Every welcome says whether it takes `ask`, a keepalive one too, before the link of a first one: an older daemon's turns
+// the pet's hold off.
+static void welcome_asks_on(void)
+{
+    end_session();
+    reset();
+    asks_on_calls = 0;
+    asks_on_at = -1;
+    feed(ASK_WELCOME);
+    CHECK(asks_on_calls == 1 && asks_on_on && asks_on_at == 0);
+    CHECK(nev == 1 && evs[0].kind == EV_LINK);
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\"]}");
+    CHECK(asks_on_calls == 2 && !asks_on_on && nev == 1);
+    feed(ASK_WELCOME);
+    CHECK(asks_on_calls == 3 && asks_on_on);
+}
+
+// The `ask` frame: exactly {t, agentId, ask}, "status" or "needs", for an agent id of 1..47 B; only in a session whose welcome
+// names `ask`, else nothing goes.
+static void sends_ask(void)
+{
+    feed(ASK_WELCOME);
+    reset();
+    CHECK(pro_cable_ask("a1", "status") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"ask\",\"agentId\":\"a1\",\"ask\":\"status\"}"));
+    CHECK(pro_cable_ask("a1", "needs") && nsent == 2 && !strcmp(sent[1], "{\"t\":\"ask\",\"agentId\":\"a1\",\"ask\":\"needs\"}"));
+    char *id47 = repeat("i", 47), *id48 = repeat("i", 48);
+    CHECK(pro_cable_ask(id47, "status") && nsent == 3);
+    CHECK(!pro_cable_ask(id48, "status") && !pro_cable_ask(NULL, "status") && !pro_cable_ask("", "status"));
+    CHECK(!pro_cable_ask("a1", NULL) && !pro_cable_ask("a1", "") && !pro_cable_ask("a1", "Status") &&
+          !pro_cable_ask("a1", "later"));
+    CHECK(nsent == 3);
+    welcome();   // a daemon that does not take it
+    reset();
+    CHECK(!pro_cable_ask("a1", "status") && nsent == 0);
+    feed(ASK_WELCOME);
+    end_session();
+    CHECK(!pro_cable_ask("a1", "status") && nsent == 0);
+    free(id47);
+    free(id48);
+}
+
+// `ask.done` {agentId, ask, ok}: whole, to pro_app; with a field missing, mistyped or out of its bounds, dropped as bad.
+static void ask_done_in(void)
+{
+    feed(ASK_WELCOME);
+    reset();
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"status\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"needs\",\"ok\":false}");
+    CHECK(nev == 2 && evs[0].kind == EV_ASK && !strcmp(evs[0].id, "a1") && !strcmp(evs[0].a, "status") && evs[0].n1 == 1);
+    CHECK(evs[1].kind == EV_ASK && !strcmp(evs[1].id, "a1") && !strcmp(evs[1].a, "needs") && evs[1].n1 == 0);
+    char *id48 = repeat("i", 48);
+    uint32_t bad0, bad1, unknown;
+    pro_cable_counters(&bad0, &unknown);
+    reset();
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"status\"}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"status\",\"ok\":\"yes\"}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"later\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"\",\"ask\":\"status\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"ask\":\"status\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"agent\":\"a1\",\"ask\":\"status\",\"ok\":true}");   // not its key
+    feedf("{\"t\":\"ask.done\",\"agentId\":\"%s\",\"ask\":\"status\",\"ok\":true}", id48);
+    pro_cable_counters(&bad1, &unknown);
+    CHECK(nev == 0 && bad1 == bad0 + 8);
+    free(id48);
+}
+
 int main(void)
 {
     pro_cable_start();   // the lock and the machine table; no tasks run on the host
@@ -3186,29 +3304,32 @@ int main(void)
     features_needs();
     welcome_needs_on();
     needs_rows();
+    needs_parts();
     needs_worst_case();
-    needs_row_keeps_age_and_receipt();
-    needs_row_app_optional();
-    guard_refusal_names_recents_and_tokens();
-    guard_refusal_keeps_the_last_recents();
+    needs_row_ignores_app();
+    needs_menu_rows();
+    guard_refusal_names_clock_and_tokens();
     parse_failure_names_the_type();
-#if CABLE_SCREEN_MODES
-    hello_says_clock_and_recents();
-    settings_report_screen();
-    settings_set_screen_inbox_saves_and_calls_pro_app_screen();
-    settings_set_screen_other_is_ignored();
+    hello_says_clock_not_recents();
+    settings_never_report_screen();
+    settings_set_ignores_screen();
+    an_old_daemons_recents_is_unknown();
     clock_frame_reaches_the_model();
-    recents_frame_reaches_the_model();
-    recents_worst_case();
-    recents_state_unknown_is_idle();
     clock_drop_names_the_field();
-    recents_drops_are_counted();
-    a_new_session_clears_recents();
-#else
-    max_hello_has_no_clock_recents_or_screen();
-#endif
+    hello_names_its_board();
+    voice_reply_of_a_discarded_upload();
+    voice_partial_of_an_old_daemon();
+    hello_says_wake();
+    wake_in();
+    hello_says_glass();
+    sleep_in();
     needs_text_in();
     clarify_result_in();
+    features_ask();
+    welcome_asks_on();
+    sends_ask();
+    ask_done_in();
+    toast_in();
     sends_needs();
     a_gap_names_its_lost_frames();
     two_gaps_in_one_window_send_one_range();
@@ -3216,6 +3337,6 @@ int main(void)
     a_backwards_seq_names_nothing();
     an_old_daemon_gets_the_old_refresh();
     a_transfer_drops_the_range();
-    printf("test_pro_cable (CABLE_SCREEN_MODES %d): %d checks passed\n", CABLE_SCREEN_MODES, checks);
+    printf("test_pro_cable (board %s): %d checks passed\n", CABLE_BOARD, checks);
     return 0;
 }

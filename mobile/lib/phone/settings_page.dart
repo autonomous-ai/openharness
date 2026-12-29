@@ -6,13 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:share_plus/share_plus.dart';
 
-import 'package:harness_mobile/core/app_settings.dart';
 import 'package:harness_mobile/core/app_version.dart';
 import 'package:harness_mobile/demo/sample_mode.dart'
-    show SampleMode, SampleSession, openSampleMode;
+    show SampleExit, SampleMode, SampleSession, openSampleMode;
 import 'package:harness_mobile/core/device_name.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
+import 'package:harness_mobile/logging/app_log.dart';
+import 'package:harness_mobile/logging/log_export.dart';
 import 'package:harness_mobile/measurement/product_measurement.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
@@ -36,12 +37,13 @@ import 'privacy_page.dart';
 import 'privacy_policy.dart';
 import 'welcome/how_it_works.dart';
 import 'welcome/focus_hints.dart';
+import 'welcome/your_computer.dart' show YourComputerPage;
 import 'tty_controls.dart';
 import 'tty.dart';
-import 'usage_entry.dart';
 import 'voice_language.dart';
 import 'voice_language_store.dart';
 import 'account_profile_dialog.dart';
+import 'accounts_page.dart';
 
 /// The phone's Settings tab.
 ///
@@ -53,11 +55,8 @@ import 'account_profile_dialog.dart';
 ///  - **Keyboard shortcuts** is a list of ⌘ combinations for a keyboard that is not there.
 ///  - **Check for updates** belongs to the desktop updater; a phone build is updated by its store.
 ///
-/// **Usage** used to be on that list, for a reason that was true of the desktop reader and not of
-/// the setting: it counts by reading `~/.claude/projects`, `~/.codex` and OpenCode's SQLite file ON
-/// THIS DISK, and a phone has none of them. What a phone can do is ask the machine that does — so
-/// the section is kept, and its row comes from elsewhere: `usage_entry.dart` reads each linked
-/// machine's rate limits over `usage_read`.
+/// **Usage** has no row of its own either: what each account has used is said on Accounts, as each
+/// computer reads it (#6278).
 ///
 /// What a phone shows that the desktop splits across panes:
 ///
@@ -85,9 +84,13 @@ class SettingsPage extends StatelessWidget {
     required this.notifier,
     this.large = true,
     this.appearance,
+    this.logExport = const PhoneLogExport(),
   });
 
   final AppNotifier notifier;
+
+  /// What About ▸ Export logs shares; a test hands in its own folders and share sheet.
+  final PhoneLogExport logExport;
 
   /// What Appearance changes: [appearancePrefsStore] unless a test hands in its own, so a tap there
   /// never writes to the developer's own state file.
@@ -106,6 +109,7 @@ class SettingsPage extends StatelessWidget {
       final body = _Body(
         notifier: notifier,
         appearance: appearance ?? appearancePrefsStore,
+        logExport: logExport,
       );
       return Scaffold(
         backgroundColor: tty.ground,
@@ -161,10 +165,15 @@ class SettingsPage extends StatelessWidget {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.notifier, required this.appearance});
+  const _Body({
+    required this.notifier,
+    required this.appearance,
+    required this.logExport,
+  });
 
   final AppNotifier notifier;
   final AppearancePrefsStore appearance;
+  final PhoneLogExport logExport;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -184,10 +193,11 @@ class _Body extends StatelessWidget {
       SettingsGroup(
         children: [
           _accountRow(context),
-          // ⚠️ Usage sits right under the account, above everything that is set once and left
-          // alone, and that is deliberate: it is the only row here anybody opens twice.
-          // No Stats row: counters this app keeps about itself are nobody's daily question.
-          buildUsageSettingsRow(context, notifier),
+          // ⚠️ Accounts sits right under the account, above everything that is set once and left
+          // alone, and that is deliberate: what is used of each is the one thing here anybody looks
+          // at twice (#6278). No Stats row: counters this app keeps about itself are nobody's daily
+          // question.
+          AccountsSettingsRow(notifier: notifier),
           ?_privacyRow(context),
           _computersRow(context),
           ?_profileRow(context),
@@ -195,9 +205,6 @@ class _Body extends StatelessWidget {
           _signInRow(context),
           _addDeviceRow(context),
           _devicesRow(context),
-          // Under Your devices: a new device on the account is one of the two things a notice
-          // says.
-          ?_notificationsRow(context),
           // The name those computers show when this phone takes a harness over — which makes it
           // a fact about the account's computers, not about how the terminal looks.
           _PhoneNameRow(notifier: notifier),
@@ -209,7 +216,9 @@ class _Body extends StatelessWidget {
       ),
       // How every agent opens: its terminal, or its conversation as chat — see `chat/chat_view.dart`.
       const SettingsCaption('Chat UI'),
-      SettingsGroup(children: [_ChatUiRow()]),
+      SettingsGroup(
+        children: [_ChatUiRow(SampleMode.chatViewOf(context, notifier))],
+      ),
       // ⚠️ **Its own section, not a row under Terminal.** The rows above answer
       // what the pane LOOKS like — face, size, colours. This one answers what the mic HEARS, which is
       // the other half of the terminal and the one people go looking for when
@@ -236,7 +245,7 @@ class _Body extends StatelessWidget {
           if (_sample(context) == null)
             SettingsRow(
               title: 'Try the sample',
-              onTap: () => unawaited(openSampleMode(context)),
+              onTap: () => unawaited(_trySample(context)),
             ),
           SettingsRow(
             title: 'Show the tips again',
@@ -249,6 +258,7 @@ class _Body extends StatelessWidget {
         children: [
           const _VersionRow(),
           const _BuildRow(),
+          _ExportLogsRow(logExport),
           // The stores want the policy reachable from inside the app — see [kPrivacyPolicyUrl].
           SettingsRow(
             title: 'Privacy Policy',
@@ -258,6 +268,17 @@ class _Body extends StatelessWidget {
       ),
     ],
   );
+
+  /// The sample, and when its closing card's Set up my computer left it, the page that says how
+  /// — the one Computers ▸ Add computer opens — rather than back here (#6230).
+  Future<void> _trySample(BuildContext context) async {
+    final exit = await openSampleMode(context);
+    if (exit != SampleExit.setUp || !context.mounted) return;
+    unawaited(
+      Navigator.of(context)
+          .push(phoneRoute((_) => YourComputerPage(notifier: notifier))),
+    );
+  }
 
   void _showTipsAgain(BuildContext context) {
     unawaited(FocusHintsSeen.shared.forget());
@@ -367,11 +388,6 @@ class _Body extends StatelessWidget {
         Navigator.of(context)
             .push(phoneRoute((_) => DevicesPage(notifier: notifier))),
   );
-
-  /// Not in the sample, whose notices go nowhere.
-  Widget? _notificationsRow(BuildContext context) => _sample(context) == null
-      ? NotificationsSettingsRow(notices: notifier.agentNotices.system)
-      : null;
 
   /// Who is signed in — or, in sample mode, which has no account to show or sign out of, the
   /// way back out of it.
@@ -597,14 +613,18 @@ class _Avatar extends StatelessWidget {
 /// Settings ▸ Chat UI: every agent opens as chat, or as its terminal. Turning it either way also
 /// clears the agents switched one at a time from their header ([ChatViewStore.setChatByDefault]).
 class _ChatUiRow extends StatelessWidget {
+  const _ChatUiRow(this.store);
+
+  /// The sample's own in the sample ([SampleMode.chatViewOf]).
+  final ChatViewStore store;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: chatViewStore,
+    listenable: store,
     builder: (context, _) {
       AppTheme.watch(context);
-      final on = chatViewStore.chatByDefault;
-      void toggle(bool value) =>
-          unawaited(chatViewStore.setChatByDefault(value));
+      final on = store.chatByDefault;
+      void toggle(bool value) => unawaited(store.setChatByDefault(value));
       return MergeSemantics(
         child: SettingsRow(
           title: 'Open agents in Chat UI',
@@ -637,96 +657,6 @@ class _VoiceLanguageRow extends StatelessWidget {
       );
     },
   );
-}
-
-/// Whether this phone may notify — a harness finishing while the app is away, a new device on the
-/// account ([noticesWhen]) — and the way to turn it on.
-///
-/// ⚠️ **The way back.** The OS asks once by itself, as the first terminal's tips go
-/// (`terminal_page.dart`). A "Don't Allow" there had no way back from inside the app, and the device
-/// notices went with it — the one warning that a key nobody recognises joined the account.
-///
-/// Off, a tap asks the OS: the prompt where it still has one to show, and where it does not (iOS
-/// asks once; Android stops after a refusal or two) the answer is still no, so the way to the
-/// phone's own switch is offered. On, a tap goes straight to that switch. Read again on the way back
-/// from Settings. No value at all where the answer cannot be read (a stand-in notice centre).
-class NotificationsSettingsRow extends StatefulWidget {
-  const NotificationsSettingsRow({super.key, required this.notices});
-
-  /// The phone's notice centre (`AgentAnnouncer.system`).
-  final SystemNotices notices;
-
-  @override
-  State<NotificationsSettingsRow> createState() =>
-      _NotificationsSettingsRowState();
-}
-
-class _NotificationsSettingsRowState extends State<NotificationsSettingsRow>
-    with WidgetsBindingObserver {
-  bool? _on;
-
-  SystemNotices get _notices => widget.notices;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_read());
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  /// Back from the phone's Settings, where the switch is — or from anywhere else it could change.
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_read());
-  }
-
-  Future<void> _read() async {
-    final on = await noticesEnabled(_notices);
-    if (mounted && on != _on) setState(() => _on = on);
-  }
-
-  Future<void> _tap() async {
-    if (_on == true) {
-      await openAppSettings();
-      return;
-    }
-    await _notices.requestPermission();
-    await _read();
-    if (!mounted || _on != false) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: const Text(
-          'Notifications are off for Harness. Turn them on in the phone’s Settings.',
-        ),
-        action: SnackBarAction(
-          label: 'Open Settings',
-          onPressed: () => unawaited(openAppSettings()),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    AppTheme.watch(context);
-    return SettingsRow(
-      key: const ValueKey('settings-notifications'),
-      title: 'Notifications',
-      detail: 'When $noticesWhen.',
-      value: switch (_on) {
-        true => 'On',
-        false => 'Off',
-        null => null,
-      },
-      onTap: () => unawaited(_tap()),
-    );
-  }
 }
 
 /// What this phone is called on another screen's "took control" banner —
@@ -1077,5 +1007,57 @@ class _BuildRow extends StatelessWidget {
       final build = info?.buildNumber ?? '';
       return SettingsRow(title: 'Build', value: build);
     },
+  );
+}
+
+/// One zip of the phone's own logs, to its share sheet (#6301). Nothing is sent by itself.
+class _ExportLogsRow extends StatelessWidget {
+  const _ExportLogsRow(this.export);
+
+  final PhoneLogExport export;
+
+  /// For the process, not for the row: every export writes to the same folder, so one from a second
+  /// Settings page would clear the zip the first one's sheet is sharing.
+  static bool _busy = false;
+
+  Future<void> _share(BuildContext context) async {
+    if (_busy) return;
+    // All read at the tap: the list drops a row scrolled far out of sight, and [context] with it.
+    final page = ModalRoute.of(context)!;
+    final messenger = ScaffoldMessenger.of(context);
+    final box = context.findRenderObject()! as RenderBox;
+    final origin = box.localToGlobal(Offset.zero) & box.size;
+    // Never over another page: the person has left Settings.
+    void say(String words) {
+      if (page.isCurrent) {
+        messenger.showSnackBar(SnackBar(content: Text(words)));
+      }
+    }
+
+    // Only now: what throws above would leave it set until the app restarts.
+    _busy = true;
+    try {
+      final zip = await export.write();
+      if (zip == null) {
+        say('No logs yet');
+      } else if (page.isCurrent) {
+        await export.share(
+          ShareParams(files: [XFile(zip.path)], sharePositionOrigin: origin),
+        );
+      }
+    } catch (error) {
+      // The type alone: a file system error names its path.
+      appLog.warn('logs', 'export failed · ${error.runtimeType}');
+      say("Couldn't export logs");
+    } finally {
+      await export.clear();
+      _busy = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsRow(
+    title: 'Export logs',
+    onTap: () => unawaited(_share(context)),
   );
 }

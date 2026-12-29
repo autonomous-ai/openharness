@@ -117,7 +117,7 @@ jobs:
 
   build-macos:
     needs: prepare
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60   # two notarization submissions per build (zip, then dmg)
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -137,6 +137,9 @@ jobs:
             /scripts/validate-change.py
             /scripts/verify-desktop-release.py
             /mobile/pubspec.lock
+            /scripts/gcs_put_once.py
+            /scripts/gcs_manifest.py
+            /cli/scripts/lib/gcs.sh
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/desktop-flutter
@@ -179,7 +182,7 @@ jobs:
           set -euo pipefail
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           export CDN_ASSET_BASE_URL="https://storage.googleapis.com/${GCS_BUCKET}"
-          python3 scripts/build-macos-variants.py "$VERSION" \
+          python3 -I scripts/build-macos-variants.py "$VERSION" \
             --metadata-prefix "$PREFIX" --artifact-prefix "$PREFIX" \
             --artifact-suffix="-$VERSION-$SHORT_SHA" --verify-downloads \
             --dart-define=HARNESS_DEBUG_SURFACE="$DEBUG_SURFACE" \
@@ -201,11 +204,11 @@ jobs:
         run: |
           set -euo pipefail
           for variant in intel apple-silicon; do
-            artifact=Harness-macos
-            [[ "$variant" != apple-silicon ]] || artifact=Harness-macos-arm64
+            artifact=Tim-macos
+            [[ "$variant" != apple-silicon ]] || artifact=Tim-macos-arm64
             artifact="$artifact-$VERSION-$SHORT_SHA"
             url="https://storage.googleapis.com/${GCS_BUCKET}/${PREFIX}/${artifact}.dmg"
-            sha="$(shasum -a 256 "build/macos-variants/$variant/Harness-macos-${VERSION}.dmg" | awk '{print $1}')"
+            sha="$(shasum -a 256 "build/macos-variants/$variant/tim/Tim-macos-${VERSION}.dmg" | awk '{print $1}')"
             echo "::notice title=macOS ${variant}::${url}"
             {
               echo "### macOS — ${variant} (universal)"

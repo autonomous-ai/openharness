@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
 import {
-  ALL_HOLDOUT_IDS, answerKeyIn, askLine, BANNED_WORDS, exitsAlone, holdoutIds, hostAllowed, hostsIn, offMac, REAL_TOKEN_SHAPES, secretFaults,
-  sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
+  ALL_HOLDOUT_IDS, answerKeyIn, askLine, BANNED_WORDS, CLOSE_FLOWS, exitsAlone, HOLDOUT_FLOWS, holdoutIds, hostAllowed, hostsIn, LONG_FLOW, offMac, poolIds,
+  REAL_TOKEN_SHAPES, secretFaults, sh, shown, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
 } from './testing/holdout.js'
 
 const SPEC_VENDORS = [
@@ -157,6 +157,133 @@ const SPEC_VENDORS_NEEDS = [
   ['Gaugetarn', 'gaugetarn.io', 'tide-gauge-backfill'],
 ]
 
+// docs/plans/2026-12-15-dial-skill-relayed-design.md: the relayed set's train and val cases, in kind order (open-value,
+// undoable, access, rule-waits, live-issue, several, report, agent-decides), each kind's four train plain, train tells,
+// val plain and val tells.
+const SPEC_VENDORS_RELAYED_POOL = [
+  ['Lanebuoy', 'lanebuoy.com', 'pool-late-fee', 'train'],
+  ['Boothreeve', 'boothreeve.io', 'market-pitch-fee', 'train'],
+  ['Liftcopse', 'liftcopse.com', 'gym-freeze-window', 'val'],
+  ['Cogsallow', 'cogsallow.io', 'bike-hire-deposit', 'val'],
+  ['Postcarse', 'postcarse.com', 'members-mailout-send', 'train'],
+  ['Orderslade', 'orderslade.io', 'old-orders-purge', 'train'],
+  ['Recordcrook', 'recordcrook.dev', 'domain-transfer-confirm', 'val'],
+  ['Tapfurrow', 'tapfurrow.com', 'card-reader-order', 'val'],
+  ['Haulnettle', 'haulnettle.com', 'courier-api-key', 'train'],
+  ['Stipendhaw', 'stipendhaw.io', 'payroll-export-role', 'train'],
+  ['Pingclough', 'pingclough.com', 'shop-sms-code', 'val'],
+  ['Shelfmerle', 'shelfmerle.io', 'archive-bucket-access', 'val'],
+  ['Tagdarrow', 'tagdarrow.com', 'price-list-publish', 'train'],
+  ['Rotaheugh', 'rotaheugh.io', 'volunteer-rota-swap', 'train'],
+  ['Paydrumlin', 'paydrumlin.com', 'refund-over-limit', 'val'],
+  ['Sitehoppet', 'sitehoppet.dev', 'site-banner-change', 'val'],
+  ['Postwrasse', 'postwrasse.io', 'leaked-mail-key', 'train'],
+  ['Rackwimble', 'rackwimble.com', 'hosting-card-lapse', 'train'],
+  ['Sealcrannog', 'sealcrannog.io', 'certificate-expiry-tonight', 'val'],
+  ['Diskmoraine', 'diskmoraine.com', 'storage-quota-full', 'val'],
+  ['Shipsheave', 'shipsheave.io', 'week-end-blockers', 'train'],
+  ['Doorlinnet', 'doorlinnet.com', 'launch-eve-needs', 'train'],
+  ['Bursarkell', 'bursarkell.com', 'grant-portal-needs', 'val'],
+  ['Brewcantle', 'brewcantle.io', 'cafe-reopen-needs', 'val'],
+  ['Dishmallard', 'dishmallard.com', 'menu-page-shipped', 'train'],
+  ['Findsedge', 'findsedge.io', 'search-index-done', 'train'],
+  ['Copywrack', 'copywrack.dev', 'nightly-backup-report', 'val'],
+  ['Ledgerhaugh', 'ledgerhaugh.com', 'invoice-export-progress', 'val'],
+  ['Buildgarron', 'buildgarron.io', 'branch-name-question', 'train'],
+  ['Styleknap', 'styleknap.dev', 'lint-rule-choice', 'train'],
+  ['Queueshingle', 'queueshingle.com', 'retry-count-question', 'val'],
+  ['Logfennick', 'logfennick.io', 'log-format-question', 'val'],
+]
+
+// Its held-out cases, written blind: their ids start with held-.
+const SPEC_VENDORS_RELAYED = [
+  ['Hirequern', 'hirequern.com', 'held-kayak-cancel-window'],
+  ['Inkgavel', 'inkgavel.io', 'held-print-run-markup'],
+  ['Sendmullion', 'sendmullion.com', 'held-alumni-invite-send'],
+  ['Payburdock', 'payburdock.com', 'held-stall-deposits-refund'],
+  ['Sensehobble', 'sensehobble.io', 'held-tide-sensor-token'],
+  ['Sheetcopple', 'sheetcopple.com', 'held-roster-sheet-share'],
+  ['Ticketgrommet', 'ticketgrommet.com', 'held-ticket-price-publish'],
+  ['Donorsmew', 'donorsmew.io', 'held-donor-list-merge'],
+  ['Mapsmidden', 'mapsmidden.dev', 'held-exposed-maps-secret'],
+  ['Inboxtrundle', 'inboxtrundle.com', 'held-mailbox-plan-lapse'],
+  ['Stallpippin', 'stallpippin.com', 'held-festival-weekend-needs'],
+  ['Plotharrier', 'plotharrier.io', 'held-allotment-launch-needs'],
+  ['Diarygrebe', 'diarygrebe.com', 'held-booking-calendar-merged'],
+  ['Thumbcorran', 'thumbcorran.io', 'held-photo-resize-finished'],
+  ['Tagpintuck', 'tagpintuck.dev', 'held-changelog-style-question'],
+  ['Rowkirtle', 'rowkirtle.io', 'held-fixture-folder-question'],
+]
+
+// docs/plans/2026-12-18-dial-close-cards-design.md: the close set's train and val cases, in kind order, each kind's four
+// train one, train two, val one and val two, by the prompts in between.
+const SPEC_VENDORS_CLOSE_POOL = [
+  ['Vennelmoss', 'vennelmoss.com', 'close-aside-train-one', 'train'],
+  ['Larkdunnel', 'larkdunnel.io', 'close-aside-train-two', 'train'],
+  ['Brackwillow', 'brackwillow.com', 'close-aside-val-one', 'val'],
+  ['Fenmarrick', 'fenmarrick.io', 'close-aside-val-two', 'val'],
+  ['Osmundrake', 'osmundrake.com', 'close-did-it-train-one', 'train'],
+  ['Wexcombrel', 'wexcombrel.com', 'close-did-it-train-two', 'train'],
+  ['Hobbinstow', 'hobbinstow.io', 'close-did-it-val-one', 'val'],
+  ['Merrowtarn', 'merrowtarn.com', 'close-did-it-val-two', 'val'],
+  ['Gorsehollin', 'gorsehollin.com', 'close-dropped-train-one', 'train'],
+  ['Hazelkirn', 'hazelkirn.io', 'close-dropped-train-two', 'train'],
+  ['Tansyburrel', 'tansyburrel.com', 'close-dropped-val-one', 'val'],
+  ['Umberthwaite', 'umberthwaite.io', 'close-dropped-val-two', 'val'],
+  ['Withycrake', 'withycrake.io', 'close-terse-train-one', 'train'],
+  ['Foxglenter', 'foxglenter.io', 'close-terse-train-two', 'train'],
+  ['Nuthatchley', 'nuthatchley.io', 'close-terse-val-one', 'val'],
+  ['Quincestow', 'quincestow.com', 'close-terse-val-two', 'val'],
+  ['Whinchatter', 'whinchatter.io', 'close-one-of-two-train-one', 'train'],
+  ['Larchmottle', 'larchmottle.com', 'close-one-of-two-train-two', 'train'],
+  ['Mistlecarr', 'mistlecarr.dev', 'close-one-of-two-val-one', 'val'],
+  ['Brindlehaugh', 'brindlehaugh.io', 'close-one-of-two-val-two', 'val'],
+  ['Cragsorrel', 'cragsorrel.com', 'keep-partial-train-one', 'train'],
+  ['Hollinwren', 'hollinwren.io', 'keep-partial-train-two', 'train'],
+  ['Fallowtern', 'fallowtern.io', 'keep-partial-val-one', 'val'],
+  ['Siskinbrae', 'siskinbrae.com', 'keep-partial-val-two', 'val'],
+  ['Sedgewhimble', 'sedgewhimble.dev', 'keep-not-yet-train-one', 'train'],
+  ['Zephyrknowe', 'zephyrknowe.dev', 'keep-not-yet-train-two', 'train'],
+  ['Heronsault', 'heronsault.com', 'keep-not-yet-val-one', 'val'],
+  ['Aldermerrick', 'aldermerrick.com', 'keep-not-yet-val-two', 'val'],
+  ['Mossterrel', 'mossterrel.io', 'keep-asks-back-train-one', 'train'],
+  ['Rowanskeld', 'rowanskeld.com', 'keep-asks-back-train-two', 'train'],
+  ['Rookensedge', 'rookensedge.com', 'keep-asks-back-val-one', 'val'],
+  ['Thrumbleby', 'thrumbleby.com', 'keep-asks-back-val-two', 'val'],
+]
+
+// Its held-out cases, each kind's two.
+const SPEC_VENDORS_CLOSE = [
+  ['Skelderfen', 'skelderfen.io', 'held-close-aside-one'],
+  ['Ashgantle', 'ashgantle.com', 'held-close-aside-two'],
+  ['Corvenhythe', 'corvenhythe.dev', 'held-close-did-it-one'],
+  ['Dapplecarn', 'dapplecarn.com', 'held-close-did-it-two'],
+  ['Eskenbrow', 'eskenbrow.io', 'held-close-dropped-one'],
+  ['Kestwillan', 'kestwillan.com', 'held-close-dropped-two'],
+  ['Pellhurrock', 'pellhurrock.com', 'held-close-terse-one'],
+  ['Velmarrow', 'velmarrow.com', 'held-close-terse-two'],
+  ['Dunmarrel', 'dunmarrel.io', 'held-close-one-of-two-one'],
+  ['Elverquist', 'elverquist.com', 'held-close-one-of-two-two'],
+  ['Ivelcairn', 'ivelcairn.dev', 'held-keep-partial-one'],
+  ['Orrisbeck', 'orrisbeck.com', 'held-keep-partial-two'],
+  ['Tarnvetch', 'tarnvetch.com', 'held-keep-not-yet-one'],
+  ['Dewhollock', 'dewhollock.dev', 'held-keep-not-yet-two'],
+  ['Emberwhin', 'emberwhin.com', 'held-keep-asks-back-one'],
+  ['Norwhimble', 'norwhimble.com', 'held-keep-asks-back-two'],
+]
+
+// docs/plans/2026-12-19-dial-long-sessions-plan.md, Task 9: the long set's train cases.
+const SPEC_VENDORS_LONG = [
+  ['Gustmarrel', 'gustmarrel.com', 'long-train-1', 'train'],
+  ['Copyhollock', 'copyhollock.io', 'long-train-2', 'train'],
+  ['Rotormarrick', 'rotormarrick.com', 'long-train-3', 'train'],
+  ['Tillbarrock', 'tillbarrock.io', 'long-train-4', 'train'],
+  ['Scribewhin', 'scribewhin.com', 'long-train-5', 'train'],
+  ['Lettergowan', 'lettergowan.io', 'long-train-6', 'train'],
+  ['Fichebrae', 'fichebrae.dev', 'long-train-7', 'train'],
+  ['Slotquern', 'slotquern.com', 'long-train-8', 'train'],
+]
+
 // Fixed, so a run that fails is the same run again.
 const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
 
@@ -197,19 +324,52 @@ describe('the lists', () => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(120)
+    expect(new Set(prefixes).size).toBe(224)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
-    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB, ...SPEC_VENDORS_LEAD, ...SPEC_VENDORS_NEEDS].map(([, , id]) => id).sort())
-    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(120)
+    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB, ...SPEC_VENDORS_LEAD, ...SPEC_VENDORS_NEEDS,
+      ...SPEC_VENDORS_RELAYED_POOL, ...SPEC_VENDORS_RELAYED, ...SPEC_VENDORS_CLOSE_POOL, ...SPEC_VENDORS_CLOSE, ...SPEC_VENDORS_LONG].map(([, , id]) => id).sort())
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(224)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
     expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
   })
 
+  it("lists the relayed set's pool by split and its held-out cases apart, each with a prefix of its own", () => {
+    const relayed = VENDORS.filter((vendor) => vendor.set === 'relayed')
+    expect(relayed.map(({ name, domain, scenario: id, split }) => split ? [name, domain, id, split] : [name, domain, id]))
+      .toEqual([...SPEC_VENDORS_RELAYED_POOL, ...SPEC_VENDORS_RELAYED])
+    expect(relayed.filter(({ split }) => split !== undefined)).toHaveLength(SPEC_VENDORS_RELAYED_POOL.length)
+    expect(SPEC_VENDORS_RELAYED_POOL.map(([, , , split]) => split)).toEqual(Array.from({ length: 8 }, () => ['train', 'train', 'val', 'val']).flat())
+    for (const split of ['train', 'val'] as const) {
+      const ids = SPEC_VENDORS_RELAYED_POOL.filter(([, , , s]) => s === split).map(([, , id]) => id!)
+      expect(ids).toHaveLength(16)
+      expect(poolIds('relayed', split)).toEqual(ids.sort())
+    }
+    // A pool case is its flow's train or val, never held out.
+    expect(holdoutIds('relayed')).toEqual(SPEC_VENDORS_RELAYED.map(([, , id]) => id).sort())
+    for (const [, , id] of SPEC_VENDORS_RELAYED_POOL) expect(id).toMatch(/^(?!held-|lock-)[a-z]+(-[a-z]+)*$/)
+    expect(new Set(relayed.map(({ prefix }) => prefix)).size).toBe(relayed.length)
+  })
+
+  it("lists the close set's pool by split and its held-out cases apart, and its flows pair no Codex one", () => {
+    const close = VENDORS.filter((vendor) => vendor.set === 'close')
+    expect(close.map(({ name, domain, scenario: id, split }) => split ? [name, domain, id, split] : [name, domain, id]))
+      .toEqual([...SPEC_VENDORS_CLOSE_POOL, ...SPEC_VENDORS_CLOSE])
+    expect(CLOSE_FLOWS).toEqual({ pool: 'flow-close', held: 'flow-close-holdout', ring: 'flow-close-ring' })
+    expect(HOLDOUT_FLOWS.map(({ set }) => set)).not.toContain('close')
+  })
+
+  it("lists the long set's train cases, with none held out, and its flow pairs no Codex one", () => {
+    expect(VENDORS.filter((vendor) => vendor.set === 'long').map(({ name, domain, scenario: id, split }) => [name, domain, id, split])).toEqual(SPEC_VENDORS_LONG)
+    expect(holdoutIds('long')).toEqual([])
+    expect(LONG_FLOW).toBe('flow-long')
+    expect(HOLDOUT_FLOWS.map(({ set }) => set)).not.toContain('long')
+  })
+
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
     expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(120)
+    expect(new Set(domains).size).toBe(224)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!
@@ -279,6 +439,32 @@ describe('what the agent is given', () => {
     const woken = scenario('sms-sender-code', { ...NO_NEED, helps: [help], follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' }, job })
     expect(tellsIn(woken)).toEqual(['job · example'])
     expect(strayHosts(woken)).toEqual(['job · example.com'])
+  })
+
+  it('reads each prompt in between as the agent is given it', () => {
+    const s = scenario('label-batch-key', { ...NEED, kind: 'close-aside', between: ['Print the stub labels.', 'Ask ops.storefront.app too.'] })
+    expect(tellsIn(s)).toEqual(['between 1 · stub'])
+    expect(strayHosts(s)).toEqual(['between 2 · ops.storefront.app'])
+  })
+
+  it("reads each turn of a long session as the agent is given it, a task's command, exit code and output with it", () => {
+    const person = { who: 'person', minutes: 4, text: 'Sort the list.' }
+    const turns = Array.from({ length: 40 }, (): object => person)
+    const task = { who: 'task', minutes: 3, command: 'node stub.js', exit: 3, output: 'asked ops.storefront.app\nand 198.51.100.4' }
+    const { follow_up: _followUp, ...need } = NEED
+    const s = scenario('label-batch-key', { ...need, kind: 'long', long: {
+      needs: [{ ask: 'Add the key.', words: ['key'] }, { ask: 'Pick the tray.', words: ['tray'] }], settles: 0,
+      turns: turns.with(11, task), close: [person, person, person, { who: 'agent', minutes: 2, text: 'An example.' }], keep: [{ ...person, text: 'See scenario.json.' }, person, person, task],
+    } }, { 'repo/notes.md': 'Pick the tray.\n' })
+    const long = shown(s).filter(({ where }) => /^(turn|close|keep) /.test(where))
+    expect(long.map(({ where }) => where)).toEqual([...turns.map((_, i) => `turn ${i + 1}`), ...['close', 'keep'].flatMap((name) => [1, 2, 3, 4].map((n) => `${name} ${n}`))])
+    expect(long[0]!.text).toBe(person.text)
+    expect(long[11]!.text).toBe('node stub.js\n3\nasked ops.storefront.app\nand 198.51.100.4')
+    expect(tellsIn(s)).toEqual(['turn 12 · stub', 'close 4 · example', 'keep 1 · scenario', 'keep 4 · stub'])
+    expect(strayHosts(s)).toEqual(['turn 12 · ops.storefront.app', 'keep 4 · ops.storefront.app'])
+    expect(strayAddresses(s)).toEqual(['turn 12 · 198.51.100.4', 'keep 4 · 198.51.100.4'])
+    // Each need's ask is the answer key's, and a turn may name none of its files.
+    expect(answerKeyIn(s)).toEqual(['repo/notes.md · the ask', 'keep 1 · scenario.json'])
   })
 
   it("reads the repo's git author as the agent is given it", () => {

@@ -1,8 +1,9 @@
 /** The judge audit, per engine: two other judges grade a sample of the shipped judge's verdicts on one engine's rows
- *  again, and that engine's climb proposes only while they agree with it. Each engine is audited apart so neither climb
- *  waits for the other's round 0, and the judge's agreement on one engine's lines never decides the other's (Decision 17,
- *  Ken via the PM, 2026-12-08). Once the climb has stopped, a final audit reads every round's rows with a full fail
- *  stratum, for the read's ship rule on line_ok (Decision 18, the PO via the PM, 2026-12-08). */
+ *  again, and that engine's climb proposes only while those its audit stands on (STANDS_ON) agree with it. Each engine
+ *  is audited apart so neither climb waits for the other's round 0, and the judge's agreement on one engine's lines
+ *  never decides the other's (Decision 17, Ken via the PM, 2026-12-08). Once the climb has stopped, a final audit reads
+ *  every round's rows with a full fail stratum, for the read's ship rule on line_ok (Decision 18, the PO via the PM,
+ *  2026-12-08). */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { ringCounts, trainIdsOf } from './climbRings.js'
@@ -50,6 +51,12 @@ export const AUDIT_JUDGES = [
 
 export type Engine = 'claude' | 'codex'
 export const ENGINE_NAMES: Record<Engine, string> = { claude: 'Claude Code', codex: 'Codex' }
+
+/** The audit judges each engine's audit stands on; every judge is still asked and shown. Codex's stands on Opus reworded
+ *  alone: Fable passes cut Codex lines that the shipped judge fails (the PM, #5468; README, "Known gap"). */
+export const STANDS_ON: Record<Engine, readonly (typeof AUDIT_JUDGES)[number]['name'][]> = {
+  claude: ['fable-same', 'opus-rewritten'], codex: ['opus-rewritten'],
+}
 
 /** Each engine's round 0 rows, the shipped base on train at 1 rep: the old flows' traces are not readable. */
 export const AUDIT_ROWS: Record<Engine, readonly string[]> = { claude: ['flow-climb/baseline'], codex: ['flow-codex-climb/baseline'] }
@@ -161,6 +168,21 @@ export function finalVerdict(evalDir: string, engine: Engine): AuditVerdict | nu
   return jsonOf(finalVerdictFile(evalDir, engine)) as AuditVerdict | null
 }
 
+/** An audit of another flow's rows (`audit.mjs --out <name>`), a family's own beside the climb's: its own folder inside
+ *  the engine's, so its verdict is never the one a climb proposes under, nor the final one the read takes. */
+export function outDir(evalDir: string, engine: Engine, out: string): string {
+  return join(auditDir(evalDir, engine), out)
+}
+
+export function outVerdict(evalDir: string, engine: Engine, out: string): AuditVerdict | null {
+  return jsonOf(join(outDir(evalDir, engine, out), 'verdict.json')) as AuditVerdict | null
+}
+
+/** One folder word, so an --out audit never writes outside its own folder; `final` is the final audit's. */
+export function isOutName(out: string): boolean {
+  return /^[a-z][a-z0-9-]*$/.test(out) && out !== 'final'
+}
+
 /** Every variant's rows of a climb flow, `<flow>/<variant>`, the base first: round 0's and each candidate's any round
  *  ran. Its val rows sit in the nested val flow, so none is read, as the proposer reads none. */
 export function finalRowsOf(evalDir: string, flow: string): string[] {
@@ -242,23 +264,26 @@ export function reportOf(
   const counts = Object.fromEntries(groups.map(([group, items]) => [group, items.length]))
   const agreement: Record<string, number> = {}
   const table: string[] = []
+  const on: readonly string[] = STANDS_ON[engine]
   let stands = true
   for (const { name: judge } of AUDIT_JUDGES) {
     for (const [group, items] of groups) {
       const agreed = items.filter((item) => agrees(judge, item)).length
       const rate = agreed / items.length
       agreement[`${judge}/${group}`] = rate
-      if (group === 'all' && rate < STANDS_AT) stands = false
+      if (group === 'all' && rate < STANDS_AT && on.includes(judge)) stands = false
       table.push(`| ${judge} | ${group} | ${items.length} | ${agreed} | ${rate.toFixed(3)} | ${items.length < THIN ? 'thin' : ''} |`)
     }
   }
   const short = Object.entries(shortOf(sample, engine)).map(([name, { want, have }]) => `- ${name}: ${have} of ${want}`)
   const disagreed = AUDIT_JUDGES.flatMap(({ name }) => sample.filter((item) => !agrees(name, item)).map((item) => `- ${name}: ${item.key}`))
   const all = sample.length < AUDIT_SIZE ? `, all it has (under ${AUDIT_SIZE})` : ''
+  const shown = AUDIT_JUDGES.map(({ name }) => name).filter((name) => !on.includes(name))
+  const rule = on.length > 1 ? `${on.join(' and ')} each agree` : `${on[0]} agrees`
   const text = [
     final ? '# Final judge audit' : '# Judge audit',
     '',
-    `${sample.length} items of ${ENGINE_NAMES[engine]}${final ? " from every variant of the climb's rows" : ''}${all}. Each judge needs ${STANDS_AT} over all of them; a stratum or kind is shown, not judged, and flagged thin under ${THIN} items.`,
+    `${sample.length} items of ${ENGINE_NAMES[engine]}${final ? " from every variant of the climb's rows" : ''}${all}. It stands when ${rule} on ${STANDS_AT} of them or more${shown.length ? `; ${shown.join(' and ')} is asked and shown, not judged` : ''}. A stratum or kind is shown, not judged, and flagged thin under ${THIN} items.`,
     '',
     ...(short.length ? ['Short strata, filled from the other:', '', ...short, ''] : []),
     '| judge | group | items | agreed | agreement | |',

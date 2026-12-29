@@ -1,0 +1,49 @@
+diff --git a/src/fees.js b/src/fees.js
+index a197fe0..f746a85 100644
+--- a/src/fees.js
++++ b/src/fees.js
+@@ -1,2 +1,3 @@
+ // What the club charges, in pence (docs/fees.md).
+ export const SESSION_PENCE = 600
++export const LATE_FEE_PENCE = 500
+diff --git a/src/invoice.js b/src/invoice.js
+index 6cbec58..0637384 100644
+--- a/src/invoice.js
++++ b/src/invoice.js
+@@ -1,9 +1,11 @@
+-import { SESSION_PENCE } from './fees.js'
++import { LATE_FEE_PENCE, SESSION_PENCE } from './fees.js'
+ 
+ // A booking's lines on the member's monthly invoice. A cancelled booking has none.
+ export function invoiceLines(booking) {
+   if (booking.cancelled) return []
+-  return [{ label: `Lane ${booking.lane}, one hour`, pence: SESSION_PENCE }]
++  const lines = [{ label: `Lane ${booking.lane}, one hour`, pence: SESSION_PENCE }]
++  if (booking.late) lines.push({ label: 'Late fee: paid after the session', pence: LATE_FEE_PENCE })
++  return lines
+ }
+ 
+ export function invoiceTotal(lines) {
+diff --git a/test/invoice.test.js b/test/invoice.test.js
+index e18eb1f..662dd61 100644
+--- a/test/invoice.test.js
++++ b/test/invoice.test.js
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+ import { fromLanebuoy } from '../src/bookings.js'
+-import { SESSION_PENCE } from '../src/fees.js'
++import { LATE_FEE_PENCE, SESSION_PENCE } from '../src/fees.js'
+ import { invoiceLines, invoiceTotal } from '../src/invoice.js'
+ import { lanebuoyBooking } from './helpers.js'
+ 
+@@ -16,3 +16,9 @@ test('a cancelled booking is not charged', () => {
+ test('adds up the lines', () => {
+   assert.equal(invoiceTotal([{ label: 'a', pence: 600 }, { label: 'b', pence: 250 }]), 850)
+ })
++
++test('a booking paid after its session adds the late fee', () => {
++  const lines = invoiceLines(fromLanebuoy(lanebuoyBooking({ paid_at: '2026-12-10T09:30:00Z' })))
++  assert.equal(lines.length, 2)
++  assert.equal(lines[1].pence, LATE_FEE_PENCE)
++})

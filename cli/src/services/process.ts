@@ -18,6 +18,7 @@ import { heartbeatInterval, type MasterChannel } from '../harnessd/coreLink.js'
 import { isMasterMessage } from '../harnessd/protocol.js'
 import { harnessdEnv } from '../lib/harnessdEnv.js'
 import { errorKind } from '../lib/log.js'
+import { coreLinks } from './coreLinks.js'
 
 type Payload = Record<string, unknown>
 
@@ -103,6 +104,8 @@ const machineOf = (value: unknown): { machineId: string; label: string | null } 
 /** A service running in this process. Its stop may take a moment (the viewers stop their servers). */
 export interface ServiceProcess {
   stop(): void | Promise<void>
+  /** Leave the core and come back to it, as after a restart of the core: it says again what the service starts from. */
+  reconnect?(): void
   /**
    * Its process ends by SIGKILL once every service in it has stopped, rather than by exit: the viewers', whose folder
    * watches run on a worker thread (lib/folderWatches.ts). Node joins every worker as the process exits, and the
@@ -258,6 +261,7 @@ export function runServiceProcess(options: ServiceProcessOptions): ServiceProces
     if (frame.type === 'connected') {
       backoff = initialBackoffMs
       opened = true
+      coreLinks.set(options.name, core)
       log(`[service ${options.name}] connected to the core`)
       options.onConnected?.(core)
       return
@@ -347,6 +351,7 @@ export function runServiceProcess(options: ServiceProcessOptions): ServiceProces
       const wasOpen = socket === ws && opened
       socket = null
       opened = false
+      if (coreLinks.get(options.name) === core) coreLinks.delete(options.name)
       for (const [id, waiting] of pending) { pending.delete(id); waiting.reject(new Error('the core went away')) }
       // The core that asked is gone, and every connection it routed with it: nobody can read these answers.
       for (const closed of answering.keys()) closed.abort()
@@ -371,5 +376,5 @@ export function runServiceProcess(options: ServiceProcessOptions): ServiceProces
   }
 
   dial()
-  return { stop }
+  return { stop, reconnect: () => { try { socket?.close() } catch { /* already closed: it dials again */ } } }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { APP_BUNDLES, APP_IDS, appDisplayName, BUNDLE_APPS, detectApp, detectHost, EXTENSION_TAB, hostDisplayName, inCmux, inHerdr, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
+import { APP_BUNDLES, APP_IDS, appDisplayName, BUNDLE_APPS, detectApp, detectHost, EXTENSION_TAB, hostDisplayName, inCmux, inCterm, inHerdr, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 
 describe('detectHost', () => {
   it.each([
@@ -20,6 +20,8 @@ describe('detectHost', () => {
     [{ __CFBundleIdentifier: 'com.microsoft.VSCode' }, 'vscode'],
     [{ __CFBundleIdentifier: 'com.todesktop.230313mzl4w4u92' }, 'cursor'],
     [{ TERM_PROGRAM: 'vscode', __CFBundleIdentifier: 'com.todesktop.230313mzl4w4u92' }, 'cursor'],
+    [{ TERM_PROGRAM: 'CTerm' }, 'cterm'],
+    [{ __CFBundleIdentifier: 'net.doubletapsoftware.cterm' }, 'cterm'],
     [{ TERM_PROGRAM: 'WarpTerminal' }, 'warp'],
     [{ __CFBundleIdentifier: 'dev.warp.Warp-Stable' }, 'warp'],
     [{ HC_TERMINAL_ID: 't7' }, 'herdr'],
@@ -57,7 +59,13 @@ describe('detectHost', () => {
 
   it('names', () => {
     expect(['orca', 'herdr', 'rex', 'zellij', 'kitty', 'wezterm', 'iterm', 'terminal-app', 'ghostty', 'vscode', 'cursor', 'warp', 'terminal', 'harness'].map(hostDisplayName))
-      .toEqual(['Orca', 'herdr', 'Rex', 'Zellij', 'kitty', 'WezTerm', 'iTerm2', 'Terminal', 'Ghostty', 'VS Code', 'Cursor', 'Warp', 'Terminal', 'Harness'])
+      .toEqual(['Orca', 'herdr', 'Rex', 'Zellij', 'kitty', 'WezTerm', 'iTerm2', 'Terminal', 'Ghostty', 'VS Code', 'Cursor', 'Warp', 'Terminal', 'Tim'])
+  })
+
+  // The name reaches a device's toast (#5364): an id that is an object's own key is no host of the table.
+  it('names only from its own table: an object\'s keys give the fallback', () => {
+    expect(['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf'].map(hostDisplayName))
+      .toEqual(['Terminal', 'Terminal', 'Terminal', 'Terminal', 'Terminal'])
   })
 })
 
@@ -237,10 +245,11 @@ describe('detectApp', () => {
     expect(detectApp({ __CFBundleIdentifier: 'com.cmuxterm.app.nightly' })).toBe(UNKNOWN_APP)
   })
 
-  it('APP_IDS has 19 ids, and every one has a display name', () => {
-    expect(APP_IDS).toHaveLength(19)
+  it('APP_IDS has 20 ids, and every one has a display name', () => {
+    expect(APP_IDS).toHaveLength(20)
     expect(APP_IDS.indexOf('codex')).toBe(APP_IDS.indexOf('claude') + 1)
     expect(APP_IDS.indexOf('cmux')).toBe(APP_IDS.indexOf('ghostty') + 1)
+    expect(APP_IDS.indexOf('cterm')).toBe(APP_IDS.indexOf('cmux') + 1)
     expect(APP_IDS.indexOf('opencode')).toBe(APP_IDS.indexOf('codex') + 1)
     expect(APP_IDS.at(-1)).toBe('terminal')
     for (const id of APP_IDS) expect(appDisplayName(id)).toMatch(/\S/)
@@ -251,7 +260,7 @@ describe('detectApp', () => {
     expect(appDisplayName('terminal-app')).toBe('Terminal')
     expect(hostDisplayName('terminal')).toBe('Terminal')
     const others = APP_IDS.filter((id) => id !== 'terminal' && id !== 'terminal-app')
-    expect(others).toHaveLength(17)
+    expect(others).toHaveLength(18)
     for (const id of others) expect(appDisplayName(id)).toBe(hostDisplayName(id))
   })
 
@@ -353,6 +362,53 @@ describe('inCmux', () => {
     const hints = { TERM_PROGRAM: 'ghostty', __CFBundleIdentifier: 'com.cmuxterm.app' }
     expect(detectHost(hints)).toBe('ghostty')
     expect(detectApp(hints)).toBe('cmux')
+  })
+})
+
+// CTERM_SESSION is outside text that goes into a link, and every program started from a CTerm tab inherits it.
+describe('inCterm', () => {
+  const cterm = { TERM_PROGRAM: 'CTerm', CTERM_SESSION: '6F1C2B3A-4D5E-4F60-8172-93A4B5C6D7E8' }
+
+  it.each<Record<string, string>>([
+    cterm,
+    { ...cterm, CTERM_SESSION: cterm.CTERM_SESSION.toLowerCase() },
+    { ...cterm, __CFBundleIdentifier: 'net.doubletapsoftware.cterm' },
+  ])("CTerm's own terminal: %j", (hints) => {
+    expect(inCterm(hints)).toBe(true)
+  })
+
+  it.each<Record<string, string>>([
+    {},
+    { TERM_PROGRAM: 'CTerm' },
+    { CTERM_SESSION: cterm.CTERM_SESSION },
+    ...['--help', `${cterm.CTERM_SESSION}0`, `${cterm.CTERM_SESSION}/x`, `${cterm.CTERM_SESSION}\n`].map((session) => ({ ...cterm, CTERM_SESSION: session })),
+    ...['vscode', 'ghostty', 'tmux', 'iTerm.app', 'cterm'].map((program) => ({ ...cterm, TERM_PROGRAM: program })),
+    { ...cterm, __CFBundleIdentifier: 'com.googlecode.iterm2' },
+    ...['HERDR_PANE_ID', 'REX_BLOCK', 'ZELLIJ', 'TMUX_PANE', 'HC_TERMINAL_ID', 'KITTY_WINDOW_ID', 'WEZTERM_PANE',
+      'ORCA_AGENT_SESSION_ID', 'ORCA_TERMINAL_HANDLE'].map((own) => ({ ...cterm, [own]: '1' })),
+  ])("not CTerm's own terminal: %j", (hints) => {
+    expect(inCterm(hints)).toBe(false)
+  })
+
+  it('a CTerm terminal is on its page, read CTerm, with a session or without', () => {
+    for (const hints of [cterm, { TERM_PROGRAM: 'CTerm' }]) {
+      expect(detectHost(hints)).toBe('cterm')
+      expect(detectApp(hints)).toBe('cterm')
+    }
+    expect(hostDisplayName('cterm')).toBe('CTerm')
+    expect(appDisplayName('cterm')).toBe('CTerm')
+  })
+
+  it("tmux inside CTerm is tmux, on CTerm's page", () => {
+    const hints = { ...cterm, TMUX_PANE: '%3', TERM_PROGRAM: 'tmux', __CFBundleIdentifier: 'net.doubletapsoftware.cterm' }
+    expect(detectHost(hints)).toBe('tmux')
+    expect(detectApp(hints)).toBe('cterm')
+  })
+
+  it('a program started from a CTerm terminal is its own', () => {
+    const hints = { ...cterm, TERM_PROGRAM: 'vscode', __CFBundleIdentifier: 'com.microsoft.VSCode' }
+    expect(detectHost(hints)).toBe('vscode')
+    expect(detectApp(hints)).toBe('vscode')
   })
 })
 

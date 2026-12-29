@@ -35,6 +35,8 @@ const alice1b = named('alice', 'delivery'), bob1b = named('bob', 'delivery')
 const aliceCore = named('alice', 'incore'), bobCore = named('bob', 'incore')
 const aliceAct = named('alice', 'activity'), bobAct = named('bob', 'activity')
 const carolFiles = named('carol', 'files'), bobFiles = named('bob', 'files')
+const aliceGuard = named('alice', 'guard'), bobGuard = named('bob', 'guard')
+const aliceNew = named('alice', 'newtab'), bobNew = named('bob', 'newtab')
 const times: string[] = []
 let backend: RealBackend
 type Side = { who: Account; d: IsolatedDaemon; machineId: string; client: LocalClient }
@@ -57,10 +59,11 @@ const harnessKeys = (r: Roster | null) => (r?.harnesses ?? []).map((h) => `${h.m
 const settings = (d: IsolatedDaemon, body: Record<string, boolean>) => fetch(`http://127.0.0.1:${d.port}/api/agent-settings`, {
   method: 'PATCH', headers: d.localHeaders({ 'x-adapter-local': '1', 'content-type': 'application/json' }), body: JSON.stringify(body) })
 
-async function create(s: Side, folder: string): Promise<Record<string, any>> {
+/** [name]: the title its name in `harness send` starts with (`<name>-xxxx`). */
+async function create(s: Side, folder: string, name?: string): Promise<Record<string, any>> {
   const cwd = join(s.d.projectsDir, folder)
   mkdirSync(cwd, { recursive: true })
-  const created = await s.client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true }, 90_000)
+  const created = await s.client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true, ...(name ? { name } : {}) }, 90_000)
   expect(created.error, `${folder}: ${JSON.stringify(created)}`).toBeUndefined()
   return until(`${folder} to bind its conversation`, async () => {
     const agents = (await s.client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents
@@ -81,7 +84,7 @@ const storedShare = async (a: Account, id: string) =>
   ((await backend.api(a, '/api/agent-messages/shares')).body?.data?.shares ?? []).find((s: Record<string, any>) => s.sharedTabId === id) as Record<string, any> | undefined
 
 describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accounts (step 1a), real processes', () => {
-  beforeAll(async () => { backend = await startRealBackend([alice, bob, alice1b, bob1b, aliceCore, bobCore, aliceAct, bobAct, carolFiles, bobFiles], (l) => times.push(l)) }, 180_000)
+  beforeAll(async () => { backend = await startRealBackend([alice, bob, alice1b, bob1b, aliceCore, bobCore, aliceAct, bobAct, carolFiles, bobFiles, aliceGuard, bobGuard, aliceNew, bobNew], (l) => times.push(l)) }, 180_000)
   afterAll(async () => {
     console.log('timings', times.join(' | '))
     if (process.env.SHARED_TABS_TIMINGS_FILE) appendFileSync(process.env.SHARED_TABS_TIMINGS_FILE, `${times.join(' | ')}\n`)
@@ -391,10 +394,10 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     await holdThenNotInTab(A, String(stranded.id), removed, '1b')
   }, 1_200_000)
 
-  // Tab Activity (docs/plans/2026-10-16-tab-activity.md, Task A5): a leader and tasks in every tab, and a summary of what a
-  // harness does, on the real layout. core/main.ts is outside unit coverage, so this is the one proof a real daemon's
-  // core produces the summary.
-  it.concurrent('tab activity: a leader in an unshared tab, its tasks kept through sharing, a leader changed from another computer reaching the member, and a working harness\'s summary', async ({ expect, onTestFailed }) => {
+  // Tab Activity (docs/plans/2026-10-16-tab-activity.md, Task A5): tasks in every tab, no leader in any
+  // (docs/plans/2026-12-11-remove-tab-leader-design.md), and a summary of what a harness does, on the real layout.
+  // core/main.ts is outside unit coverage, so this is the one proof a real daemon's core produces the summary.
+  it.concurrent('tab activity: notes with no leader in an unshared tab, its tasks kept through sharing, a member\'s roster naming no leader, and a working harness\'s summary', async ({ expect, onTestFailed }) => {
     const sides: Side[] = []
     onTestFailed(() => failureLogs('activity', sides))
     const mark = (label: string, since: number) => times.push(`activity ${label} ${Date.now() - since}ms`)
@@ -415,7 +418,8 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     writeFileSync(join(A.d.root, 'bin', 'gh'), keyedGh(calls.A), { mode: 0o755 })
     writeFileSync(join(B.d.root, 'bin', 'gh'), keyedGh(calls.B), { mode: 0o755 })
 
-    // 1. Two harnesses of Alice's in an unshared tab; the leader set through the backend route: both notes say so.
+    // 1. Two harnesses of Alice's in an unshared tab, one of them named to lead it by an older Desktop: neither note names
+    // a leader, and the backend serves none.
     const lead = await create(A, 'activity-lead')
     const worker = await create(A, 'activity-worker')
     const desk = await backend.api(aliceAct, '/api/desk/ops', 'POST', { ops: [
@@ -423,25 +427,27 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
       { op: 'pane.add', tabId: 'app', machineId: A.machineId, agentId: lead.id },
       { op: 'pane.add', tabId: 'app', machineId: A.machineId, agentId: worker.id }] })
     expect(desk.status, JSON.stringify(desk.body)).toBe(200)
+    // An older Desktop names lead to lead the tab: the backend answers 200 and keeps none, so the checks below can fail.
+    const named = await backend.api(aliceAct, '/api/agent-messages/tabs/app', 'PATCH', { leader: { machineId: A.machineId, agentId: lead.id } })
+    expect(named.status, JSON.stringify(named.body)).toBe(200)
     t = Date.now()
-    const set = await backend.api(aliceAct, '/api/agent-messages/tabs/app', 'PATCH', { leader: { machineId: A.machineId, agentId: lead.id } })
-    expect(set.status, JSON.stringify(set.body)).toBe(200)
     const noteOf = async (s: Side, agent: Record<string, any>, includes: string) => until(`${agent.id}'s note to say ${includes.slice(0, 40)}`, async () => {
       const r = await am(s, { action: 'send', pane: agent.tmuxPane })
       return !r.error && String(r.roster).includes(includes) ? r : null
     }, 30_000, 500)
-    const leadNote = await noteOf(A, lead, 'You lead this tab.')
-    const workerNote = await noteOf(A, worker, ' leads this tab. Take work from it')
-    const leadName = /^(.*) leads this tab\./m.exec(String(workerNote.roster))?.[1]
-    expect(leadName, String(workerNote.roster)).toBeTruthy()
-    expect(String(leadNote.roster)).not.toContain('leads this tab. Take work')
     // Both notes carry the marker, with the key the tab would be shared under and this account's concrete label.
+    const leadNote = await noteOf(A, lead, 'assignee:alice/<harness>')
+    const workerNote = await noteOf(A, worker, 'assignee:alice/<harness>')
     const key = /harness-tab:([a-f0-9]{24})/.exec(String(leadNote.roster))?.[1]
     expect(key, String(leadNote.roster)).toBeDefined()
-    for (const n of [leadNote, workerNote]) expect(String(n.roster)).toContain(`assignee:alice/<harness>`)
-    expect((await backend.api(aliceAct, '/api/agent-messages')).body.data.tabs.find((tab: Record<string, any>) => tab.id === 'app')?.leader)
-      .toEqual({ machineId: A.machineId, agentId: lead.id })
-    mark('leader and notes', t)
+    for (const n of [leadNote, workerNote]) {
+      expect(String(n.roster)).not.toContain('You lead this tab.')
+      expect(String(n.roster)).not.toContain(' leads this tab.')
+    }
+    const app = (await backend.api(aliceAct, '/api/agent-messages')).body.data.tabs.find((tab: Record<string, any>) => tab.id === 'app')
+    expect(app, 'the backend lists the tab').toBeDefined()
+    expect(app).not.toHaveProperty('leader')
+    mark('notes', t)
 
     // 2. A task made before sharing is the tab's: listed by tab id, then again after sharing, for the owner and the member.
     const before = await am(A, { action: 'share_tasks', tabId: 'app' })
@@ -475,19 +481,9 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     expect(bobs.rows, 'the member lists the same task').toEqual(before.rows)
     expect(readFileSync(calls.B, 'utf8')).toContain(`search issues harness-tab:${sharedTabId} `)
 
-    // 3. The leader changed from "another computer" (the backend route): the sharing computer re-signs the roster, and the
-    // member's roster names the new leader, after first naming the one the tab had.
-    const leaderOf = async (s: Side) => (await rosterOf(s, sharedTabId))?.leader ?? null
-    await until('bob\'s roster to name the first leader', async () => (await leaderOf(B))?.agentId === lead.id || null, 30_000, 500)
-    t = Date.now()
-    const moved = await backend.api(aliceAct, '/api/agent-messages/tabs/app', 'PATCH', { leader: { machineId: A.machineId, agentId: worker.id } })
-    expect(moved.status, JSON.stringify(moved.body)).toBe(200)
-    const newLeader = await until('bob\'s roster to name the new leader', async () => {
-      const l = await leaderOf(B)
-      return l?.agentId === worker.id ? l : null
-    }, 30_000, 500)
-    expect(newLeader).toEqual({ machineId: A.machineId, agentId: worker.id })
-    mark('leader change reached the member', t)
+    // 3. The member's roster names no leader, though an older Desktop named one: written null, for a member's older
+    // release that still parses one.
+    expect((await rosterOf(B, sharedTabId))?.leader).toBeNull()
 
     // 4. Alice's lead works on a turn: Bob's window hears it working with a summary of the prompt, and so does `tab_activity`.
     t = Date.now()
@@ -582,6 +578,176 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     await sendFileTo(B, api, B2, web, webName, 'relay')
     mark('bob/api → web, over bob\'s relay', t)
   }, 900_000)
+
+  // Ken (2026-12-11, docs/plans/2026-12-11-remove-tab-leader-plan.md Task 13): another account's harness shared with this
+  // one under Can control and placed in one of its tabs is in no note or list, and no send, show or keys go to or from
+  // it; only the person types into it. Today's behavior, held now that any harness of an account presses keys.
+  it.concurrent('a harness shared in from another account and placed in a tab here stays invisible both ways', async ({ expect, onTestFailed }) => {
+    const sides: Side[] = []
+    onTestFailed(() => failureLogs('guard', sides))
+    for (const who of [aliceGuard, bobGuard]) {
+      const s = await signIn(backend, who, { HARNESSD_SERVICE_INITIAL_BACKOFF_MS: '200' })
+      sides.push({ who, d: s.daemon, machineId: s.machineId, client: s.client })
+    }
+    const [A, B] = sides
+    for (const s of sides) {
+      const on = await settings(s.d, { agentMessages: true })
+      expect(on.status, await on.clone().text()).toBe(200)
+      await until(`${s.who.name}: shared tabs to answer`, async () => !(await am(s, { action: 'shares' })).error || null, 30_000, 300)
+    }
+    const nameOf = (agent: Record<string, any>, title: string) => `${title}-${String(agent.id).slice(0, 4)}`
+    // Bob's own tabs: `api` with theirs, the harness he shares, and a helper; `docs` with a writer, so `harness send` alone
+    // lists and counts the account's harnesses beyond its tabmates.
+    const theirs = await create(B, 'guard-theirs', 'theirs')
+    const helper = await create(B, 'guard-helper', 'helper')
+    const writer = await create(B, 'guard-writer', 'writer')
+    const bobDesk = await backend.api(bobGuard, '/api/desk/ops', 'POST', { ops: [
+      { op: 'tab.create', id: 'api', name: 'api' },
+      { op: 'pane.add', tabId: 'api', machineId: B.machineId, agentId: theirs.id },
+      { op: 'pane.add', tabId: 'api', machineId: B.machineId, agentId: helper.id },
+      { op: 'tab.create', id: 'docs', name: 'docs' },
+      { op: 'pane.add', tabId: 'docs', machineId: B.machineId, agentId: writer.id }] })
+    expect(bobDesk.status, JSON.stringify(bobDesk.body)).toBe(200)
+    // Shared with Alice under Can control, as shareWrite.e2e.ts shares one: her computer lists it.
+    const invited = await B.client.request('harness_share_invite', { agentId: theirs.id, emails: [aliceGuard.email], days: 7, permission: 'write' })
+    expect(invited.shares?.[0]?.pending, JSON.stringify(invited)).toBeFalsy()
+    await until('alice\'s computer to list bob\'s harness', async () => (await listing(A)).some((g) => g.agentId === theirs.id) || null, 30_000, 300)
+
+    // Alice's tab `app`: her lead, then Bob's harness placed by the desk as Desktop places one, then her mate; and a tab
+    // `web` with another of hers. A list that names that one was made from a directory read after Bob's was placed.
+    const lead = await create(A, 'guard-lead', 'lead')
+    const mate = await create(A, 'guard-mate', 'mate')
+    const other = await create(A, 'guard-other', 'other')
+    const deskOps = async (ops: Array<Record<string, unknown>>) => {
+      const answer = await backend.api(aliceGuard, '/api/desk/ops', 'POST', { ops })
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200)
+    }
+    await deskOps([{ op: 'tab.create', id: 'app', name: 'app' }, { op: 'pane.add', tabId: 'app', machineId: A.machineId, agentId: lead.id }])
+    await deskOps([{ op: 'pane.add', tabId: 'app', machineId: B.machineId, agentId: theirs.id }])
+    await deskOps([{ op: 'pane.add', tabId: 'app', machineId: A.machineId, agentId: mate.id },
+      { op: 'tab.create', id: 'web', name: 'web' }, { op: 'pane.add', tabId: 'web', machineId: A.machineId, agentId: other.id }])
+    const [leadName, mateName, otherName] = [nameOf(lead, 'lead'), nameOf(mate, 'mate'), nameOf(other, 'other')]
+    const [theirsName, helperName, writerName] = [nameOf(theirs, 'theirs'), nameOf(helper, 'helper'), nameOf(writer, 'writer')]
+    /** `harness send` alone from [agent]'s pane, once it names [last]. */
+    const listOf = (s: Side, agent: Record<string, any>, last: string) => until(`${last} in the list`, async () => {
+      const answer = await harness(s.d, String(agent.tmuxPane), ['send'])
+      if (answer.code === 0 && answer.out.includes(last)) return answer
+      // Thrown, so a timeout says what it listed instead.
+      throw new Error(JSON.stringify(answer))
+    }, 60_000, 1_000)
+    const listHead = 'Every harness of your account, by tab \\(yours first\\):'
+    // The desk's tabs here were never named by the person (no `named` mark): each is listed as a tab with no name.
+    const unnamed = 'a tab with no name'
+    const listed = await listOf(A, lead, otherName)
+    // Lead's tabmate is its mate alone, one more is counted, and the list names those two: Bob's is neither named nor counted.
+    expect(listed.out).toContain(`Teammates in this tab:\n  ${mateName}  Claude Code · `)
+    expect(listed.out).toMatch(new RegExp(`\\n  ${mateName}  [^\\n]*\\n1 more in other tabs: `))
+    expect(listed.out).toMatch(new RegExp(`${listHead}\\n  ${unnamed} \\(yours\\): ${mateName}\\n  ${unnamed}: ${otherName}\\n(?!  )`))
+    for (const word of [theirsName, theirs.id, B.machineId]) expect(listed.out, word).not.toContain(word)
+
+    // Sent to, shown and pressed by its name: refused as a name no harness of the account has, and nothing pressed.
+    const composer = async () => (await B.d.capture(theirs.tmuxPane)).split('\n').find((line) => line.includes('❯')) ?? ''
+    const empty = /❯\sTry "/
+    await until('theirs\'s composer to be empty', async () => empty.test(await composer()) || null, 15_000, 250)
+    const unknown = `No harness named "${theirsName}" in your account. harness send lists them.`
+    const sent = await harness(A.d, String(lead.tmuxPane), ['send', theirsName, 'Which port?'])
+    expect(sent.code, JSON.stringify(sent)).toBe(1)
+    expect(sent.err.trim()).toBe(unknown)
+    const shown = await harness(A.d, String(lead.tmuxPane), ['show', theirsName])
+    expect(shown.code, JSON.stringify(shown)).toBe(1)
+    expect(shown.err).toMatch(new RegExp(`^No harness named "${theirsName}"`))
+    expect(shown.out).toBe('')
+    const pressed = await harness(A.d, String(lead.tmuxPane), ['keys', theirsName, '1'])
+    expect(pressed.code, JSON.stringify(pressed)).toBe(1)
+    expect(pressed.err.trim()).toBe(unknown)
+    expect(await composer()).toMatch(empty)
+    expect((await am(B, { action: 'history' })).messages ?? []).toEqual([])
+    expect(prompts(B, theirs).some((p) => p.includes('Which port?'))).toBe(false)
+
+    // From it: Bob's harness lists his own harnesses alone, none of Alice's.
+    const fromTheirs = await listOf(B, theirs, writerName)
+    expect(fromTheirs.out).toMatch(new RegExp(`\\n  ${helperName}  [^\\n]*\\n1 more in other tabs: `))
+    expect(fromTheirs.out).toMatch(new RegExp(`${listHead}\\n  ${unnamed} \\(yours\\): ${helperName}\\n  ${unnamed}: ${writerName}\\n(?!  )`))
+    for (const word of [leadName, mateName, otherName, lead.id, mate.id, other.id, A.machineId]) expect(fromTheirs.out, word).not.toContain(word)
+  }, 420_000)
+
+  // #5656: a tab's panes are the one count on the harnesses an agent starts. The unit seams fake the desk, so this is the
+  // one proof that the CLI, the daemon, Agent Messages and the backend agree on which tab a harness opens in: each step
+  // reads the desk from the backend, never only what the command printed.
+  it.concurrent('harness new opens in the tab it names, and never in a full or shared one', async ({ expect, onTestFailed }) => {
+    const sides: Side[] = []
+    onTestFailed(() => failureLogs('newtab', sides))
+    const { A, lead } = await sharedPair(aliceNew, bobNew, 'newtab', sides)
+    const on = await settings(A.d, { agentsStartAgents: true })
+    expect(on.status, await on.clone().text()).toBe(200)
+    expect(await on.json()).toMatchObject({ agentsStartAgents: true })
+    const deskOps = async (ops: Array<Record<string, unknown>>) => {
+      const answer = await backend.api(aliceNew, '/api/desk/ops', 'POST', { ops })
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200)
+    }
+    /** Each tab's agents in order, as the backend gives them to every app. */
+    const deskNow = async (): Promise<Record<string, string[]>> => {
+      const answer = await backend.api(aliceNew, '/api/desk')
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200)
+      return Object.fromEntries(answer.body.data.tabs.map((tab: { id: string; panes: Array<{ agentId: string }> }) => [tab.id, tab.panes.map((p) => p.agentId)]))
+    }
+    const agents = async () => (await A.client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents
+    const started = async (name: string) => {
+      const found = (await agents()).filter((a) => a.name === name)
+      expect(found, `one harness named ${name}`).toHaveLength(1)
+      return found[0]
+    }
+
+    const out = await create(A, 'newtab-out', 'out')
+    await deskOps([{ op: 'tab.rename', id: 'app', name: 'app', nameIsCustom: true },
+      { op: 'tab.create', id: 'solo', name: 'Solo', nameIsCustom: true }, { op: 'pane.add', tabId: 'solo', machineId: A.machineId, agentId: out.id }])
+    expect(await deskNow()).toEqual({ app: [lead.id], solo: [out.id] })
+
+    // Named in another case, it opens there and nowhere else. Its frame names no harness that started it: a window would
+    // open it beside that one as well.
+    const solo = await harness(A.d, String(out.tmuxPane), ['new', 'claude', 'kid', '--name', 'kid', '--tab', 'SOLO', '--', 'hello'])
+    expect(solo.code, JSON.stringify(solo)).toBe(0)
+    expect(solo.out).toContain('It is in "Solo".')
+    const kid = await started('kid')
+    expect(kid).toMatchObject({ startedBy: 'agent', parentAgentId: null })
+    expect(await deskNow()).toEqual({ app: [lead.id], solo: [out.id, kid.id] })
+
+    // The tab shared with Bob, from a harness outside it: refused, with nothing started and the desk as it was.
+    const before = (await agents()).length
+    const shared = await harness(A.d, String(out.tmuxPane), ['new', 'claude', 'guest', '--name', 'guest', '--tab', 'app', '--', 'hello'])
+    expect(shared.code, JSON.stringify(shared)).toBe(5)
+    expect(shared.err).toContain('"app" is shared with another account.')
+    expect(shared.err).toContain('Nothing was started.')
+    expect(await agents()).toHaveLength(before)
+    expect(await deskNow()).toEqual({ app: [lead.id], solo: [out.id, kid.id] })
+
+    // From the lead, which is in that tab already, it opens there.
+    const own = await harness(A.d, String(lead.tmuxPane), ['new', 'claude', 'mate', '--name', 'mate', '--tab', 'app', '--', 'hello'])
+    expect(own.code, JSON.stringify(own)).toBe(0)
+    expect(own.out).toContain('It is in "app".')
+    const mate = await started('mate')
+    expect(await deskNow()).toEqual({ app: [lead.id, mate.id], solo: [out.id, kid.id] })
+
+    // Full: refused with no tab named, as it would open beside its starter there.
+    await deskOps(Array.from({ length: 126 }, (_, i) => ({ op: 'pane.add', tabId: 'solo', machineId: A.machineId, agentId: `made-up-${i}` })))
+    const full = await deskNow()
+    expect(full.solo).toHaveLength(128)
+    const late = await harness(A.d, String(out.tmuxPane), ['new', 'claude', 'late', '--name', 'late', '--', 'hello'])
+    expect(late.code, JSON.stringify(late)).toBe(5)
+    expect(late.err).toContain('"Solo" is full: a tab holds 128 harnesses. Nothing was started.')
+    expect(await agents()).toHaveLength(before + 1)
+    expect(await deskNow()).toEqual(full)
+
+    // The daemon's log has one word for each, and nothing that says which tab, harness or account.
+    const logged = await until('the four starts in the daemon\'s log', () => {
+      const lines = A.d.log().split('\n').filter((l) => l.includes('[agent-start]'))
+      return lines.length >= 4 ? lines : null
+    }, 15_000, 200)
+    times.push(`newtab log: ${logged.join(' || ')}`)
+    expect(logged.map((l) => l.slice(l.indexOf('[agent-start]')).trimEnd()))
+      .toEqual(['PANE_ADDED', 'TAB_SHARED', 'PANE_ADDED', 'TAB_FULL'].map((word) => `[agent-start] ${word}`))
+    for (const line of logged) for (const word of ['Solo', 'app', lead.id, out.id, kid.id, mate.id]) expect(line, word).not.toContain(word)
+  }, 420_000)
 })
 
 /** messages/service.ts HELD_OUTSIDE_MS: how long a message for a harness no tab carries any more waits before it fails. */

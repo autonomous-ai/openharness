@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { projectDisplayName, type RegisteredSession } from '../lib/registry.js'
 import { AGENT_BROWSER_FALLBACKS, AGENT_BROWSER_REQUESTS, mayOpenBrowser, CLOUD_DOWN, CLOUD_FALLBACKS, CONNECTOR_VAULT_OFF, CONVERSATIONS_OFF, ACCOUNT_BACKEND_OFF, accountIdentity, AGENT_ACTIONS_OFF, AGENT_CLEANUP_FALLBACKS, createCoreApi, DAEMON_UNKNOWN, DELIVERIES_OFF, DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, GATEWAY_REQUESTS, LANE_OFF, MACHINE_ADDON_REQUESTS, PAIR_WAIT_MS, SERVICE_HTTP_ROUTES, SERVICE_WS_FRAMES, WIFI_REQUESTS, LONG_ANSWERS, MODELS_OFF, STORE_OFF, MODELS_REQUESTS, MONITOR_OFF, OBSERVER_KEY_OFF, ORCHESTRATOR_FALLBACKS, RECAPS_FALLBACKS, resolveAgent, SHARED_MACHINES_FALLBACKS, SHARED_MACHINES_OFF, SHARING_FALLBACKS, MESSAGES_FALLBACKS, TAB_KEY_OFF, TAB_RELAY_OFF, TERMINALS_OFF, TURN_DELIVERERS, WIFI_FALLBACKS, WIFI_OFF, WORKSPACES_FALLBACKS, WORKSPACES_OFF, WORKSPACES_UNAVAILABLE, type CoreApiDeps } from './api.js'
+import * as api from './api.js'
 import { FAIL, readFallback } from './serviceHost.js'
-import { HACHI_ID } from '../dsh/builtinIds.js'
 import { answerAgentQuery } from './agentQueries.js'
 import { shownAgents } from './experimentQueries.js'
 import { createDevicesLink } from './devicesLink.js'
@@ -15,6 +15,10 @@ const row = (agentId: string) => ({ agentId, sessionId: `s-${agentId}`, engine: 
 describe('the core API services stand on', () => {
   it('allows a bounded batch of GitHub reads to finish outside the core', () => {
     expect(LONG_ANSWERS.projects).toEqual({ git_pull_requests_status: 120_000 })
+  })
+  // Its agents' switches to System default, 2 minutes at most, its stopped ones' 2 more, and its sign-out's 25 s (#5895).
+  it('waits for an account removal as long as it takes its agents off it', () => {
+    expect(LONG_ANSWERS.accounts).toEqual({ accounts_remove: 5 * 60_000 })
   })
   it('sends each of the Wi-Fi device\'s routes to the service that answers it, as a request that service declares', () => {
     const route = (path: string) => SERVICE_HTTP_ROUTES.find((each) => each.path.test(path))
@@ -48,6 +52,10 @@ describe('the core API services stand on', () => {
     for (const [method, path] of [['GET', '/api/pair'], ['POST', '/api/pairs'], ['GET', '/api/auth/handoff'], ['GET', '/api/auth/box/ticket'], ['GET', '/api/devices/remove']]) expect(route(method, path), `${method} ${path}`).toBeUndefined()
     expect(route('POST', '/api/pair')!.waitMs).toBe(PAIR_WAIT_MS)
     expect(route('GET', '/api/pairs')!.waitMs).toBe(30_000)
+  })
+  it('declares the cards between computers as the devices\' requests', () => {
+    expect(DEVICES_REQUESTS).toEqual(['harness_devices_list', 'harness_device_settings', 'pet_preview', 'pet_apply', 'pet_reset', 'pet_status',
+      'devices_ws', 'notice_post', 'notice_answer', 'notice_close'])
   })
   it('sends a window\'s ⌘K and its answer to a spoken task to the devices, as a request they declare', () => {
     expect(SERVICE_WS_FRAMES.map((each) => [each.frame, each.type, each.result])).toEqual([
@@ -128,7 +136,6 @@ describe('the core API services stand on', () => {
       viewerChanged: vi.fn(),
       viewerFrame: vi.fn(() => true),
       gridNamed: vi.fn(),
-      gridModelsChanged: vi.fn(),
       dshInstallStatus: vi.fn(),
       mintGridName: vi.fn(async () => 'grid-1'),
       accessToken: vi.fn(async () => 'token'),
@@ -150,7 +157,7 @@ describe('the core API services stand on', () => {
       connectorVault: CONNECTOR_VAULT_OFF,
       observer: vi.fn(() => true),
       turns: { send: vi.fn(), stop: vi.fn(), recent: vi.fn(async () => []), asks: vi.fn(async () => []), deliver: vi.fn(), cancelDelivery: vi.fn(() => true), onDelivery: vi.fn(() => () => {}) },
-      questions: { answer: vi.fn(), answerReviewed: vi.fn(async () => true) },
+      questions: { answer: vi.fn(), answerReviewed: vi.fn(async () => true), open: vi.fn() },
       machine: { id: vi.fn(() => 'machine-1'), computerId: vi.fn(() => 'computer-1'), name: vi.fn(() => 'Studio') },
       activityText: vi.fn(async () => 'Reading 3 files'),
       signedIn: vi.fn(() => true),
@@ -230,7 +237,7 @@ describe('the core API services stand on', () => {
     const replies = await Promise.all(['agents', 'live', 'advertised'].map(query => answerAgentQuery(core, query)))
     replies.push(shownAgents(core))
     const devices = createDevicesLink({ core, notify: () => true, call: async () => ({}), state: () => ({
-      desk: [], foreground: false, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false,
+      desk: [], foreground: false, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false, questions: [],
     }) })
     replies.push(await devices.answer('view', {}))
     const workspaces = createWorkspacesLink(core, frame => { replies.push(frame.payload ?? {}); return true }, async () => ({}))
@@ -299,7 +306,6 @@ describe('the core API services stand on', () => {
     expect(core.clients.dshInstallStatus).toBe(deps.dshInstallStatus)
     expect(core.agents.advertised().map((s) => s.agentId)).toEqual(['live'])
     expect(core.clients.gridNamed).toBe(deps.gridNamed)
-    expect(core.clients.gridModelsChanged).toBe(deps.gridModelsChanged)
     expect(core.account.mintGridName).toBe(deps.mintGridName)
     expect(core.account.accessToken).toBe(deps.accessToken)
     expect(core.account.lane).toBe(deps.lane)
@@ -521,27 +527,6 @@ describe('the core API services stand on', () => {
     warn.mockRestore()
   })
 
-  // Hachi 5a (OPENHARNES-15): `harness goal done` on Hachi's home tells every window of the account, here and away.
-  it('lets the goals tell the windows a goal of the live Hachi harness closed, and nothing else', () => {
-    const deps = coreDeps()
-    expect(createCoreApi(deps).clients.hachiGoalDone).toBeUndefined()
-    const hachi = { ...row('hachi'), dsh: HACHI_ID }
-    const registry = { ...deps.registry, byAgent: vi.fn((id: string) => (id === 'hachi' ? hachi : id === 'live' ? row('live') : undefined)) } as unknown as CoreApiDeps['registry']
-    const hachiGoalDone = vi.fn()
-    const core = createCoreApi({ ...deps, registry, hachiGoalDone })
-    const told = { agentId: 'hachi', goalId: 'g1', title: 'flaky login test' }
-    core.clients.hachiGoalDone!({ ...told, extra: 'dropped' } as typeof told)
-    expect(hachiGoalDone.mock.calls).toEqual([[told]])
-    // A goals process speaks as a service: whose goal it is, and its shape, are decided here.
-    for (const notice of [
-      { ...told, agentId: 'live' }, { ...told, agentId: 'gone' }, { ...told, goalId: '' }, { ...told, goalId: 7 },
-      { ...told, title: '' }, { ...told, title: 'x'.repeat(81) }, null,
-    ]) core.clients.hachiGoalDone!(notice as typeof told)
-    expect(hachiGoalDone).toHaveBeenCalledTimes(1)
-    expect(deps.log).toHaveBeenCalledWith('[services] the goals sent a goal done that is not the live Hachi\'s')
-    expect(deps.log).toHaveBeenCalledTimes(7)
-  })
-
   it('answers ⌘K, when the devices fail, with no agent picked and nothing sent, saying why', async () => {
     const reason = 'the devices service is unavailable'
     expect(await (readFallback(DEVICES_FALLBACKS.routeTask).value)).toMatchObject({ agentId: '', reason, candidates: [] })
@@ -611,7 +596,6 @@ describe('the core API services stand on', () => {
     await expect(MODELS_OFF.ensure()).rejects.toThrow('the models service is unavailable')
     await expect(MODELS_OFF.launchTarget({ model: 'm', grid: 'mine' })).rejects.toThrow('the models service is unavailable')
     await expect(MODELS_OFF.moveTarget({ gridName: null, model: 'm' })).rejects.toThrow('the models service is unavailable')
-    await expect(MODELS_OFF.lists()).rejects.toThrow('the models service is unavailable')
     await expect(MODELS_OFF.gridAssignments([])).rejects.toThrow('the models service is unavailable')
     // A launch on a grid or a saved API is refused while models is off (core/agents/launch.ts `gridLaunchThrough`).
     await expect(MODELS_OFF.gridLaunch({ engine: 'claude', override: launch, machine: { hermesSystemManaged: false } })).rejects.toThrow('the models service is unavailable')
@@ -623,7 +607,7 @@ describe('the core API services stand on', () => {
 
   it('waits longer only for answers that take longer, each a request or port call of its service', () => {
     for (const type of Object.keys(LONG_ANSWERS.models!)) {
-      expect([...MODELS_REQUESTS, 'ensure', 'moveTarget', 'launchTarget', 'privateGridName', 'lists']).toContain(type)
+      expect([...MODELS_REQUESTS, 'ensure', 'moveTarget', 'launchTarget', 'privateGridName']).toContain(type)
     }
     // A grid command may run half an hour, and is waited for longer than that.
     expect(LONG_ANSWERS.models!.grid_fleet_run).toBeGreaterThan(30 * 60_000)
@@ -717,5 +701,17 @@ describe('the core API services stand on', () => {
     expect(SHARED_MACHINES_OFF.stop()).toBeUndefined()
     expect(SHARED_MACHINES_FALLBACKS.stop).toBeUndefined()
     expect(LONG_ANSWERS.sharedMachines).toEqual({ guestLaunch: 2 * 60_000, shared_machines: 11 * 60_000 })
+  })
+})
+
+describe('the apps\' requests of workspaces', () => {
+  it('workspaces answer the apps two requests, no other service\'s', () => {
+    // A clone's progress and its Cancel (#5664): the core routes them to workspaces from this list alone.
+    expect(api.WORKSPACES_REQUESTS).toEqual(['project_clone_watch', 'project_clone_cancel'])
+    const others = Object.entries(api).filter(([name, value]) => name.endsWith('_REQUESTS') && name !== 'WORKSPACES_REQUESTS' && Array.isArray(value))
+      .flatMap(([, value]) => value as readonly string[])
+      .concat(Object.values(api.EXPERIMENTS).flatMap(experiment => experiment.requests))
+    expect(others.length).toBeGreaterThan(20)
+    for (const type of api.WORKSPACES_REQUESTS) expect(others, type).not.toContain(type)
   })
 })

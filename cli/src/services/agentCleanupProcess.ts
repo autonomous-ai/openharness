@@ -8,13 +8,13 @@
  * (`lastActivity`) and to close one (`closeStarted`), which the core does for a harness another agent started and
  * nothing else (core/agentCleanupLink.ts).
  */
-import type { CoreApi, DaemonAddress } from '../core/api.js'
+import type { CoreApi } from '../core/api.js'
 import type { AgentCloseResult } from '../lib/closeAgentService.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { createAgentCleanup } from './agentCleanup.js'
 import { followLink, type FollowLink } from './followLink.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess } from './process.js'
-import { agentsIn, daemonIn, processCoreApi } from './processCoreApi.js'
+import { agentsIn, processCoreApi } from './processCoreApi.js'
 import { removeSwarmLeftovers } from './swarmLeftovers.js'
 
 export interface AgentCleanupServiceOptions {
@@ -31,8 +31,8 @@ export interface AgentCleanupServiceOptions {
 /** The core API the cleanup runs on here: the light services' (processCoreApi.ts), with the two ways it acts, and what
  *  it hears of agents ([follow], services/followLink.ts). */
 export function agentCleanupCoreApi(dataDir: string, live: () => RegisteredSession[], ask: (query: string, payload: Record<string, unknown>) => Promise<Record<string, unknown>>,
-  daemon: () => DaemonAddress | null, follow?: FollowLink): CoreApi {
-  const api = processCoreApi(dataDir, 'agentCleanup', { live, daemon, ask })
+  follow?: FollowLink): CoreApi {
+  const api = processCoreApi(dataDir, 'agentCleanup', { live })
   return {
     ...api,
     agents: {
@@ -52,17 +52,16 @@ export function agentCleanupCoreApi(dataDir: string, live: () => RegisteredSessi
 export function runAgentCleanupService(options: AgentCleanupServiceOptions): ServiceProcess {
   let agents: RegisteredSession[] = []
   let core: CoreConnection | null = null
-  /** How this daemon is reached, asked once the core answers it (services/hachiHandOver.ts asks other machines). */
-  let daemon: DaemonAddress | null = null
   const ask = (query: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> =>
     core ? core.query(query, payload) : Promise.reject(new Error('no core to ask'))
   // A stop, which the core holds for this service while its process is down (harnessd/services.ts `hears`).
   const follow = followLink({ running: false })
-  const cleanup = (options.create ?? createAgentCleanup)(agentCleanupCoreApi(options.dataDir, () => agents, ask, () => daemon, follow), {
-    // A core that cannot say leaves none: nothing is closed on a list that may be stale.
+  const cleanup = (options.create ?? createAgentCleanup)(agentCleanupCoreApi(options.dataDir, () => agents, ask, follow), {
+    // A core that cannot say leaves none: nothing is closed on a list that may be stale, and no stop is told.
     refresh: async () => {
-      agents = agentsIn(await ask('live', {}).catch(() => null)) ?? []
-      daemon ??= daemonIn(await ask('daemon', {}).catch(() => null))
+      const listed = agentsIn(await ask('live', {}).catch(() => null))
+      agents = listed ?? []
+      return listed !== null
     },
   })
   // What the deleted Swarm left in the data folder goes as this process starts (until 2027-01-14). It never rejects: each
@@ -90,7 +89,13 @@ export function runAgentCleanupService(options: AgentCleanupServiceOptions): Ser
       // closes with it. Delete on or after 2026-12-18.
       else if (payload.kind === 'closed') follow.heard({ kind: 'agent', event: { kind: 'stopped', agentId: payload.agentId } })
     },
-    onConnected: (connection) => { core = connection },
+    // What another computer told while this process was down is read once the core can say which harnesses live, and
+    // the starters' computers asked once: at the first connection, or the next where the core could say
+    // (services/agentCleanup.ts `onCoreReady`).
+    onConnected: (connection) => {
+      core = connection
+      void cleanup.onCoreReady()
+    },
     onDisconnected: () => { core = null },
   })
   return { stop: () => { cleanup.port.stop(); return service.stop() } }

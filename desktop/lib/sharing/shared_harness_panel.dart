@@ -17,12 +17,17 @@ import '../terminal/terminal_session.dart';
 import '../widgets/terminal_panel.dart';
 import '../ws/ws_conn.dart';
 import '../viewer/observer_relay_codec.dart';
-import '../agent_messages/pane_shared_chips.dart';
 import '../agent_messages/shared_tab_placement.dart' show plainSharedText;
 import 'harness_comments.dart';
 import 'shared_harness_bar.dart';
 import 'shared_terminal_watch.dart';
 import 'shared_viewer_view.dart';
+
+/// The line a shared pane shows when its share closes. The close reason came
+/// from the owner's daemon or the backend, so it is read only as a relay code
+/// and never shown (#5366).
+String sharedHarnessEndText(String reason) =>
+    reason == 'ACCESS_REMOVED' ? 'Access removed' : 'Sharing ended';
 
 class SharedHarnessPanel extends StatefulWidget {
   const SharedHarnessPanel({
@@ -33,6 +38,7 @@ class SharedHarnessPanel extends StatefulWidget {
     required this.hasAccess,
     required this.visible,
     required this.onClose,
+    this.hiddenAtShownSize = false,
     this.link = false,
     this.linkEnvironment,
     this.onSignIn,
@@ -43,6 +49,9 @@ class SharedHarnessPanel extends StatefulWidget {
   final TerminalPane pane;
   final SharedHarness grant;
   final bool hasAccess, visible;
+
+  /// The terminal's [TerminalPanel.hiddenAtShownSize].
+  final bool hiddenAtShownSize;
   final VoidCallback? onClose;
   final bool link;
   final String? linkEnvironment;
@@ -202,7 +211,7 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
         if (generation == _generation) _end(reason);
       },
       onLocalFailure: (code, reason) {
-        if (generation == _generation) _end(reason);
+        if (generation == _generation) _end(sharedHarnessEndText(reason));
       },
       onEvent: (frame) async {
         if (generation != _generation) return;
@@ -454,11 +463,6 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
               onRetry: _ended && widget.hasAccess ? _retry : null,
               onRemove: _ended && !widget.hasAccess ? widget.onClose : null,
               viewOnly: !_writing,
-              leader: sharedPaneChipState(
-                widget.notifier,
-                widget.pane.machineId,
-                widget.grant.agentId,
-              ).leader,
             ),
             if (notice != null) SharedHarnessNotice(notice),
             Expanded(
@@ -512,6 +516,7 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
         session: _terminal,
         focused: widget.notifier.isPaneFocused(widget.pane.id),
         visible: widget.visible,
+        hiddenAtShownSize: widget.hiddenAtShownSize,
         showHeader: false,
         readOnly: !_writing,
         sharedGuest: _writing,

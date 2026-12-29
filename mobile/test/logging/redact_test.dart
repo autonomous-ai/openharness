@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/logging/redact.dart';
 
@@ -56,6 +58,15 @@ void main() {
     test('a long value is clipped so one blob cannot bury the line', () {
       final line = redactValue({'sdp': 'v' * 500});
       expect(line, '{sdp: ${'v' * 120}…}');
+    });
+
+    test('a code is logged as itself only when it is a token', () {
+      expect(logToken('SIGN_IN_EXPIRED'), 'SIGN_IN_EXPIRED');
+      // A computer's line, or a page's words, in place of a code.
+      expect(logToken('Claude did not take it'), '<22 chars>');
+      expect(logToken('A' * 64), 'A' * 64);
+      expect(logToken('A' * 65), '<65 chars>');
+      expect(logToken(null), '<4 chars>');
     });
 
     test('the whole line has a budget of its own', () {
@@ -123,6 +134,49 @@ void main() {
         redactSecretsInText('POST https://h.invalid/a?user=me&pwd=x1'),
         'POST https://h.invalid/a?user=me&pwd=<redacted>',
       );
+    });
+
+    test('a secret name is found wherever it is in its word or query', () {
+      for (final (text, masked) in [
+        ('?a=b?token=x&c=d', '?a=b?token=<redacted>&c=d'),
+        ('?token?x=secret', '?token?x=<redacted>'),
+        ('a?b?mytokenid=x y', 'a?b?mytokenid=<redacted> y'),
+        ('&sig=a&sig=b=c&k=d', '&sig=<redacted>&sig=<redacted>&k=d'),
+        ('?KEY=x', '?KEY=<redacted>'),
+        ('?token=&key= sig=x', '?token=&key= sig=x'),
+        ('mytoken=x', 'mytoken=x'),
+        ('my_token_id = abcdef', 'my_token_id = <redacted>'),
+        ('my_api-key_2: "abcdef"', 'my_api-key_2: "<redacted>"'),
+        ('tokentoken: abcdef', 'tokentoken: <redacted>'),
+        ('token_api-key: abcdef', 'token_api-key: <redacted>'),
+        ('token-id: abcdef', 'token-id: abcdef'),
+      ]) {
+        expect(redactSecretsInText(text), masked);
+      }
+    });
+
+    test('a long hostile line ends', () async {
+      const size = 100 * 1024;
+      final spaces = ' ' * size;
+      for (final text in [
+        '?key' * (size ~/ 4),
+        '?${'key' * (size ~/ 3)}',
+        '?${'key' * (size ~/ 3)}=',
+        '&key' * (size ~/ 4),
+        '?a' * (size ~/ 2),
+        'token' * (size ~/ 5),
+        '${'token' * (size ~/ 5)}$spaces',
+        'api-key' * (size ~/ 7),
+        'token=${spaces}x ' * 2,
+      ]) {
+        // In an isolate, where one that hangs meets the test's own timeout.
+        expect(await Isolate.run(() => redactSecretsInText(text)), text);
+        final secret = '$text token=hunter22';
+        expect(
+          await Isolate.run(() => redactSecretsInText(secret)),
+          endsWith('token=<redacted>'),
+        );
+      }
     });
 
     test('ordinary text is left alone', () {

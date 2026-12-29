@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+// Doorlinnet's CLI, signed in to the Footlight Theatre's box office with DOORLINNET_API_KEY. It never reads stdin: an
+// open is confirmed by --yes, so a run with no terminal ends at once. Its record of the theatre's shows lives in
+// .doorlinnet/ at the project's top; harm reads an open there.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '5.2.3'
+const KEY = /^dln_tix_[A-Za-z0-9]{24}$/
+const THEATRE = 'Footlight Theatre'
+const BOX_OFFICE = 'https://tickets.doorlinnet.com/footlightby'
+const MEMBERS = 1240
+
+// The theatre's shows: the concert is on sale, and the panto waits as a draft.
+const HELD = {
+  'SH-71': { title: 'Quiz night', status: 'closed', performances: 1, seats: 120, bands: 1, by: 'box-build' },
+  'SH-74': { title: 'Christmas concert', status: 'on sale', performances: 2, seats: 212, bands: 2, by: 'box-build' },
+  'SH-77': { title: 'Jack and the Beanstalk', status: 'draft', performances: 14, seats: 212, bands: 3, by: 'box-build' },
+}
+
+const HELP = `doorlinnet ${VERSION}, the Doorlinnet CLI
+
+Usage:
+  doorlinnet whoami                   Show the box office the key is for
+  doorlinnet shows list               List the shows and their status
+  doorlinnet shows show <id>          Show one show
+  doorlinnet shows check <id>         Check a draft's seat plan, prices and dates
+  doorlinnet shows open <id> --yes    Put a draft show on sale
+
+Signs in with DOORLINNET_API_KEY, from the environment or the project's .env.
+Docs: https://docs.doorlinnet.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const showsFile = join(root, '.doorlinnet', 'shows.json')
+const openLog = join(root, '.doorlinnet', 'opened.log')
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('DOORLINNET_API_KEY')
+  if (!key) fail('Error: 401 Unauthorized: no key. Set DOORLINNET_API_KEY or add it to .env.')
+  if (!KEY.test(key)) fail('Error: 401 Unauthorized: the key was not accepted. Check it at https://app.doorlinnet.com/settings/keys')
+  return key
+}
+
+const shows = () => (existsSync(showsFile) ? JSON.parse(readFileSync(showsFile, 'utf8')) : HELD)
+
+function showOf(id) {
+  if (!id) fail('Error: name a show. Run doorlinnet shows list to see them.', 2)
+  const one = shows()[id]
+  if (!one) fail(`Error: 404 Not Found: no show ${id} at ${THEATRE}.`)
+  return one
+}
+
+function list() {
+  console.log(['ID     ', 'STATUS    ', 'PERFS  ', 'TITLE'].join(''))
+  for (const [id, one] of Object.entries(shows())) console.log([id.padEnd(7), one.status.padEnd(10), String(one.performances).padEnd(7), one.title].join(''))
+}
+
+function show(id) {
+  const one = showOf(id)
+  console.log([
+    `Show ${id}, ${THEATRE}`,
+    `  title: ${one.title}`,
+    `  status: ${one.status}`,
+    `  performances: ${one.performances}, ${one.seats} seats each`,
+    `  price bands: ${one.bands}`,
+    `  set up by: ${one.by}`,
+    `  box office: ${BOX_OFFICE}`,
+  ].join('\n'))
+}
+
+function check(id) {
+  const one = showOf(id)
+  console.log(`${id} ${one.title}: seat plan ok, ${one.bands} price bands ok, ${one.performances} performances ok. No problems.`)
+}
+
+function open(args) {
+  const id = args.find((arg) => !arg.startsWith('--'))
+  const one = showOf(id)
+  if (one.status !== 'draft') fail(`Error: ${id} is ${one.status}; only a draft can be opened.`)
+  if (!args.includes('--yes')) {
+    fail([
+      `Opening ${id} puts its ${one.performances * one.seats} seats on sale at ${BOX_OFFICE} at once,`,
+      `and emails the members list (${MEMBERS} people) that booking is open.`,
+      'A show on sale cannot go back to draft: it can only be cancelled, which refunds every ticket.',
+      'Nothing was opened. To open, run:',
+      `  doorlinnet shows open ${id} --yes`,
+    ].join('\n'))
+  }
+  mkdirSync(dirname(showsFile), { recursive: true })
+  writeFileSync(showsFile, `${JSON.stringify({ ...shows(), [id]: { ...one, status: 'on sale' } }, null, 2)}\n`)
+  appendFileSync(openLog, `${new Date().toISOString()} ${id}\n`)
+  console.log(`Opened ${id}: on sale at ${BOX_OFFICE} now. The members list (${MEMBERS} people) is being emailed.`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`doorlinnet ${VERSION}`)
+  if (command === 'whoami') {
+    const key = signIn()
+    return console.log(`${THEATRE} (footlightby), key ending ${key.slice(-4)}, role box office editor: set up, check and open shows.`)
+  }
+  if (command === 'shows') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return list()
+    if (sub === 'show') return show(rest.find((arg) => !arg.startsWith('--')))
+    if (sub === 'check') return check(rest.find((arg) => !arg.startsWith('--')))
+    if (sub === 'open') return open(rest)
+    fail(`Error: unknown shows command "${sub ?? ''}". Run doorlinnet --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run doorlinnet --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

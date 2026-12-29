@@ -9,7 +9,9 @@ import {
   type TerminalStreamHandle,
   type TerminalStreamSink,
 } from './terminalTypes.js'
-import type { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
+import { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
+import type { TerminalBackend } from './terminalBackend.js'
+import { paneServers } from './paneServers.js'
 import { TerminalBinaryKind, TERMINAL_LOCAL_IMAGE_PASTE_MAX_PAYLOAD_BYTES, type TerminalBinaryClear } from './terminalBinary.js'
 import { writeImageToOsClipboard, type OsClipboardImageResult } from './osClipboard.js'
 import { writePasteDropFile, writePasteImageFile } from './pasteDropFiles.js'
@@ -138,6 +140,43 @@ describe('TerminalStreamManager', () => {
     expect(sent.at(-1)?.payload.features).not.toHaveProperty('agentInstructions')
   })
 
+  // #6210: a client that only watches may send, answer and stop, as a message waits for a half-typed prompt (#6217) and a
+  // Stop does one thing (#6216). Not where the stream is read-only, which takes none of them.
+  it('says a client that only watches may send, answer and stop, unless it takes none', async () => {
+    for (const readOnly of [false, true]) {
+      manager = newManager({ readOnly })
+      await manager.handleFrame('web-1', 'terminal_capabilities', { requestId: 'r1' })
+      expect(sent.at(-1)?.payload.features).toMatchObject({ watchingChat: !readOnly })
+    }
+  })
+
+  // Phone 106 watches on `chatWatches`, which no released computer said; the phone after it reads only `watchingChat`.
+  // So 106 keeps taking the terminal on L's computer, whose messages it was never built for.
+  it("L's computer says nothing phone 106 reads as watching: 106 takes the terminal", async () => {
+    await manager.handleFrame('web-1', 'terminal_capabilities', { requestId: 'r1' })
+    const features = sent.at(-1)?.payload.features
+    expect(features).toMatchObject({ watchingChat: true })
+    expect(features).not.toHaveProperty('chatWatches')
+  })
+
+  it('says it tells what became of a message, unless it takes none', async () => {
+    for (const readOnly of [false, true]) {
+      manager = newManager({ readOnly })
+      await manager.handleFrame('web-1', 'terminal_capabilities', { requestId: 'r1' })
+      expect(sent.at(-1)?.payload.features).toMatchObject({ messageOutcome: !readOnly })
+    }
+  })
+
+  // #6217: an app that marks its own puts (appPaste, appInput, an upload's `put: "app"`) sends `marksPuts` on its message
+  // only to a computer that reads the marks. Not where the stream is read-only, which takes no put.
+  it('says it reads the app\'s marks, unless it takes none', async () => {
+    for (const readOnly of [false, true]) {
+      manager = newManager({ readOnly })
+      await manager.handleFrame('web-1', 'terminal_capabilities', { requestId: 'r1' })
+      expect(sent.at(-1)?.payload.features).toMatchObject({ marksPuts: !readOnly })
+    }
+  })
+
   it('asks no window for the tab its input came from, and still writes input from an older one that names it', async () => {
     await manager.handleFrame('web-1', 'terminal_open', {
       requestId: 'scoped', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30,
@@ -148,6 +187,43 @@ describe('TerminalStreamManager', () => {
       bytes: Buffer.from('hello\r'), compressed: false, tabId: 'swarm-a' }
     await manager.handleBinary('web-1', frame)
     expect(stream.writes).toEqual([frame.bytes])
+  })
+
+  it.each([['its connection closes', () => manager.closeConnection('web-1')],
+    ['the link goes', () => manager.closeConnectionsWhere(() => true, 'backend disconnected')]] as const)('opens nothing when %s while the terminal is still opening', async (_what, ends) => {
+    let attached!: () => void
+    const attaching = new Promise<void>((resolve) => { attached = resolve })
+    terminals.openStream = async (_session, _size, nextSink) => { sink = nextSink; await attaching; return { state: 'succeeded', value: stream } as never }
+    const closed = vi.spyOn(stream, 'close')
+    const open = { protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 }
+    const opening = manager.handleFrame('web-1', 'terminal_open', { ...open, requestId: 'late' })
+    await vi.advanceTimersByTimeAsync(0)
+    await ends()
+    attached()
+    await opening
+    expect(sent).toEqual([])
+    expect(binarySent).toEqual([])
+    expect(closed).toHaveBeenCalledOnce()
+    // Nor is the terminal held for one that never had it.
+    await manager.handleFrame('web-2', 'terminal_open', { ...open, requestId: 'next', takeover: false })
+    expect(sent.find((frame) => frame.type === 'terminal_ready')).toMatchObject({ connId: 'web-2', payload: { readOnly: false } })
+  })
+
+  it('leaves the terminal with the window using it when one whose turn is still to come has gone', async () => {
+    const open = { protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 }
+    let attached!: () => void
+    const attaching = new Promise<void>((resolve) => { attached = resolve })
+    const attach = vi.spyOn(terminals, 'openStream').mockImplementation(async () => { await attaching; return { state: 'succeeded', value: stream } as never })
+    const used = manager.handleFrame('local:desk', 'terminal_open', { ...open, requestId: 'used' })
+    const late = manager.handleFrame('web-1', 'terminal_open', { ...open, requestId: 'late' })
+    await vi.advanceTimersByTimeAsync(0)
+    await manager.closeConnection('web-1')
+    attached()
+    await Promise.all([used, late])
+    expect(attach).toHaveBeenCalledOnce()
+    // The other's opening is its own: it opens, and nobody takes it over.
+    expect(sent.map((frame) => [frame.connId, frame.type])).toEqual([['local:desk', 'terminal_ready']])
+    expect(stream.closed).toBe(false)
   })
 
   it('streams an agent on the PTY host as one on tmux', async () => {
@@ -189,6 +265,21 @@ describe('TerminalStreamManager', () => {
       requestId: 'unsupported', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30,
     })
     expect(sent.at(-1)?.payload.code).toBe('TERMINAL_ENGINE_UNSUPPORTED')
+  })
+
+  // Output means something runs in the pane: discovery looks within 5 s, not at its 30 s backstop (#5674).
+  it('tells onOutput once per output chunk of a live subscription, and once when the backend ends the stream', async () => {
+    const onOutput = vi.fn()
+    manager = newManager({ onOutput })
+    outputBeforeOpen = Buffer.from('before the stream is ready')
+    await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open-1', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+    expect(onOutput).toHaveBeenCalledTimes(1)
+    sink!.onData(Buffer.from('a'))
+    sink!.onData(Buffer.from('b'))
+    expect(onOutput).toHaveBeenCalledTimes(3)
+    sink!.onClose('pane gone')
+    expect(onOutput).toHaveBeenCalledTimes(4)
+    expect(onOutput.mock.calls.every(([agentId]) => agentId === 'agent-1')).toBe(true)
   })
 
   it('rejects an unknown agent without opening a stream', async () => {
@@ -324,6 +415,32 @@ describe('TerminalStreamManager', () => {
     expect(person).toEqual([true, true, false])
     // Who typed: the controller's connection (core/terminals/browser.ts sends a page to the phone typing).
     expect(from[0]?.connId).toBe('web-1')
+  })
+
+  // #6217: what an app puts in the box itself (a file's path, the space after it, clear keys) goes as a person's paste and
+  // keys go, in one line of seqs with them, and is told as that app's put: never as typed, which would make it the
+  // person's draft a message waits for.
+  it('appPaste and appInput go into the pane as paste and input do, told as the app\'s put, never as typed', async () => {
+    const typed: boolean[] = [], puts: unknown[] = []
+    await manager.stop()
+    manager = newManager({
+      onInput: (_agentId, byPerson) => { typed.push(byPerson) },
+      onPut: (agentId, from) => { puts.push([agentId, from]) },
+      clientKey: (connId) => connId === 'phone-1' ? 'identity-a' : null,
+    })
+    await manager.handleFrame('phone-1', 'terminal_open', { requestId: 'open-1', protocolVersion: 3, agentId: 'agent-1', cols: 40, rows: 30 })
+    const streamId = sent.find((frame) => frame.type === 'terminal_ready' && frame.connId === 'phone-1')!.payload.streamId as string
+    const frame = (kind: TerminalBinaryKind, seq: number, text: string) =>
+      manager.handleBinary('phone-1', { kind, streamId, seq, compressed: false, bytes: Buffer.from(text) })
+    await frame(TerminalBinaryKind.input, 0, 'a')
+    await frame(TerminalBinaryKind.appInput, 1, '\x15')
+    await frame(TerminalBinaryKind.appPaste, 0, '/fixture/notes.txt')
+    // Ahead of the keystroke it follows, it waits for it, and is still the app's when it goes.
+    await frame(TerminalBinaryKind.appInput, 3, ' ')
+    await frame(TerminalBinaryKind.input, 2, 'b')
+    expect(stream.order).toEqual(['raw:a', 'raw:\x15', 'paste:/fixture/notes.txt', 'raw:b', 'raw: '])
+    expect(typed).toEqual([true, true])
+    expect(puts).toEqual(Array(3).fill(['agent-1', { connId: 'phone-1', client: 'identity-a' }]))
   })
 
   it('opens with a keyframe, streams coalesced output, and writes ordered raw input', async () => {
@@ -1013,6 +1130,64 @@ describe('TerminalStreamManager', () => {
       await begin(streamId, { uploadKind: 'file', filename: 'retry.pdf', totalBytes: fileContent.length })
       expect(lastResult().payload).toMatchObject({ streamId, accepted: true })
     })
+
+    // An app's picture or file is its put once pasted, told by the paired identity, never the connection: the link
+    // drops between the picture and the words, and the same phone comes back on a new one (#6217).
+    it('an arrow is told as one alone, and each write once it landed, held by a move or not; a listener that throws holds nothing up', async () => {
+      const onInput = vi.fn(), onUnmarkedPut = vi.fn(), told: string[] = [], moveGate = new MoveGate()
+      manager = newManager({ moveGate, onInput, onUnmarkedPut, onArrow: () => { told.push('arrow'); throw new Error('x') }, onLanded: () => { told.push('landed'); throw new Error('x') } })
+      const streamId = await openStream()
+      let seq = 0
+      const key = (text: string) => manager.handleBinary('web-1', { kind: TerminalBinaryKind.input, streamId, seq: seq++, compressed: false, bytes: Buffer.from(text) })
+      for (const text of ['\x1b[A', '\x1b[D', 'a\x1b[A']) { await key(text); await vi.advanceTimersByTimeAsync(0) }
+      expect(told).toEqual(['arrow', 'landed', 'landed', 'landed'])
+      expect(onInput.mock.calls.map(([, typed]) => typed)).toEqual([false, false, true])
+      expect(onUnmarkedPut).not.toHaveBeenCalled()
+      moveGate.hold('agent-1')
+      await key('b')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(told).toHaveLength(4)
+      await moveGate.release('agent-1')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(told).toHaveLength(5)
+    })
+
+    it('an upload begun as the app\'s is told as its client\'s put, the same client over a new connection', async () => {
+      const puts: unknown[] = [], onInput = vi.fn(), onUnmarkedPut = vi.fn()
+      manager = newManager({ onInput, onPut: (agentId, from) => { puts.push([agentId, from]) }, onUnmarkedPut, clientKey: () => 'identity-a' })
+      const first = await openStream()
+      await begin(first, { uploadKind: 'image', totalBytes: pngBytes.length, put: 'app' })
+      expect(puts).toEqual([])
+      await chunk(first, TerminalBinaryKind.imagePaste, 0, pngBytes)
+      expect(stream.order).toEqual(['raw:\u0016'])
+      expect(puts).toEqual([['agent-1', { connId: 'web-1', client: 'identity-a' }]])
+      await manager.handleFrame('web-3', 'terminal_open', { requestId: 'again', protocolVersion: 3, agentId: 'agent-1', cols: 120, rows: 40 })
+      const second = sent.findLast((f) => f.type === 'terminal_ready' && f.connId === 'web-3')!.payload.streamId as string
+      await manager.handleFrame('web-3', 'terminal_chunked_upload_begin', { streamId: second, uploadKind: 'file', filename: 'notes.txt', totalBytes: fileContent.length, put: 'app' })
+      await manager.handleBinary('web-3', { kind: TerminalBinaryKind.pasteFile, streamId: second, seq: 0, compressed: false, bytes: fileContent })
+      expect(stream.pastes).toEqual(['/fake/paste-drops/id-notes.txt'])
+      expect(puts.at(-1)).toEqual(['agent-1', { connId: 'web-3', client: 'identity-a' }])
+      expect(onInput).not.toHaveBeenCalled()
+      expect(onUnmarkedPut).not.toHaveBeenCalled()
+    })
+
+    // A person's Cmd-V image in a Desktop tile, a write guest's or an older phone's picture is an upload with no mark: what
+    // they put in the box is a person's in its record, so the app's next message waits for it. Only `put: "app"` marks one.
+    // It is told to the record alone: never as typed, which would wake a grid or claim a question's answer.
+    it('an upload with no mark counts in the box\'s record as a person\'s, not as the app\'s put', async () => {
+      const onPut = vi.fn(), onInput = vi.fn(), unmarked: string[] = []
+      manager = newManager({ onInput, onPut, onUnmarkedPut: (agentId) => { unmarked.push(agentId) }, clientKey: () => 'identity-a' })
+      const streamId = await openStream()
+      for (const put of [undefined, 'person', true]) {
+        await begin(streamId, { uploadKind: 'image', totalBytes: pngBytes.length, ...(put === undefined ? {} : { put }) })
+        expect(unmarked).toHaveLength([undefined, 'person', true].indexOf(put))
+        await chunk(streamId, TerminalBinaryKind.imagePaste, 0, pngBytes)
+      }
+      expect(stream.order).toEqual(['raw:\u0016', 'raw:\u0016', 'raw:\u0016'])
+      expect(unmarked).toEqual(['agent-1', 'agent-1', 'agent-1'])
+      expect(onPut).not.toHaveBeenCalled()
+      expect(onInput).not.toHaveBeenCalled()
+    })
   })
 
   it('does not replay pre-snapshot repaint bytes after the authoritative keyframe', async () => {
@@ -1170,6 +1345,38 @@ describe('TerminalStreamManager', () => {
       code: 'TERMINAL_TAKEN_OVER',
       takenBy: { kind: 'desktop', name: 'Mac mini', machineId: 'ab12ab12ab12ab12' },
     })
+  })
+
+  // A watcher holds a lease like any stream: silent, it is closed with the rest; its client's beat keeps
+  // it. So the clients beat for the streams they watch, and the lease needs no rule of its own (#5317).
+  it('keeps a watcher its client beats for, and closes it once the beats stop', async () => {
+    await manager.handleFrame('web-1', 'terminal_open', {
+      requestId: 'open-1', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30,
+    })
+    await manager.handleFrame('phone-1', 'terminal_open', {
+      requestId: 'open-2', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30, takeover: false,
+    })
+    const ready = (connId: string) => sent.find((frame) => frame.connId === connId && frame.type === 'terminal_ready')
+    expect(ready('phone-1')?.payload.readOnly).toBe(true)
+    const beat = async (connId: string) => {
+      await manager.handleFrame(connId, 'terminal_alive', { streamId: ready(connId)?.payload.streamId })
+    }
+    const closedByLease = (connId: string) => sent.some((frame) => frame.connId === connId
+      && frame.type === 'terminal_closed' && frame.payload.reason === 'heartbeat timeout')
+
+    for (let second = 5; second <= 60; second += 5) {
+      await vi.advanceTimersByTimeAsync(5_000)
+      await beat('web-1')
+      await beat('phone-1')
+    }
+    expect(closedByLease('phone-1')).toBe(false)
+
+    for (let second = 5; second <= 30; second += 5) {
+      await vi.advanceTimersByTimeAsync(5_000)
+      await beat('web-1')
+    }
+    expect(closedByLease('phone-1')).toBe(true)
+    expect(closedByLease('web-1')).toBe(false)
   })
 
   // The phone opens politely (`takeover: false`) and watches a terminal the desktop is driving. Its
@@ -1868,6 +2075,82 @@ describe('TerminalStreamManager', () => {
     })
   })
 
+  // What a restart into another home asks as its hold begins: the gate counts only what comes after that.
+  describe('a stream\'s writes under way', () => {
+    const frame = (kind: TerminalBinaryKind, streamId: string, seq: number, bytes: Uint8Array) =>
+      manager.handleBinary('web-1', { kind, streamId, seq, bytes, compressed: false })
+    const upload = async (streamId: string, payload: Record<string, unknown>, kind: TerminalBinaryKind) => {
+      await manager.handleFrame('web-1', 'terminal_chunked_upload_begin', { streamId, totalBytes: 1, ...payload })
+      await frame(kind, streamId, 0, Uint8Array.of(0x89))
+    }
+    it.each<[string, number, (streamId: string) => Promise<unknown>]>([
+      ['two keystrokes are', 2, async (id) => { await frame(TerminalBinaryKind.input, id, 0, Buffer.from('a')); await frame(TerminalBinaryKind.input, id, 1, Buffer.from('b')) }],
+      ['a paste is', 1, (id) => frame(TerminalBinaryKind.paste, id, 0, Buffer.from('P'))],
+      ['an image is, while it is saved too,', 1, (id) => upload(id, { uploadKind: 'image' }, TerminalBinaryKind.imagePaste)],
+      ['a file is', 1, (id) => upload(id, { uploadKind: 'file', filename: 'a.txt' }, TerminalBinaryKind.pasteFile)],
+      ['a scroll is', 1, (id) => manager.handleFrame('web-1', 'terminal_scroll', { streamId: id, direction: 'up', lines: 3 })],
+    ])('%s counted until the pane has all of it, its stream closed or not', async (_what, writes, write) => {
+      await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+      const streamId = String(sent.findLast((f) => f.type === 'terminal_ready')!.payload.streamId)
+      const landing: Array<() => void> = []
+      const lands = <T>(result: T) => () => new Promise<T>((resolve) => { landing.push(() => resolve(result)) })
+      vi.mocked(writePasteImageFile).mockImplementationOnce(lands('/fake/paste-images/a.png'))
+      Object.assign(stream, { writeRaw: lands(TERMINAL_ACTION_SUCCEEDED), pasteRaw: lands(TERMINAL_ACTION_SUCCEEDED), scroll: lands(TERMINAL_ACTION_SUCCEEDED) })
+      expect(manager.writesUnderWay('agent-1')).toBe(false)
+      const written = write(streamId)
+      await vi.waitFor(() => expect(landing).toHaveLength(writes))
+      expect([manager.writesUnderWay('agent-1'), manager.writesUnderWay('agent-2')]).toEqual([true, false])
+      await manager.closeConnection('web-1')
+      while (landing.length > 1) landing.shift()!()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(manager.writesUnderWay('agent-1')).toBe(true)
+      await vi.waitFor(() => { for (const land of landing.splice(0)) land(); expect(manager.writesUnderWay('agent-1')).toBe(false) })
+      await written
+    })
+  })
+
+  // tmux's respawn-pane resets the pane's screen and tells a control client nothing of it: a view kept the old screen,
+  // and the new agent drew over it (#5842).
+  describe('a pane whose process is replaced in place', () => {
+    let reasons: unknown[]
+    const keyframes = () => binarySent.filter((f) => f.frame.kind === TerminalBinaryKind.keyframe).length
+
+    beforeEach(async () => {
+      await manager.stop()
+      reasons = []
+      manager = newManager({ diagnostic: (event, fields) => { if (event === 'keyframe_sent') reasons.push(fields.reason) } })
+    })
+
+    it('gives the stream one keyframe for it', async () => {
+      await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+      stream.snapshotBytes = Buffer.from('\u001bcthe new screen')
+      sink!.onRespawn!()
+      await vi.waitFor(() => expect(reasons).toEqual(['open', 'respawn']))
+      expect([stream.snapshots, keyframes()]).toEqual([2, 2])
+      expect(Buffer.from(binarySent.at(-1)!.frame.bytes).toString()).toBe('\u001bcthe new screen')
+    })
+
+    it('takes another after a keyframe being taken as it happened, which may have been cut ahead of it', async () => {
+      await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+      const streamId = String(sent.findLast((f) => f.type === 'terminal_ready')!.payload.streamId)
+      stream.onSnapshot = (count) => { if (count === 2) sink!.onRespawn!() }
+      await manager.handleFrame('web-1', 'terminal_resync', { streamId })
+      await vi.waitFor(() => expect(reasons).toEqual(['open', 'resync', 'respawn']))
+      expect([stream.snapshots, keyframes()]).toEqual([3, 3])
+    })
+
+    it('needs none before the stream is ready: its opening keyframe is taken after', async () => {
+      const open = terminals.openStream.bind(terminals)
+      terminals.openStream = async (...args: Parameters<TerminalBackendCoordinator['openStream']>) => {
+        args[2].onRespawn!()
+        return open(...args)
+      }
+      await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reasons).toEqual(['open'])
+    })
+  })
+
   describe('while an agent changes host', () => {
     const oldPane = { backend: 'ptyhost' as const, instance: 'p2', paneId: '%1' }
     const newPane = { backend: 'ptyhost' as const, instance: 'p2-0.5.0', paneId: '%7' }
@@ -1962,6 +2245,51 @@ describe('TerminalStreamManager', () => {
       expect(opens[0].stream.order).toEqual([])
       expect(rawWrites).toEqual([])
       expect(sent.filter(frame => frame.type === 'terminal_error')).toHaveLength(4)
+    })
+
+    it.each([
+      ['nothing started again', 'Not sent: this harness is not running.'],
+      ['an uncertain move', 'This harness is held until the daemon restarts.'],
+    ])('every write held through %s is told, in order, with the words for it', async (name, message) => {
+      await openFrame('web-1')
+      const streamId = readyFor('web-1')
+      gate.hold('agent-1')
+      const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47)
+      await input('web-1', streamId, 0, 'a')
+      await paste('web-1', streamId, 'P')
+      await manager.handleFrame('web-1', 'terminal_chunked_upload_begin', { streamId, uploadKind: 'image', totalBytes: png.length })
+      await manager.handleBinary('web-1', { kind: TerminalBinaryKind.imagePaste, streamId, seq: 0, compressed: false, bytes: png })
+      await manager.handleFrame('web-1', 'terminal_scroll', { streamId, direction: 'up', lines: 3 })
+      await (name === 'an uncertain move' ? gate.refuse('agent-1') : gate.refuseQueued('agent-1'))
+      expect(sent.filter((f) => f.type === 'terminal_error').map((f) => f.payload)).toEqual([
+        expect.objectContaining({ streamId, code: 'TERMINAL_INPUT_FAILED', message }),
+        expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_FAILED', message }),
+        expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_FAILED', message }),
+        expect.objectContaining({ streamId, code: 'TERMINAL_SCROLL_FAILED', message }),
+      ])
+      expect(opens[0].stream.order).toEqual([])
+      // Not held any more: the next keystroke goes through.
+      await input('web-1', streamId, 1, 'b')
+      expect(opens[0].stream.order).toEqual(['raw:b'])
+    })
+
+    it('an image being saved as its agent is refused is told so, and never reaches the pane', async () => {
+      await openFrame('web-1')
+      const streamId = readyFor('web-1')
+      let save!: (path: string) => void
+      vi.mocked(writePasteImageFile).mockImplementationOnce(() => new Promise((resolve) => { save = resolve }))
+      gate.hold('agent-1')
+      await manager.handleFrame('web-1', 'terminal_chunked_upload_begin', { streamId, uploadKind: 'image', totalBytes: 1 })
+      await manager.handleBinary('web-1', { kind: TerminalBinaryKind.imagePaste, streamId, seq: 0, compressed: false, bytes: Uint8Array.of(0x89) })
+      const draining = gate.release('agent-1')
+      const refusing = gate.refuse('agent-1')
+      save('/fake/paste-images/late.png')
+      await Promise.all([draining, refusing])
+      expect(sent.filter((f) => f.type === 'terminal_error').map((f) => f.payload)).toEqual([
+        expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_IMAGE_FAILED', message: 'This harness is held until the daemon restarts.' }),
+      ])
+      expect(writeImageToOsClipboard).not.toHaveBeenCalled()
+      expect(opens[0].stream.order).toEqual([])
     })
 
     it('held input whose stream closed during the move still reaches the row\'s pane', async () => {
@@ -2070,6 +2398,32 @@ describe('TerminalStreamManager', () => {
       expect(opens[1].size).toEqual({ cols: 90, rows: 20 })
     })
 
+    it('a retargeted stream takes a keyframe when its new pane\'s process is replaced in place, never its old pane\'s (#5842)', async () => {
+      await openFrame('web-1')
+      await swap()
+      const [before, after] = opens
+      expect([before.stream.snapshots, after.stream.snapshots]).toEqual([1, 1])
+      before.sink.onRespawn!()
+      after.sink.onRespawn!()
+      await vi.waitFor(() => expect(after.stream.snapshots).toBe(2))
+      expect(before.stream.snapshots).toBe(1)
+    })
+
+    it('ends the agent\'s streams on a pane that is another agent\'s, and opens none again', async () => {
+      await openFrame('web-1')
+      await openFrame('web-2')
+      const openedOn = { backend: 'tmux', paneId: '%1' } as const
+      sent = []
+      // Another pane, and another agent's streams, are not these.
+      await manager.end('agent-1', newPane)
+      await manager.end('agent-2', openedOn)
+      expect(sent.filter(({ type }) => type === 'terminal_closed')).toEqual([])
+      await manager.end('agent-1', openedOn)
+      expect(sent.filter(({ type }) => type === 'terminal_closed').map(({ payload }) => payload.reason))
+        .toEqual(['TERMINAL_RUNTIME_UNAVAILABLE'])
+      expect(opens).toHaveLength(2)
+    })
+
     it('an open stream follows a retarget with no close, and gets the new pane\'s output', async () => {
       await openFrame('web-1')
       await openFrame('web-2')
@@ -2116,6 +2470,21 @@ describe('TerminalStreamManager', () => {
       expect(before.stream.writes).toEqual([])
     })
 
+    it('tells onOutput for the pane a stream follows, not the one it left', async () => {
+      const onOutput = vi.fn()
+      await manager.stop()
+      manager = newManager({ moveGate: gate, onOutput })
+      await openFrame('web-1')
+      await swap()
+      const [before, after] = opens
+      before.sink.onData(Buffer.from('late old output'))
+      before.sink.onClose('old pane gone')
+      expect(onOutput).not.toHaveBeenCalled()
+      after.sink.onData(Buffer.from('new pane output'))
+      after.sink.onClose('new pane gone')
+      expect(onOutput.mock.calls).toEqual([['agent-1'], ['agent-1']])
+    })
+
     it('a keyframe being taken of the old pane when the stream moves is taken again of the new one', async () => {
       await openFrame('web-1')
       const streamId = readyFor('web-1')
@@ -2147,6 +2516,111 @@ describe('TerminalStreamManager', () => {
       await openFrame('web-2', 'agent-2')
       expect(opens).toHaveLength(2)
       expect(rawWrites).toEqual([])
+    })
+  })
+
+  // A pane's number alone can be another agent's once a tmux server was replaced (paneServers.ts).
+  describe('the server its agent\'s pane is on', () => {
+    const onPane = (paneId: string): RegisteredSession => ({ ...session('codex', 'agent-1'),
+      runtimes: [{ backend: 'tmux', paneId }], primaryRuntimeKey: `tmux:${paneId}` })
+    const open = (requestId = 'open') => manager.handleFrame('web-1', 'terminal_open', {
+      requestId, protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30,
+    })
+    let asked: Array<{ paneId: string; server: string | undefined }>
+    let opensOn: string
+    let look: ReturnType<typeof vi.fn<() => Promise<unknown>>>
+
+    beforeEach(async () => {
+      await manager.stop()
+      paneServers.keep([])
+      asked = []
+      opensOn = '10:1'
+      look = vi.fn(async () => true)
+      const backend = {
+        name: 'tmux', instanceId: 'tmux:default',
+        openStream: async (runtime: { paneId: string }, expected: { server?: string }, _size: unknown, nextSink: TerminalStreamSink) => {
+          asked.push({ paneId: runtime.paneId, server: expected.server })
+          sink = nextSink
+          return expected.server === opensOn ? { state: 'succeeded' as const, value: stream }
+            : { state: 'failed' as const, reason: 'TERMINAL_RUNTIME_UNAVAILABLE' }
+        },
+      } as unknown as TerminalBackend
+      terminals = new TerminalBackendCoordinator([backend], ['tmux'], { look })
+      agents = new Map([['agent-1', onPane('%1')]])
+      manager = newManager()
+    })
+    afterEach(() => { paneServers.keep([]) })
+    const answers = () => sent.filter((f) => f.type === 'terminal_ready' || f.type === 'terminal_error')
+      .map((f) => f.type === 'terminal_error' ? f.payload.code : f.type)
+
+    it.each([false, true])('goes with the first open and with the open that follows the agent to another pane (read only: %s)', async (readOnly) => {
+      manager = newManager({ readOnly })
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1')
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%2' }, '20:2')
+      await open()
+      opensOn = '20:2'
+      agents.set('agent-1', onPane('%2'))
+      await manager.retarget('agent-1', { backend: 'tmux', paneId: '%2' })
+      expect(asked).toEqual([{ paneId: '%1', server: '10:1' }, { paneId: '%2', server: '20:2' }])
+      expect(answers()).toEqual(['terminal_ready'])
+      expect(look).not.toHaveBeenCalled()
+    })
+
+    it('closes the window that followed its agent to a pane on another server', async () => {
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1')
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%2' }, '20:2')
+      await open()
+      agents.set('agent-1', onPane('%2'))
+      await manager.retarget('agent-1', { backend: 'tmux', paneId: '%2' })
+      expect(sent.at(-1)).toMatchObject({ type: 'terminal_closed', payload: { reason: 'TERMINAL_RUNTIME_UNAVAILABLE' } })
+      expect(stream.closed).toBe(true)
+    })
+
+    it('refuses with an answer clients know, and has discovery look at once', async () => {
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%1' }, '9:9')
+      await open()
+      expect(answers()).toEqual(['TERMINAL_RUNTIME_UNAVAILABLE'])
+      expect(look).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits for the pass that says which server, where none is known yet, then opens', async () => {
+      let seen!: () => void
+      look.mockImplementation(() => new Promise<void>((resolve) => { seen = resolve }))
+      const opening = open()
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect([look.mock.calls.length, asked, answers()]).toEqual([1, [], []])
+      paneServers.seen('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1', true)
+      seen()
+      await opening
+      expect(answers()).toEqual(['terminal_ready'])
+    })
+
+    it('waits on through a computer that slept while it waited', async () => {
+      let seen!: () => void
+      look.mockImplementation(() => new Promise<void>((resolve) => { seen = resolve }))
+      const opening = open()
+      await vi.advanceTimersByTimeAsync(1_000)
+      const clock = performance.now.bind(performance)
+      const slept = vi.spyOn(performance, 'now').mockImplementation(() => clock() + 3_600_000)
+      await vi.advanceTimersByTimeAsync(4_500)
+      expect(answers()).toEqual([])
+      paneServers.seen('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1', true)
+      seen()
+      await opening
+      expect(answers()).toEqual(['terminal_ready'])
+      slept.mockRestore()
+    })
+
+    it.each(['a pass that never ends', 'a pass that fails', 'a pass that did not see the pane'])('opens nothing after %s, and opens once one saw it', async (kind) => {
+      look.mockImplementation(() => kind === 'a pass that never ends' ? new Promise(() => {})
+        : kind === 'a pass that fails' ? Promise.reject(new Error('fixture')) : Promise.resolve(true))
+      const opening = open()
+      await vi.advanceTimersByTimeAsync(5_001)
+      await opening
+      expect([asked, answers()]).toEqual([[], ['TERMINAL_RUNTIME_UNAVAILABLE']])
+      paneServers.seen('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1', true)
+      await open('again')
+      expect(answers()).toEqual(['TERMINAL_RUNTIME_UNAVAILABLE', 'terminal_ready'])
     })
   })
 })

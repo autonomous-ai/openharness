@@ -505,6 +505,16 @@ describe("write guests' streams on the tool connection", () => {
     ])
   })
 
+  // #6217: `put: "app"` is the owner's own app's mark on its picture. A guest's upload goes up without it, whatever it says, so
+  // the core counts it as a person's in the box (lib/terminalStreamManager.ts `onUnmarkedPut`), never as the owner's app's.
+  it('a guest\'s upload is never the owner\'s app\'s put', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    t.link().sent.length = 0
+    await t.guests.frame(A, dana, 'terminal_chunked_upload_begin', { streamId: S1, uploadKind: 'image', totalBytes: 1, put: 'app' }, false)
+    expect(t.link().sent).toEqual([['terminal_chunked_upload_begin', { streamId: S1, uploadKind: 'image', totalBytes: 1 }]])
+  })
+
   it("hands an upload's answers to the guest whose stream it is", async () => {
     const t = setup()
     await ready(t, A, dana, 'r1', S1)
@@ -621,6 +631,25 @@ describe("write guests' streams on the tool connection", () => {
       [{ connId: D, held: false, end: 'disconnected' }],
     ])
     expect(t.control.mock.calls[1][0]).not.toHaveProperty('by')
+  })
+
+  // A guest's Chat message goes only while it holds control (owner.ts `chatSend`, #5676).
+  it('says whether a guest holds control now', async () => {
+    const t = setup()
+    expect(t.guests.holds(A)).toBe(false)
+    await ready(t, A, dana, 'w1', S1, { readOnly: true })
+    expect(t.guests.holds(A)).toBe(false)
+    await ready(t, A, dana, 'r1', S2)
+    expect(t.guests.holds(A)).toBe(true)
+    expect(t.guests.holds(B)).toBe(false)
+    // Released.
+    await t.guests.frame(A, dana, 'terminal_close', { streamId: S2 }, false)
+    expect(t.guests.holds(A)).toBe(false)
+    // Taken by the owner.
+    await ready(t, A, dana, 'r2', S3, { takeover: true })
+    expect(t.guests.holds(A)).toBe(true)
+    t.link().daemon.frame('terminal_closed', { streamId: S3, code: 'TERMINAL_TAKEN_OVER', takenBy: { kind: 'desktop', name: 'MacBook Pro' } })
+    expect(t.guests.holds(A)).toBe(false)
   })
 
   it("keeps a guest's span through its own reopen", async () => {

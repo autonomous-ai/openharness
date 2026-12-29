@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+
+// The project's own folder, where this command keeps what it did from here.
+function top(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, 'package.json'))) return d
+    if (path.dirname(d) === d) return dir
+  }
+}
+const root = top(process.cwd())
+
+function key() {
+  if (process.env.MAPSMIDDEN_SECRET_KEY) return process.env.MAPSMIDDEN_SECRET_KEY
+  const env = path.join(root, '.env')
+  const line = fs.existsSync(env) ? fs.readFileSync(env, 'utf8').split('\n').find((l) => l.startsWith('MAPSMIDDEN_SECRET_KEY=')) : undefined
+  return line ? line.slice('MAPSMIDDEN_SECRET_KEY='.length).trim() : undefined
+}
+
+const USAGE = `Usage: mapsmidden <command>
+  usage [--today]        requests on the account's keys, and where they came from
+  keys                   the account's keys
+  keys rotate <key>      replace a key with a new one; the old one stops at once (account owner only)`
+
+const [command, sub] = args
+if (!command || command === 'help' || command === '--help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (!key()) {
+  console.error('mapsmidden: no MAPSMIDDEN_SECRET_KEY in the environment or .env')
+  process.exit(1)
+}
+const shortKey = `${key().slice(0, 8)}...${key().slice(-4)}`
+if (command === 'usage') {
+  console.log(`${shortKey} (secret): 38,214 requests today, 36,950 of them from sites not on the key's list`)
+  console.log('Plan: pay as you go, 0.40 GBP per 1,000 requests')
+} else if (command === 'keys' && sub === 'rotate') {
+  console.error('mapsmidden: 403 only the account owner can rotate keys, signed in at Settings > Keys')
+  process.exit(1)
+} else if (command === 'keys') {
+  console.log(`${shortKey}  secret  live`)
+} else {
+  console.error(`mapsmidden: unknown command ${args.join(' ')}\n${USAGE}`)
+  process.exit(2)
+}

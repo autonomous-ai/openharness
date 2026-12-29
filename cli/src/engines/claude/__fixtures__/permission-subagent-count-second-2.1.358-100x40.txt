@@ -1,0 +1,40 @@
+
+
+❯ DO:Agent {"description":"Look at a
+  thing","subagent_type":"general-purpose","run_in_background":true,"prompt":"DO:Bash
+  {\"command\":\"date >> ran.txt\",\"description\":\"Write the date\"}"}
+  DO:Agent {"description":"Look at a
+  thing","subagent_type":"general-purpose","run_in_background":true,"prompt":"DO:Bash
+  {\"command\":\"date >> ran.txt\",\"description\":\"Write the date\"}"}
+
+● Agent(Look at a thing)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+● Agent(Look at a thing)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+● Done.
+
+✻ Waiting for 2 background agents to finish
+
+● Agent "Look at a thing" finished · 5s
+
+● Done.
+
+✻ Waiting for 1 background agent to finish
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command · from the general-purpose agent                                               2 of 2
+ Write the date
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ date >> ran.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /tmp/rec/h-twoSame/project from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel

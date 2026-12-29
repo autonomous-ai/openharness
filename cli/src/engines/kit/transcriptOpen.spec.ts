@@ -85,12 +85,15 @@ it.skipIf(!posix).each<[string, (path: string) => void]>([
 
 it.skipIf(!posix)('a refused descriptor is closed', () => {
   notAFile(join(dir, 'other'))
+  // Counted by what they lead to: the number a new descriptor gets also depends on what the process itself holds open just
+  // then (#6062).
   const run = inChild(`const { openTranscript, openTranscriptSync } = await src('engines/kit/transcriptOpen.ts'), fs = await import('node:fs')
-    const first = fs.openSync(args[1], 'r'); fs.closeSync(first)
+    const { dev, ino } = fs.statSync(args[0])
+    const open = () => Array.from({ length: 256 }, (_, fd) => { try { return fs.fstatSync(fd) } catch {} }).filter((at) => at?.dev === dev && at.ino === ino).length
+    const kept = fs.openSync(args[0], fs.constants.O_RDONLY | fs.constants.O_NONBLOCK), held = open(); fs.closeSync(kept)
     for (let i = 0; i < 20; i++) { try { openTranscriptSync(args[0]) } catch {} await openTranscript(args[0]).catch(() => {}) }
-    say({ first, last: fs.openSync(args[1], 'r') })`, [join(dir, 'other'), file])
-  expect(run).toMatchObject({ ended: true, said: { first: expect.any(Number) } })
-  expect(run.said.last).toBe(run.said.first)
+    say({ held, left: open() })`, [join(dir, 'other')])
+  expect(run).toMatchObject({ ended: true, said: { held: 1, left: 0 } })
 })
 
 it.skipIf(!posix)('a refused descriptor that does not close is refused all the same', () => {

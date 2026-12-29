@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:harness_mobile/api/api_client.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
@@ -33,8 +35,14 @@ class DeskApi extends ApiClient {
     'tabs': [for (final tab in tabs) tab.toJson()],
   };
 
+  /// While set, a read waits for it before it answers.
+  Completer<void>? readGate;
+
   @override
-  Future<Map<String, dynamic>?> desk() async => doc;
+  Future<Map<String, dynamic>?> desk() async {
+    if (readGate case final gate?) await gate.future;
+    return doc;
+  }
 
   @override
   Future<Map<String, dynamic>?> deskOps(List<Map<String, dynamic>> ops) async {

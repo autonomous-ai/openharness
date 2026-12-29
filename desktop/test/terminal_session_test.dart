@@ -100,57 +100,56 @@ void main() {
     expect(identical(session.terminal, before), isTrue);
   });
 
-  // The daemon no longer reads an input context (cli #3917): no open or message carries one, and only watching or
-  // controlling reopens a stream.
-  test('turning watch-only off withholds typing until the new stream is ready, preserves its terminal and sends no input context', () async {
+  // #6187: a stream moving onto the direct channel. The relay's frame 2 was on its way when the machine moved it; the
+  // channel's first frame, 3, is plain output, and the pool drops 2 when it lands after (cli/src/lib/remoteRelay.ts
+  // `lateOnRelay`). The window must end with every byte once and in order.
+  test('the channel\'s first frame with a late one dropped below it asks again, and the keyframe draws each byte once', () async {
     await ready();
     await session.handleBinary(
-      output(
-        0,
-        'retained screen'.codeUnits,
-        keyframe: true,
-        cols: 100,
-        rows: 30,
-      ),
+      output(0, r'$ '.codeUnits, keyframe: true, cols: 100, rows: 30),
     );
-    final terminal = session.terminal;
-    expect(session.acceptsInput, isTrue);
-    await session.setWatchOnly(true);
-    expect(session.acceptsInput, isFalse);
-    var opening = sent
-        .lastWhere((frame) => frame.type == 'terminal_open')
-        .payload;
-    expect(opening['watchOnly'], isTrue);
-    expect(opening.containsKey('inputContext'), isFalse);
-    final opens = sent.where((frame) => frame.type == 'terminal_open').length;
-    await session.setWatchOnly(true);
+    await session.handleBinary(output(1, 'a'.codeUnits));
+    // 2 ('b') never comes: the pool dropped it as late.
+    await session.handleBinary(output(3, 'c'.codeUnits));
+    expect(session.status, TerminalSessionStatus.resyncing);
     expect(
-      sent.where((frame) => frame.type == 'terminal_open'),
-      hasLength(opens),
+      sent
+          .where((frame) => frame.type == 'terminal_resync')
+          .single
+          .payload['streamId'],
+      streamId,
     );
-    session.stageWatchOnly(false);
-    expect(session.acceptsInput, isFalse);
-    await session.setWatchOnly(false);
-    opening = sent.lastWhere((frame) => frame.type == 'terminal_open').payload;
-    expect(opening.containsKey('watchOnly'), isFalse);
-    expect(opening.containsKey('inputContext'), isFalse);
-    expect(identical(session.terminal, terminal), isTrue);
-    await session.handleFrame('terminal_ready', {
-      'requestId': opening['requestId'],
-      'protocolVersion': 3,
-      'streamId': streamId,
-      'agentId': 'agent-1',
-    });
+    expect(session.terminal.buffer.getText(), startsWith(r'$ a'));
+    expect(session.terminal.buffer.getText(), isNot(contains('c')));
+    // What else the channel brings before the answer is not drawn on a screen with a hole in it.
+    await session.handleBinary(output(4, 'd'.codeUnits));
+    // The machine's answer on the channel: the whole screen, b and c and d in it.
     await session.handleBinary(
-      output(
-        0,
-        'retained screen'.codeUnits,
-        keyframe: true,
-        cols: 100,
-        rows: 30,
-      ),
+      output(5, r'$ abcd'.codeUnits, keyframe: true, cols: 100, rows: 30),
     );
-    expect(session.acceptsInput, isTrue);
+    expect(session.status, TerminalSessionStatus.controlling);
+    expect(session.terminal.buffer.getText().trimRight(), r'$ abcd');
+    await session.handleBinary(output(6, 'e'.codeUnits));
+    expect(session.terminal.buffer.getText().trimRight(), r'$ abcde');
+    expect(
+      sent.where((frame) => frame.type == 'terminal_resync'),
+      hasLength(1),
+    );
+  });
+
+  // The daemon no longer reads an input context (cli #3917): no open or message carries one.
+  test('no open or message sends an input context', () async {
+    await ready();
+    await session.handleBinary(
+      output(0, 'screen'.codeUnits, keyframe: true, cols: 100, rows: 30),
+    );
+    expect(
+      sent
+          .lastWhere((frame) => frame.type == 'terminal_open')
+          .payload
+          .containsKey('inputContext'),
+      isFalse,
+    );
     expect(await session.sendComposerText('Composed input'), isTrue);
     expect(
       sent
@@ -178,25 +177,6 @@ void main() {
       expect(resyncs, lessThanOrEqualTo(3));
     },
   );
-
-  test('a watch-only scope cannot take control or submit text', () async {
-    await ready();
-    await session.handleBinary(
-      output(0, 'screen'.codeUnits, keyframe: true, cols: 100, rows: 30),
-    );
-    session.stageWatchOnly(true);
-    expect(session.readOnly, isTrue);
-    expect(session.acceptsInput, isFalse);
-    expect(await session.sendComposerText('Do not send'), isFalse);
-    await session.setWatchOnly(true);
-    expect(
-      sent
-          .lastWhere((frame) => frame.type == 'terminal_open')
-          .payload['watchOnly'],
-      isTrue,
-    );
-    expect(sent.where((frame) => frame.type == 'message'), isEmpty);
-  });
 
   test('a tmux passthrough sequence is swallowed, not painted', () async {
     await ready();
@@ -370,6 +350,33 @@ void main() {
       expect(ack.payload['lastSeq'], 2);
     },
   );
+
+  test('nothing of a received message is kept once it is drawn', () async {
+    await ready();
+    await session.handleBinary(
+      output(0, const [], keyframe: true, cols: 80, rows: 24),
+    );
+    final emoji = utf8.encode('😀');
+    // A large message that ends inside a character: its first two bytes wait
+    // for the next one, in a list of their own.
+    final message = Uint8List.fromList([
+      ...utf8.encode('head '),
+      ...emoji.sublist(0, 2),
+    ]);
+    await session.handleBinary(
+      TerminalBinaryFrame(
+        kind: TerminalBinaryKind.output,
+        streamId: streamId,
+        seq: 1,
+        bytes: message,
+        compressed: false,
+      ),
+    );
+    message.fillRange(0, message.length, 0x78);
+    await session.handleBinary(output(2, emoji.sublist(2)));
+
+    expect(session.terminal.buffer.getText(), startsWith('head 😀'));
+  });
 
   test('standalone terminal keeps query replies on its output callback', () {
     final emitted = <String>[];
@@ -1355,6 +1362,80 @@ void main() {
     expect(session.heldByGuest, isFalse);
   });
 
+  // The daemon closes a stream that sends no beat for 30 s, a watcher's too (`expireLeases`, cli
+  // `terminalStreamManager.ts`): the Desktop beats for every stream it holds, watched ones included
+  // (#5317, where the phone did not).
+  testWidgets('a watched terminal beats, so the daemon keeps it', (
+    tester,
+  ) async {
+    await session.open(initialCols: 100, initialRows: 30);
+    await readyAs({'readOnly': true});
+    await session.handleBinary(
+      output(0, utf8.encode('screen'), keyframe: true, cols: 80, rows: 24),
+    );
+    expect(session.watching, isTrue);
+    expect(session.status, TerminalSessionStatus.controlling);
+
+    await tester.pump(const Duration(seconds: 60));
+
+    expect(
+      sent.where((frame) => frame.type == 'terminal_alive'),
+      hasLength(12),
+    );
+    await session.close();
+  });
+
+  // The open-timeout path resends the same requestId, so the late answer to the first send and the
+  // answer to the resend both match while the pane is still opening. Each arms a heartbeat; the
+  // first, unreferenced, beat forever, past dispose (#5358).
+  test('a second answer to the same open leaves one heartbeat, and none after dispose', () {
+    fakeAsync((async) {
+      final frames = <({String type, Map<String, dynamic> payload})>[];
+      final own = TerminalSession(
+        machineId: 'machine-1',
+        agentId: 'agent-1',
+        agentName: 'backend-api',
+        engineId: 'codex',
+        send: (type, payload) async {
+          frames.add((type: type, payload: Map<String, dynamic>.from(payload)));
+          return true;
+        },
+        sendBinary: (frame) async => true,
+      );
+      int beats() => frames.where((f) => f.type == 'terminal_alive').length;
+      own.open(initialCols: 100, initialRows: 30);
+      async.flushMicrotasks();
+      final requestId = frames
+          .lastWhere((f) => f.type == 'terminal_open')
+          .payload['requestId'];
+      Map<String, dynamic> answer(String stream) => {
+        'requestId': requestId,
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': stream,
+        'agentId': 'agent-1',
+      };
+      own.handleFrame(
+        'terminal_ready',
+        answer('aaaaaaaa-0000-4000-8000-000000000001'),
+      );
+      own.handleFrame('terminal_ready', answer(streamId));
+      // The first screen cancels the keyframe watchdog, so only beats are periodic.
+      own.handleBinary(
+        output(0, utf8.encode('screen'), keyframe: true, cols: 100, rows: 30),
+      );
+      async.flushMicrotasks();
+
+      expect(async.periodicTimerCount, 1, reason: 'one heartbeat');
+      async.elapse(const Duration(seconds: 5));
+      expect(beats(), 1);
+
+      own.dispose();
+      expect(async.periodicTimerCount, 0, reason: 'no heartbeat after dispose');
+      async.elapse(const Duration(seconds: 20));
+      expect(beats(), 1, reason: 'a disposed session sends nothing');
+    });
+  });
+
   test('hears that the holder left', () async {
     await session.open(initialCols: 100, initialRows: 30);
     await readyAs({
@@ -1484,6 +1565,324 @@ void main() {
         expect(sent.where((f) => f.type == 'terminal_open'), hasLength(1));
       });
     }
+  });
+
+  // A watched stream that ended kept naming its holder, or nobody, and the
+  // app's gestures took a closed pane from the guest who held it (#5348).
+  group('every end of a stream', () {
+    final ends = <String, Future<void> Function()>{
+      'the daemon closes it': () => session.handleFrame('terminal_closed', {
+        'streamId': streamId,
+        'reason': 'tmux pane/control client closed',
+      }),
+      'this app closes it': () => session.close(),
+      'the link is lost': () async => session.transportLost(),
+      'the terminal fails': () => session.handleFrame('terminal_error', {
+        'streamId': streamId,
+        'code': 'TERMINAL_RUNTIME_UNAVAILABLE',
+      }),
+    };
+
+    /// A watched stream, live: answered read-only and drawn.
+    Future<void> watched(Map<String, dynamic> heldBy) async {
+      await session.open(initialCols: 100, initialRows: 30);
+      await readyAs({'readOnly': true, 'heldBy': heldBy});
+      await session.handleBinary(
+        output(0, utf8.encode('screen'), keyframe: true, cols: 100, rows: 30),
+      );
+      expect(session.watching, isTrue);
+    }
+
+    for (final end in ends.entries) {
+      test('forgets who held it when ${end.key}', () async {
+        await watched({'kind': 'guest', 'name': 'Dana'});
+        await session.handleFrame('terminal_link_mode', {
+          'streamId': streamId,
+          'mode': 'p2p',
+        });
+        expect(session.heldByGuest, isTrue);
+
+        await end.value();
+
+        expect(session.streamId, isNull);
+        expect(session.linkMode, isNull);
+        expect(session.heldBy, isNull);
+        expect(session.watching, isFalse);
+        expect(session.heldByGuest, isFalse);
+      });
+
+      test('forgets that the holder left when ${end.key}', () async {
+        await watched({'kind': 'desktop', 'name': 'Mac mini'});
+        await session.handleFrame('terminal_free', {'streamId': streamId});
+        expect(session.holderLeft, isTrue);
+
+        await end.value();
+
+        expect(session.holderLeft, isFalse);
+      });
+    }
+  });
+
+  // A person's open of a pane whose holder is unknown asks first, and takes
+  // only once the answer names a holder who is not a guest (#5348, the phone's
+  // #5329).
+  group('an arrival', () {
+    const desktop = {'kind': 'desktop', 'name': 'Mac mini'};
+
+    List<Map<String, dynamic>> opens() => [
+      for (final frame in sent)
+        if (frame.type == 'terminal_open') frame.payload,
+    ];
+
+    Future<void> arrive() async {
+      session.armArrival();
+      await session.open(initialCols: 100, initialRows: 30);
+      expect(opens().single['takeover'], isFalse);
+    }
+
+    test('takes once a desktop is named, and says so', () async {
+      final log = _RecordingLog();
+      final previous = appLog;
+      appLog = log;
+      addTearDown(() => appLog = previous);
+      await arrive();
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(session.watching, isFalse);
+      expect(
+        log.lines,
+        contains(
+          'terminal arrival takes machine=machine-1 agent=agent-1 '
+          'holder=desktop',
+        ),
+      );
+      expect(log.lines.join('\n'), isNot(contains('Mac mini')));
+    });
+
+    test('leaves a guest the terminal', () async {
+      await arrive();
+
+      await readyAs({
+        'readOnly': true,
+        'heldBy': {'kind': 'guest', 'name': 'Dana'},
+      });
+
+      expect(opens(), hasLength(1));
+      expect(session.watching, isTrue);
+      expect(session.heldByGuest, isTrue);
+      expect(session.takeover, isFalse);
+    });
+
+    test('is spent on a read-write answer', () async {
+      await arrive();
+      await readyAs({});
+
+      session.transportLost();
+      await session.reopen();
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().map((open) => open['takeover']), everyElement(isFalse));
+    });
+
+    test('a take that loses the race watches, once', () async {
+      await arrive();
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+      expect(opens().last['takeover'], isTrue);
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(session.watching, isTrue);
+      expect(session.heldBy?.name, 'Mac mini');
+    });
+
+    test('an automatic write of the claim drops it', () async {
+      session.armArrival();
+      session.takeover = false;
+      await session.open(initialCols: 100, initialRows: 30);
+      expect(opens().single['takeover'], isFalse);
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(1));
+      expect(session.watching, isTrue);
+    });
+
+    test('a polite refusal spends it', () async {
+      await arrive();
+      await session.handleFrame('terminal_error', {
+        'requestId': opens().single['requestId'],
+        'code': 'CONTROL_LEASE_HELD',
+      });
+      expect(session.status, TerminalSessionStatus.takenOver);
+
+      await session.reopen();
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().map((open) => open['takeover']), everyElement(isFalse));
+    });
+
+    test('a recovery reopen drops it', () async {
+      await arrive();
+      await session.handleFrame('terminal_error', {
+        'requestId': opens().single['requestId'],
+        'code': 'TERMINAL_STREAM_NOT_FOUND',
+      });
+      expect(opens(), hasLength(2));
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().map((open) => open['takeover']), everyElement(isFalse));
+    });
+
+    test('a read-only answer naming nobody takes', () async {
+      await arrive();
+
+      await readyAs({'readOnly': true});
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+    });
+
+    // The open-timeout path resends the same requestId, so its first open can be answered twice.
+    test("a second answer to an arrival's open takes once", () async {
+      await arrive();
+      final first = opens().single['requestId'];
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+
+      await session.handleFrame('terminal_ready', {
+        'requestId': first,
+        'protocolVersion': 3,
+        'streamId': streamId,
+        'agentId': 'agent-1',
+        'readOnly': true,
+        'heldBy': desktop,
+      });
+
+      expect(opens(), hasLength(2));
+      expect(session.status, TerminalSessionStatus.opening);
+    });
+  });
+
+  // A watcher is `opening` from its `terminal_ready` until its first screen,
+  // and stays a watcher while it resyncs. A take there raised the claim and
+  // sent nothing: Start with files waited out its timeout, and the claim rode
+  // the next open nobody asked for (#5358). The phone always sends it.
+  group('a take on a watcher (#5358)', () {
+    const desktop = {'kind': 'desktop', 'name': 'Mac mini'};
+
+    List<Map<String, dynamic>> opens() => [
+      for (final frame in sent)
+        if (frame.type == 'terminal_open') frame.payload,
+    ];
+
+    /// Answered as a watcher of [desktop], before its first screen.
+    Future<void> watcher() async {
+      session.takeover = false;
+      await session.open(initialCols: 100, initialRows: 30);
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+    }
+
+    test('is sent before its first screen', () async {
+      await watcher();
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(session.watching, isTrue);
+
+      await session.reopen(force: true);
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+    });
+
+    test('is sent while it resyncs', () async {
+      await watcher();
+      await session.handleBinary(
+        output(0, utf8.encode('screen'), keyframe: true, cols: 100, rows: 30),
+      );
+      await session.handleBinary(output(2, utf8.encode('gap')));
+      expect(session.status, TerminalSessionStatus.resyncing);
+      expect(session.watching, isTrue);
+
+      await session.reopen(force: true);
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+    });
+
+    test('a reopen that sends nothing claims nothing', () async {
+      await ready();
+      await session.handleBinary(
+        output(0, utf8.encode('screen'), keyframe: true, cols: 100, rows: 30),
+      );
+      expect(session.status, TerminalSessionStatus.controlling);
+      expect(session.watching, isFalse);
+      expect(session.takeover, isFalse);
+
+      await session.reopen(force: true);
+      expect(opens(), hasLength(1));
+      expect(session.takeover, isFalse);
+
+      // The link drops and comes back; nobody pressed anything since.
+      session.transportLost();
+      await session.reopen();
+      expect(opens().last['takeover'], isFalse);
+    });
+
+    test("a Take control while an arrival's open is out leaves the arrival to "
+        'its answer', () async {
+      session.armArrival();
+      await session.open(initialCols: 100, initialRows: 30);
+      await session.reopen(force: true);
+      expect(opens(), hasLength(1));
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+    });
+
+    test("a Take control while an arrival's open is out leaves a guest the "
+        'terminal', () async {
+      session.armArrival();
+      await session.open(initialCols: 100, initialRows: 30);
+      await session.reopen(force: true);
+      expect(opens(), hasLength(1));
+
+      await readyAs({
+        'readOnly': true,
+        'heldBy': {'kind': 'guest', 'name': 'Dana'},
+      });
+
+      expect(opens(), hasLength(1));
+      expect(session.heldByGuest, isTrue);
+    });
+
+    test(
+      'a Take control while a polite open is out leaves its refusal refused',
+      () async {
+        session.takeover = false;
+        await session.open(initialCols: 100, initialRows: 30);
+        await session.reopen(force: true);
+        expect(opens(), hasLength(1));
+
+        await session.handleFrame('terminal_error', {
+          'requestId': opens().single['requestId'],
+          'code': 'CONTROL_LEASE_HELD',
+        });
+
+        expect(opens(), hasLength(1));
+        expect(session.status, TerminalSessionStatus.takenOver);
+      },
+    );
   });
 
   test(
@@ -2040,6 +2439,24 @@ void main() {
       // Nothing is typed into the pane: injection is the machine's job, and doing it here is what
       // left a composed line sitting unsent in Codex.
       expect(binarySent, isEmpty);
+    });
+
+    // A terminal types what it is sent into its shell, so the machine asks what this pane showed (#6067).
+    test('names the engine the pane shows as the send begins', () async {
+      await live();
+
+      final sending = session.sendComposerText('run the tests');
+      session.setEngineId('terminal');
+      expect(await sending, isTrue);
+      expect(await session.sendComposerText('ls'), isTrue);
+      session.setEngineId(null);
+      expect(await session.sendComposerText('ls'), isTrue);
+
+      expect(
+        [for (final message in messages()) message['engine']],
+        ['codex', 'terminal', null],
+      );
+      expect(messages().last.containsKey('engine'), isFalse);
     });
 
     test('carries a multi-line body through verbatim', () async {
@@ -2741,6 +3158,128 @@ void main() {
       },
     );
   });
+
+  // What the app puts in an agent's box itself is marked for a computer that reads the marks, so the app's message goes
+  // in with them and waits for anyone else's (#6217). A person's keys, paste and pictures stay unmarked.
+  group("the app's own puts", () {
+    /// A person's keys and paste and the app's puts, one after another, each gone before the next.
+    void putEach(FakeAsync async, {required bool marks}) {
+      controlledNow = DateTime(2026, 12, 26);
+      session.marksPutsAvailable = () => marks;
+      ready();
+      async.flushMicrotasks();
+      session.handleBinary(
+        output(0, utf8.encode(r'$ '), keyframe: true, cols: 80, rows: 24),
+      );
+      async.flushMicrotasks();
+      sent.clear();
+      binarySent.clear();
+
+      session.terminal.onOutput?.call('a');
+      elapse(async, const Duration(milliseconds: 4));
+      // A local pane's dropped picture: Ctrl+V, as the terminal sends it.
+      session.appInput(const [0x16]);
+      elapse(async, const Duration(milliseconds: 4));
+      session.terminal.onOutput?.call('b');
+      elapse(async, const Duration(milliseconds: 4));
+      session.appPaste(' ');
+      async.flushMicrotasks();
+      session.pasteText('c');
+      async.flushMicrotasks();
+      // Each upload refused once announced: only its announcement matters here.
+      void refuse() {
+        session.handleFrame('terminal_chunked_upload_begin_result', {
+          'streamId': streamId,
+          'accepted': false,
+        });
+        async.flushMicrotasks();
+      }
+
+      session.pasteImage(Uint8List(3), app: true);
+      async.flushMicrotasks();
+      refuse();
+      session.pasteImage(Uint8List(3));
+      async.flushMicrotasks();
+      refuse();
+      session.pasteFile('notes.md', Uint8List(2), app: true);
+      async.flushMicrotasks();
+      refuse();
+      session.sendComposerText('fix it');
+      async.flushMicrotasks();
+    }
+
+    /// What went up, by kind and bytes; frames of one kind in a row read as one, as the coalescer may part keys sent
+    /// together.
+    List<(TerminalBinaryKind, String)> went() {
+      final out = <(TerminalBinaryKind, String)>[];
+      for (final frame in binarySent) {
+        final text = utf8.decode(frame.bytes);
+        if (out.isNotEmpty && out.last.$1 == frame.kind) {
+          out.last = (frame.kind, out.last.$2 + text);
+        } else {
+          out.add((frame.kind, text));
+        }
+      }
+      return out;
+    }
+
+    /// The seqs of the frames in the line of keys, in the order they went.
+    List<int> keySeqs() => [
+      for (final frame in binarySent)
+        if (frame.kind == TerminalBinaryKind.input ||
+            frame.kind == TerminalBinaryKind.appInput)
+          frame.seq,
+    ];
+
+    List<Object?> puts() => [
+      for (final frame in sent)
+        if (frame.type == 'terminal_chunked_upload_begin')
+          frame.payload.containsKey('put') ? frame.payload['put'] : 'none',
+    ];
+
+    Map<String, dynamic> message() =>
+        sent.where((frame) => frame.type == 'message').single.payload;
+
+    test('a marking computer: appPaste and appInput, in seq with typing; marked uploads; the message carries marksPuts', () {
+      fakeAsync((async) {
+        putEach(async, marks: true);
+
+        expect(went(), [
+          (TerminalBinaryKind.input, 'a'),
+          (TerminalBinaryKind.appInput, '\x16'),
+          (TerminalBinaryKind.input, 'b'),
+          (TerminalBinaryKind.appPaste, ' '),
+          (TerminalBinaryKind.paste, 'c'),
+        ]);
+        expect(keySeqs(), [0, 1, 2]);
+        // A paste is no keystroke: the computer counts no seq for it.
+        expect(
+          binarySent
+              .where((f) => f.kind == TerminalBinaryKind.appPaste)
+              .single
+              .seq,
+          0,
+        );
+        expect(puts(), ['app', 'none', 'app']);
+        expect(message()['marksPuts'], isTrue);
+      });
+    });
+
+    test('an older computer: as today', () {
+      fakeAsync((async) {
+        putEach(async, marks: false);
+
+        expect(went(), [
+          (TerminalBinaryKind.input, 'a\x16b'),
+          (TerminalBinaryKind.paste, ' c'),
+        ]);
+        expect(keySeqs(), [0, 1, 2]);
+        expect(puts(), ['none', 'none', 'none']);
+        expect(message().containsKey('marksPuts'), isFalse);
+      });
+    });
+  });
+
   test('xterm learns the desktop it runs on', () {
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     for (final (platform, expected) in [

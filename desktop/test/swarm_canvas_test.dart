@@ -32,23 +32,33 @@ void main() {
           MaterialApp(home: PaneGrid(notifier: app, swarmMode: true)),
         );
         await tester.pump();
-        final views = [
-          for (final pane in app.panes)
+        Finder view(TerminalPane pane, {bool skipOffstage = true}) =>
             find.byWidgetPredicate(
               (w) => w is TerminalView && w.terminal == pane.session!.terminal,
-            ),
+              skipOffstage: skipOffstage,
+            );
+        // Every view, painted or not: one out of view is kept (#5612).
+        final views = [
+          for (final pane in app.panes) view(pane, skipOffstage: false),
         ];
         final states = [for (final view in views) tester.state(view)];
         final focus = app.focusedPaneId;
         for (final preset in PanePreset.forCount(count)) {
-          for (final view in views) {
-            tester.widget<TerminalView>(view).scrollController!.jumpTo(0);
+          // Each painted pane scrolled back through its history.
+          for (final pane in app.panes) {
+            if (view(pane).evaluate().isEmpty) continue;
+            tester.widget<TerminalView>(view(pane)).scrollController!.jumpTo(0);
           }
           await tester.pump();
           app.setPreset(count, preset);
           await tester.pump();
           for (var i = 0; i < count; i++) {
             expect(tester.state(views[i]), same(states[i]), reason: preset.id);
+            // One out of view shows the latest once scrolled into view.
+            if (view(app.panes[i]).evaluate().isEmpty) {
+              await tester.ensureVisible(views[i]);
+              await tester.pump();
+            }
             final scroll = tester
                 .widget<TerminalView>(views[i])
                 .scrollController!;

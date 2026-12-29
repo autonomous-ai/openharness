@@ -8,7 +8,7 @@ import { dshPinnedPermissionMode } from '../../dsh/manifest.js'
 import { incompatibleHarnessEngine } from '../../dsh/compatibility.js'
 import { createAndRegisterPane } from '../../lib/createAgentPane.js'
 import { enginePathOverride } from '../../lib/engineBin.js'
-import { windowsAfterExit } from '../../lib/windows/engineStart.js'
+import { isWindowsHeldPane, windowsAfterExit } from '../../lib/windows/engineStart.js'
 import { buildEngineLaunchArgv, engineLaunchEnv, launchAttempts, namedAgentArgs, permissionModeFlags, refusePermissionFlagIfUnsupported, supportsFirstPrompt } from '../../lib/engineLaunch.js'
 import { setUpWithin } from '../../lib/setUpWithin.js'
 import { writeGridConfigDir } from '../../lib/gridConfigDir.js'
@@ -145,6 +145,7 @@ const owner = { pid: 7, engine: 'claude' } as SessionOwner
 
 function setup(over: Partial<CreateAgentDeps> = {}) {
   const deps: CreateAgentDeps = {
+    receipts: { runFirst: (_kind, _prompt, launch) => launch('private-0123456789abcdef') },
     createBackend: { releaseHold: vi.fn(async () => {}), capabilities } as unknown as CreateAgentDeps['createBackend'],
     registry: { setLaunch: vi.fn(() => ({ ...pending, launch: { state: 'ready' } })) } as unknown as CreateAgentDeps['registry'],
     externalResume: vi.fn<CreateAgentDeps['externalResume']>(async () => ({ ok: true, session: pending })),
@@ -165,7 +166,8 @@ function setup(over: Partial<CreateAgentDeps> = {}) {
     syncProfileHome: vi.fn(async () => []),
     ...over,
   }
-  return { deps, create: createAgentCreator(deps) }
+  const runFirst = vi.spyOn(deps.receipts, 'runFirst')
+  return { deps, runFirst, create: createAgentCreator(deps) }
 }
 
 const installed = (over: Record<string, unknown> = {}) => ({ id: 'autonomous/blender', manifest: { name: 'Blender', kind: 'agent' }, ...over })
@@ -535,6 +537,7 @@ describe('creating an agent', () => {
     const input = request({ resumeSessionId: 'conversation' })
     expect(await test.create(input)).toEqual({ ok: true, session: pending })
     expect(externalResume).toHaveBeenCalledWith(input)
+    expect(test.runFirst).not.toHaveBeenCalled()
     expect(createAndRegisterPane).not.toHaveBeenCalled()
     expect(test.deps.prepareApiTools).not.toHaveBeenCalled()
   })
@@ -707,25 +710,69 @@ describe('creating an agent', () => {
 
     // The id a held first launch is rebuilt from (registry.ts `creationId`): the caller's intent names it, never the authority.
     it('records the creation intent\'s id on the row it registers, as the caller names it', async () => {
-      const prepared = await setup().create.prepare(request(),
+      const { create, runFirst } = setup()
+      const prepared = await create.prepare(request(),
         { id: 'harness-claude-fixture', label: 'harness-claude-fixture', current: () => true, hold: () => {} },
         { local: true, creationId: 'intent-0123456789abcdef' })
       expect(prepared.ok && await prepared.dispatch()).toMatchObject({ ok: true })
+      expect(runFirst).not.toHaveBeenCalled()
       expect(vi.mocked(createAndRegisterPane).mock.calls[0][0].creationId).toBe('intent-0123456789abcdef')
     })
 
-    it('records none for a create made without an intent, whatever its authority is called', async () => {
-      const run = setup()
-      expect(await run.create(request())).toMatchObject({ ok: true })
-      const prepared = await run.create.prepare(request(),
+    it('a bare launch names its recovery receipt before preparation', async () => {
+      const { create, runFirst, deps } = setup()
+      expect(await create(request({ prompt: 'print "$HOME"' }))).toEqual({ ok: true, session: pending })
+      expect(runFirst).toHaveBeenCalledTimes(1)
+      expect(runFirst).toHaveBeenCalledWith('create', 'print "$HOME"', expect.any(Function))
+      expect(runFirst).toHaveBeenCalledBefore(vi.mocked(deps.prepareApiTools))
+      const [pane] = vi.mocked(createAndRegisterPane).mock.calls[0]
+      expect(pane.creationId).toBe('private-0123456789abcdef')
+      expect(pane.sessionLabel).not.toBe(pane.creationId)
+    })
+
+    it('does not take the authority label as a receipt when preparing without an intent', async () => {
+      const { create, runFirst } = setup()
+      const prepared = await create.prepare(request(),
         { id: 'intent-0123456789abcdef', label: 'harness-claude-fixture', current: () => true, hold: () => {} }, { local: true })
       expect(prepared.ok && await prepared.dispatch()).toMatchObject({ ok: true })
-      for (const [pane] of vi.mocked(createAndRegisterPane).mock.calls) expect(pane).not.toHaveProperty('creationId')
+      expect(runFirst).not.toHaveBeenCalled()
+      expect(vi.mocked(createAndRegisterPane).mock.calls[0][0]).not.toHaveProperty('creationId')
+    })
+
+    // Its request claimed, a create is dispatched once: one refused there for its files stayed unconfirmed and never
+    // started (#6146). What holds an engine on changed files starts it again: the pane's guard, the held pane on Windows.
+    it.each([
+      ['its guard to hold it', 'darwin', {}, true],
+      ['a held pane on Windows', 'win32', {}, true],
+      ['no request to start it again from', 'darwin', { creationId: undefined }, false],
+      ['no executable for a guard to compare', 'darwin', { executable: null }, false],
+      ['its request withdrawn', 'darwin', { withdrawn: true }, false],
+    ] as const)('files changed once it was claimed, with %s', async (_what, os, over, opens) => {
+      const { creationId, executable, withdrawn } = { creationId: 'intent-0123456789abcdef', executable: {}, withdrawn: false, ...over }
+      let changed = false
+      const native = { token: 'tok-1', executable, proofs: [], environment: { HOME: root }, opencodeMajor: 1, prepareHooks: async () => true, current: () => !changed } as unknown as NativeLaunch
+      const prepared = await setup({ native: async () => ({ ok: true, launch: native }) }).create.prepare(request(),
+        { id: 'fixture', label: 'harness-claude-fixture', current: () => !(changed && withdrawn), hold: () => {} }, { local: true, ...(creationId ? { creationId } : {}) })
+      changed = true
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+      try {
+        // Nothing is built once it is claimed: a build that is refused there leaves the request unconfirmed too.
+        vi.mocked(buildEngineLaunchArgv).mockImplementation(() => { throw new WindowsBatchLaunchRefused('claude', 'C:\\tools\\claude.cmd') })
+        Object.defineProperty(process, 'platform', { ...platform, value: os })
+        expect(prepared.ok && await prepared.dispatch()).toMatchObject(opens ? { ok: true } : { ok: false, error: 'LAUNCH_AUTHORITY_CHANGED' })
+      } finally { Object.defineProperty(process, 'platform', platform); vi.mocked(buildEngineLaunchArgv).mockReset().mockReturnValue(['zsh', '-lc', 'claude']) }
+      const panes = vi.mocked(createAndRegisterPane).mock.calls.map(([pane]) => pane)
+      expect(panes).toHaveLength(opens ? 1 : 0)
+      for (const pane of panes) {
+        expect(pane).toMatchObject({ creationId, nativeToken: 'tok-1' })
+        expect(pane.current?.()).toBe(true)
+        if (os === 'win32') expect([isWindowsHeldPane(pane.argv(1)), pane.argv(1).at(-1), pane.paneLaunch?.afterExit]).toEqual([true, 'tok-1', undefined])
+      }
     })
 
     // A terminal is ready at once, with no first launch to rebuild: a creation id on its row would outlive that.
     it('records none for a terminal made through an intent', async () => {
-      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' } }, pending: { ...pending, engine: 'terminal' } } as never)
+      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' }, server: '41:9' }, pending: { ...pending, engine: 'terminal' } } as never)
       const prepared = await setup().create.prepare(request({ engine: 'terminal' }),
         { id: 'harness-terminal-fixture', label: 'harness-terminal-fixture', current: () => true, hold: () => {} },
         { local: true, creationId: 'intent-0123456789abcdef' })
@@ -793,10 +840,11 @@ describe('creating an agent', () => {
     })
 
     it('opens a terminal ready at once, with nothing to watch', async () => {
-      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' } }, pending: { ...pending, engine: 'terminal' } } as never)
-      const { deps, create } = setup()
+      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' }, server: '41:9' }, pending: { ...pending, engine: 'terminal' } } as never)
+      const { deps, create, runFirst } = setup()
       expect(await create(request({ engine: 'terminal' }))).toMatchObject({ ok: true, session: { launch: { state: 'ready' } } })
-      expect(deps.createBackend!.releaseHold).toHaveBeenCalledWith({ paneId: '%2' })
+      expect(runFirst).not.toHaveBeenCalled()
+      expect(deps.createBackend!.releaseHold).toHaveBeenCalledWith({ paneId: '%2' }, undefined, '41:9')
       expect(deps.watchNewPane).not.toHaveBeenCalled()
       vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%3' } }, pending: { ...pending, engine: 'terminal' } } as never)
       vi.mocked(deps.registry.setLaunch).mockReturnValueOnce(null)

@@ -56,8 +56,9 @@ that shared document; `lib/state/phone_desk.dart` handles the phone's reads and 
 The phone's `swarms` are temporary terminal containers for the pager, not a projection of the
 account’s tabs. Swiping must never rewrite the shared desk.
 
-The phone follows desk updates over machine relay sockets and polls every 15 seconds in the
-foreground. Creating or deleting a harness updates its desk membership; explicit tab operations
+The phone follows desk updates over machine relay sockets, reads the desk again when a machine
+connects and when the app comes back to the front, and every 15 minutes in the foreground as a
+safety net. Creating or deleting a harness updates its desk membership; explicit tab operations
 also live in `PhoneDesk`. The current tab and position remain device-local. `lib/phone/desk_groups.dart`
 resolves the tab’s harnesses for navigation.
 

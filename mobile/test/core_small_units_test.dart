@@ -8,6 +8,20 @@ import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/crash_log.dart';
 import 'package:harness_mobile/core/retry.dart';
 import 'package:harness_mobile/core/snapshot_store.dart';
+import 'package:harness_mobile/logging/app_log.dart';
+
+class _Log implements AppLog {
+  final lines = <String>[];
+
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) => lines.add('${level.name} $category $message $error');
+}
 
 /// The small pieces of `core/` a phone runs on every launch: the retry the
 /// machine list is fetched with, the backend's address, the crash log, the
@@ -147,6 +161,18 @@ void main() {
     );
 
     test(
+      'a snapshot is forgotten with what a crash mid-write left of it',
+      () async {
+        final store = FileSnapshotStore('cache', directory: dir);
+        await store.write('fix the page');
+        File('${store.file.path}.tmp').writeAsStringSync('fix the footer');
+
+        await store.clear();
+        expect(dir.listSync(), isEmpty);
+      },
+    );
+
+    test(
       'a snapshot that cannot be written or read is simply not there',
       () async {
         // A directory where the file should be: every operation on it fails.
@@ -156,6 +182,25 @@ void main() {
         await blocked.write('x');
         expect(await blocked.read(), isNull);
         await blocked.clear();
+      },
+    );
+
+    test(
+      'a snapshot that is not written is one line, without what it holds',
+      () async {
+        final log = _Log(), before = appLog;
+        appLog = log;
+        addTearDown(() => appLog = before);
+        final blocked = FileSnapshotStore('cache', directory: dir);
+        Directory(blocked.file.path).createSync();
+
+        await blocked.write('fix the footer');
+        expect(log.lines, hasLength(1));
+        expect(
+          log.lines.single,
+          startsWith('warn store cache.json not written'),
+        );
+        expect(log.lines.single, isNot(contains('footer')));
       },
     );
 

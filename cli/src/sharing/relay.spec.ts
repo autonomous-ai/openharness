@@ -19,6 +19,8 @@ import { HarnessShareRelay, RELAY_MESSAGES_PER_SECOND, SharingEndedError } from 
 import { VERSION } from '../version.js'
 import { SHARE_REQUEST_TYPES, SHARE_RESULT_TYPES } from './protocol.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
+/** Another program's words: one long, odd message with markup and a stack line (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 describe('recipient relay', () => {
   const identity = newIdentity()
   const share = { id: 'share', agentId: 'agent', name: 'Demo', engine: null,
@@ -82,7 +84,7 @@ describe('recipient relay', () => {
     // It says it is a daemon's relay, and which CLI (WebSocket roadmap Phase 0).
     expect(ws.args).toEqual([`ws://localhost:1234/api/observer-ws?share=share&autonomousEnv=prod&client=relay&v=${encodeURIComponent(VERSION)}`,
       ['signed-in-token'], expect.any(Object)])
-    expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+    expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: false } })
     await session.send({ type: 'terminal_open', payload: { agentId: 'agent' } })
     const packet = JSON.parse(ws.send.mock.calls.at(-1)[0])
     expect(packet.type).toBe('observer_frame')
@@ -122,7 +124,9 @@ describe('recipient relay', () => {
   it('rejects input, resizing, generic RPCs and grant-management commands on the recipient side', async () => {
     const { session, ws } = await ready()
     const count = ws.send.mock.calls.length
-    for (const type of ['terminal_input', 'terminal_resize', 'terminal_paste', 'agent_delete', ...SHARE_REQUEST_TYPES]) {
+    // A shared agent's Chat is the window's own pair of requests to the owner (#5676), tested on its own below.
+    const managing = [...SHARE_REQUEST_TYPES].filter(type => !type.startsWith('observer_chat_'))
+    for (const type of ['terminal_input', 'terminal_resize', 'terminal_paste', 'agent_delete', ...managing]) {
       await session.send({ type, payload: { requestId: type } })
       expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { requestId: type, error: 'VIEW_ONLY' } })
     }
@@ -133,18 +137,38 @@ describe('recipient relay', () => {
   it('distinguishes revocation from owner disconnects and ignores sends after a transport closes', async () => {
     const first = await ready()
     first.ws.emit('close', 4403, Buffer.from('Access removed'))
-    expect(closed).toHaveBeenCalledWith(4403, 'Access removed')
+    expect(closed).toHaveBeenCalledWith(4403, 'SHARING_ENDED')
     first.ws.readyState = 3
     await first.session.send({ type: 'terminal_alive' })
     const second = await ready()
     second.ws.emit('close', 1006, Buffer.alloc(0))
-    expect(closed).toHaveBeenLastCalledWith(1012, 'Owner disconnected')
+    expect(closed).toHaveBeenLastCalledWith(1012, 'OWNER_OFFLINE')
     const third = await ready()
     frame(third.ws, 'observer_closed', { reason: 'Owner disconnected', retry: true })
-    expect(closed).toHaveBeenLastCalledWith(1012, 'Owner disconnected')
+    expect(closed).toHaveBeenLastCalledWith(1012, 'OWNER_OFFLINE')
     const fourth = await ready()
     frame(fourth.ws, 'observer_closed')
-    expect(closed).toHaveBeenLastCalledWith(4403, 'Sharing ended')
+    expect(closed).toHaveBeenLastCalledWith(4403, 'SHARING_ENDED')
+  })
+  it('a close says a relay code, never the words it came with (#5366)', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const cases: [(ws: any) => void, [number, string]][] = [
+      [ws => ws.emit('close', 4403, Buffer.from(OUTSIDE)), [4403, 'SHARING_ENDED']],
+      [ws => ws.emit('close', 1006, Buffer.alloc(0)), [1012, 'OWNER_OFFLINE']],
+      [ws => frame(ws, 'observer_closed', { reason: OUTSIDE, retry: true }), [1012, 'OWNER_OFFLINE']],
+      // The owner's own words (owner.ts) are read only to tell which code it is.
+      [ws => frame(ws, 'observer_closed', { reason: 'Access removed' }), [4403, 'ACCESS_REMOVED']],
+      [ws => frame(ws, 'observer_closed', { reason: OUTSIDE }), [4403, 'SHARING_ENDED']],
+    ]
+    for (const [event, said] of cases) {
+      const { ws } = await ready()
+      event(ws)
+      expect(closed).toHaveBeenLastCalledWith(...said)
+    }
+    const seen = JSON.stringify([closed.mock.calls, sink.sendFrame.mock.calls, log.mock.calls, warn.mock.calls, error.mock.calls])
+    expect(seen).not.toContain('OUTSIDE-WORDS-5366')
   })
   it('fails closed on forged identity, malformed frames, and replayed ciphertext', async () => {
     const first = await begin()
@@ -167,10 +191,26 @@ describe('recipient relay', () => {
     await vi.advanceTimersByTimeAsync(15_000); await timed
     const second = await begin(); const error = expect(second.pending).rejects.toThrow('Could not connect')
     second.ws.emit('error', new Error('offline')); await error
-    const third = await begin(); const revoked = expect(third.pending).rejects.toThrow('Sharing ended')
+    const third = await begin(); const revoked = expect(third.pending).rejects.toThrow('SHARING_ENDED')
     frame(third.ws, 'observer_closed'); await revoked
-    const fourth = await begin(); const offline = expect(fourth.pending).rejects.toThrow('offline')
+    const fourth = await begin(); const offline = expect(fourth.pending).rejects.toThrow('OWNER_OFFLINE')
     fourth.ws.emit('close', 1006, Buffer.alloc(0)); await offline
+  })
+  it('before admission, a close rejects with a code (#5366)', async () => {
+    const said = async (event: (ws: any) => void) => {
+      const { pending, ws } = await begin()
+      const caught = pending.catch((error: unknown) => error)
+      event(ws)
+      return ((await caught) as Error).message
+    }
+    expect(await said(ws => ws.emit('close', 4403, Buffer.from(OUTSIDE)))).toBe('SHARING_ENDED')
+    expect(await said(ws => ws.emit('close', 1006, Buffer.alloc(0)))).toBe('OWNER_OFFLINE')
+    expect(await said(ws => frame(ws, 'observer_closed', { reason: OUTSIDE }))).toBe('SHARING_ENDED')
+    // The owner's machine went away for now: a retry, not the end of the sharing.
+    expect(await said(ws => frame(ws, 'observer_closed', { reason: OUTSIDE, retry: true }))).toBe('OWNER_OFFLINE')
+    // Access removed rejects as the window is told: the same code for both.
+    expect(await said(ws => frame(ws, 'observer_closed', { reason: 'Access removed' }))).toBe('ACCESS_REMOVED')
+    expect(JSON.stringify(closed.mock.calls)).not.toContain('OUTSIDE-WORDS-5366')
   })
 
   it('says out loud when the liveness watcher is the one that gave up', async () => {
@@ -178,12 +218,14 @@ describe('recipient relay', () => {
     const { pending } = await begin()
     pending.catch(() => {}) // afterEach closes the relay, which rejects this handshake
     state.liveness.onIdle(80_000)
-    expect(log).toHaveBeenCalledWith('[sharing] machine no traffic for 80s — terminating')
+    expect(log).toHaveBeenCalledWith('[sharing] a shared harness\'s link: no traffic for 80s — terminating')
     // A wake can end the socket too, and never reaches onIdle (wsLiveness.ts, the wake branch).
     state.liveness.onWake(90_000, true)
-    expect(log).toHaveBeenCalledWith('[sharing] machine woke after 90s asleep — giving up on the link')
+    expect(log).toHaveBeenCalledWith('[sharing] a shared harness\'s link woke after 90s asleep — giving up on the link')
     state.liveness.onWake(50_000, false)
-    expect(log).toHaveBeenCalledWith('[sharing] machine woke after 50s asleep — re-probing')
+    expect(log).toHaveBeenCalledWith('[sharing] a shared harness\'s link woke after 50s asleep — re-probing')
+    // Fixed words: never the owner's machine, nor a part of its id (#5592 security review).
+    expect(log.mock.calls.flat().join('\n')).not.toMatch(/machine/)
     log.mockRestore()
   })
 
@@ -193,7 +235,7 @@ describe('recipient relay', () => {
     it('tells the window it may type only when the list says write', async () => {
       invitedToWrite()
       await ready()
-      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false } })
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false, chat: false } })
       discover.mockResolvedValue([{ machineId: 'machine', shares: [{ ...share, id: 'read', permission: 'read' }] }])
       relay.acquire('machine', 'read', sink as never, closed).catch(() => {})
       await vi.advanceTimersByTimeAsync(0)
@@ -201,7 +243,7 @@ describe('recipient relay', () => {
       ws.emit('open'); frame(ws, 'observer_connected')
       frame(ws, 'observer_welcome', { ...ownerHandshake(identity, 'machine', 'read', JSON.parse(ws.send.mock.calls[0][0]).payload.ephemeral).welcome,
         input: true })
-      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: false } })
     })
 
     // An owner from before #5035 closes the guest at its first observer_input: input goes only to an owner whose welcome
@@ -209,7 +251,7 @@ describe('recipient relay', () => {
     it('stays read only on a write share whose owner does not say it reads input', async () => {
       invitedToWrite()
       const { session, ws } = await ready({})
-      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: false } })
       const count = ws.send.mock.calls.length
       await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
       expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
@@ -504,7 +546,7 @@ describe('recipient relay', () => {
       sink.sendFrame.mockClear();
       (await ready()).session.detach()
       expect(discover).toHaveBeenCalledTimes(2)
-      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false } })
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false, chat: false } })
     })
 
     it('tells the window nothing while the list says read, and reads it once a window', async () => {
@@ -692,6 +734,242 @@ describe('recipient relay', () => {
       ws.readyState = 2
       await vi.advanceTimersByTimeAsync(1000)
       expect(ws.send).toHaveBeenCalledTimes(count)
+    })
+  })
+
+  // #5676: a shared agent's Chat, read and sent through the same window. Its send is input, sealed in observer_input,
+  // and the relay answers locally whatever the owner would never see.
+  describe('a shared agent\'s Chat', () => {
+    /** An owner's welcome that serves Chat (owner.ts adds `chat: true` beside `input: true`). */
+    const CHAT = { input: true, chat: true }
+    const AGENT = '33333333-3333-4333-8333-333333333333', REQUEST = '44444444-4444-4444-8444-444444444444'
+    const chatSend = (requestId: string, content: unknown = 'hello') =>
+      ({ type: 'observer_chat_send', payload: { requestId, agentId: AGENT, content } })
+    /** Every Chat send result the window was told, in order. */
+    const chatResults = () => sink.sendFrame.mock.calls.map(([told]) => told)
+      .filter((told: any) => told.type === 'observer_chat_send_result')
+
+    // The window's open says whether to ask at all (remoteWindows.ts): an owner from before #5676 says nothing of Chat.
+    it('tells the window whether the owner serves Chat, as its welcome says it', async () => {
+      await ready(CHAT)
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: true } })
+      relay.invalidate()
+      await ready({ input: true, chat: 'yes' })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: false } })
+    })
+
+    it('passes a read share\'s Chat read sealed in observer_frame, and answers its send View only without sending it', async () => {
+      const { session, ws, sent } = await ready(CHAT)
+      const read = { type: 'observer_chat_read', payload: { requestId: 'read', agentId: AGENT, before: 'cursor-1' } }
+      await session.send(read)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([{ outer: 'observer_frame', frame: read }])
+      const count = ws.send.mock.calls.length
+      await session.send(chatSend('send'))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'send', error: 'VIEW_ONLY' } })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+    })
+
+    // A message whose JSON is 32 KiB, the bound both ends check, still fits the server's 64 KiB a message once sealed
+    // and in base64: the backend closes the whole window past it.
+    it('seals a write share\'s Chat send in observer_input, under the server\'s 64 KiB at its bound', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      // Its JSON, quotes included, is exactly 32,768 bytes.
+      const send = chatSend(REQUEST, 'x'.repeat(32 * 1024 - 2))
+      await session.send(send)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([{ outer: 'observer_input', frame: send }])
+      expect(Buffer.byteLength(ws.send.mock.calls.at(-1)[0], 'utf8')).toBeLessThan(65_536)
+      expect(chatResults()).toEqual([])
+    })
+
+    // An owner from before #5676 would close the whole window at a Chat send inside observer_input: without its
+    // welcome's word, neither request leaves, on either kind of share.
+    it('answers both Chat requests Unsupported, and sends nothing, when the owner\'s welcome does not say chat', async () => {
+      for (const permission of ['read', 'write']) {
+        discover.mockResolvedValue([{ machineId: 'machine', shares: [{ ...share, permission }] }])
+        relay.invalidate()
+        const { session, ws } = await ready({ input: true, chat: 'yes' })
+        const count = ws.send.mock.calls.length
+        await session.send({ type: 'observer_chat_read', payload: { requestId: 'read', agentId: AGENT } })
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_read_result', payload: { requestId: 'read', error: 'UNSUPPORTED' } })
+        await session.send(chatSend('send'))
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'send', error: 'UNSUPPORTED' } })
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(ws.send, permission).toHaveBeenCalledTimes(count)
+        session.detach()
+      }
+    })
+
+    // Review Focus 5: a 100 KB paste in the guest's composer is refused here, and the window stays open.
+    it('answers a Chat send past 32 KiB Too large, never sends it, and keeps the window open', async () => {
+      invitedToWrite()
+      const { session, ws } = await ready(CHAT)
+      const count = ws.send.mock.calls.length
+      await session.send(chatSend('over', 'x'.repeat(32 * 1024 - 1)))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'over', error: 'TOO_LARGE' } })
+      await session.send(chatSend('paste', 'x'.repeat(100_000)))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'paste', error: 'TOO_LARGE' } })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      expect(closed).not.toHaveBeenCalled()
+      expect(ws.terminate).not.toHaveBeenCalled()
+    })
+
+    // What the owner would refuse INVALID is refused here too: a content that is no text can be past the server's 64 KiB
+    // a message, which closes the whole window.
+    it('answers a Chat send whose content is no text Invalid, never sends it, and keeps the window open', async () => {
+      invitedToWrite()
+      const { session, ws } = await ready(CHAT)
+      const count = ws.send.mock.calls.length
+      for (const content of ['', ' \n\t', 42, null, ['x'.repeat(60_000)], { text: 'x'.repeat(60_000) }]) {
+        await session.send(chatSend('bad', content))
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'bad', error: 'INVALID' } })
+      }
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      expect(closed).not.toHaveBeenCalled()
+    })
+
+    it('answers a Chat request whose request or agent id is no string of at most 128 characters Invalid, and never sends it', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      const count = ws.send.mock.calls.length
+      const long = 'x'.repeat(129)
+      for (const type of ['observer_chat_read', 'observer_chat_send']) {
+        for (const requestId of [7, long, undefined, { id: 'r' }]) {
+          await session.send({ type, payload: { requestId, agentId: AGENT, content: 'hello' } })
+          // An id it would not take is not carried back.
+          expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { error: 'INVALID' } })
+          expect(sink.sendFrame.mock.lastCall![0].payload).not.toHaveProperty('requestId')
+        }
+        for (const agentId of [undefined, 5, long, [AGENT]]) {
+          await session.send({ type, payload: { requestId: 'bad', agentId, content: 'hello' } })
+          expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { requestId: 'bad', error: 'INVALID' } })
+        }
+      }
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      // At the bound, both leave.
+      const edge = 'x'.repeat(128)
+      await session.send({ type: 'observer_chat_read', payload: { requestId: edge, agentId: edge } })
+      await session.send({ type: 'observer_chat_send', payload: { requestId: edge, agentId: edge, content: 'hello' } })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent().map(({ frame }) => frame.type)).toEqual(['observer_chat_read', 'observer_chat_send'])
+    })
+
+    // The server closes the whole window at a message past 64 KiB (backend observerWs.ts). A Chat message's own bound
+    // leaves its other fields free, and a read's or any other frame's have none: each is measured whole before it is
+    // sealed.
+    it('answers any frame whose JSON is past 47 KiB Too large before sealing it, and seals one at the bound under 64 KiB', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      const BOUND = 47 * 1024
+      /** `frame` with its `field` grown until its JSON is `bytes` long. */
+      const sized = (frame: { type: string; payload: Record<string, unknown> }, field: string, bytes: number) => {
+        const empty = { ...frame, payload: { ...frame.payload, [field]: '' } }
+        return { ...frame, payload: { ...frame.payload, [field]: 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(empty))) } }
+      }
+      const count = ws.send.mock.calls.length
+      for (const frame of [
+        sized(chatSend('send'), 'note', BOUND + 1),
+        sized({ type: 'observer_chat_read', payload: { requestId: 'read', agentId: AGENT } }, 'before', BOUND + 1),
+        sized({ type: 'observer_comment_post', payload: { requestId: 'comment' } }, 'text', BOUND + 1),
+        sized({ type: 'terminal_resize', payload: { requestId: 'resize', streamId: STREAM, cols: 80, rows: 24 } }, 'note', 100_000),
+      ]) {
+        await session.send(frame)
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${frame.type}_result`, payload: { requestId: frame.payload.requestId, error: 'TOO_LARGE' } })
+      }
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      expect(closed).not.toHaveBeenCalled()
+      const edge = sized(chatSend('edge'), 'note', BOUND)
+      await session.send(edge)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([{ outer: 'observer_input', frame: edge }])
+      expect(Buffer.byteLength(ws.send.mock.calls.at(-1)[0], 'utf8')).toBeLessThan(65_536)
+    })
+
+    // The server drops input once the share no longer lets the guest type, and tells it once (backend observerWs.ts):
+    // the owner never sees a send in it, so nothing else would answer it.
+    it('answers each Chat send out or queued View only, once, when the server refuses its input', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready(CHAT)
+      await session.send(chatSend('answered'))
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'observer_chat_send_result', payload: { requestId: 'answered', ok: true } }))
+      await vi.advanceTimersByTimeAsync(1000)
+      // One leaves; a keystroke and another send wait behind it.
+      await session.send(chatSend('out'))
+      await session.sendBinary(key(0))
+      await session.send(chatSend('queued'))
+      sink.sendFrame.mockClear()
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame.mock.calls).toEqual([
+        [{ type: 'observer_chat_send_result', payload: { requestId: 'out', error: 'VIEW_ONLY' } }],
+        [{ type: 'observer_chat_send_result', payload: { requestId: 'queued', error: 'VIEW_ONLY' } }],
+      ])
+      await vi.advanceTimersByTimeAsync(1000)
+      // Told again, or dropping what waited, it has nothing more to answer.
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).toHaveBeenCalledTimes(2)
+      expect(sent().map(({ frame }) => [frame.type, frame.payload.requestId])).toEqual([
+        ['observer_chat_send', 'answered'], ['observer_chat_send', 'out']])
+    })
+
+    it('answers a Chat send still waiting to leave View only when the owner removes write, and never sends it', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready(CHAT)
+      await session.sendBinary(key(0))
+      await session.send(chatSend('queued'))
+      // Taken: it waits behind the keystroke, unanswered.
+      expect(chatResults()).toEqual([])
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_closed', payload: { streamId: STREAM, code: 'WRITE_REMOVED' } }))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(chatResults()).toEqual([{ type: 'observer_chat_send_result', payload: { requestId: 'queued', error: 'VIEW_ONLY' } }])
+      expect(sent().map(({ frame }) => frame.type)).toEqual(['binary'])
+    })
+
+    it('answers a Chat send Busy past 256 queued, keeps refusing terminal input as before, and keeps no Busy send', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      // One leaves at once; 256 wait.
+      for (let seq = 0; seq <= 256; seq++) void session.sendBinary(key(seq))
+      await session.send(chatSend('busy'))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'busy', error: 'BUSY' } })
+      await session.sendBinary(key(257))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_INPUT_FAILED' } })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(sent().filter(({ frame }) => frame.type === 'observer_chat_send')).toEqual([])
+      sink.sendFrame.mockClear()
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).not.toHaveBeenCalled()
+    })
+
+    it('forgets the Chat sends of a window it let go', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      await session.send(chatSend('out'))
+      expect(sent().map(({ outer }) => outer)).toEqual(['observer_input'])
+      session.detach()
+      sink.sendFrame.mockClear()
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).not.toHaveBeenCalled()
+    })
+
+    it('passes the owner\'s Chat pages, pushes and send results to the window as they are', async () => {
+      const { ws, owner } = await ready(CHAT)
+      sink.sendFrame.mockClear()
+      const down = [
+        { type: 'observer_chat_page', payload: { requestId: 'read', events: [{ type: 'user_message', content: 'hi' }], before: 'cursor-1', more: true } },
+        { type: 'observer_chat_page', payload: { requestId: 'other', error: 'NOT_ALLOWED' } },
+        { type: 'observer_chat_events', payload: { agentId: AGENT, events: [{ type: 'turn_started' }] } },
+        { type: 'observer_chat_send_result', payload: { requestId: 'send', ok: true } },
+        { type: 'observer_chat_send_result', payload: { requestId: 'refused', error: 'NOT_HELD' } },
+      ]
+      for (const clear of down) frame(ws, 'observer_frame', owner.cipher.seal(clear))
+      expect(sink.sendFrame.mock.calls).toEqual(down.map(clear => [clear]))
     })
   })
 

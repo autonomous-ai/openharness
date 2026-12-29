@@ -1,26 +1,28 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
 vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn(async () => {}) }))
 
 const db = vi.hoisted(() => ({
-  productUsagePreference: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
+  productUsagePreference: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
+  accountUsageDay: { deleteMany: vi.fn() }, accountUsageDial: { deleteMany: vi.fn() },
   analyticsMachineState: { findFirst: vi.fn(), findMany: vi.fn() },
   productUsageReceipt: { findMany: vi.fn(), createMany: vi.fn() },
   productUsageTotal: { upsert: vi.fn(), update: vi.fn(), groupBy: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
   userDailyPresence: { deleteMany: vi.fn() }, userDailyClientPresence: { deleteMany: vi.fn() },
   userDailyRemoteUsage: { deleteMany: vi.fn() }, userDailyDevicePresence: { deleteMany: vi.fn() },
   machineDailyPresence: { deleteMany: vi.fn() }, agentDailyPresence: { deleteMany: vi.fn() },
-  productUsageActivity: { upsert: vi.fn(), update: vi.fn(), deleteMany: vi.fn() },
+  productUsageActivity: { deleteMany: vi.fn() },
   user: { findUnique: vi.fn(), findMany: vi.fn() },
   $transaction: vi.fn(), $runCommandRaw: vi.fn(),
 }))
 vi.mock('./prisma.js', () => ({ prisma: db }))
 // A configured key, so deletion through setProductUsageChoice and the legacy delete path is real.
 vi.mock('../config/env.js', () => ({ env: { PRODUCT_USAGE_SUBJECT_KEY: 'k'.repeat(32) } }))
-import { activitySubject, deleteActivity, deleteLegacyProductUsage, ensureProductUsageExpiry, markActivity, resetActivityMarksForTests, resetStaffAccountsForTests, ingestProductUsage, ingestSetupUsage, productUsageChoice, recordRelayUsage, recordVoiceUsage, setProductUsageChoice, flushRelayUsage, resetRelayUsageForTests, startRelayUsageFlush } from './productUsage.js'
-import { LAUNCH_ERROR_CODES, LAUNCH_ERROR_FAMILIES, PRODUCT_USAGE_METRICS, type ProductUsageReport } from '../types/productUsage.js'
+import { activitySubject, deleteActivity, deleteLegacyProductUsage, ensureProductUsageExpiry, markActivity, resetStaffAccountsForTests, ingestProductUsage, ingestSetupUsage, productUsageChoice, recordRelayUsage, recordVoiceUsage, setProductUsageChoice, flushRelayUsage, resetRelayUsageForTests, startRelayUsageFlush } from './productUsage.js'
+import { forgetWritesForTests } from './writeOnce.js'
+import { LAUNCH_ERROR_CODES, LAUNCH_ERROR_FAMILIES, PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS, PRODUCT_USAGE_ACCOUNT_STATUS_METRICS, PRODUCT_USAGE_METRICS, type ProductUsageReport } from '../types/productUsage.js'
 
 it('commits release and platform margins under the same unlinked receipt and discards development reports', async () => {
   const context = { surface: 'desktop', release: '1.2.73', platform: 'macos', channel: 'production' } as const
@@ -54,9 +56,10 @@ beforeEach(() => {
   db.productUsagePreference.findMany.mockResolvedValue([])
   db.analyticsMachineState.findMany.mockResolvedValue([])
   db.productUsageReceipt.findMany.mockResolvedValue([])
+  for (const rows of [db.accountUsageDay, db.accountUsageDial]) rows.deleteMany.mockResolvedValue({ count: 0 })
   db.productUsageReceipt.createMany.mockImplementation(async ({ data }) => ({ count: data.length }))
   accounts('person@example.com')
-  resetActivityMarksForTests()
+  forgetWritesForTests()
   resetStaffAccountsForTests()
   resetRelayUsageForTests()
   db.user.findUnique.mockResolvedValue({ createdAt: new Date('2026-10-01T08:00:00Z'), email: 'person@example.com' })
@@ -126,31 +129,22 @@ it('names launch refusals and agent-started launches', () => {
     'launch_refused_code_session_in_harness', 'launch_refused_code_invalid_request']) expect(metrics.has(m), m).toBe(true)
 })
 
-it('names Hachi\'s counters, as its design lists them, before any client sends one', () => {
-  // docs/design/2026-11-12-hachi.md, Measures: an older backend keeps a report without a counter it does not know, so
-  // the backend names them first. Counts only: no goal text, harness, machine, project or id.
+it('names the Layout palette\'s counters before any Desktop sends one', () => {
+  // docs/plans/2026-12-11-desktop-list-layout-design.md: one count per choice applied, List or a grid shape. An older
+  // backend keeps a report without a counter it does not know, so the backend names them first.
   const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
-  expect(metrics.size).toBe(PRODUCT_USAGE_METRICS.length)
-  const hachi = [
-    'ui_desktop_hachi_switch_on', 'ui_desktop_hachi_switch_off', 'hachi_person_turn_days',
-    'ui_desktop_hachi_open_shortcut', 'ui_desktop_hachi_open_tab', 'ui_desktop_hachi_open_palette', 'ui_desktop_hachi_open_welcome',
-    ...['started', 'created', 'failed', 'refused'].flatMap(outcome => ['claude', 'codex', 'other'].map(engine => `launch_hachi_${outcome}_${engine}`)),
-    'hachi_goal_opened', 'hachi_goal_done', 'hachi_goal_left', 'hachi_closed_started', 'hachi_handed_to_person',
-    'hachi_turns_person', 'hachi_turns_wake', 'hachi_wake_needs_person', 'hachi_wake_done', 'hachi_wake_stopped',
-    'hachi_wake_dropped_limit', 'hachi_wake_dropped_off',
-    'hachi_notice_goal_done', 'hachi_needs_person_answer_under_1m', 'hachi_needs_person_answer_1m_to_15m', 'hachi_needs_person_answer_over_15m',
-    'hachi_open_failed_home_asleep', 'hachi_open_failed_create_failed', 'hachi_mailbox_failed',
-  ]
-  for (const m of hachi) expect(metrics.has(m), m).toBe(true)
-  expect(PRODUCT_USAGE_METRICS.filter(m => m.includes('hachi')).sort()).toEqual([...hachi].sort())
+  const layout = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid']
+  for (const m of layout) expect(metrics.has(m), m).toBe(true)
+  expect(PRODUCT_USAGE_METRICS.filter(m => m.startsWith('ui_desktop_layout_')).sort()).toEqual([...layout].sort())
 })
 
 it('names harness keys\' counters, a busy pane among its refusals, before any CLI sends one', () => {
   // docs/plans/2026-12-08-leader-sends-keys-design.md, section 6: one counter a command on the sending computer, sent or
   // refused by reason. The backend deploys first: an older one keeps a report without a counter it does not know.
+  // `not_leader` and `leads_tab` went with the tab leader (#5165): an older CLI's are dropped as unknown names.
   const keys = PRODUCT_USAGE_METRICS.filter(m => m.startsWith('agent_keys_'))
-  expect(keys).toEqual(['agent_keys_sent', ...['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_leader', 'not_in_tab', 'not_yours',
-    'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other', 'leads_tab'].map(reason => `agent_keys_refused_${reason}`),
+  expect(keys).toEqual(['agent_keys_sent', ...['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_in_tab', 'not_yours',
+    'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'].map(reason => `agent_keys_refused_${reason}`),
     'agent_keys_sent_across_tabs'])
 })
 
@@ -160,11 +154,84 @@ it('keeps a report naming Agent Messages across the account\'s counters, before 
   const messages = ['agent_messages_sent_across_tabs', 'agent_messages_show_by_name',
     ...['unknown', 'ambiguous', 'other_account', 'not_yours', 'too_old'].map(reason => `agent_messages_refused_${reason}`)]
   expect(PRODUCT_USAGE_METRICS.filter(m => m.startsWith('agent_messages_'))).toEqual(messages)
-  const counters = Object.fromEntries([...messages, 'agent_keys_sent_across_tabs', 'agent_keys_refused_leads_tab'].map(name => [name, 1]))
+  const counters = Object.fromEntries([...messages, 'agent_keys_sent_across_tabs', 'agent_keys_refused_busy'].map(name => [name, 1]))
   expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
   await flushRelayUsage()
   expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric))
     .toEqual(Object.keys(counters))
+})
+
+// A clone in its own pane (#5664): counted by the workspaces' clone registry. The backend deploys first.
+it('names the clone\'s measures', () => {
+  const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
+  for (const m of ['clone_started', 'clone_ok', 'clone_failed', 'clone_cancelled',
+    'clone_ok_under_1m', 'clone_ok_1m_to_5m', 'clone_ok_5m_to_15m', 'clone_ok_over_15m',
+    ...['access', 'host_key', 'unreachable', 'stalled', 'git_missing', 'exists', 'disk_full', 'busy', 'other'].map(kind => `clone_failed_${kind}`),
+    'clone_via_https', 'clone_via_ssh', 'clone_via_alias', 'clone_waited', 'clone_joined']) expect(metrics.has(m), m).toBe(true)
+})
+
+it('keeps a report naming the account switch\'s counters, before any CLI sends one', async () => {
+  // #5661: how each switch ended, by engine and by who asked, and a stop at a limit with another account offered, or
+  // with every account at its own. #5993: each refused switch once more by why. #6023: one refused as its agent asks, and a
+  // limit menu no form knows. The backend deploys first: an older one drops these from a report.
+  const whys = ['draft', 'commands', 'other_copy', 'two_panes', 'signed_out', 'busy', 'asks', 'waited', 'disk', 'went_back',
+    'lab_refused', 'unsure', 'stopped', 'no_room', 'history_apart', 'not_ready', 'paused', 'home_unknown', 'login_expired']
+  const names = [...['claude', 'codex'].flatMap(engine => ['tap', 'agent', 'auto'].flatMap(by =>
+    ['done', 'went_back', 'refused', 'server_refused', 'no_account'].map(end => `account_switch_${engine}_${by}_${end}`))),
+    ...whys.map(why => `account_switch_refused_${why}`),
+    'account_offered_claude', 'account_offered_codex', 'account_all_limited_claude', 'account_all_limited_codex',
+    'account_limit_menu_unknown']
+  expect(names).toHaveLength(54)
+  expect(PRODUCT_USAGE_METRICS.filter(m => /^account_(switch|offered|all_limited|limit_menu)_/.test(m))).toEqual(names)
+  const counters = Object.fromEntries(names.map(name => [name, 1]))
+  expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
+  await flushRelayUsage()
+  expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric)).toEqual(names)
+})
+
+it('keeps a report naming account add, sign-in and remove counters (#5944)', async () => {
+  // Counted by the daemon as each attempt ends, by engine and by how it ended. The backend deploys first: an older one
+  // drops these from a report.
+  const ends = {
+    add: ['ok', 'too_many', 'failed'],
+    sign_in: ['done', 'failed', 'refused', 'expired', 'cancelled', 'not_started', 'already_added'],
+    remove: ['ok', 'in_use', 'failed'],
+  }
+  const names = Object.entries(ends).flatMap(([action, its]) => ['claude', 'codex'].flatMap(engine =>
+    its.map(end => `account_${action}_${engine}_${end}`)))
+  expect(names).toHaveLength(26)
+  expect([...PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS]).toEqual(names)
+  const counters = Object.fromEntries(names.map(name => [name, 1]))
+  expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
+  await flushRelayUsage()
+  expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric)).toEqual(names)
+})
+
+it('keeps a report naming a Codex status run Harness ended (#5995)', async () => {
+  // Counted by the daemon as a hung `codex login status` ends, a minute past its answer. The backend deploys first: an
+  // older one drops it from a report.
+  const names = ['account_status_codex_ended_by_harness']
+  expect([...PRODUCT_USAGE_ACCOUNT_STATUS_METRICS]).toEqual(names)
+  expect(PRODUCT_USAGE_METRICS).toContain(names[0])
+  const counters = Object.fromEntries(names.map(name => [name, 1]))
+  expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
+  await flushRelayUsage()
+  expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric)).toEqual(names)
+})
+
+it('keeps a report naming the counters of pictures a phone sends with a message (#6162)', async () => {
+  // Counted by the gateway: each held message with pictures by engine and how it ended, one left in the box, and each
+  // paste-drop the gateway refused, kept by kind, or kept for a message already gone. Names only. The backend deploys
+  // first: an older one drops these from a report.
+  const names = [...['claude', 'codex'].flatMap(engine => ['sent', 'refused', 'cancelled', 'unknown', 'in_prompt', 'left_in_box']
+    .map(end => `message_pictures_${engine}_${end}`)),
+  'paste_drops_refused_full', ...['png', 'jpeg', 'file'].map(kind => `paste_drops_kept_${kind}`), 'paste_drops_message_gone']
+  expect(names).toHaveLength(17)
+  expect(PRODUCT_USAGE_METRICS.filter(m => /^(message_pictures|paste_drops)_/.test(m))).toEqual(names)
+  const counters = Object.fromEntries(names.map(name => [name, 1]))
+  expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
+  await flushRelayUsage()
+  expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric)).toEqual(names)
 })
 
 it('names the browser-from-chat counters', () => {
@@ -276,7 +343,7 @@ describe('aggregate ingestion', () => {
     expect(await ingestProductUsage('private-account', report, now)).toEqual({ accepted: true })
     expect(db.$transaction).toHaveBeenCalledOnce()
     expect(db.productUsageReceipt.createMany).toHaveBeenCalledExactlyOnceWith({ data: [
-      { id: report.id, expiresAt: new Date('2026-10-17T00:00:00.000Z'), life: 4 }] })
+      { id: report.id, expiresAt: expect.any(Date), life: 4 }] })
     expect(db.$runCommandRaw).not.toHaveBeenCalled()
     await flushRelayUsage()
     expect(db.$runCommandRaw).toHaveBeenCalledOnce()
@@ -304,11 +371,15 @@ describe('aggregate ingestion', () => {
     expect(await ingestProductUsage('a', { ...report, day }, now)).toEqual({ accepted: false, reason: 'EXPIRED' })
     expect(db.$transaction).not.toHaveBeenCalled()
   })
-  it('accepts the last day of the 3-day window, its receipt kept a day past the window', async () => {
-    expect(await ingestProductUsage('a', { ...report, day: '2026-10-11' }, now)).toEqual({ accepted: true })
-    expect(db.productUsageReceipt.createMany).toHaveBeenCalledExactlyOnceWith({ data: [
-      { id: report.id, expiresAt: new Date('2026-10-15T00:00:00.000Z'), life: 4 }] })
-  })
+  it.each([[0, '2026-10-15T00:00:00.000Z'], [1 - Number.EPSILON, '2026-10-15T23:59:59.999Z']])(
+    'accepts the last day of the 3-day window, its receipt kept a day past the window and a part of the next (%d of it)', async (part, expiresAt) => {
+      const random = vi.spyOn(Math, 'random').mockReturnValue(part)
+      try {
+        expect(await ingestProductUsage('a', { ...report, day: '2026-10-11' }, now)).toEqual({ accepted: true })
+      } finally { random.mockRestore() }
+      expect(db.productUsageReceipt.createMany).toHaveBeenCalledExactlyOnceWith({ data: [
+        { id: report.id, expiresAt: new Date(expiresAt), life: 4 }] })
+    })
   it('accepts a previously committed receipt without incrementing again', async () => {
     db.productUsageReceipt.findMany.mockResolvedValue([{ id: report.id }])
     expect(await ingestProductUsage('a', report, now)).toEqual({ accepted: true })
@@ -338,7 +409,7 @@ describe('aggregate ingestion', () => {
     expect(await ingestProductUsage('private-account', report, now)).toEqual({ accepted: true })
     expect(db.$transaction).toHaveBeenCalledTimes(2)
     expect(db.productUsagePreference.findMany).toHaveBeenCalledTimes(2)
-    expect(db.productUsageReceipt.createMany.mock.calls[0]).toEqual(db.productUsageReceipt.createMany.mock.calls[1])
+    expect(receipts()).toEqual([report.id, report.id])
     expect(delay).toHaveBeenCalledExactlyOnceWith(expect.any(Number))
     expect(vi.mocked(delay).mock.calls[0][0]).toBeGreaterThanOrEqual(25)
     expect(vi.mocked(delay).mock.calls[0][0]).toBeLessThan(75)
@@ -347,7 +418,7 @@ describe('aggregate ingestion', () => {
     db.productUsageReceipt.createMany.mockRejectedValueOnce(new Error('Error code 24 (LockTimeout): Unable to acquire IX lock, labels: {"TransientTransactionError"}'))
     expect(await ingestProductUsage('a', report, now)).toEqual({ accepted: true })
     expect(db.$transaction).toHaveBeenCalledTimes(2)
-    expect(db.productUsageReceipt.createMany.mock.calls[0]).toEqual(db.productUsageReceipt.createMany.mock.calls[1])
+    expect(receipts()).toEqual([report.id, report.id])
     expect(delay).toHaveBeenCalledOnce()
   })
   it('rechecks a sharing-off choice before retrying the transaction', async () => {
@@ -394,6 +465,37 @@ describe('report totals wait in memory', () => {
   const updates = (): Array<[string, string, number]> => db.$runCommandRaw.mock.calls.flatMap(([command]) =>
     (command as { updates: Array<{ q: { dayUtc: { $date: string }; metric: string }; u: { $inc: { value: number } } }> }).updates
       .map(u => [u.q.dayUtc.$date.slice(0, 10), u.q.metric, u.u.$inc.value] as [string, string, number])).sort()
+
+  it('keeps stall counts behind the current preference and receipt', async () => {
+    const context = { surface: 'desktop', release: '1.2.73', platform: 'macos', channel: 'production' } as const
+    const counters = { health_desktop_stall_watched: 1, health_desktop_stall_dart_over_5s: 3 }
+    const payload = { ...report, context, counters }
+    for (const choice of [{ enabled: false, revision: 0 }, { enabled: true, revision: 1 }]) {
+      choices({ userId: 'account', ...choice })
+      expect(await ingestProductUsage('account', payload, now)).toEqual({ accepted: false, reason: 'CHOICE_CHANGED', ...choice })
+    }
+    expect(await ingestProductUsage('account', { ...payload, context: { ...context, channel: 'development' } }, now))
+      .toEqual({ accepted: true, reason: 'DEVELOPMENT' })
+    await flushRelayUsage()
+    expect(receipts()).toEqual([])
+    expect(updates()).toEqual([])
+
+    choices({ userId: 'account', enabled: true, revision: 0 })
+    expect(await ingestProductUsage('account', payload, now)).toEqual({ accepted: true })
+    db.productUsageReceipt.findMany.mockResolvedValueOnce([{ id: report.id }])
+    choices({ userId: 'account', enabled: true, revision: 0 })
+    expect(await ingestProductUsage('account', payload, now)).toEqual({ accepted: true })
+    await flushRelayUsage()
+    expect(receipts()).toEqual([report.id, expect.stringMatching(/^relay:/)])
+    expect(updates()).toEqual([
+      ['2026-10-13', 'breakdown:platform:desktop:macos:health_desktop_stall_dart_over_5s', 3],
+      ['2026-10-13', 'breakdown:platform:desktop:macos:health_desktop_stall_watched', 1],
+      ['2026-10-13', 'breakdown:release:desktop:1.2.73:health_desktop_stall_dart_over_5s', 3],
+      ['2026-10-13', 'breakdown:release:desktop:1.2.73:health_desktop_stall_watched', 1],
+      ['2026-10-13', 'health_desktop_stall_dart_over_5s', 3],
+      ['2026-10-13', 'health_desktop_stall_watched', 1],
+    ])
+  })
 
   it('N reports cost no totals write, then one write per counter a minute later, with no read before it', async () => {
     for (let i = 0; i < 40; i++) expect(await ingestProductUsage('a', { ...report, id: `receipt-${i}` }, now)).toEqual({ accepted: true })
@@ -651,7 +753,7 @@ describe('relay connects', () => {
       await recordRelayUsage('a', now, 'relay_tui_opens')
       choose(false, 2)
       await markActivity('a', now, { surface: 'desktop' })
-      expect(db.productUsageActivity.upsert).not.toHaveBeenCalled()
+      expect(db.$runCommandRaw).not.toHaveBeenCalled()
     })
   })
 })
@@ -716,9 +818,10 @@ describe('voice seconds', () => {
   })
 })
 
-it('the legacy delete path erases all six linked activity collections', async () => {
+it('the legacy delete path erases every linked activity collection', async () => {
   await deleteLegacyProductUsage('account')
-  for (const name of ['userDailyPresence', 'userDailyClientPresence', 'userDailyRemoteUsage', 'userDailyDevicePresence', 'machineDailyPresence', 'agentDailyPresence'] as const)
+  for (const name of ['userDailyPresence', 'userDailyClientPresence', 'userDailyRemoteUsage', 'userDailyDevicePresence', 'machineDailyPresence', 'agentDailyPresence',
+    'accountUsageDay', 'accountUsageDial'] as const)
     expect(db[name].deleteMany).toHaveBeenCalledWith({ where: { userId: 'account' } })
   expect(db.productUsageActivity.deleteMany).toHaveBeenCalledWith({ where: { subject: activitySubject('account', 'k'.repeat(32)) } })
 })
@@ -818,19 +921,25 @@ it('keeps anonymous transport and the phone opt-in unchanged while Desktop evolv
 describe('activity marks', () => {
   const KEY = 'k'.repeat(32)
   const at = new Date('2026-10-13T12:00:00Z')
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(at) })
+  afterEach(() => { vi.useRealTimers() })
+  const marks = () => db.$runCommandRaw.mock.calls.map(([command]) => command).filter(command => command.update === 'product_usage_activity')
 
   it('writes one pseudonymous mark per person per day, never the account id', async () => {
     await markActivity('PRIVATE_ACCOUNT', at, { surface: 'desktop' }, KEY)
-    expect(db.productUsageActivity.upsert).toHaveBeenCalledOnce()
-    const call = db.productUsageActivity.upsert.mock.calls[0][0]
     const subject = activitySubject('PRIVATE_ACCOUNT', KEY)
     expect(subject).toMatch(/^[0-9a-f]{32}$/)
-    expect(call).toEqual({
-      where: { subject_dayUtc: { subject, dayUtc: new Date('2026-10-13') } },
-      update: { surfaces: { push: 'desktop' } },
-      create: { subject, dayUtc: new Date('2026-10-13'), surfaces: ['desktop'], worked: false,
-        signupDay: new Date('2026-10-01'), staff: false, expiresAt: new Date('2026-10-23') },
-    })
+    const [call, ...more] = marks()
+    expect(more).toEqual([])
+    expect(call).toEqual({ update: 'product_usage_activity', maxTimeMS: 5_000, updates: [{
+      q: { subject, dayUtc: { $date: '2026-10-13T00:00:00.000Z' } }, upsert: true,
+      u: [{ $set: {
+        surfaces: { $setUnion: [{ $ifNull: ['$surfaces', []] }, ['desktop']] }, worked: { $ifNull: ['$worked', false] },
+        signupDay: { $ifNull: ['$signupDay', { $date: '2026-10-01T00:00:00.000Z' }] }, staff: { $ifNull: ['$staff', false] },
+        expiresAt: { $add: [{ $ifNull: ['$expiresAt', { $date: '2026-10-23T00:00:00.000Z' }] },
+          { $divide: [0, { $cond: [{ $lt: ['$$NOW', { $date: '2026-10-13T12:00:10.000Z' }] }, 1, 0] }] }] },
+      } }],
+    }] })
     expect(JSON.stringify(call)).not.toContain('PRIVATE_ACCOUNT')
     expect(JSON.stringify(call)).not.toContain('person@example.com')
   })
@@ -839,37 +948,44 @@ describe('activity marks', () => {
     await markActivity('a', at, { surface: 'desktop' }, '')
     db.productUsagePreference.findUnique.mockResolvedValue({ enabled: false, revision: 3 })
     await markActivity('a', at, { surface: 'desktop' }, KEY)
-    expect(db.productUsageActivity.upsert).not.toHaveBeenCalled()
+    expect(marks()).toEqual([])
   })
 
   it('costs one write per person, surface and kind a day, however often pings arrive', async () => {
     for (let i = 0; i < 5; i++) await markActivity('a', at, { surface: 'desktop' }, KEY)
     await markActivity('a', at, { surface: 'mobile' }, KEY)
     for (let i = 0; i < 3; i++) await markActivity('a', at, { worked: true }, KEY)
-    expect(db.productUsageActivity.upsert).toHaveBeenCalledTimes(3)
-    expect(db.productUsageActivity.upsert.mock.calls[2][0].update).toEqual({ worked: true })
+    expect(marks()).toHaveLength(3)
+    expect(marks()[2].updates[0].u[0].$set.worked).toBe(true)
   })
 
   it('starts a new day at UTC midnight', async () => {
     await markActivity('a', new Date('2026-10-13T23:59:59.999Z'), { surface: 'web' }, KEY)
     await markActivity('a', new Date('2026-10-14T00:00:00.000Z'), { surface: 'web' }, KEY)
-    expect(db.productUsageActivity.upsert.mock.calls.map(c => c[0].where.subject_dayUtc.dayUtc))
-      .toEqual([new Date('2026-10-13'), new Date('2026-10-14')])
+    expect(marks().map(command => command.updates[0].q.dayUtc.$date)).toEqual(['2026-10-13T00:00:00.000Z', '2026-10-14T00:00:00.000Z'])
   })
 
   it('marks staff so the rollup can leave them out', async () => {
     db.user.findUnique.mockResolvedValue({ createdAt: at, email: 'Someone@Autonomous.AI' })
     await markActivity('a', at, { worked: true }, KEY)
-    expect(db.productUsageActivity.upsert.mock.calls[0][0].create).toMatchObject({ staff: true, worked: true, surfaces: [] })
+    expect(marks()[0].updates[0].u[0].$set).toMatchObject({ worked: true, staff: { $ifNull: ['$staff', true] }, surfaces: { $setUnion: [expect.anything(), []] } })
   })
 
-  it('retries a lost first-insert race as an update', async () => {
-    db.productUsageActivity.upsert.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 'P2002' }))
+  it('adds to the row when another process inserted the person\'s first mark of the day first', async () => {
+    db.$runCommandRaw.mockResolvedValueOnce({ ok: 1, n: 0, writeErrors: [{ code: 11000 }] })
     await markActivity('a', at, { surface: 'tui' }, KEY)
-    expect(db.productUsageActivity.update).toHaveBeenCalledWith({
-      where: { subject_dayUtc: { subject: activitySubject('a', KEY), dayUtc: new Date('2026-10-13') } },
-      data: { surfaces: { push: 'tui' } },
-    })
+    expect(marks()).toHaveLength(2)
+    expect(marks()[1]).toEqual(marks()[0])
+    await markActivity('a', at, { surface: 'tui' }, KEY)
+    expect(marks()).toHaveLength(2) // written, so remembered
+  })
+
+  it('marks at once after sharing is turned on: a mark refused while it was off holds nothing back', async () => {
+    db.productUsagePreference.findUnique.mockResolvedValueOnce({ enabled: false, revision: 1 })
+    await markActivity('a', at, { worked: true }, KEY)
+    expect(marks()).toEqual([])
+    await markActivity('a', at, { worked: true }, KEY)
+    expect(marks()).toHaveLength(1)
   })
 
   it('deletes the person\'s marks when sharing is turned off, and writes no more that day', async () => {
@@ -879,13 +995,14 @@ describe('activity marks', () => {
     expect(db.productUsageActivity.deleteMany).toHaveBeenCalledWith({ where: { subject: activitySubject('a', KEY) } })
     db.productUsagePreference.findUnique.mockResolvedValue({ enabled: false, revision: 2 })
     await markActivity('a', at, { surface: 'desktop' }, KEY)
-    expect(db.productUsageActivity.upsert).toHaveBeenCalledOnce()
+    expect(marks()).toHaveLength(1)
   })
 
   it('turning sharing on deletes nothing', async () => {
     db.productUsagePreference.upsert.mockResolvedValue({ enabled: true, revision: 3 })
     await setProductUsageChoice('a', true)
     expect(db.productUsageActivity.deleteMany).not.toHaveBeenCalled()
+    expect(db.accountUsageDay.deleteMany).not.toHaveBeenCalled()
   })
 
   it('deletes nothing without a key', async () => {
@@ -899,19 +1016,26 @@ describe('activity marks', () => {
       .mockResolvedValueOnce({ enabled: true, revision: 1 })
       .mockResolvedValueOnce({ enabled: false, revision: 2 })
     await markActivity('a', at, { surface: 'desktop' }, KEY)
-    expect(db.productUsageActivity.upsert).toHaveBeenCalledOnce()
+    expect(marks()).toHaveLength(1)
     expect(db.productUsageActivity.deleteMany).toHaveBeenCalledWith({ where: { subject: activitySubject('a', KEY) } })
     db.productUsagePreference.findUnique.mockResolvedValue({ enabled: true, revision: 3 })
     await markActivity('a', at, { surface: 'desktop' }, KEY)
-    expect(db.productUsageActivity.upsert).toHaveBeenCalledTimes(2) // not remembered as marked
+    expect(marks()).toHaveLength(2) // not remembered as marked
   })
 
-  it('never throws: a missing user or a database error writes nothing and is retried next time', async () => {
+  it.each([
+    ['throws', () => { throw new Error('PRIVATE_DB_ERROR') }],
+    ['reports a write error', () => ({ ok: 1, n: 0, writeErrors: [{ code: 50 }] })],
+  ])('never throws: a missing user writes nothing, and a mark whose write %s is tried again after five minutes, not at the next ping', async (_, answer) => {
     db.user.findUnique.mockResolvedValueOnce(null)
     await expect(markActivity('gone', at, { surface: 'desktop' }, KEY)).resolves.toBeUndefined()
-    db.productUsageActivity.upsert.mockRejectedValueOnce(new Error('PRIVATE_DB_ERROR'))
+    expect(marks()).toEqual([])
+    db.$runCommandRaw.mockImplementationOnce(async () => answer())
     await expect(markActivity('a', at, { surface: 'desktop' }, KEY)).resolves.toBeUndefined()
     await markActivity('a', at, { surface: 'desktop' }, KEY)
-    expect(db.productUsageActivity.upsert).toHaveBeenCalledTimes(2)
+    expect(marks()).toHaveLength(1)
+    vi.setSystemTime(at.getTime() + 5 * 60_000)
+    await markActivity('a', at, { surface: 'desktop' }, KEY)
+    expect(marks()).toHaveLength(2)
   })
 })

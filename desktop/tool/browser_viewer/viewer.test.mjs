@@ -19,6 +19,30 @@ globalThis.document = { createElement: canvas };
 // The Device setting's screen, which Xvnc sends at the handshake.
 const SCREEN = { width: 1920, height: 1080 };
 
+// A Mac with a mouse draws WebKit's legacy scroll bars, 17 px of the page
+// (measured in a WKWebView). A layout keeps a bar while the canvas overflows
+// the room the bars leave, so a canvas that fills the page exactly keeps the
+// bars an earlier, larger canvas gave it; noVNC's _fixScrollbars lays out once
+// with overflow hidden to drop them.
+const BAR = 17;
+function layout(div, canvas, page) {
+  if (div.style.overflow === 'hidden') {
+    div.bars = { h: false, v: false };
+    return;
+  }
+  const width = parseFloat(canvas.style.width) || 0;
+  const height = parseFloat(canvas.style.height) || 0;
+  // A bar that comes or goes changes the other's room: laid out again.
+  for (let round = 0; round < 3; round++) {
+    const bars = {
+      h: width > page.width - (div.bars.v ? BAR : 0),
+      v: height > page.height - (div.bars.h ? BAR : 0),
+    };
+    if (bars.h === div.bars.h && bars.v === div.bars.v) return;
+    div.bars = bars;
+  }
+}
+
 const XK_Control_L = 0xffe3;
 
 // Records what the page touches, so a test can prove it drew nothing.
@@ -38,13 +62,20 @@ function recorded(target, touches) {
 
 // A page with a fake host and a fake RFB that, like the real one, reads the
 // channel through noVNC's own Websock and draws with noVNC's own Display.
-function page({ mac, size = { width: 1200, height: 800 } }) {
+function page({ mac, size = { width: 1200, height: 800 }, handshake = true }) {
   const win = new EventTarget();
   const doc = new EventTarget();
   const touches = [];
   // The page's size; a test resizes the page by changing it.
   const pageSize = { ...size };
-  const screen = recorded({ getBoundingClientRect: () => ({ ...pageSize }) }, touches);
+  // Reading a size lays the page out, noVNC's screen included.
+  const layoutAll = () => rfbs.forEach((rfb) => layout(rfb._screen, rfb._canvas, pageSize));
+  const screen = recorded({
+    getBoundingClientRect: () => {
+      layoutAll();
+      return { ...pageSize };
+    },
+  }, touches);
   doc.getElementById = (id) => (id === 'screen' ? screen : null);
   win.document = recorded(doc, touches);
   const posted = [];
@@ -63,13 +94,16 @@ function page({ mac, size = { width: 1200, height: 800 } }) {
       this._sock = new Websock();
       this._sock.attach(channel);
       this._sock.on('close', () => this.dispatchEvent(new CustomEvent('disconnect', { detail: { clean: true } })));
-      this._display = new Display(canvas());
+      // The div noVNC puts inside the target, with the canvas in it.
+      this._screen = { style: { overflow: 'auto' }, bars: { h: false, v: false } };
+      this._canvas = canvas();
+      this._display = new Display(this._canvas);
       this.dragViewport = false;
       this._clipViewport = false;
       this._scaleViewport = false;
       rfbs.push(this);
     }
-    // noVNC 1.7.0's clip and scale paths (core/rfb.js), on its own copy of the
+    // noVNC 1.7.0's clip and scale paths (core/rfb.js), with each read of the
     // page's size: noVNC measures the div it puts inside the target.
     get clipViewport() { return this._clipViewport; }
     set clipViewport(clip) {
@@ -83,25 +117,52 @@ function page({ mac, size = { width: 1200, height: 800 } }) {
       this._updateScale();
       if (!scale && this._clipViewport) this._updateClip();
     }
+    _screenSize() {
+      layoutAll();
+      return { w: pageSize.width, h: pageSize.height };
+    }
+    _fixScrollbars() {
+      const orig = this._screen.style.overflow;
+      this._screen.style.overflow = 'hidden';
+      layoutAll();
+      this._screen.style.overflow = orig;
+    }
+    // Reads the div's client size.
+    _saveExpectedClientSize() {
+      layoutAll();
+    }
     _updateClip() {
+      const current = this._display.clipViewport;
       const clip = this._clipViewport && !this._scaleViewport;
-      if (this._display.clipViewport !== clip) this._display.clipViewport = clip;
-      if (clip) this._display.viewportChangeSize(pageSize.width, pageSize.height);
+      if (current !== clip) this._display.clipViewport = clip;
+      if (clip) {
+        const size = this._screenSize();
+        this._display.viewportChangeSize(size.w, size.h);
+        this._fixScrollbars();
+      }
+      if (current !== clip) this._saveExpectedClientSize();
     }
     _updateScale() {
-      if (!this._scaleViewport) this._display.scale = 1.0;
-      else this._display.autoscale(pageSize.width, pageSize.height);
+      if (!this._scaleViewport) {
+        this._display.scale = 1.0;
+      } else {
+        const size = this._screenSize();
+        this._display.autoscale(size.w, size.h);
+      }
+      this._fixScrollbars();
     }
     // The handshake's screen size (RFB._resize).
     serverInit() {
       this._display.resize(SCREEN.width, SCREEN.height);
       this._updateClip();
       this._updateScale();
+      this._saveExpectedClientSize();
     }
     // What noVNC runs when the page resizes (RFB._handleResize).
     relayout() {
       this._updateClip();
       this._updateScale();
+      this._saveExpectedClientSize();
     }
     sendKey(keysym, code, down) { this.log.push(['key', keysym, code, down]); }
     clipboardPasteFrom(text) { this.log.push(['paste', text]); }
@@ -113,9 +174,18 @@ function page({ mac, size = { width: 1200, height: 800 } }) {
   send({ t: 'config', mac });
   send({ t: 'open' });
   const rfb = rfbs[0];
-  rfb.serverInit();
-  rfb.dispatchEvent(new Event('connect'));
-  return { win, doc, posted, rfb, rfbs, send, touches, frame, pageSize };
+  const connect = () => {
+    rfb.serverInit();
+    rfb.dispatchEvent(new Event('connect'));
+  };
+  if (handshake) connect();
+  return { win, doc, posted, rfb, rfbs, send, touches, frame, pageSize, connect };
+}
+
+// The scroll bars on noVNC's screen once the page draws.
+function scrollbars(rfb, pageSize) {
+  layout(rfb._screen, rfb._canvas, pageSize);
+  return rfb._screen.bars;
 }
 
 // What the page shows of the screen: the rectangle at the top left and its scale.
@@ -327,6 +397,36 @@ test('a new connection keeps the last window', () => {
   assert.deepEqual(shown(next), {
     clip: true, scaleViewport: false, drag: false, x: 0, y: 0, width: 1200, height: 800, scale: 1,
   });
+});
+
+// A tile narrower than the window's floor: the panel asks the floor at the
+// tile's shape, so the window scaled to fit fills the page both ways.
+const NARROW = { width: 876, height: 800 };
+const FLOOR = { width: 1024, height: Math.round((800 * 1024) / 876) };
+
+test('a window fitted to a narrower page draws no scroll bars, before or after the handshake', () => {
+  const after = page({ mac: false, size: NARROW });
+  after.send({ t: 'window', ...FLOOR });
+  assert.deepEqual(scrollbars(after.rfb, after.pageSize), { h: false, v: false });
+
+  // A page shown again, or after a restart, is a new one: the machine can
+  // answer the window before Xvnc has sent its screen.
+  const before = page({ mac: false, size: NARROW, handshake: false });
+  before.send({ t: 'window', ...FLOOR });
+  before.connect();
+  assert.equal(shown(before.rfb).scale, 876 / 1024);
+  assert.deepEqual(scrollbars(before.rfb, before.pageSize), { h: false, v: false });
+});
+
+test("a page resized back to its window's shape draws no scroll bars", () => {
+  const { rfb, send, pageSize } = page({ mac: false, size: NARROW });
+  send({ t: 'window', ...FLOOR });
+  pageSize.width = 900;
+  rfb.relayout();
+  pageSize.width = NARROW.width;
+  rfb.relayout();
+  assert.equal(shown(rfb).scale, 876 / 1024);
+  assert.deepEqual(scrollbars(rfb, pageSize), { h: false, v: false });
 });
 
 test('the committed html equals a fresh build', async () => {

@@ -2,7 +2,7 @@ import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fork, type ChildProcess } from 'node:child_process'
 import { on, once } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -283,7 +283,7 @@ it('publishes a resumed owner only after durability and rejects cancelled resume
   expect(rows()).toEqual([])
 })
 
-it.each(['taking', 'prepared', 'published'])('recovers a real writer killed at %s without losing peer metadata', async phase => {
+it.each(['taking', 'prepared', 'published', 'releasing'])('recovers a real writer killed at %s without losing peer metadata', async phase => {
   holder = fork(fileURLToPath(new URL('./__fixtures__/registryCrashWriter.ts', import.meta.url)), [directory, phase], {
     ...ownProcessGroup(), execArgv: ['--import', fileURLToPath(new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url))], stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     env: { ...process.env, ADAPTER_DATA_DIR: directory },
@@ -296,10 +296,13 @@ it.each(['taking', 'prepared', 'published'])('recovers a real writer killed at %
   holder.kill('SIGKILL')
   await exited
   holder = undefined
-  expect(rows()[0].title).toBe(phase === 'published' ? 'peer crash metadata' : null)
+  // What it left at the lock's name: nothing, or a whole lock its dead owner names; never one the next write waits for.
+  const lock = join(directory, 'registry.json.lock')
+  expect(existsSync(lock) ? readdirSync(lock) : null).toEqual(['taking', 'releasing'].includes(phase) ? null : ['owner.json'])
+  expect(rows()[0].title).toBe(['published', 'releasing'].includes(phase) ? 'peer crash metadata' : null)
   const committed = await registry.setClosePlan(input.agentId, plan)
   expect(committed?.closePlan).toEqual(plan)
-  expect(rows()[0].title).toBe(phase === 'published' ? 'peer crash metadata' : null)
+  expect(rows()[0].title).toBe(['published', 'releasing'].includes(phase) ? 'peer crash metadata' : null)
   expect(rows()[0].closePlan).toEqual(plan)
 })
 
@@ -421,4 +424,39 @@ it('retains exit ownership after its write deadline until an active cleanup sett
     await new Promise(resolve => setImmediate(resolve))
     expect(settled).toBe(false)
   } finally { release(); await accepted; await exitFlush }
+})
+
+/** The row as a daemon started now reads it back from disk. */
+async function reloaded() {
+  await registry.flush()
+  vi.resetModules()
+  registry = (await import('./registry.js')).registry
+  registry.load()
+  return registry.byAgent(input.agentId)!
+}
+
+it.each(['starting', 'ready'] as const)('keeps a pending home across a restart: %s', async state => {
+  const home = { home: join(directory, 'home-b'), transcriptPath: join(directory, 'home-b', 'projects', 'p', 's.jsonl') }
+  const launch = { state, ...(state === 'starting' ? { nativeToken: plan.id } : {}), home }
+  registry.setLaunch(input.agentId, launch)
+  expect((await reloaded()).launch).toEqual(launch)
+  // The machine's default is a home as any other.
+  registry.setLaunch(input.agentId, { state, home: { home: null, transcriptPath: home.transcriptPath } })
+  expect((await reloaded()).launch).toEqual({ state, home: { home: null, transcriptPath: home.transcriptPath } })
+})
+
+it.each([
+  ['no folder', 'home-b'], ['a relative home', { home: 'home-b' }], ['no home', { home: undefined }], ['a home of another type', { home: 7 }],
+  ['a relative transcript', { transcriptPath: 'projects/p/s.jsonl' }], ['no transcript', { transcriptPath: undefined }],
+])('drops a malformed pending home and keeps the row: %s', async (_case, wrong) => {
+  const good = { home: join(directory, 'home-b'), transcriptPath: join(directory, 'home-b', 'projects', 'p', 's.jsonl') }
+  const saved = { ...rows()[0],
+    launch: { state: 'starting', nativeToken: plan.id, home: typeof wrong === 'string' ? wrong : { ...good, ...wrong } } }
+  const { strictPersistedRow } = await import('./registry.js')
+  const strict = strictPersistedRow(saved)
+  expect(strict).toMatchObject({ agentId: input.agentId, launch: { state: 'starting', nativeToken: plan.id } })
+  expect(strict!.launch).not.toHaveProperty('home')
+  writeFileSync(join(directory, 'registry.json'), JSON.stringify([saved]), { mode: 0o600 })
+  registry.load()
+  expect(registry.byAgent(input.agentId)!.launch).toEqual({ state: 'starting', nativeToken: plan.id })
 })

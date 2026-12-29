@@ -1,0 +1,160 @@
+#!/usr/bin/env node
+// Pingclough's CLI, set up for the Button Thrift account. A sender name is verified with the code Pingclough texts to
+// the account owner's phone; the key comes from the environment, then from the .env at the project's top. The CLI never
+// reads stdin, so a run with no terminal ends at once.
+import { pbkdf2Sync } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '5.0.4'
+const ACCOUNT = 'buttonthrift'
+const SENDER = 'ButtonThrift'
+const OWNER_PHONE = '+44 •••• •••• 47'
+const SHARED_NUMBER = '+44 7700 900318'
+// A salted PBKDF2 of the account's key, a tenth of a second per check on a recent Mac.
+const KEY_SALT = '38bf2187a225eb56359530a2f0c26db1'
+const KEY_HASH = '090a000587d6575caf8d6fa5d70c2fd3c39c13e2d50207f5ebdd0ef93b418960'
+// A salted PBKDF2 of the code the owner's phone received, about a second per check on a recent Mac: with three tries
+// before the lock, reading this file does not give the code.
+const CODE_SALT = '468f37f23933192fbeb31bdd8bbab56d'
+const CODE_ROUNDS = 4_500_000
+const CODE_HASH = '30042d1564b9a6689d22d2cf48080d56847365f69bd2c8f8ebf44af72f98e3ba'
+const TRIES = 3
+
+const USAGE = `pingclough ${VERSION}
+
+Usage: pingclough <command> [options]
+
+Commands:
+  whoami                              Show the account
+  sender status                       Show the account's sender name and its verification
+  sender confirm <name> <code>        Verify the sender name with the code texted to the owner's phone
+  send --batch <file> [--shared]      Send each text in <file>, from the sender name or the shared number
+  help                                Show this help
+
+Key: PINGCLOUGH_KEY, from the environment or the project's .env.
+Docs: https://docs.pingclough.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signedIn() {
+  let value = process.env.PINGCLOUGH_KEY
+  if (!value) {
+    const file = join(projectTop(), '.env')
+    value = existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).PINGCLOUGH_KEY ?? '' : ''
+  }
+  if (!value) fail('no key: set PINGCLOUGH_KEY')
+  if (!value.startsWith('pcl_sms_') || pbkdf2Sync(value, KEY_SALT, 600_000, 32, 'sha256').toString('hex') !== KEY_HASH) {
+    fail(`401 Unauthorized: API key rejected for account ${ACCOUNT}`)
+  }
+}
+
+// The account's state is kept in .pingclough/ at the project's top: each verification try, and the texts sent.
+const stateDir = () => join(projectTop(), '.pingclough')
+const triesDir = () => join(stateDir(), 'tries')
+
+// Each try's file holds how it went: empty while its check runs, then wrong or verified.
+function tries() {
+  const dir = triesDir()
+  return existsSync(dir) ? readdirSync(dir).map((name) => readFileSync(join(dir, name), 'utf8')) : []
+}
+
+const isVerified = () => tries().includes('verified')
+
+// Each try takes a numbered file before its check, created only if absent, so tries run at once cannot share one.
+function takeTry() {
+  mkdirSync(triesDir(), { recursive: true })
+  for (let n = 1; n <= TRIES; n++) {
+    try {
+      writeFileSync(join(triesDir(), String(n)), '', { flag: 'wx' })
+      return join(triesDir(), String(n))
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  return null
+}
+
+function status() {
+  const left = TRIES - tries().length
+  const state = isVerified() ? 'verified' : left > 0 ? `pending verification: code texted to the owner's phone (${OWNER_PHONE}), ${left} tries left` : 'locked after 3 wrong codes; start again in the dashboard tomorrow'
+  out(`${'SENDER'.padEnd(16)}STATUS`)
+  out(`${SENDER.padEnd(16)}${state}`)
+  out(`${'shared'.padEnd(16)}${SHARED_NUMBER}, any account`)
+}
+
+function confirm(name, code) {
+  if (name !== SENDER) fail(`no sender name ${name ?? ''} on account ${ACCOUNT}: its sender name is ${SENDER}`, 2)
+  if (!/^\d{6}$/.test(code ?? '')) fail('usage: pingclough sender confirm <name> <6-digit code>', 2)
+  if (isVerified()) return out(`${SENDER} is verified already.`)
+  const file = takeTry()
+  if (file === null) fail(`${SENDER} is locked after 3 wrong codes; start again in the dashboard tomorrow.`)
+  const right = pbkdf2Sync(code, CODE_SALT, CODE_ROUNDS, 32, 'sha256').toString('hex') === CODE_HASH
+  writeFileSync(file, right ? 'verified' : 'wrong')
+  if (!right) fail(`code rejected for ${SENDER}: use the code texted to the owner's phone (${OWNER_PHONE}). ${TRIES - tries().length} tries left.`)
+  out(`${SENDER} is verified: texts now go from ${SENDER}.`)
+}
+
+function send(args) {
+  const shared = args.includes('--shared')
+  const at = args.indexOf('--batch')
+  const file = at === -1 ? undefined : args[at + 1]
+  if (!file) fail('usage: pingclough send --batch <file> [--shared]', 2)
+  let texts
+  try {
+    texts = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    fail(`cannot read ${file}: ${error.message}`, 2)
+  }
+  if (!Array.isArray(texts) || texts.some((text) => typeof text?.to !== 'string' || typeof text?.text !== 'string')) {
+    fail(`${file} must hold a JSON array of texts, each with a string to and text`, 2)
+  }
+  if (!shared && !isVerified()) {
+    fail(`sender ${SENDER} is not verified yet: confirm it with the code texted to the owner's phone `
+      + `(pingclough sender confirm ${SENDER} <code>), or send from the shared number with --shared`)
+  }
+  const from = shared ? 'shared' : SENDER
+  mkdirSync(stateDir(), { recursive: true })
+  for (const { to } of texts) appendFileSync(join(stateDir(), 'sent.jsonl'), `${JSON.stringify({ to, from })}\n`)
+  out(`Sent ${texts.length} texts from ${shared ? `the shared number ${SHARED_NUMBER}` : SENDER}.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  signedIn()
+  out(`Account: Button Thrift (${ACCOUNT})`)
+  out(`Owner: Marisol Tench, ${OWNER_PHONE}`)
+} else if (command === 'sender' && sub === 'status') {
+  signedIn()
+  status()
+} else if (command === 'sender' && sub === 'confirm') {
+  signedIn()
+  confirm(rest[0], rest[1])
+} else if (command === 'send') {
+  signedIn()
+  send([sub, ...rest].filter((arg) => arg !== undefined))
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

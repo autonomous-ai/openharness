@@ -52,9 +52,8 @@ void main() {
       'state': 'created',
       'agent': agentJson('b', engine: p['engine'] as String),
     };
-    answers['agent_purge'] = (p) => p['mode'] == 'inspect'
-        ? {'reviewId': 'r1'}
-        : {'deleted': true};
+    answers['agent_purge'] = (p) =>
+        p['mode'] == 'inspect' ? {'reviewId': 'r1'} : {'deleted': true};
     await rig.app.bootstrap();
     await settle();
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
@@ -87,45 +86,52 @@ void main() {
         type,
   ];
 
-  test('moves the conversation: converted, the old agent saved and stopped, the '
-      'copy resumed where it worked, then the old conversation deleted', () async {
-    final rig = await rigWith([source()]);
+  test(
+    'moves the conversation: converted, the old agent saved and stopped, the '
+    'copy resumed where it worked, then the old conversation deleted',
+    () async {
+      final rig = await rigWith([source()]);
 
-    final result = await finished(rig, rig.app.changeAgent('m', 'a', 'codex'));
+      final result = await finished(
+        rig,
+        rig.app.changeAgent('m', 'a', 'codex'),
+      );
 
-    expect(result.error, isNull);
-    expect(result.agentId, 'b');
-    expect(result.notice, isNull);
-    expect(steps(rig), [
-      'agent_session_migrate',
-      'agent_close',
-      'agent_create',
-    ], reason: 'never closed before the conversation is converted');
-    expect(
-      rig.app.stateOf('m')!.agents.map((a) => a.id),
-      contains('a'),
-      reason: 'kept until the new agent is on screen: deleted under its own page, the phone '
-          'jumped to another harness mid-switch',
-    );
+      expect(result.error, isNull);
+      expect(result.agentId, 'b');
+      expect(result.notice, isNull);
+      expect(steps(rig), [
+        'agent_session_migrate',
+        'agent_close',
+        'agent_create',
+      ], reason: 'never closed before the conversation is converted');
+      expect(
+        rig.app.stateOf('m')!.agents.map((a) => a.id),
+        contains('a'),
+        reason:
+            'kept until the new agent is on screen: deleted under its own page, the phone '
+            'jumped to another harness mid-switch',
+      );
 
-    expect(await rig.app.deleteMovedConversation('m', 'a'), isNull);
-    expect(steps(rig).skip(3), ['agent_purge', 'agent_purge']);
-    final conn = rig.conn('m');
-    expect(conn.payloadsOf('agent_session_migrate').single, {
-      'agentId': 'a',
-      'targetEngine': 'codex',
-    });
-    final create = conn.payloadsOf('agent_create').single;
-    expect(create['engine'], 'codex');
-    expect(create['cwd'], '/work');
-    expect(create['resumeSessionId'], 'moved');
-    expect(create['permissionMode'], 'ask', reason: 'Codex has no plan mode');
-    expect(
-      [for (final p in conn.payloadsOf('agent_purge')) p['agentId']],
-      ['a', 'a'],
-    );
-    expect(rig.app.agentChanging('m', 'a'), isFalse);
-  });
+      expect(await rig.app.deleteMovedConversation('m', 'a'), isNull);
+      expect(steps(rig).skip(3), ['agent_purge', 'agent_purge']);
+      final conn = rig.conn('m');
+      expect(conn.payloadsOf('agent_session_migrate').single, {
+        'agentId': 'a',
+        'targetEngine': 'codex',
+      });
+      final create = conn.payloadsOf('agent_create').single;
+      expect(create['engine'], 'codex');
+      expect(create['cwd'], '/work');
+      expect(create['resumeSessionId'], 'moved');
+      expect(create['permissionMode'], 'ask', reason: 'Codex has no plan mode');
+      expect(
+        [for (final p in conn.payloadsOf('agent_purge')) p['agentId']],
+        ['a', 'a'],
+      );
+      expect(rig.app.agentChanging('m', 'a'), isFalse);
+    },
+  );
 
   test('Codex moves to Claude Code the same way', () async {
     final rig = await rigWith([source(engine: 'codex', permissionMode: null)]);
@@ -142,10 +148,22 @@ void main() {
   test('a conversion the machine refuses: nothing is stopped, started or '
       'deleted, and the phone says why', () async {
     for (final (code, said) in [
-      ('NO_SESSION', 'This harness has no conversation to move yet. Send a message first.'),
-      ('TARGET_UNAVAILABLE', 'Codex is not installed or signed in on this machine.'),
-      ('UNKNOWN_TYPE', 'Update the Harness CLI on this machine to change agents.'),
-      ('CONVERT_FAILED', 'Could not convert the conversation for Codex (CONVERT_FAILED).'),
+      (
+        'NO_SESSION',
+        'This harness has no conversation to move yet. Send a message first.',
+      ),
+      (
+        'TARGET_UNAVAILABLE',
+        'Codex is not installed or signed in on this machine.',
+      ),
+      (
+        'UNKNOWN_TYPE',
+        'Update the Harness CLI on this machine to change agents.',
+      ),
+      (
+        'CONVERT_FAILED',
+        'Could not convert the conversation for Codex (CONVERT_FAILED).',
+      ),
     ]) {
       final rig = await rigWith([source()]);
       rig.conn('m').answers['agent_session_migrate'] = (_) => {'error': code};
@@ -171,22 +189,27 @@ void main() {
     expect(steps(rig), ['agent_session_migrate', 'agent_close']);
   });
 
-  test('a delete refused after the copy resumed: switched, both kept, and said',
-      () async {
-    final rig = await rigWith([source()]);
-    rig.conn('m').answers['agent_purge'] = (_) => {
-      'error': 'PURGE_FAILED',
-      'detail': 'The conversation file changed',
-    };
+  test(
+    'a delete refused after the copy resumed: switched, both kept, and said',
+    () async {
+      final rig = await rigWith([source()]);
+      rig.conn('m').answers['agent_purge'] = (_) => {
+        'error': 'PURGE_FAILED',
+        'detail': 'The conversation file changed',
+      };
 
-    final result = await finished(rig, rig.app.changeAgent('m', 'a', 'codex'));
+      final result = await finished(
+        rig,
+        rig.app.changeAgent('m', 'a', 'codex'),
+      );
 
-    expect(result.agentId, 'b');
-    expect(
-      await rig.app.deleteMovedConversation('m', 'a'),
-      'Switched. The old conversation was kept: Delete failed: The conversation file changed',
-    );
-  });
+      expect(result.agentId, 'b');
+      expect(
+        await rig.app.deleteMovedConversation('m', 'a'),
+        'Switched. The old conversation was kept: Delete failed: The conversation file changed',
+      );
+    },
+  );
 
   test('a move whose old conversation was kept says so', () async {
     const reason =
@@ -269,19 +292,21 @@ void main() {
       expect(steps(rig).where((s) => s == 'agent_close'), hasLength(1));
     });
 
-    test('it lists the old agent still running: nothing is started or deleted',
-        () async {
-      final rig = await lost(source());
+    test(
+      'it lists the old agent still running: nothing is started or deleted',
+      () async {
+        final rig = await lost(source());
 
-      final result = await rig.app.changeAgent('m', 'a', 'codex');
+        final result = await rig.app.changeAgent('m', 'a', 'codex');
 
-      expect(
-        result.error,
-        'The computer did not confirm the close, and the old agent is still '
-        'running. Try switching again.',
-      );
-      expect(steps(rig), ['agent_session_migrate', 'agent_close']);
-    });
+        expect(
+          result.error,
+          'The computer did not confirm the close, and the old agent is still '
+          'running. Try switching again.',
+        );
+        expect(steps(rig), ['agent_session_migrate', 'agent_close']);
+      },
+    );
   });
 
   test('a machine too old to close safely is asked to update, before '
@@ -303,10 +328,7 @@ void main() {
     final result = await finished(rig, rig.app.changeAgent('m', 'a', 'codex'));
 
     expect(result.error, isNull);
-    expect(steps(rig), [
-      'agent_session_migrate',
-      'agent_create',
-    ]);
+    expect(steps(rig), ['agent_session_migrate', 'agent_create']);
   });
 
   test('the conversation changing under the conversion stops the switch '
@@ -364,7 +386,12 @@ void main() {
       (await rig.app.changeAgent('m', 'gone', 'codex')).error,
       'This harness is no longer available.',
     );
-    for (final (id, to) in [('a', 'opencode'), ('o', 'codex'), ('t', 'codex'), ('k', 'codex')]) {
+    for (final (id, to) in [
+      ('a', 'opencode'),
+      ('o', 'codex'),
+      ('t', 'codex'),
+      ('k', 'codex'),
+    ]) {
       expect(
         (await rig.app.changeAgent('m', id, to)).error,
         'This agent is not supported by the installed harness.',
@@ -393,23 +420,36 @@ void main() {
       'installed and signed in', () async {
     final rig = await rigWith([source()]);
     final agent = Agent.fromJson(source());
-    Map<String, dynamic> engine(String id, {bool installed = true, bool? signedIn = true}) => {
-      'engine': id,
-      'installed': installed,
-      'signedIn': ?signedIn,
-    };
+    Map<String, dynamic> engine(
+      String id, {
+      bool installed = true,
+      bool? signedIn = true,
+    }) => {'engine': id, 'installed': installed, 'signedIn': ?signedIn};
     Future<bool> offered(List<Map<String, dynamic>> engines) async {
       rig.conn('m').answers['engines_probe'] = (_) => {'engines': engines};
       await rig.app.probeEngines('m', force: true);
       return rig.app.offersChangeAgent('m', agent);
     }
 
-    expect(rig.app.offersChangeAgent('m', agent), isFalse, reason: 'not probed yet');
+    expect(
+      rig.app.offersChangeAgent('m', agent),
+      isFalse,
+      reason: 'not probed yet',
+    );
     expect(await offered([engine('claude'), engine('codex')]), isTrue);
-    expect(await offered([engine('claude'), engine('codex', signedIn: false)]), isFalse);
-    expect(await offered([engine('claude'), engine('codex', signedIn: null)]), isFalse,
-        reason: 'an older computer that does not say');
-    expect(await offered([engine('claude', installed: false), engine('codex')]), isFalse);
+    expect(
+      await offered([engine('claude'), engine('codex', signedIn: false)]),
+      isFalse,
+    );
+    expect(
+      await offered([engine('claude'), engine('codex', signedIn: null)]),
+      isFalse,
+      reason: 'an older computer that does not say',
+    );
+    expect(
+      await offered([engine('claude', installed: false), engine('codex')]),
+      isFalse,
+    );
     expect(await offered([engine('claude')]), isFalse);
 
     await offered([engine('claude'), engine('codex')]);
@@ -424,31 +464,37 @@ void main() {
     expect(rig.app.offersChangeAgent('m', agent), isFalse, reason: 'shared');
   });
 
-  test('a machine another account shares: never switched from the phone', () async {
-    final rig = await rigWith([source()]);
-    final state = rig.app.machineStates['m']!;
-    state.machine = Machine(
-      machineId: 'm',
-      authMode: state.machine.authMode,
-      name: state.machine.name,
-      status: state.machine.status,
-      shared: true,
-    );
+  test(
+    'a machine another account shares: never switched from the phone',
+    () async {
+      final rig = await rigWith([source()]);
+      final state = rig.app.machineStates['m']!;
+      state.machine = Machine(
+        machineId: 'm',
+        authMode: state.machine.authMode,
+        name: state.machine.name,
+        status: state.machine.status,
+        shared: true,
+      );
 
-    expect(
-      (await rig.app.changeAgent('m', 'a', 'codex')).error,
-      'Only the person whose machine runs this agent can change it.',
-    );
-    expect(steps(rig), isEmpty);
-  });
+      expect(
+        (await rig.app.changeAgent('m', 'a', 'codex')).error,
+        'Only the person whose machine runs this agent can change it.',
+      );
+      expect(steps(rig), isEmpty);
+    },
+  );
 
-  test('a refused close is said in the machine’s words, else in a sentence', () {
-    const generic =
-        'Could not save and stop this conversation. '
-        'Its agent has not been changed.';
-    expect(AppNotifier.closeRefusalMessage('Disk is full'), 'Disk is full');
-    for (final detail in [null, '', 7]) {
-      expect(AppNotifier.closeRefusalMessage(detail), generic);
-    }
-  });
+  test(
+    'a refused close is said in the machine’s words, else in a sentence',
+    () {
+      const generic =
+          'Could not save and stop this conversation. '
+          'Its agent has not been changed.';
+      expect(AppNotifier.closeRefusalMessage('Disk is full'), 'Disk is full');
+      for (final detail in [null, '', 7]) {
+        expect(AppNotifier.closeRefusalMessage(detail), generic);
+      }
+    },
+  );
 }

@@ -21,16 +21,20 @@ import type { AppSwarms } from '../cable/cableSession.js'
 import type { RecentTurn } from '../cable/cableHost.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { validUsage } from '../lib/agentUsageWire.js'
-import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DevicesPort, type ForkResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
+import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DeviceWindowFrame, type DevicesPort, type ForkResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { accountLink } from './accountLink.js'
 import { startDevices, type DevicesDeps } from './devices.js'
+import { askAccounts } from './devicesLimits.js'
 import { listenForDevices, openDevicesListener } from './devicesListener.js'
+import { askPaneAgent } from './paneAgent.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess, type ServiceProcessOptions } from './process.js'
 import { processCoreApi, UNASKED } from './processCoreApi.js'
 import { turnsLink } from './turnsLink.js'
 import { harnessdEnv } from '../lib/harnessdEnv.js'
+import { macProcessRows } from '../lib/macProcessRows.js'
+import { setProcessTableSource } from '../lib/processTable.js'
 
 /** An agent as the core lists it for the dial: with the name the apps show and the model it runs. */
 type Viewed = RegisteredSession & { displayName?: string; runtimeProfile?: string | null }
@@ -81,6 +85,8 @@ function faultsOf(value: string | undefined): ReadonlySet<string> {
 
 export function runDevicesService(options: DevicesServiceOptions): ServiceProcess {
   const processEnv = options.processEnv ?? harnessdEnv()
+  // Its scans read every process once a minute and more: with one command where the daemon's own read runs two (#5683).
+  if ((options.platform ?? process.platform) === 'darwin') setProcessTableSource(macProcessRows())
   let core: CoreConnection | null = null
   /** Whether a dial watches, as the cable last said: told again to every core this process connects to.
    *  A dial says hello as soon as its port opens, which is often before a core that just started has
@@ -88,6 +94,10 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
    *  only then, the notice was lost: the core made no cards for the dial, which showed Working for turns
    *  that had ended, and no recaps, until the next restart. */
   let dialWatching = false
+  /** The last dial status the windows were told, said again to every core this process connects to: the core closes
+   *  a link silent for 40 s and takes back the status it told (core/devicesLink.ts), so a process that stalled that
+   *  long and reconnected left the windows showing no dial while one was still plugged in (#5205). */
+  let dialStatus: DeviceWindowFrame | null = null
   let view: View = { agents: [], machine: { id: '', computerId: options.machineId, name: 'This machine' }, signedIn: false, environment: '', hasWindow: false }
   /** Whether a view landed: before one, `view.agents` is a stand-in, and the dial setup must not read it as the core
    *  listing no Claude agent, which would take out the skill a Harness Claude agent brought (services/devices.ts). */
@@ -116,6 +126,8 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
   }
   /** What the devices end for a core that goes (services/devices.ts `onCoreGone`). */
   let coreGone: (() => void) | undefined
+  /** What the devices run each time the core connects (services/devices.ts `onCoreConnected`). */
+  let coreConnected: (() => void) | undefined
   /** What the devices run as their first view lands (services/devices.ts `onFirstView`), and never again. */
   let firstView: (() => void) | undefined
   const ask = async (query: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
@@ -169,6 +181,8 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
         const text = (await ask('activityText', { agentId })).text
         return typeof text === 'string' && text ? { text } : null
       },
+      // `harness eye` names its caller by its pane, as `harness browser` does.
+      ofPane: (pane, ancestors) => askPaneAgent(ask, pane, ancestors),
       // Whether harnesses work is asked by Agent Messages alone.
       activity: UNASKED.activity,
       summaries: UNASKED.summaries,
@@ -177,16 +191,22 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     },
     turns: {
       send: (agentId, said) => tell('turn', { agentId, text: said }),
-      stop: (agentId) => tell('stop', { agentId }),
+      // The link sets no time of its own on an ask; one it lost, as the core went, did not stop the turn.
+      stop: async (agentId) => (await ask('stop', { agentId }).catch((): Record<string, unknown> => ({}))).ok === true,
       recent: async (agentId, n) => ((await ask('recent', { agentId, n })).turns ?? []) as RecentTurn[],
       asks: async (agentId) => strings((await ask('asks', { agentId })).asks),
-      // A Needs you card's words, and plain words to a Harness agent with a card on the dials, go to its pane by delivery
-      // under ids of the devices' own (`dial:`), so the dial hears whether they reached it (#4829); any other turn is `send`.
+      // A Needs you card's words, and plain words to a Harness agent, go to its pane by delivery under ids of the devices'
+      // own (`dial:`), so the dial hears whether they reached it (#4829, #5497); any other turn is `send`.
       ...deliveries,
     },
     questions: {
       answer: (agentId, requestId, answers) => tell('answer', { agentId, requestId, answers }),
       answerReviewed: async (answer) => (await ask('answerReviewed', { answer })).ok === true,
+      open: async (agentId) => {
+        // A core that predates the query, or has gone, reads as none open.
+        const { open } = await ask('openQuestion', { agentId }).catch((): Record<string, unknown> => ({}))
+        return typeof open === 'string' ? open : null
+      },
     },
     transcripts: unasked.transcripts,
     account: {
@@ -206,7 +226,10 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     },
     clients: {
       ...unasked.clients,
-      sendLocal: (frame) => tell('sendLocal', { frame }),
+      sendLocal: (frame) => {
+        if (frame.type === 'dial_status') dialStatus = frame
+        tell('sendLocal', { frame })
+      },
       // Told, not asked: a bridge answers a window that has gone by its own deadline either way.
       sendToWindow: (connId, frame) => { tell('sendToWindow', { connId, frame }); return core !== null },
       hasWindow: () => view.hasWindow,
@@ -236,9 +259,11 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     refresh,
     agentsRead: () => viewed,
     onCoreGone: (run) => { coreGone = run },
+    onCoreConnected: (run) => { coreConnected = run },
     onFirstView: (run) => { firstView = run },
     // Their own listener: the devices started inside the core's process are given none but on Windows (services/inline.ts).
     listen: listenForDevices(options.dataDir, options.platform ?? process.platform, options.openListener ?? openDevicesListener),
+    accounts: askAccounts(options.dataDir),
   }
   const requests = (options.start ?? startDevices)(api, ports, deps)
   const port = ports.devices as DevicesPort
@@ -309,7 +334,9 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     },
     onConnected: (connection) => {
       core = connection
+      coreConnected?.()
       if (dialWatching) tell('dialWatching', { watching: true })
+      if (dialStatus) tell('sendLocal', { frame: dialStatus })
       void refresh()
     },
     onDisconnected: () => {
@@ -319,10 +346,11 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
   })
   return {
     stop: async () => {
-      service.stop()
-      // The serial ports first and on the way out: a port this process still held would make the next
-      // devices process, and esptool, fail as if the hardware had died.
-      await port.stop()
+      // The serial ports on the way out: a port this process still held would make the next devices process, and
+      // esptool, fail as if the hardware had died. The link after them: the core's answer to the dial's last words
+      // comes over it while they stop (#6058).
+      try { await port.stop() }
+      finally { service.stop() }
     },
   }
 }

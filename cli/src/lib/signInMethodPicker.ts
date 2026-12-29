@@ -8,7 +8,7 @@ export type SignInMethod = SignInProvider | 'qr' | 'code'
 const OPTIONS: Array<{ method: SignInMethod; label: string }> = [
   { method: 'google', label: 'Google in your browser' },
   { method: 'apple', label: 'Apple in your browser' },
-  { method: 'qr', label: 'Scan a QR with Harness on your phone' },
+  { method: 'qr', label: 'Scan a QR with Tim on your phone' },
 ]
 
 /** `harness login --google|--apple|--qr|--code`: the method a flag names, so nothing is asked. */

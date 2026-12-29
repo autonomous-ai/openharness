@@ -1,0 +1,38 @@
+[1mClaude Code[0m [38;5;248mv2.1.358
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [38;5;248mOpus 5.6
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mAPI Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/garden
+
+
+[48;5;236m❯ [38;5;231mDO:AskUserQuestion {"questions":[{"head[39m 
+  [38;5;231mer":"Beds","question":"Where should the[39m 
+  [38;5;231mtomatoes go this spring?","multiSelect[39m  
+  [38;5;231m":false,"options":[{"label":"In the [39m    
+  [38;5;231mgreenhouse","description":"Warm and [39m    
+  [38;5;231mdry"},{"label":"Plant the tomatoes [39m     
+  [38;5;231malong the south wall, next to the old [39m  
+  [38;5;231mshed","description":"Most sun, and [39m     
+  [38;5;231mclose to the water"},{"label":"In pots [39m 
+  [38;5;231mby the door","description":"Easy to [39m    
+  [38;5;231mmove"}]}]}[39m                              
+
+
+
+
+
+[49m                                        
+──────────────────────────────────────────
+  [1mAsk[0m[38;5;248m · [39mBeds
+                                      
+  [2m│[0m Where should the tomatoes go this   
+  [2m│[0m spring?                          
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mIn the greenhouse[39m             
+       [38;5;248mWarm and dry[39m                     
+    [38;5;248m2.[39m Plant the tomatoes along the       
+       south wall, next to the old shed
+       [38;5;248mMost sun, and close to the water[39m 
+    [38;5;248m3.[39m In pots by the door                
+       [38;5;248mEasy to move
+[39m    [38;5;248m4. Type something else[39m                
+
+  [38;5;248menter to select · esc to cancel[39m

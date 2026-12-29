@@ -96,4 +96,32 @@ void main() {
       );
     }
   });
+
+  // #5612: a tab holds 128 panes on every component, and every component lays
+  // out by hand at most 20 tiles. A copy that drifts from the backend loses
+  // panes (a `pane.add` past its cap is dropped without a word) or layouts.
+  test('one cap a tab on the backend, the Desktop and the phone', () {
+    const backend = '../backend/src/lib/desk.ts';
+    final source = _read(backend);
+    int backendBound(String name) => _bound(
+      source,
+      backend,
+      RegExp('export const $name = ($_product)'),
+      "the backend's $name",
+    );
+
+    const desktop = '../desktop/lib/state/desk_sync.dart';
+    final copy = _read(desktop);
+    int desktopBound(String name) => _bound(
+      copy,
+      desktop,
+      RegExp('const int $name = ($_product);'),
+      "Desktop's $name",
+    );
+
+    expect(backendBound('DESK_MAX_PANES'), deskMaxPanes);
+    expect(desktopBound('deskMaxPanes'), deskMaxPanes);
+    expect(backendBound('DESK_MAX_ARRANGED_TILES'), 20);
+    expect(desktopBound('deskMaxArrangedTiles'), 20);
+  });
 }

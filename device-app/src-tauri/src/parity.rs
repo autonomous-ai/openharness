@@ -9,16 +9,18 @@ use crate::model::UPDATING_APP;
 use crate::tick::menu_opened;
 use crate::types::{
     Action, DialStatus, Effect, Event, Exported, LoginEvent, MenuAction, MenuItem, NotifyMode, Saved, Screen,
-    ScreenMode, UpdateFailure, VoiceLang,
+    UpdateFailure, VoiceLang,
 };
 
 /// Second 0 of a minute.
 const B: u64 = 1794556800;
 
 /// The code of a module, without its tests, and without the one attribute that keeps a test helper out of the binary.
+/// Read line by line, so a Windows checkout's CRLF reads the same.
 fn rules(source: &str) -> String {
-    let code = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(source);
-    code.replace("#[cfg(test)]", "")
+    let lines: Vec<&str> = source.lines().collect();
+    let tests = lines.windows(2).position(|pair| pair[0] == "#[cfg(test)]" && pair[1].starts_with("mod tests"));
+    lines[..tests.unwrap_or(lines.len())].join("\n").replace("#[cfg(test)]", "")
 }
 
 #[test]
@@ -32,7 +34,7 @@ fn the_menu_and_the_rules_read_no_os() {
     ];
     for (name, source) in modules {
         let code = rules(source);
-        assert!(code.len() < source.len(), "{name} has its tests cut off");
+        assert!(!code.contains("mod tests"), "{name} has its tests cut off");
         // `cfg(` holds `cfg(target_os`, `cfg(windows)`, `cfg(unix)` and their `not(…)`; `consts::` holds
         // `consts::OS` and `consts::{OS}`; an environment read may name the OS too.
         for word in ["cfg(", "cfg!(", "cfg_attr(", "target_os", "consts::", "std::env", "env::"] {
@@ -52,7 +54,6 @@ fn status(muted: bool) -> Event {
         muted: Some(muted),
         notify: Some(NotifyMode::Full),
         voice_lang: Some(Some(VoiceLang::En)),
-        screen: Some(Some(ScreenMode::Pets)),
     })
 }
 
@@ -90,7 +91,6 @@ fn the_one_os_property_of_the_rules_is_install_exits_app() {
         status(true),
         Event::Menu(MenuAction::NotifyYou),
         Event::Menu(MenuAction::Voice(VoiceLang::Vi)),
-        Event::Menu(MenuAction::Screen(ScreenMode::Inbox)),
         Event::Menu(MenuAction::ExportLogs),
         Event::LogsExported(Ok(Exported { zip: "/h/harness-logs.zip".into(), shown: "~/harness-logs.zip".into() })),
         ticked(B + 75, true),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/measurement/product_measurement.dart';
 import 'package:harness/measurement/setup_usage_choice.dart';
+import 'package:harness/measurement/usage_shared_fields.dart';
 import 'package:harness/settings/settings_screen.dart';
 import 'package:harness/settings/settings_section.dart';
 import 'package:harness/settings/settings_nav.dart';
@@ -22,6 +24,76 @@ import 'support/capture.dart';
 import 'support/experimental_settings.dart';
 import 'support/memory_key_value_store.dart';
 import 'support/real_fonts.dart';
+import 'support/usage_words.dart';
+
+/// Opens and closes “See what’s shared” under the switch, as a person does.
+Future<void> _readWhatIsShared(
+  WidgetTester tester, {
+  Future<void> Function()? whileOpen,
+}) async {
+  final open = find.text('See what’s shared');
+  final passage = find.textContaining(usageDailyCounts);
+  expect(open, findsOneWidget);
+  expect(passage, findsNothing);
+  await tester.ensureVisible(open);
+  await tester.pumpAndSettle();
+  await tester.tap(open);
+  await tester.pumpAndSettle();
+  expect(passage, findsOneWidget);
+  expect(
+    find.textContaining(
+      'under a coded ID instead of your account; kept 10 days',
+    ),
+    findsOneWidget,
+  );
+  // The web page's feedback stays there.
+  expect(find.text('Rate task outcome'), findsNothing);
+  expect(find.text('How did your latest task go?'), findsNothing);
+  expect(tester.takeException(), isNull);
+  await whileOpen?.call();
+  final close = find.text('Hide shared fields');
+  await tester.ensureVisible(close);
+  await tester.pumpAndSettle();
+  await tester.tap(close);
+  await tester.pumpAndSettle();
+  expect(passage, findsNothing);
+  expect(open, findsOneWidget);
+}
+
+/// Opens “See what’s shared” from the keyboard, selects some of it with the mouse, and leaves Settings with Escape.
+Future<void> _readByKeyboardAndEscape(WidgetTester tester) async {
+  final button = find.text('See what’s shared');
+  bool focused() => Focus.of(tester.element(button)).hasPrimaryFocus;
+  for (var tabs = 0; tabs < 40 && !focused(); tabs++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+  }
+  expect(focused(), isTrue);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.pumpAndSettle();
+  final passage = find.textContaining(usageDailyCounts);
+  expect(passage, findsOneWidget);
+  await tester.ensureVisible(passage);
+  await tester.pumpAndSettle();
+  final start = tester.getTopLeft(passage) + const Offset(4, 30);
+  final mouse = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+  await tester.pump();
+  await mouse.moveBy(const Offset(200, 0));
+  await tester.pump();
+  await mouse.up();
+  await tester.pumpAndSettle();
+  final text = tester.state<EditableTextState>(
+    find.descendant(
+      of: find.byType(UsageSharedFields),
+      matching: find.byType(EditableText),
+    ),
+  );
+  expect(text.textEditingValue.selection.isCollapsed, isFalse);
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  // The setup page under Settings may show a spinner, which never settles.
+  await tester.pump(const Duration(milliseconds: 100));
+  expect(find.byType(SettingsScreen), findsNothing);
+}
 
 class _FailingWriteStore extends MemoryKeyValueStore {
   bool fail = true;
@@ -104,10 +176,9 @@ void main() {
     expect(usage.sharing, isFalse);
     expect(store.values, {ProductMeasurement.setupPreferenceKey: 'false'});
     await usage.flush();
-    expect(
-      api.writes.last,
-      isNull,
-    ); // The confirmed opt-out is not posted on every poll.
+    // The confirmed opt-out is not posted again: with nothing to send and the
+    // settings known, a batch asks nothing.
+    expect(api.writes, [false, false]);
   });
 
   test('an account default cannot erase pending opt-out; an explicit Settings opt-in can', () async {
@@ -182,19 +253,33 @@ void main() {
         await captureWindow(tester, capture, 'setup-${status.name}');
 
         // Deliver the same message as macOS's pre-workspace Settings menu.
-        final closed = Completer<void>();
-        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-          'harness/app_menu',
-          const StandardMethodCodec().encodeMethodCall(
-            const MethodCall('settings'),
-          ),
-          (_) => closed.complete(),
-        );
+        Completer<void> openSettings() {
+          final closed = Completer<void>();
+          tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'harness/app_menu',
+            const StandardMethodCodec().encodeMethodCall(
+              const MethodCall('settings'),
+            ),
+            (_) => closed.complete(),
+          );
+          return closed;
+        }
+
+        final closed = openSettings();
         await tester.pumpAndSettle();
         expect(find.byType(SettingsScreen), findsOneWidget);
         expect(find.text('Share product usage data'), findsOneWidget);
+        expect(find.text(usageSignedOutSwitchLine), findsOneWidget);
+        expect(find.text(usageSwitchLine), findsNothing);
         expect(find.text('Privacy'), findsNothing);
-        expect(find.text('See what’s shared'), findsNothing);
+        await _readWhatIsShared(
+          tester,
+          whileOpen: () => captureWindow(
+            tester,
+            capture,
+            'experimental-${status.name}-shared',
+          ),
+        );
         expect(find.text('Rate task outcome'), findsNothing);
         expect(find.text('How did your latest task go?'), findsNothing);
         expect(
@@ -217,6 +302,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         await closed.future;
         expect(find.byType(SettingsScreen), findsNothing);
+        final closedByEscape = openSettings();
+        await tester.pumpAndSettle();
+        await _readByKeyboardAndEscape(tester);
+        await closedByEscape.future;
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         app.dispose();
@@ -277,9 +366,10 @@ void main() {
         SettingsSection.experimental,
       );
       expect(find.text('Privacy'), findsNothing);
-      expect(find.text('See what’s shared'), findsNothing);
+      await _readWhatIsShared(tester);
       expect(find.text('Rate task outcome'), findsNothing);
       expect(find.text('How did your latest task go?'), findsNothing);
+      expect(find.text(usageSwitchLine), findsOneWidget);
       expect(tester.widget<Switch>(toggle).value, isTrue);
       await captureWindow(tester, capture, 'experimental-signed-in-on');
       await tester.tap(toggle);
@@ -293,6 +383,94 @@ void main() {
       app.dispose();
     },
   );
+
+  // A guest and a signed-in person, down to Tim's smallest window at twice the text size: the page scrolls, nothing
+  // overflows.
+  for (final (signedIn, size, scale) in [
+    (false, const Size(880, 560), 1.0),
+    (true, const Size(1100, 760), 1.0),
+    (true, const Size(880, 560), 2.0),
+  ]) {
+    for (final brightness in Brightness.values) {
+      final name =
+          '${signedIn ? 'signed-in' : 'guest'}-${size.width.round()}-${scale.round()}x-${brightness.name}';
+      testWidgets('Experimental opens and closes what is shared: $name', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final old = grid.AppTheme.brightness.value;
+        final oldPalette = grid.AppTheme.palette.value;
+        grid.AppTheme.palette.value = grid.AppTheme.paletteFor(brightness);
+        grid.AppTheme.brightness.value = brightness;
+        addTearDown(() {
+          grid.AppTheme.brightness.value = old;
+          grid.AppTheme.palette.value = oldPalette;
+        });
+        final usage = ProductMeasurement(
+          surface: 'desktop',
+          automatic: false,
+          setupStorage: MemoryKeyValueStore(),
+          sendSetup: (_) async => {},
+        );
+        await usage.setupChoiceReady;
+        final api = _PreferenceApi()..fail = false;
+        final app =
+            AppNotifier(
+                config: AppConfig.dev,
+                authSession: AuthSession(storage: MemoryKeyValueStore()),
+                productMeasurement: usage,
+              )
+              ..api = api
+              ..signedIn = signedIn
+              ..status = AppStatus.authenticated;
+        final experiments = MemoryExperimentalFeaturesStore(
+          storage: MemoryKeyValueStore(),
+        );
+        addTearDown(experiments.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: grid.buildAppTheme(brightness: brightness),
+            home: SettingsScreen(
+              notifier: app,
+              initialSection: SettingsSection.experimental,
+              experimentalFeatures: experiments,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Only a signed-in person's counts can be kept with an account.
+        expect(
+          find.text(signedIn ? usageSwitchLine : usageSignedOutSwitchLine),
+          findsOneWidget,
+        );
+        expect(
+          find.text(signedIn ? usageSignedOutSwitchLine : usageSwitchLine),
+          findsNothing,
+        );
+        final toggle = find.byKey(const ValueKey('product-usage-sharing'));
+        await tester.ensureVisible(find.text('See what’s shared'));
+        await tester.pumpAndSettle();
+        await captureWindow(tester, capture, 'shared-$name-closed');
+        await _readWhatIsShared(
+          tester,
+          whileOpen: () => captureWindow(tester, capture, 'shared-$name-open'),
+        );
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<Switch>(toggle).value, isFalse);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        app.dispose();
+      });
+    }
+  }
 
   testWidgets('failed opt-out save stays off and retries that same choice', (
     tester,

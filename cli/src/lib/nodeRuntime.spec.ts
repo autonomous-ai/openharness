@@ -4,7 +4,7 @@ import { dirname, join, sep } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { env } from '../config/env.js'
-import { installedNodePath, managedNodePath, nodeMajorOf } from './nodeRuntime.js'
+import { compareNodeVersions, installedNodePath, managedNodePath, nodeMajorOf, nodeVersionOf } from './nodeRuntime.js'
 
 describe('nodeMajorOf', () => {
   it('reads the runtime folder', () => {
@@ -12,6 +12,30 @@ describe('nodeMajorOf', () => {
     expect(nodeMajorOf('C:\\Users\\a\\.harness\\runtime\\node-v22.23.2-win32-x64\\node.exe')).toBe(22)
     expect(nodeMajorOf('/home/a/.harness/runtime/node-v22.23.2-linux-x64/libexec/harnessd/harnessd')).toBe(22)
     expect(nodeMajorOf('/usr/local/bin/node')).toBeNull()
+  })
+})
+
+describe('nodeVersionOf', () => {
+  it('reads the whole version from the runtime folder, and nothing from a Node the product did not lay down', () => {
+    expect(nodeVersionOf('/Users/a/.harness/runtime/node-v24.22.2-darwin-arm64/bin/node')).toBe('24.22.2')
+    expect(nodeVersionOf('C:\\Users\\a\\.harness\\runtime\\node-v24.10.0-win32-x64\\node.exe')).toBe('24.10.0')
+    expect(nodeVersionOf('/home/a/.harness/runtime/node-v24.22.3-linux-x64/libexec/harnessd/harnessd-core')).toBe('24.22.3')
+    expect(nodeVersionOf('/usr/local/bin/node')).toBeNull()
+  })
+})
+
+describe('compareNodeVersions', () => {
+  it('compares part by part, as numbers', () => {
+    expect(compareNodeVersions('24.10.0', '24.9.9')).toBeGreaterThan(0)
+    expect(compareNodeVersions('24.9.9', '24.10.0')).toBeLessThan(0)
+    expect(compareNodeVersions('v24.22.2', '24.22.3')).toBeLessThan(0)
+    expect(compareNodeVersions('v24.22.3', '24.22.3')).toBe(0)
+    expect(compareNodeVersions('25.0.0', 'v24.99.99')).toBeGreaterThan(0)
+  })
+
+  it('puts a version it cannot read below every one it can', () => {
+    expect(compareNodeVersions('24.x', '0.0.1')).toBeLessThan(0)
+    expect(compareNodeVersions('24.22.3-rc.1', '24.0.0')).toBeLessThan(0)
   })
 })
 

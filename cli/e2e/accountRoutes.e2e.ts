@@ -13,6 +13,7 @@ import http from 'node:http'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { APP_USAGE_VOCABULARY } from '../src/core/api.js'
 import { IsolatedDaemon } from './harness/daemon.js'
 import { FakeBackend } from './harness/fakeBackend.js'
 
@@ -48,7 +49,7 @@ const FORBIDDEN = json(403, '{"error":"FORBIDDEN"}')
 const BAD_JSON_OBJECT = json(400, '{"error":{"code":"BAD_REQUEST","message":"Invalid JSON body"}}')
 const BAD_REQUEST = json(400, '{"error":"BAD_REQUEST"}')
 const NOT_FOUND = json(404, '{"error":"not found"}')
-const VOCABULARY = { vocabulary: '10' }
+const VOCABULARY = { vocabulary: String(APP_USAGE_VOCABULARY) }
 const FEEDBACK = '{"id":"12345678-1234-4234-8234-123456789012","answer":"useful"}'
 /** A desk write of [bytes]: the seed of the fullest desk is ~1.43 MB, which the backend takes up to 2 MiB (routes/desk.ts). */
 const deskOps = (bytes: number): string => {
@@ -157,10 +158,10 @@ describe('the account\'s routes of the door', () => {
     expect(await ask(d, 'POST', '/api/product-usage/report', { body: JSON.stringify(report) }))
       .toEqual(json(200, '{"success":true,"data":{"accepted":true}}', VOCABULARY))
     expect(backend.productUsage!.reports).toContainEqual(report)
-    // A busy backend's Retry-After reaches the Desktop, which waits it out.
+    // A busy backend's Retry-After reaches the Desktop, which waits it out; its code too, its words never (#5366).
     backend.productUsage!.busySeconds = 7
     expect(await ask(d, 'POST', '/api/product-usage/report', { body: JSON.stringify(report) }))
-      .toEqual(json(429, '{"success":false,"error":{"code":"USAGE_WRITE_CONFLICT","message":"Usage measurement busy"}}', { ...VOCABULARY, retryAfter: '7' }))
+      .toEqual(json(429, '{"success":false,"error":{"code":"USAGE_WRITE_CONFLICT","message":"Harness answered 429. Try again shortly."}}', { ...VOCABULARY, retryAfter: '7' }))
     delete backend.productUsage!.busySeconds
     // The choice, written through: the collector reads it again.
     expect(await ask(d, 'POST', '/api/product-usage/settings', { body: '{"enabled":true}' })).toEqual(json(200, '{"success":true,"data":{"enabled":true,"revision":1}}'))

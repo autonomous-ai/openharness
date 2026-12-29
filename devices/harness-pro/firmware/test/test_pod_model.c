@@ -1437,9 +1437,9 @@ static void pod_model_test_link_clears_apps(void) {
 static void pod_model_test_host_names(void) {
     const char *pairs[][2] = {{"orca", "Orca"}, {"herdr", "herdr"}, {"rex", "Rex"}, {"zellij", "Zellij"},
                               {"tmux", "tmux"}, {"kitty", "kitty"}, {"wezterm", "WezTerm"}, {"ghostty", "Ghostty"},
-                              {"cmux", "cmux"}, {"iterm", "iTerm2"}, {"vscode", "VS Code"}, {"cursor", "Cursor"},
+                              {"cmux", "cmux"}, {"cterm", "CTerm"}, {"iterm", "iTerm2"}, {"vscode", "VS Code"}, {"cursor", "Cursor"},
                               {"warp", "Warp"}, {"claude", "Claude"}, {"codex", "ChatGPT"}, {"opencode", "opencode"},
-                              {"harness", "Harness"}};
+                              {"harness", "Tim"}};
     for (unsigned i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {
         char want[48];
         snprintf(want, sizeof want, "See it in %s", pairs[i][1]);
@@ -1633,14 +1633,14 @@ static void pod_model_test_asks_from_rows(void) {
     pod_model_needs_on(&M, true, true);
     ht_need_t rows[] = {card("r1", "a1", "Ship it?"), waiting("r2", "a2", "Waiting on you"),
                         need("r3", "a3", "Pick one", HT_NEED_PANE, 0, "")};
-    pod_model_needs(&M, rows, 3, 3, 100);
+    pod_model_needs(&M, rows, 3, 100);
     CHECK(not_asking(a, POD_IDLE) && asks_with(b, "Waiting on you") && asks_with(c, "Pick one"));
 
     ht_need_t two[] = {waiting("r4", "a1", "Newest"), waiting("r1", "a1", "Ship it?")};   // newest first: the first's line
-    pod_model_needs(&M, two, 2, 2, 200);
+    pod_model_needs(&M, two, 2, 200);
     CHECK(asks_with(a, "Newest") && not_asking(b, POD_IDLE));
     ht_need_t card_first[] = {card("r8", "a1", "Merge the branch?"), waiting("r4", "a1", "Newest")};   // a card ahead: the wait's
-    pod_model_needs(&M, card_first, 2, 2, 210);
+    pod_model_needs(&M, card_first, 2, 210);
     CHECK(asks_with(a, "Newest"));
 
     // A proceeding card asks nothing: the face keeps its working or resting state (A2).
@@ -1648,11 +1648,11 @@ static void pod_model_test_asks_from_rows(void) {
     pod_model_turn(&M, "a2", "started", NULL, 0, 300);
     pod_model_turn(&M, "a2", "done", NULL, 0, 310);
     ht_need_t goes[] = {proceeding("r5", "a1"), proceeding("r6", "a2")};
-    pod_model_needs(&M, goes, 2, 2, 320);
+    pod_model_needs(&M, goes, 2, 320);
     CHECK(M.needs.count == 2 && not_asking(a, POD_WORKING) && not_asking(b, POD_DONE));
     // Behind a proceeding card, the agent's row that waits on the person is still its line.
     ht_need_t mixed[] = {proceeding("r5", "a1"), waiting("r7", "a1", "Older ask")};
-    pod_model_needs(&M, mixed, 2, 2, 330);
+    pod_model_needs(&M, mixed, 2, 330);
     CHECK(asks_with(a, "Older ask"));
 }
 
@@ -1665,7 +1665,7 @@ static void pod_model_test_card_keeps_the_recap(void) {
     pod_model_recap(&M, "a1", "Fixed the bug. Added a test.", false);
     pod_model_turn(&M, "a1", "done", NULL, 0, 200);
     ht_need_t rows[] = {card("r1", "a1", "Merge the branch?")};
-    pod_model_needs(&M, rows, 1, 1, 300);
+    pod_model_needs(&M, rows, 1, 300);
     CHECK(not_asking(a, POD_DONE) && pod_model_opens_on_recap(&M, a));
 }
 
@@ -1675,7 +1675,7 @@ static void pod_model_test_rows_outlive_turns(void) {
     const pod_agent_t *a = pod_model_find(&M, "a1");
     pod_model_needs_on(&M, true, true);
     ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 100);
+    pod_model_needs(&M, rows, 1, 100);
     pod_model_turn(&M, "a1", "started", NULL, 0, 200);
     CHECK(asks_with(a, "Ship it?"));
     pod_model_turn(&M, "a1", "done", NULL, 0, 300);
@@ -1684,7 +1684,7 @@ static void pod_model_test_rows_outlive_turns(void) {
     pod_model_question(&M, "a1", "Which file?");
     pod_model_question_close(&M, "a1");
     CHECK(asks_with(a, "Ship it?"));
-    pod_model_needs(&M, NULL, 0, 0, 500);                       // a frame without it ends it
+    pod_model_needs(&M, NULL, 0, 500);                       // a frame without it ends it
     CHECK(not_asking(a, POD_WORKING));
 }
 
@@ -1698,7 +1698,7 @@ static void pod_model_test_stored_ask_without_row(void) {
     pod_model_library_status(&M, "a2", "question", 100);       // no words, no row: mid-turn
     CHECK(b->state == POD_WORKING && not_asking(b, POD_WORKING));
     ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 200);
+    pod_model_needs(&M, rows, 1, 200);
     CHECK(asks_with(a, "Ship it?"));                            // a row's line over the stored words
 }
 
@@ -1744,9 +1744,9 @@ static void pod_model_test_offline_asks(void) {
     far = offline_member();
     pod_model_needs_on(&M, true, true);
     ht_need_t rows[] = {waiting("r1", "far", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 100);
+    pod_model_needs(&M, rows, 1, 100);
     CHECK(asks_with(far, "Ship it?"));
-    pod_model_needs(&M, NULL, 0, 0, 200);
+    pod_model_needs(&M, NULL, 0, 200);
     CHECK(not_asking(far, POD_OFFLINE));
 }
 
@@ -1758,9 +1758,9 @@ static void pod_model_test_notice_count_rows(void) {
     CHECK(pod_notice_count(&M) == 2);                           // needs off: as today
     pod_model_needs_on(&M, true, true);
     ht_need_t rows[] = {card("r1", "a1", "Ship it?"), card("r2", "a1", "Older"), proceeding("r3", "a2")};
-    pod_model_needs(&M, rows, 3, 3, 200);
+    pod_model_needs(&M, rows, 3, 200);
     CHECK(pod_notice_count(&M) == 3 + 1);                       // a proceeding card is a row; a1's entry waits
-    pod_model_needs(&M, NULL, 0, 0, 300);
+    pod_model_needs(&M, NULL, 0, 300);
     CHECK(pod_notice_count(&M) == 2);
 }
 
@@ -1770,10 +1770,10 @@ static void pod_model_test_proceeding_row_goes(void) {
     pod_model_unread_add(&M, "a2", "Beta", "done two", 5, 100);
     pod_model_needs_on(&M, true, true);
     ht_need_t goes[] = {proceeding("r1", "a2")};
-    pod_model_needs(&M, goes, 1, 1, 200);
+    pod_model_needs(&M, goes, 1, 200);
     CHECK(pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1);   // the row; a2's entry waits
     ht_need_t next[] = {card("r2", "a1", "Ship it?")};
-    pod_model_needs(&M, next, 1, 1, 300);
+    pod_model_needs(&M, next, 1, 300);
     CHECK(!pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1 + 1);
 }
 
@@ -1804,14 +1804,14 @@ static void pod_model_test_needs_off_forgets(void) {
     pod_model_needs_on(&M, true, true);
     CHECK(M.needs_on && M.texts_on);
     ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 100);
+    pod_model_needs(&M, rows, 1, 100);
     snprintf(M.texts.slot[0].id, sizeof M.texts.slot[0].id, "r1");
     M.texts.slot[0].held = true;
     pod_model_needs_on(&M, true, false);                        // text off: the slots go, the rows stay
     CHECK(M.needs_on && !M.texts_on && !M.texts.slot[0].id[0] && M.needs.count == 1 && asks_with(a, "Ship it?"));
     pod_model_needs_on(&M, false, false);                       // off: the rows go
     CHECK(!M.needs_on && M.needs.count == 0 && !pod_model_asks(&M, a));
-    CHECK(!pod_model_needs(&M, rows, 1, 1, 200) && M.needs.count == 0);   // a frame while off keeps nothing
+    CHECK(!pod_model_needs(&M, rows, 1, 200) && M.needs.count == 0);   // a frame while off keeps nothing
     pod_model_library_status(&M, "a2", "question", 300);       // and who asks is today's again
     CHECK(asks_with(b, ""));
 }
@@ -1825,13 +1825,40 @@ static void pod_model_test_needs_revision(void) {
     pod_model_needs_on(&M, true, true);                         // unchanged: no redraw
     CHECK(M.revision == rev);
     ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
-    CHECK(!pod_model_needs(&M, rows, 1, 1, 100) && M.revision != rev);
+    CHECK(!pod_model_needs(&M, rows, 1, 100) && M.revision != rev);
     rev = M.revision;
     rows[0].ring = true;
-    CHECK(pod_model_needs(&M, rows, 1, 1, 200) && M.revision != rev);   // true: a row rings
+    CHECK(pod_model_needs(&M, rows, 1, 200) && M.revision != rev);   // true: a row rings
     rev = M.revision;
     pod_model_needs_on(&M, false, false);
     CHECK(M.revision != rev);
+}
+
+// #5735: the daemon sends no frame when only ages change, so on a quiet link the clock alone moves a row's age. A row a
+// day old, then the clock alone, an hour a tick from a stamp that wraps on the way: to the ms each tick, 51d 50 days on
+// (past the 49.7 days 32 bits of ms hold) and 99d, the most, 98 days on. The whole seconds past a day move into age_s,
+// so the time since got_ms stays under a day and a second, and a read a few ms before got_ms is still 0 since. Nothing
+// drawn changes: no redraw.
+static void pod_model_test_needs_age_on_a_quiet_link(void) {
+    fresh();
+    pod_model_needs_on(&M, true, true);
+    ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
+    rows[0].age_s = 86400;
+    const uint32_t t0 = 0xFFFF0000u;
+    pod_model_needs(&M, rows, 1, t0);
+    const ht_need_t *r = &M.needs.row[0];
+    const uint32_t rev = M.revision;
+    char age[8];
+    for (uint64_t h = 1; h <= 98u * 24u; h++) {
+        const uint64_t on = h * 3600000u + 500u;
+        const uint32_t now = t0 + (uint32_t)on;
+        pod_model_clock(&M, now);
+        CHECK(ht_need_age_ms(r, now) == 86400000u + on);
+        pod_fmt_age(age, sizeof age, (uint32_t)(ht_need_age_ms(r, now) / 1000u));
+        if (h == 50u * 24u) CHECK(!strcmp(age, "51d"));
+    }
+    CHECK(!strcmp(age, "99d") && r->age_s == HT_NEEDS_AGE_MAX_S && M.revision == rev);
+    CHECK(ht_since_ms(M.clock_ms, r->got_ms) < 86401000u && ht_need_age_ms(r, r->got_ms - 5u) == 8553600000ull);
 }
 
 // A tab names an agent by the swarms frame's member id, whether the roster placed it or not (#4860).
@@ -1852,132 +1879,18 @@ static void pod_model_test_tab_names(void) {
     CHECK(!pod_model_tab_names(&M, -1, "a1") && !pod_model_tab_names(&M, 2, "a1") && !pod_model_tab_names(&M, POD_TABS_MAX, "a1"));
 }
 
-// ── the Inbox mode: mode, talked rows, the random seam, app names, the calm pick ─────────────────────
-
-static void pod_model_test_mode_change_bumps_revision(void) {
-    pod_model_reset(&M);
-    CHECK(M.mode == POD_MODE_PETS);
-    uint32_t r = M.revision;
-    CHECK(!pod_model_mode(&M, POD_MODE_PETS) && M.revision == r);
-    CHECK(pod_model_mode(&M, POD_MODE_NEEDS) && M.mode == POD_MODE_NEEDS && M.revision != r);
-    r = M.revision;
-    CHECK(!pod_model_mode(&M, POD_MODE_NEEDS) && M.revision == r);
-    CHECK(pod_model_mode(&M, POD_MODE_PETS) && M.mode == POD_MODE_PETS && M.revision != r);
-}
-
-static pod_talked_t talked_row(int i) {
-    pod_talked_t t;
-    memset(&t, 0, sizeof t);
-    snprintf(t.id, sizeof t.id, "id%d", i);
-    snprintf(t.name, sizeof t.name, "Agent %d", i);
-    snprintf(t.engine, sizeof t.engine, "claude");
-    snprintf(t.app, sizeof t.app, "codex");
-    t.state = (pod_talked_state_t)(i % 4);
-    return t;
-}
-
-static void pod_model_test_talked_replaces_and_counts(void) {
-    pod_model_reset(&M);
-    CHECK(!M.talked_known && M.talked_count == 0);
-    pod_talked_t rows[12];
-    for (int i = 0; i < 12; i++) rows[i] = talked_row(i);
-    uint32_t r = M.revision;
-    pod_model_talked(&M, rows, 3);
-    CHECK(M.talked_known && M.talked_count == 3 && M.revision != r);
-    CHECK(!strcmp(M.talked[0].id, "id0") && !strcmp(M.talked[2].name, "Agent 2") && M.talked[1].state == POD_TALKED_WORKING);
-    r = M.revision;
-    pod_model_talked(&M, rows, 3);                 // the same rows again: nothing a reader sees changed
-    CHECK(M.revision == r);
-    pod_model_talked(&M, rows + 1, 2);             // replaced, not merged
-    CHECK(M.talked_count == 2 && !strcmp(M.talked[0].id, "id1") && M.talked[2].id[0] == 0 && M.revision != r);
-    pod_model_talked(&M, rows, 12);                // more than POD_TALKED_MAX: cut at 10
-    CHECK(M.talked_count == POD_TALKED_MAX && !strcmp(M.talked[9].id, "id9"));
-    r = M.revision;
-    pod_model_talked(&M, rows, 0);                 // an empty frame: known, and empty
-    CHECK(M.talked_known && M.talked_count == 0 && M.revision != r);
-    pod_model_talked(&M, NULL, 5);
-    CHECK(M.talked_count == 0);
-    // A field with no NUL is cut, never read past.
-    pod_talked_t bad = talked_row(0);
-    memset(bad.name, 'x', sizeof bad.name);
-    pod_model_talked(&M, &bad, 1);
-    CHECK(M.talked_count == 1 && strlen(M.talked[0].name) == sizeof bad.name - 1);
-}
-
-// A field that fills its size with no NUL: a name or an engine is cut on a whole character (é split at the end goes
-// whole), an app is "" (a cut app id names another app), and an id drops its row (a cut id names another agent).
-static void pod_model_test_talked_unterminated_fields(void) {
-    pod_model_reset(&M);
-    pod_talked_t rows[3] = {talked_row(0), talked_row(1), talked_row(2)};
-    memset(rows[0].name, 'x', sizeof rows[0].name);
-    memcpy(rows[0].name + sizeof rows[0].name - 2, "\xC3\xA9", 2);   // é in the last two bytes: forcing a NUL splits it
-    memset(rows[0].engine, 'e', sizeof rows[0].engine);
-    memcpy(rows[0].engine + sizeof rows[0].engine - 2, "\xC3\xA9", 2);
-    memset(rows[0].app, 'p', sizeof rows[0].app);
-    memset(rows[1].id, 'i', sizeof rows[1].id);
-    pod_model_talked(&M, rows, 3);
-    CHECK(M.talked_count == 2 && !strcmp(M.talked[0].id, "id0") && !strcmp(M.talked[1].id, "id2"));
-    CHECK(strlen(M.talked[0].name) == sizeof rows[0].name - 2 && M.talked[0].name[0] == 'x');
-    CHECK(strlen(M.talked[0].engine) == sizeof rows[0].engine - 2 && M.talked[0].app[0] == 0);
-    CHECK(M.talked[2].id[0] == 0);
-}
-
-static uint32_t rnd_fixed(void) { return 0xC0FFEEu; }
-
-static void pod_model_test_rand_uses_the_seam(void) {
-    pod_model_random(rnd_fixed);
-    CHECK(pod_model_rand() == 0xC0FFEEu);
-    pod_model_random(rnd_count);
-    rnd_n = 7;
-    CHECK(pod_model_rand() == 7 && pod_model_rand() == 8);
-    pod_model_random(NULL);
-    CHECK(pod_model_rand() == 0);
-}
-
-static void pod_model_test_app_name_from_the_apps_list(void) {
-    pod_model_reset(&M);
-    pod_app_t apps[2];
-    memset(apps, 0, sizeof apps);
-    snprintf(apps[0].id, sizeof apps[0].id, "codex");
-    snprintf(apps[0].name, sizeof apps[0].name, "ChatGPT");
-    snprintf(apps[1].id, sizeof apps[1].id, "harness");
-    snprintf(apps[1].name, sizeof apps[1].name, "Harness");
-    pod_model_apps(&M, apps, 2, "harness");
-    const char *n = pod_model_app_name(&M, "codex");
-    CHECK(n && !strcmp(n, "ChatGPT"));
-    n = pod_model_app_name(&M, "harness");
-    CHECK(n && !strcmp(n, "Harness"));
-    CHECK(pod_model_app_name(&M, "") == NULL);
-    CHECK(pod_model_app_name(&M, NULL) == NULL);
-    CHECK(pod_model_app_name(&M, "vscode") == NULL);
-}
-
-static uint32_t lcg_state;
-static uint32_t rnd_lcg(void) { lcg_state = lcg_state * 1664525u + 1013904223u; return lcg_state >> 8; }
-
-static void pod_model_test_calm_pick_without_wall_is_orbit(void) {
-    pod_model_reset(&M);
-    pod_model_random(rnd_count);
-    rnd_n = 0;
-    for (int i = 0; i < 100; i++) CHECK(pod_model_calm_pick(&M) == POD_CALM_ORBIT);
-    CHECK(rnd_n == 0);   // nothing to draw between
-    pod_model_random(NULL);
-}
-
-static void pod_model_test_calm_pick_with_wall_reaches_both(void) {
-    pod_model_reset(&M);
-    pod_model_wall(&M, 1796812920u, 0, true, 1000);
-    CHECK(M.wall.set);
-    pod_model_random(rnd_lcg);
-    lcg_state = 42;
-    int seen[2] = {0, 0};
-    for (int i = 0; i < 100; i++) {
-        pod_calm_t c = pod_model_calm_pick(&M);
-        CHECK(c == POD_CALM_STANDBY || c == POD_CALM_ORBIT);
-        seen[c]++;
-    }
-    CHECK(seen[POD_CALM_STANDBY] > 0 && seen[POD_CALM_ORBIT] > 0);
-    pod_model_random(NULL);
+// A TAB frame's list (pod_nav): a tab's agents in pane order, skipping slots the roster does not hold, at most max.
+static void pod_model_test_tab_agents(void) {
+    fresh();
+    cable_swarm_t it[2] = {{"s1", "Build", 2, 2}, {"s2", "Docs", 3, 3}};
+    const char *const *ids[2] = {ids_a, ids_b};
+    uint8_t cnt[2] = {2, 3};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    CHECK(pod_model_tab_agents(&M, 0, l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a1") && !strcmp(l[1]->id, "a2"));
+    CHECK(pod_model_tab_agents(&M, 1, l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a3") && !strcmp(l[1]->id, "a1"));   // "ghost" skipped
+    CHECK(pod_model_tab_agents(&M, 1, l, 1) == 1);   // bounded by max
+    CHECK(pod_model_tab_agents(&M, 2, l, POD_AGENTS_MAX) == 0 && pod_model_tab_agents(&M, -7, l, POD_AGENTS_MAX) == 0);
 }
 
 int main(void) {
@@ -2040,14 +1953,9 @@ int main(void) {
     pod_model_test_need_who();
     pod_model_test_needs_off_forgets();
     pod_model_test_needs_revision();
+    pod_model_test_needs_age_on_a_quiet_link();
     pod_model_test_tab_names();
-    pod_model_test_mode_change_bumps_revision();
-    pod_model_test_talked_replaces_and_counts();
-    pod_model_test_talked_unterminated_fields();
-    pod_model_test_rand_uses_the_seam();
-    pod_model_test_app_name_from_the_apps_list();
-    pod_model_test_calm_pick_without_wall_is_orbit();
-    pod_model_test_calm_pick_with_wall_reaches_both();
+    pod_model_test_tab_agents();
     printf("Pod model: PASS (%d checks)\n", checks);
     return 0;
 }

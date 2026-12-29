@@ -93,6 +93,7 @@ export function openTabs(world: TierAWorld): void {
       world.streams.push({ at: Date.now(), window: TABS_STREAM, line: select })
       return true
     },
+    finish: () => {},
     // Every line is taken as it is written: none waits to drain, so the devices need never be told they can write.
     // Never told, they send no words either, a second reason the eval types into no tab: words go only after
     // onWritable.

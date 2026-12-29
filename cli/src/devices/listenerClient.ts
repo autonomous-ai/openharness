@@ -149,18 +149,29 @@ export async function askDevices(
   } finally { bound.clear() }
 }
 
+/** Why a stream did not open: the status of an answer but a 200, or why there was none. */
+export type StreamRefusal = number | 'no listener' | 'unproven' | 'timeout' | 'error'
+
 /**
  * A message the listener answers with a stream (`tabs`): each chunk of a `200` answer's body is handed on as it comes.
  * True once that body has ended, however it ended: the stream had opened. False, never a throw, for no listener, one not
  * this account's own, any other answer, or no answer's headers in [timeoutMs] (2 s by default). An abort ends it and
  * lets its connection go.
+ *
+ * With a false, [refused] hears why, once, in fixed words that carry nothing of an error's message: a caller tells a
+ * refusal (409) and a listener too old for the message (404) from no devices at all. An abort of the caller's own
+ * before the headers is an `error`, never a `timeout`.
  */
 export async function streamDevices(
   dataDir: string, message: { type: string }, chunk: (data: Buffer) => void,
-  options: SendOptions & { signal: AbortSignal; timeoutMs?: number },
+  options: SendOptions & { signal: AbortSignal; timeoutMs?: number; refused?: (why: StreamRefusal) => void },
 ): Promise<boolean> {
+  const refuse = (why: StreamRefusal) => {
+    options.refused?.(why)
+    return false
+  }
   const send = await devicesFetch(dataDir, options)
-  if (typeof send !== 'function') return false
+  if (typeof send !== 'function') return refuse(send)
   // Only the answer's headers are bounded: the body is the stream, open for as long as the listener holds it.
   const bound = answerBound(options.timeoutMs ?? 2000, options.signal)
   let answer: Response
@@ -168,9 +179,14 @@ export async function streamDevices(
     answer = await send('http://devices.invalid/', { method: 'POST', body: JSON.stringify(message), signal: bound.signal })
     if (answer.status !== 200) {
       await answer.body?.cancel()
-      return false
+      return refuse(answer.status)
     }
-  } catch { return false } finally { bound.clear() }
+  } catch (error) {
+    if (bound.signal.aborted && !options.signal.aborted) return refuse('timeout')
+    if (error instanceof PipeUnproven) return refuse('unproven')
+    const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code
+    return refuse(code === 'ECONNREFUSED' || code === 'ENOENT' ? 'no listener' : 'error')
+  } finally { bound.clear() }
   try {
     for await (const data of answer.body ?? []) chunk(Buffer.from(data))
   } catch { /* the listener closed the connection, or the abort let it go: the stream has ended either way */ }

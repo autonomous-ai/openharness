@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import 'approval_sign_in_panel.dart';
 import 'or_divider.dart';
 import 'quiet_link.dart';
+import 'reveal_on_show.dart';
 import 'setup_tour.dart';
 import 'sign_in_provider_button.dart';
 import 'window_chrome.dart';
@@ -33,13 +34,12 @@ import 'window_chrome.dart';
 /// Design: `docs/research/2026-10-08-onboarding-redesign/index.html`, 1b.
 
 /// The page's two lines of title.
-const signInStepTitle = 'Sign in to take\nHarness everywhere.';
+const signInStepTitle = 'Sign in to take\nyour agents everywhere.';
 
 /// What an account adds, one line each.
 const signInStepBenefits = [
   (icon: AppIcons.monitor, line: 'All your machines, one window'),
   (icon: AppIcons.smartphone, line: 'Your agents on your phone'),
-  (icon: AppIcons.globe, line: 'Harness in any browser'),
   (icon: AppIcons.panelsTopLeft, line: 'Same tabs on every computer'),
 ];
 
@@ -132,6 +132,8 @@ class SignInStep extends StatelessWidget {
   final bool signingOut;
   final String? signOutError;
   final VoidCallback? onRetrySignOut;
+
+  /// What helps after [error], under it: the sign-in link to copy.
   final Widget? recovery;
 
   /// The bottom bar's line while nothing is under way
@@ -329,17 +331,29 @@ class SignInStep extends StatelessWidget {
             ],
           ],
           if ((signOutError ?? error) case final error?)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                error,
-                key: const Key('sign-in-step-error'),
-                style: grid.AppType.label(
-                  color: Theme.of(context).colorScheme.error,
-                ),
+            // Each new reason is brought into view, with the link it may name:
+            // the smallest window ends above them.
+            RevealOnShow(
+              key: ValueKey(error),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                children: [
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      error,
+                      key: const Key('sign-in-step-error'),
+                      style: grid.AppType.label(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                  ?recovery,
+                ],
               ),
             ),
-          if (recovery case final recovery?) recovery,
         ],
       ),
     ),

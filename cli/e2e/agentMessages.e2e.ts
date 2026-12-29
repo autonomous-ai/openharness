@@ -17,7 +17,8 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
-import { MESSAGES_OFF_TEXT } from '../src/messages/service.js'
+import { lineOf } from '../src/lib/knownLine.js'
+import { MESSAGE_LINES } from '../src/messages/messageLines.js'
 
 /** Signed in to the fake backend, which answers the account's tabs (`GET /api/agent-messages`). */
 const ME: FakeMachine = { machineId: 'a7'.repeat(16), computerId: 'e2e-computer-0000-0000-0000000000a7', name: 'studio', token: 'e2e-token-messages' }
@@ -291,7 +292,7 @@ describe('Agent Messages, end to end', () => {
     expect((await settings(d, { agentMessages: false })).status).toBe(200)
     await new Promise((settle) => setTimeout(settle, 2_500))
     // An agent refused asks its person, and turns it on only on their yes (#1719).
-    expect(await send('still there?')).toMatchObject({ error: 'MESSAGES_OFF', detail: expect.stringContaining(MESSAGES_OFF_TEXT) })
+    expect(await send('still there?')).toMatchObject({ error: 'MESSAGES_OFF', detail: expect.stringContaining(lineOf(MESSAGE_LINES, 'MESSAGES_OFF')) })
     client.close()
   })
 })

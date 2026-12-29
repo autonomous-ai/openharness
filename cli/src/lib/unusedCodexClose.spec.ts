@@ -15,6 +15,14 @@ import { processRows } from './processTable.js'
 import { checkPidRuntime, terminateDeletedAgent } from './deleteAgentFallback.js'
 import { TmuxBackend } from './tmuxBackend.js'
 import { isolatedTmux } from '../testing/isolatedTmux.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 vi.mock('./processTable.js', async importOriginal => ({
   ...await importOriginal<typeof import('./processTable.js')>(),
@@ -30,10 +38,12 @@ let row: RegisteredSession
 let service: CloseAgentService
 let screen: string | null
 let checkpointDirectory: string
+let serverOf: () => Promise<string>
 const killPane = vi.fn<TmuxBackend['kill']>(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const }))
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  serverOf = async () => '1:1'
   vi.mocked(checkPidRuntime).mockReset().mockResolvedValue({ state: 'gone', reason: 'fixture process ended' })
   row = (await registry.openPendingAgent({ engine: 'codex', runtimes: [{ backend: 'tmux', paneId: '%500' }], cwd: '/tmp/companions' }))!
   row = registry.byAgent(row.agentId)!
@@ -54,7 +64,7 @@ beforeEach(async () => {
   vi.mocked(terminateDeletedAgent).mockResolvedValue('terminated')
   const stop = createStopAgentService({
     registry, stoppedAgents, restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(),
-    backendFor: () => ({ kill: killPane }),
+    backendFor: () => ({ kill: killPane, paneState: vi.fn() }), serverOf: () => serverOf(),
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: async (id, options) => { await registry.confirmEngineExit(id, 'remove', options.authority) }, markDeleted: vi.fn(), clearDeleted: vi.fn(),
     // The real chain: the core's broker, Codex's own control in process, the process table mocked above.
@@ -64,13 +74,15 @@ beforeEach(async () => {
   const checkpoints = new SessionCheckpointStore(checkpointDirectory)
   service = new CloseAgentService({
     registry, stop, changed: vi.fn(),
-    activity: async session => inspectCloseActivity(session, screen, undefined, false),
+    activity: async session => ({ activity: inspectCloseActivity(session, screen, undefined, false), dialog: null }),
     checkpoint: (session, phase) => checkpoints.save(session, { screen: phase === 'before' ? screen : null }),
   })
 })
 afterEach(async () => {
   service?.dispose()
   vi.restoreAllMocks()
+  // The restore ends the hold, and the cleanup writes the registry too.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
   for (const entry of registry.list()) (await removeRegistryAgent(registry, entry.agentId))
 })
 
@@ -81,7 +93,7 @@ it.each(['idle', 'now'] as const)('closes an unused companion with a shared Code
   expect(await service.request({ ...request, mode })).toEqual({ closed: true, withoutConversation: true })
   expect(terminateDeletedAgent).toHaveBeenCalledOnce()
   expect(vi.mocked(terminateDeletedAgent).mock.calls[0][0].processIdentity?.pid).toBe(99)
-  expect(killPane).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%500' }, expect.any(Function))
+  expect(killPane).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%500' }, expect.any(Function), expect.any(String))
   expect(registry.byAgent(row.agentId)).toBeUndefined()
   expect(publish).toHaveBeenCalledWith(row.agentId, 'remove', expect.objectContaining({ current: expect.any(Function), refresh: expect.any(Function) }))
   const manifest = JSON.parse(readFileSync(join(checkpointDirectory, readdirSync(checkpointDirectory).find(file => /^[a-f0-9]{64}\.json$/.test(file))!), 'utf8'))
@@ -115,7 +127,7 @@ it('closes the saved shell when an unbound Codex client exits before discovery c
   expect(await service.request({ ...request, mode: 'inspect' })).toEqual({ activity: 'unknown' })
   expect(await service.request({ ...request, mode: 'idle' })).toMatchObject({ error: 'SESSION_NOT_IDLE' })
   expect(await service.request({ ...request, mode: 'now' })).toEqual({ closed: true, withoutConversation: true })
-  expect(killPane).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%500' }, expect.any(Function))
+  expect(killPane).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%500' }, expect.any(Function), expect.any(String))
   expect(registry.byAgent(row.agentId)).toBeUndefined()
   const manifest = JSON.parse(readFileSync(join(checkpointDirectory, readdirSync(checkpointDirectory).find(file => /^[a-f0-9]{64}\.json$/.test(file))!), 'utf8'))
   expect(JSON.parse(readFileSync(join(checkpointDirectory, manifest.file), 'utf8')).screen).toBe(screen)
@@ -131,7 +143,8 @@ it.runIf(process.env.RUN_REAL_TMUX_DISCOVERY === '1')('closes only the exited cl
   vi.mocked(processRows).mockImplementation(actualTmux.processRows)
   vi.mocked(checkPidRuntime).mockImplementation(actualStop.checkPidRuntime)
   vi.mocked(terminateDeletedAgent).mockImplementation(actualStop.terminateDeletedAgent)
-  killPane.mockImplementation((runtime, current) => new TmuxBackend().kill(runtime, current))
+  killPane.mockImplementation((runtime, current, on) => new TmuxBackend().kill(runtime, current, on))
+  serverOf = () => server.run('display-message', '-p', '#{pid}:#{start_time}')
   try {
     const sibling = await server.run('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'close-fixture', 'sleep 600')
     const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`

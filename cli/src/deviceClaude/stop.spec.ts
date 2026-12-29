@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QUOTA_CASES } from '../cable/__fixtures__/quotaStops.js'
 import { REMIND_HEAD_MAX } from '../lib/dialReminder.js'
 import { asksOf, codexHeadless, DIAL_STOP_REASON, NUDGE_ANSWER_MS, runStop, stopLine, stopOutput, type StopDeps } from './stop.js'
 
@@ -19,6 +20,10 @@ const ASKING = 'Which database should the export use?'
 const CARDS = [{ id: '0a1b2c3d', head: 'Waiting · Which database should the export use?' }, { id: '1b2c3d4e', head: 'Tests pass on main' }]
 // The plan's words, typed out, so a change to the shared lib's words shows here too.
 const REMINDER = 'Dial: you have open cards: 0a1b2c3d Waiting · Which database should the export use?; 1b2c3d4e Tests pass on main. Close each whose need is gone (`harness device notify --done <id>`), and ring any new need.'
+
+// #5343: Claude Code's weekly stop, its reset in the zone it names; 2026-12-14T08:00Z.
+const WEEKLY = "You've hit your weekly limit · resets Dec 17 at 3:50pm (UTC)"
+const QUOTA_NOW = 1797235200000
 
 const cleanup: string[] = []
 afterEach(() => {
@@ -47,11 +52,12 @@ type Answer = Awaited<ReturnType<StopDeps['ask']>>
 async function stop(stdin: AsyncIterable<string>, deps: Partial<StopDeps> = {}) {
   const out: string[] = []
   const ask = vi.fn<StopDeps['ask']>(async () => ({ nudge: true }))
+  const report = vi.fn<NonNullable<StopDeps['report']>>(async () => null)
   const code = await runStop({
-    stdin, dataDir: folder(), engine: 'claude', headless: () => false, acts: () => true, ask,
+    stdin, dataDir: folder(), engine: 'claude', headless: () => false, acts: () => true, ask, report, now: () => QUOTA_NOW,
     out: (line) => { out.push(line) }, ...deps,
   })
-  return { code, out, ask: (deps.ask ?? ask) as typeof ask }
+  return { code, out, ask: (deps.ask ?? ask) as typeof ask, report: (deps.report ?? report) as typeof report }
 }
 
 describe('the second look', () => {
@@ -278,6 +284,81 @@ describe('runStop', () => {
   it('out throwing still returns 0', async () => {
     const { code } = await stop(chunks(STOP_INPUT()), { out: () => { throw new Error('EPIPE') } })
     expect(code).toBe(0)
+  })
+})
+
+describe('a quota stop (#5343)', () => {
+  const FAILURE_INPUT = (fields: Record<string, unknown> = {}) => JSON.stringify({
+    session_id: SESSION, transcript_path: '/home/person/.claude/projects/p/s.jsonl', cwd: '/repo', hook_event_name: 'StopFailure',
+    error: 'rate_limit', last_assistant_message: WEEKLY, ...fields,
+  })
+
+  it('StopFailure with quota text reports its kind and reset alone, sends no nudge and prints nothing', async () => {
+    const { code, out, ask, report } = await stop(chunks(FAILURE_INPUT()))
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(report.mock.calls).toStrictEqual([[{ type: 'quota', engine: 'claude', sessionId: SESSION, kind: 'weekly', resets: 1797522600000 }]])
+    expect(ask).not.toHaveBeenCalled()
+    // The message's own words never leave: `resets` alone is the report's key.
+    for (const words of ['weekly limit', 'resets Dec', 'Dec 17', 'UTC', 'rate_limit']) expect(JSON.stringify(report.mock.calls)).not.toContain(words)
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['API Error: Rate limit reached', { last_assistant_message: 'API Error: Rate limit reached' }],
+    ['Usage limit reached · wrapping up', { last_assistant_message: 'Usage limit reached · wrapping up' }],
+    ['a missing last_assistant_message', { last_assistant_message: undefined }],
+    ['a last_assistant_message that is not a string', { last_assistant_message: [WEEKLY] }],
+  ])('StopFailure with no quota text reports nothing: %s', async (_name, fields) => {
+    const { code, out, ask, report } = await stop(chunks(FAILURE_INPUT(fields)))
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(report).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('a Stop whose whole answer is a quota stop reports it, then its nudge as before', async () => {
+    const { code, out, ask, report } = await stop(chunks(STOP_INPUT({ last_assistant_message: WEEKLY })))
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(report.mock.calls).toStrictEqual([[{ type: 'quota', engine: 'claude', sessionId: SESSION, kind: 'weekly', resets: 1797522600000 }]])
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: false, again: false }]])
+    // The devices hold the turn's end for the nudge, so the row is there before it.
+    expect(report.mock.invocationCallOrder[0]).toBeLessThan(ask.mock.invocationCallOrder[0])
+  })
+
+  it('a Stop answer that quotes the sentence mid-text reports nothing', async () => {
+    const answer = `The recognizer now reads "${WEEKLY}" as a weekly stop. Want me to open the PR?`
+    const { ask, report } = await stop(chunks(STOP_INPUT({ last_assistant_message: answer })))
+    expect(report).not.toHaveBeenCalled()
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: true, again: false }]])
+  })
+
+  it.each<[string, (dataDir: string) => { input?: Record<string, unknown>; deps?: Partial<StopDeps> }]>([
+    ['a headless run', () => ({ deps: { headless: () => true } })],
+    ['a data-folder session', (dataDir) => ({ input: { cwd: join(dataDir, 'voice-route-scratch') } })],
+    ['a plugin that is off', () => ({ deps: { acts: () => false } })],
+    ['a bad session id', () => ({ input: { session_id: '../s' } })],
+  ])('a StopFailure of %s reports nothing', async (_name, arrange) => {
+    const dataDir = folder()
+    const { input, deps } = arrange(dataDir)
+    const { code, out, ask, report } = await stop(chunks(FAILURE_INPUT(input)), { dataDir, ...deps })
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(report).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  // Codex's quota stop reaches the dial by its failed-turn card (the devices' toCable).
+  it("Codex's Stop never reports a quota", async () => {
+    const codexQuota = QUOTA_CASES.find((c) => c.engine === 'codex' && c.stop)!.text
+    const { ask, report } = await stop(chunks(STOP_INPUT({ last_assistant_message: codexQuota })), { engine: 'codex' })
+    expect(report).not.toHaveBeenCalled()
+    expect(ask).toHaveBeenCalledOnce()
+  })
+
+  it.each<[string, NonNullable<StopDeps['report']>]>([
+    ['rejecting', async () => { throw new Error('EPIPE') }],
+    ['throwing', () => { throw new Error('EPIPE') }],
+  ])('a report %s still sends the nudge and returns 0', async (_name, report) => {
+    const { code, out, ask } = await stop(chunks(STOP_INPUT({ last_assistant_message: WEEKLY })), { report })
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(ask).toHaveBeenCalledOnce()
   })
 })
 

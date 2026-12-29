@@ -15,6 +15,8 @@ import { TAB_RELAY_MAX_FRAME, TAB_RELAY_QUEUE, TAB_RELAY_READY_WAIT_MS, TAB_RELA
 import { VERSION } from '../version.js'
 
 const TAB = 'a1b2c3d4e5f6a1b2c3d4e5f6'
+/** Words another program sent: markup, a stack line, 2,000 characters (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 const TAB2 = 'b1b2c3d4e5f6a1b2c3d4e5f6'
 
 interface Conn { ws: WebSocket; url: string; protocol: string; got: unknown[]; closed: boolean }
@@ -314,12 +316,14 @@ describe('the gateway\'s sockets to the shared tabs\' relay', () => {
 
   it('stops for good when the relay no longer admits this machine, or another socket of it took the tab', async () => {
     for (const code of [4403, 4409]) {
-      const server = await serve({ onConnection: (conn) => conn.ws.close(code, 'Not in this shared tab') })
+      // The relay's words are never handed on: what reads the close reads its code alone (#5366).
+      const server = await serve({ onConnection: (conn) => conn.ws.close(code, OUTSIDE.slice(0, 120)) })
       const { relay, emit } = relayFor(server.base)
-      vi.spyOn(console, 'log').mockImplementation(() => {})
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
       await relay.open(TAB)
       await until(() => emit.mock.calls.some((c) => c[0].closed !== undefined))
-      expect(emit).toHaveBeenLastCalledWith({ sharedTabId: TAB, closed: { code, reason: 'Not in this shared tab' } })
+      expect(emit).toHaveBeenLastCalledWith({ sharedTabId: TAB, closed: { code, reason: '' } })
+      expect(JSON.stringify([emit.mock.calls, log.mock.calls])).not.toContain('OUTSIDE-WORDS-5366')
       expect(await relay.send(TAB, 'alice-mac', {})).toBe(false)
       await sleep(50)
       expect(server.conns).toHaveLength(1)

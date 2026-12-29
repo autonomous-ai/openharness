@@ -45,7 +45,8 @@ class VoiceMicButton extends StatefulWidget {
   /// The microphone's level while it listens — see [VoiceMicCore.level].
   final ValueListenable<double>? level;
 
-  /// A swipe down on the mic: throws the take away. Null when there is no take to throw.
+  /// A swipe down on the mic: throws the take away, or deletes the one kept on the retry face.
+  /// Null when there is no take to throw.
   final VoidCallback? onSwipeDown;
 
   /// The agent is working — see [VoiceMicCore.working].
@@ -118,9 +119,6 @@ class _VoiceMicButtonState extends State<VoiceMicButton> {
 
   /// A finger is on the live mic, and the circle sinks a little under it.
   bool _pressed = false;
-
-  /// How far down the finger has gone in a swipe on the mic.
-  double _swipe = 0;
 
   bool get _live => widget.onPressed != null;
 
@@ -266,7 +264,13 @@ class _VoiceMicButtonState extends State<VoiceMicButton> {
     AppTheme.watch(context);
     // VoiceOver keeps one-finger swipes for itself, so the swipe down that throws a take away
     // never reached the mic: it is a Cancel action here, and the two-finger scrub (onDismiss).
-    final cancel = _face == VoiceMicFace.listening ? widget.onSwipeDown : null;
+    // Busy too: an empty take heard again can be called off while it runs. On the retry face it
+    // deletes the take kept there.
+    final retry = _face == VoiceMicFace.retry;
+    final cancel =
+        _face == VoiceMicFace.listening || _face == VoiceMicFace.busy || retry
+        ? widget.onSwipeDown
+        : null;
     return Semantics(
       button: true,
       enabled: _live,
@@ -275,7 +279,7 @@ class _VoiceMicButtonState extends State<VoiceMicButton> {
       onDismiss: cancel,
       customSemanticsActions: cancel == null
           ? null
-          : {const CustomSemanticsAction(label: 'Cancel'): cancel},
+          : {CustomSemanticsAction(label: retry ? 'Delete' : 'Cancel'): cancel},
       // ⚠️ **The slot is [VoiceMicButton.extent]; the hit area inside it is the
       // larger [VoiceMicButton.touchExtent], spilling out on every side.** The
       // [OverflowBox] is what allows a child bigger than its parent without the
@@ -329,36 +333,23 @@ class _VoiceMicButtonState extends State<VoiceMicButton> {
   /// wants.
   Widget _gestures({required Widget child}) {
     if (!micHoldsToTalk) {
-      return GestureDetector(
-        key: const ValueKey('voice-mic'),
-        behavior: HitTestBehavior.opaque,
-        onTapDown: _live ? (_) => _setPressed(true) : null,
-        onTapUp: _live ? (_) => _setPressed(false) : null,
-        onTapCancel: _live ? () => _setPressed(false) : null,
-        onTap: _live
-            ? () {
-                HapticFeedback.lightImpact();
-                widget.onPressed!();
-              }
-            : null,
-        onLongPress: widget.onLongPress,
-        // A swipe down throws the take away — past the slop it is no tap, so nothing is sent.
-        onVerticalDragStart: widget.onSwipeDown == null
-            ? null
-            : (_) => _swipe = 0,
-        onVerticalDragUpdate: widget.onSwipeDown == null
-            ? null
-            : (details) => _swipe += details.delta.dy,
-        onVerticalDragEnd: widget.onSwipeDown == null
-            ? null
-            : (details) {
-                _setPressed(false);
-                if (_swipe > 24 || (details.primaryVelocity ?? 0) > 300) {
-                  HapticFeedback.mediumImpact();
-                  widget.onSwipeDown!();
+      return MicSwipeDown(
+        onSwipeDown: widget.onSwipeDown,
+        child: GestureDetector(
+          key: const ValueKey('voice-mic'),
+          behavior: HitTestBehavior.opaque,
+          onTapDown: _live ? (_) => _setPressed(true) : null,
+          onTapUp: _live ? (_) => _setPressed(false) : null,
+          onTapCancel: _live ? () => _setPressed(false) : null,
+          onTap: _live
+              ? () {
+                  HapticFeedback.lightImpact();
+                  widget.onPressed!();
                 }
-              },
-        child: child,
+              : null,
+          onLongPress: widget.onLongPress,
+          child: child,
+        ),
       );
     }
     // ⚠️ **The drag recognizers are here to WIN the arena, and do nothing else.**
@@ -380,6 +371,51 @@ class _VoiceMicButtonState extends State<VoiceMicButton> {
         onPointerCancel: _onPointerCancel,
         child: child,
       ),
+    );
+  }
+}
+
+/// A swipe down on a mic — the terminal's, Chat's, a field's: [onSwipeDown] once the finger has gone
+/// 24pt down, or flicked down. Past the slop it is no tap, so nothing is sent. Null, the mic takes
+/// no swipe.
+///
+/// ⚠️ **The same detector whether or not there is a swipe to take**: a mic whose take starts or ends
+/// mid-gesture keeps the gesture it is in.
+class MicSwipeDown extends StatefulWidget {
+  const MicSwipeDown({
+    super.key,
+    required this.onSwipeDown,
+    required this.child,
+  });
+
+  final VoidCallback? onSwipeDown;
+  final Widget child;
+
+  @override
+  State<MicSwipeDown> createState() => _MicSwipeDownState();
+}
+
+class _MicSwipeDownState extends State<MicSwipeDown> {
+  /// How far down the finger has gone.
+  double _down = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final live = widget.onSwipeDown != null;
+    return GestureDetector(
+      onVerticalDragStart: live ? (_) => _down = 0 : null,
+      onVerticalDragUpdate: live
+          ? (details) => _down += details.delta.dy
+          : null,
+      onVerticalDragEnd: live
+          ? (details) {
+              if (_down > 24 || (details.primaryVelocity ?? 0) > 300) {
+                HapticFeedback.mediumImpact();
+                widget.onSwipeDown?.call();
+              }
+            }
+          : null,
+      child: widget.child,
     );
   }
 }

@@ -1,11 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/watch_rescan.dart';
 import 'package:harness/finder/finder_controller.dart';
 import 'package:harness/finder/finder_models.dart';
 import 'package:harness/finder/local_finder_files.dart';
 import 'package:harness/finder/local_finder_git.dart';
 import 'package:path/path.dart' as p;
+
+import '../support/fed_watches.dart';
 
 /// Against a real folder and a real `git`, because what is under test is how
 /// this side reads and changes them.
@@ -87,13 +90,51 @@ void main() {
     expect(file('m.txt').existsSync(), isTrue);
   });
 
-  test('hears a change on disk', () async {
-    final written = p.join(root, 'w.txt');
-    final heard = files.watch(root).firstWhere((b) => b.contains(written));
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    file('w.txt').writeAsStringSync('x');
-    expect(await heard.timeout(const Duration(seconds: 5)), contains(written));
+  test('hears a change on disk, and none of Git\'s churn', () async {
+    // macOS and Windows watch the whole tree; Linux only the root's entries.
+    final watches = FedWatches(recursive: !Platform.isLinux);
+    addTearDown(watches.dispose);
+    await watches.run(() async {
+      final written = p.join(root, 'w.txt');
+      final heard = files.watch(root).first;
+      file('w.txt').writeAsStringSync('x');
+      watches
+        ..change(root, p.join(root, '.git', 'objects', 'ab', 'cdef'))
+        ..send(root, FileSystemModifyEvent(written, false, true));
+      expect(await heard, {written});
+    });
   });
+
+  test(
+    'a change the watch never heard shows when the window comes to the front',
+    () async {
+      await repository();
+      final watches = FedWatches(recursive: !Platform.isLinux);
+      addTearDown(watches.dispose);
+      await watches.run(() async {
+        final controller = FinderController(root: root, files: files, git: git);
+        addTearDown(controller.dispose);
+        await controller.start();
+        final document = controller
+            .openFile(p.join(root, 'a.txt'), preview: false)
+            .document!;
+        await document.load();
+        // Written on disk; the watch delivers nothing, as FSEvents under load.
+        file('late.txt').writeAsStringSync('late\n');
+        file('a.txt').writeAsStringSync('one\ntwo\nthree\n');
+        await watchRescans.run();
+        expect(
+          controller.tree.rows.map((row) => row.entry.name),
+          contains('late.txt'),
+        );
+        expect(
+          controller.git.repository?.changes.map((change) => change.path),
+          unorderedEquals(['a.txt', 'late.txt']),
+        );
+        expect(document.editor!.text, 'one\ntwo\nthree\n');
+      });
+    },
+  );
 
   test('says a folder outside any repository has no changes', () async {
     expect(await git.changes(root), isNull);

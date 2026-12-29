@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceService, type AutonomousDeviceServiceOptions } from './service.js'
 import { DeviceResultJournal } from './resultJournal.js'
 import { DeviceResultEvidence } from './resultEvidence.js'
+import { LIVE_PAGE_BYTES } from '../../engines/worker/liveProtocol.js'
+import { slimRecord } from '../../engines/worker/liveStreams.js'
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../../../../docs/contracts/autonomous-device-summary-correlation/${name}.json`, import.meta.url), 'utf8'))
 const claude = fixture('claude-native-queue'), codex = fixture('codex-steering')
@@ -147,6 +149,39 @@ describe('Device result membership from captured engine evidence', () => {
     f.service.turnEnded('agent')
     expect(f.service.receipt('owner', 'A')).toMatchObject({ state: 'unknown', error: { code: 'RESULT_EVIDENCE_MISSING' } })
     f.service.agentGone('agent'); expect(f.results()).toHaveLength(0)
+  })
+
+  // The engine's worker sends a record over a page to the core slim, its bodies emptied (#5138): the chain still proves.
+  it.each(['claude', 'codex'])('%s: a turn whose records went slim still proves completed', async engine => {
+    const f = setup(engine)
+    const a = await f.send('A', 'Read the log.')
+    const big = (c: string) => c.repeat(5 * 1024 * 1024)
+    const at = '2026-09-24T00:00:01.000Z'
+    const rows = engine === 'claude' ? [
+      { type: 'user', uuid: 'p', parentUuid: null, timestamp: at, message: { role: 'user', content: [{ type: 'text', text: 'Read the log.' },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: big('i') } }] } },
+      { type: 'assistant', uuid: 'c', parentUuid: 'p', timestamp: at, message: { id: 'm1', role: 'assistant', stop_reason: 'tool_use',
+        content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: big('w') } }] } },
+      { type: 'user', uuid: 'r', parentUuid: 'c', timestamp: at, toolUseResult: { stdout: big('r') },
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: big('r') }] } },
+      { type: 'assistant', uuid: 'f', parentUuid: 'r', timestamp: at, message: { id: 'm2', role: 'assistant', stop_reason: 'end_turn',
+        content: [{ type: 'text', text: 'Done.' }] } },
+    ] : [
+      { timestamp: at, ordinal: 1, type: 'response_item', payload: { type: 'message', id: 'input-1', role: 'user',
+        content: [{ type: 'input_text', text: 'Read the log.' }, { type: 'input_image', image_url: `data:image/png;base64,${big('i')}` }],
+        internal_chat_message_metadata_passthrough: { turn_id: 'turn-1', content_item_kinds: ['user.text', 'user.image'] } } },
+      { timestamp: at, ordinal: 2, type: 'response_item', payload: { type: 'function_call', call_id: 'c1', name: 'exec_command', arguments: big('w') } },
+      { timestamp: at, ordinal: 3, type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: big('r') } },
+      { timestamp: at, ordinal: 4, type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1', last_agent_message: 'Done.' } },
+    ]
+    for (const row of rows) {
+      const sent = slimRecord(JSON.stringify(row))
+      expect(Buffer.byteLength(sent)).toBeLessThanOrEqual(LIVE_PAGE_BYTES)
+      f.service.observeTranscript('agent', 'session', engine, sent)
+    }
+    expect(f.service.receipt('owner', 'A')?.state).toBe('completed')
+    expect(f.results()).toHaveLength(1)
+    expect(f.results()[0].payload).toMatchObject({ outcome: 'completed', correlation: { inputs: [{ deliveryId: a.deliveryId }] } })
   })
 })
 

@@ -651,6 +651,7 @@ void main() {
     expect(find.text('Models are unavailable. Try again.'), findsOneWidget);
     expect(fixture.search.selected!.id, entry.id);
     expect(fixture.app.actions, isEmpty);
+    fixture.catalog.setVisible(false);
   });
 
   testWidgets(

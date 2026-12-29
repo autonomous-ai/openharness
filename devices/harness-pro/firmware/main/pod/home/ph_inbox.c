@@ -4,7 +4,7 @@
 // then the text in at most two rows, the second cut with an ellipsis. Order: the asking agents (model order, their question), then the unread
 // entries newest first (the entry's first sentence). A tap on a row registers POD_A_OPEN_NOTIF with the agent id (the glue resolves it against
 // model->unread); an asking agent has no unread entry: POD_A_FOLLOW, which the glue resolves to an index in model->agents.
-// With needs on, the Needs you rows take the asking agents' place: every row in the frame's order ("asks", its line, its name and pet as
+// With needs on, the Needs you rows take the asking agents' place: every row in the frame's order ("asks · 4m", its line, its name and pet as
 // pod_model_need_who gives them), a tap POD_A_NEED with the row's index and id; then the unread entries of agents that hold no row.
 #include <stdio.h>
 #include <string.h>
@@ -53,6 +53,23 @@ static int collect(const pod_model_t *m, item_t out[MAX_ITEMS])
 
 int ph_inbox_pitch(void) { return PITCH; }
 
+// An item's age at now_ms in ms, as its row writes it: a Needs you row's (ht_need_age_ms), an entry's (ht_since_ms).
+// False: none, an asking agent's question.
+static bool item_age(const item_t *it, uint32_t now_ms, uint64_t *ms)
+{
+    if (it->need) *ms = ht_need_age_ms(it->need, now_ms);
+    else if (it->u) *ms = ht_since_ms(now_ms, it->u->at_ms);
+    else return false;
+    return true;
+}
+// Its words, "4m"; "" with none.
+static void item_age_text(const item_t *it, uint32_t now_ms, char *out, size_t cap)
+{
+    uint64_t ms;
+    if (item_age(it, now_ms, &ms)) pod_fmt_age(out, cap, (uint32_t)(ms / 1000));
+    else out[0] = 0;
+}
+
 // The notice's one-line text: an entry's first sentence ("Done"/"Failed" when it has none), a row's line, an asking agent's question.
 static void item_line(const item_t *it, char *out, size_t cap)
 {
@@ -78,6 +95,7 @@ int ph_notices_top(const pod_model_t *m, int max, ph_notice_line_t *out)
             out[k].name = it[k].a ? it[k].a->name : it[k].u ? it[k].u->name : "";
         }
         item_line(&it[k], out[k].text, sizeof out[k].text);
+        item_age_text(&it[k], m->clock_ms, out[k].age, sizeof out[k].age);
     }
     return k;
 }
@@ -126,17 +144,18 @@ static void row(pod_out_frame_t *f, const pod_model_t *m, const item_t *it, int 
     ht_scene_t *s = f->scene;
     const pod_agent_t *a = it->a;
     const ht_need_t *r = it->need;
-    char text[POD_UNREAD_TEXT > 320 ? POD_UNREAD_TEXT : 320], rows[3][POD_ROW_MAX], age[12];
+    char text[POD_UNREAD_TEXT > 320 ? POD_UNREAD_TEXT : 320], rows[3][POD_ROW_MAX], when[4], age[12];   // "asks · 59m"
     const char *name, *engine = a ? a->engine : NULL;
+    item_age_text(it, m->clock_ms, when, sizeof when);
     if (it->u) {
         ph_first_sentence(text, sizeof text, it->u->text);
-        int32_t d = (int32_t)(m->clock_ms - it->u->at_ms);
-        pod_fmt_age(age, sizeof age, d > 0 ? (uint32_t)d / 1000 : 0);
+        snprintf(age, sizeof age, "%s", when);
         name = a && a->name[0] ? a->name : it->u->name[0] ? it->u->name : "Agent";
     } else {
         snprintf(text, sizeof text, "%s", r ? r->text : a->question);
         for (char *c = text; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
-        snprintf(age, sizeof age, "%s", "asks");
+        if (r) snprintf(age, sizeof age, "asks \xc2\xb7 %s", when);   // how long ago it asked (#5735)
+        else snprintf(age, sizeof age, "%s", "asks");
         if (r) pod_model_need_who(m, r, &name, &engine);   // as its page and Home name it
         else name = a->name[0] ? a->name : "Agent";
     }
@@ -192,22 +211,23 @@ void ph_view_inbox(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     for (int i = first; i < n && i < first + SHOWN; i++) row(f, m, &it[i], TOP + (i - first) * PITCH);
 }
 
-// Ms to the next change of what Notices shows: a visible entry's age text ("now", then minutes, hours, days) turns over at a whole minute, hour or day.
-// Nothing else on the screen moves, so it is not redrawn (nor its scene rebuilt under the lock) until then, or until the model changes it.
+// Ms to the next change of what Notices shows: a visible row's age text, a Needs you row's or an entry's ("now", then
+// minutes, hours, days), turns over at a whole minute, hour or day. Nothing else on the screen moves, so it is not redrawn
+// (nor its scene rebuilt under the lock) until then, or until the model changes it.
 uint32_t ph_inbox_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
     item_t it[MAX_ITEMS];
     const int n = collect(m, it), max = n > SHOWN ? n - SHOWN : 0;
     const pod_frame_t *fr = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     const int scroll = fr ? fr->scroll : 0, first = scroll < 0 ? 0 : scroll > max ? max : scroll;
-    int64_t next = 60000;   // nothing visible has an age: the model's own changes redraw it
+    uint32_t next = UINT32_MAX;
+    bool aged = false;
     for (int i = first; i < n && i < first + SHOWN; i++) {
-        if (!it[i].u) continue;
-        const int64_t d = (int32_t)(now_ms - it[i].u->at_ms);   // ms since the entry, as row() reads it (negative: still "now")
-        const int64_t secs = d > 0 ? d / 1000 : 0;
-        const int64_t edge = secs < 60 ? 60 : secs < 3600 ? (secs / 60 + 1) * 60 : secs < 86400 ? (secs / 3600 + 1) * 3600 : (secs / 86400 + 1) * 86400;
-        const int64_t ms = edge * 1000 - d;
+        uint64_t age;
+        if (!item_age(&it[i], now_ms, &age)) continue;   // an asking agent's "asks" has no clock
+        const uint32_t ms = pod_age_next_ms(age);
         if (ms < next) next = ms;
+        aged = true;
     }
-    return next < 1 ? 1u : (uint32_t)next;
+    return aged ? next : 60000;   // nothing visible has an age: the model's own changes redraw it
 }

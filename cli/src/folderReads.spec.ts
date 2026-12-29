@@ -40,8 +40,14 @@ const GUARDED: Record<string, Reviewed[]> = {
   ],
   'core/agents/heldLaunches.ts': [],
   'core/agents/launches.ts': [],
-  'core/agents/lifecycle.ts': [],
+  'core/agents/lifecycle.ts': [
+    ['existsSync', "placeOnDefault, a stopped conversation's file, after folderNotAnswering(dirname(path))"],
+    ['existsSync', "placeOnDefault, its place under System default's home, after folderNotAnswering(to)"],
+  ],
   'core/agents/restart.ts': [],
+  'core/agents/restartHome.ts': [
+    ['realpathSync', 'the folder a home names, each home after folderNotAnswering(home)'],
+  ],
   'core/agents/restoreLaunch.ts': [],
   'core/agents/retarget.ts': [],
   'core/main.ts': [

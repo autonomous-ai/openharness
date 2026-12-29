@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyPorts, MODELS_FALLBACKS, type ModelsPort } from '../core/api.js'
@@ -13,6 +15,7 @@ import { gridAvailable, managedGridPath } from '../lib/gridExec.js'
 import { GridFleetRpc } from '../lib/gridFleetRpc.js'
 import { handOffToGrid } from '../lib/gridHandoff.js'
 import { gridCapableEngines } from '../lib/gridLaunch.js'
+import { MACHINE_LIST_FRESH_MS } from '../lib/gridPresence.js'
 import { ensureGridInstalled } from '../lib/gridInstall.js'
 import { clearGridMcpUrlCache } from '../lib/gridMcpUrl.js'
 import {
@@ -25,9 +28,6 @@ import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { ensureManagedGrid, startGridPinRecheck } from '../lib/runtimeInstall.js'
 import { ApiConnections, apiConnectionsRequest } from '../lib/apiConnections.js'
 import { apiModelsRequest, apiTargetAnswer, refreshApiFor, rememberSavedApis } from '../lib/apiModels.js'
-import { linkClaudeProfile } from '../lib/claudeProfiles.js'
-import { listClaudeProfiles, profileId } from '../lib/claudeHomes.js'
-import { linkCodexProfile, listCodexProfiles } from '../lib/codexProfiles.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { compactRuntimePickerModels, launchTarget, MODELS_REQUESTS, runtimeModelCatalog, startModels } from './models.js'
 
@@ -78,18 +78,6 @@ vi.mock('../lib/apiModels.js', () => ({
   refreshApiFor: vi.fn(() => (override: unknown) => ({ override, apiBase: 'https://api.example.test/v1' })),
   apiTargetAnswer: vi.fn(async () => ({ detail: 'This API is not saved. Add it in Models → APIs.' })),
 }))
-vi.mock('../lib/claudeHomes.js', async (importOriginal) => ({
-  profileId: (await importOriginal<typeof import('../lib/claudeHomes.js')>()).profileId,
-  listClaudeProfiles: vi.fn((observed: string[]) => observed.map((path) => ({ id: 'p', path, label: 'Claude' }))),
-}))
-vi.mock('../lib/claudeProfiles.js', () => ({
-  linkClaudeProfile: vi.fn((path: string) => (path ? { profile: { id: 'p', path, label: 'Linked' } } : { error: 'INVALID_PATH' })),
-}))
-vi.mock('../lib/codexProfiles.js', () => ({
-  defaultCodexHome: () => '/home/me/.codex',
-  listCodexProfiles: vi.fn((observed: string[]) => observed.map((path) => ({ path, label: 'Codex' }))),
-  linkCodexProfile: vi.fn((path: string) => (path ? { path, label: 'Linked' } : { error: 'INVALID_PATH' })),
-}))
 vi.mock('../lib/appModels.js', () => ({ appEngineOps: vi.fn(() => ({ engines: 'app' })), scanAppModels: vi.fn(async () => []) }))
 vi.mock('../dsh/installed.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../dsh/installed.js')>(),
@@ -114,6 +102,13 @@ vi.mock('../lib/localModels.js', () => ({
 type AttemptDeps = Parameters<typeof reconcileGridAttach>[0]
 type Over = Parameters<typeof fakeCore>[0]
 const onGrid = (agentId: string, state: string) => ({ agentId, grid: { state } }) as unknown as RegisteredSession
+/** What `GET /api/machines` answers, with `studio` offline. */
+const STUDIO_OFFLINE = { success: true, data: { machines: [{ machineId: 'studio-id', computerId: 'studio-id', hostname: 'studio', name: 'Studio', status: 'offline' }] } }
+
+/** The names of the core's client doors the service called: the windows it told something. */
+function windowsTold(core: ReturnType<typeof fakeCore>): string[] {
+  return Object.entries(core.clients).filter(([, door]) => vi.isMockFunction(door) && door.mock.calls.length > 0).map(([name]) => name)
+}
 
 function setup(advertised: RegisteredSession[] = [], over: Over = {}) {
   const list = [...advertised]
@@ -221,10 +216,30 @@ describe('the models service', () => {
       expect(gridAnnotation).not.toHaveBeenCalledWith(undefined)
     })
 
-    it('tells the core the windows\' lists may have changed, whatever the agents', () => {
-      const { core, changed } = setup()
-      changed()
-      expect(core.clients.gridModelsChanged).toHaveBeenCalledOnce()
+    it('a machine list that labels a computer offline, and the stale-list timer 181 s after it, reach the agents\' frames and tell the windows nothing', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      try {
+        const real = await vi.importActual<typeof import('../lib/gridModels.js')>('../lib/gridModels.js')
+        real.resetGridModels()
+        vi.mocked(onGridModelsChanged).mockImplementationOnce(real.onGridModelsChanged)
+        vi.mocked(observeMachineList).mockImplementation(real.observeMachineList)
+        const { core, port } = setup([onGrid('a1', 'awake')])
+        // Only the service's change listener reads the agents.
+        const heard = () => vi.mocked(core.agents.advertised).mock.calls.length
+
+        port.machines(STUDIO_OFFLINE, 'computer-here')
+        await vi.advanceTimersByTimeAsync(60_000)
+        port.machines(STUDIO_OFFLINE, 'computer-here')
+        await vi.advanceTimersByTimeAsync(250)
+        expect(heard()).toBe(1)
+        expect(core.agents.sync).toHaveBeenCalledOnce()
+        await vi.advanceTimersByTimeAsync(MACHINE_LIST_FRESH_MS + 1_000)
+        expect(heard()).toBe(2)
+        expect(windowsTold(core)).toEqual([])
+      } finally {
+        vi.mocked(observeMachineList).mockReset()
+        vi.useRealTimers()
+      }
     })
 
     it('forgets an agent that left a grid, so its next appearance is announced', () => {
@@ -322,18 +337,6 @@ describe('the models service', () => {
       expect(deriveHarnessGridName).not.toHaveBeenCalled()
       vi.mocked(deriveHarnessGridName).mockResolvedValueOnce('derived-1a2b3c4d')
       expect(await setup().port.privateGridName()).toBe('derived-1a2b3c4d')
-    })
-
-    it('builds the lists the windows are pushed from the pictures as they stand, in both forms', async () => {
-      const sections = [section('mine', true, [{ id: 'Small-Q4', node: 'mac' }])]
-      vi.mocked(listAllGridModels).mockResolvedValueOnce(sections)
-      const { port } = setup([], { account: { privateGridName: vi.fn(async () => 'mine') } })
-      const lists = await port.lists()
-      expect(listAllGridModels).toHaveBeenCalledWith('mine', { refresh: false })
-      expect(lists.plain).toMatchObject({ gridName: 'mine', models: [{ id: 'Small-Q4', node: 'mac' }] })
-      expect(lists.rowState).toMatchObject({ gridName: 'mine', grids: sections })
-      expect(presentGridSections).toHaveBeenCalledWith(sections, { rowState: false })
-      expect(presentGridSections).toHaveBeenCalledWith(sections, { rowState: true })
     })
 
     describe('where an agent on a grid model sends its inference', () => {
@@ -442,7 +445,7 @@ describe('the models service', () => {
     })
 
     describe('grid_models_list', () => {
-      it("answers every grid in sections, the account's own first, in the shape the push has", async () => {
+      it("answers every grid in sections, the account's own first", async () => {
         const sections = [section('mine', true, [{ id: 'Small-Q4', node: 'mac' }]), section('team', false, [{ id: 'Big', node: 'studio' }])]
         vi.mocked(listAllGridModels).mockResolvedValueOnce(sections)
         const { core, ask } = setup([], { account: { privateGridName: vi.fn(async () => 'mine') } })
@@ -645,7 +648,7 @@ describe('the models service', () => {
           expect(await ask('grid_fleet_models_list')).toEqual({ models: [], busy: false, observedAt: 'now', gridSetupNeeded: true })
           expect(access.ensure).not.toHaveBeenCalled()
           expect(local.list).toHaveBeenCalledWith('kelvin-1a2b3c4d', false)
-          expect(core.clients.gridModelsChanged).not.toHaveBeenCalled()
+          expect(windowsTold(core)).toEqual([])
           // Asked to, it reads afresh; still nothing set up.
           await ask('grid_fleet_models_list', { refresh: true })
           expect(local.list).toHaveBeenLastCalledWith('kelvin-1a2b3c4d', true)
@@ -655,7 +658,7 @@ describe('the models service', () => {
         }
       })
 
-      it("Set up — a list read carrying `setup` — signs grid in with the account's own grid, answers, and tells the windows", async () => {
+      it("Set up — a list read carrying `setup` — signs grid in with the account's own grid, answers, and tells the windows nothing", async () => {
         access.ensure.mockResolvedValueOnce(READY)
         const { core, ask } = setup([], named)
         const answer = await ask('grid_fleet_models_list', { setup: true })
@@ -664,7 +667,7 @@ describe('the models service', () => {
         expect(answer).not.toHaveProperty('gridSetupError')
         // Read fresh: the catalog was unreachable a moment ago.
         expect(local.list).toHaveBeenCalledWith('kelvin-1a2b3c4d', true)
-        expect(core.clients.gridModelsChanged).toHaveBeenCalledOnce()
+        expect(windowsTold(core)).toEqual([])
       })
 
       it("a Get signs grid in; a Use also makes sure of the account's grid; a Stop does neither", async () => {
@@ -717,7 +720,7 @@ describe('the models service', () => {
           expect(local.act).not.toHaveBeenCalled()
           expect(await ask('grid_fleet_models_list', { setup: true }))
             .toMatchObject({ gridSetupNeeded: true, gridSetupError: 'grid is too old for --harness' })
-          expect(core.clients.gridModelsChanged).not.toHaveBeenCalled()
+          expect(windowsTold(core)).toEqual([])
         } finally {
           access.ensure.mockReset()
           vi.mocked(signedInGridEmail).mockReturnValue('me@example.com')
@@ -785,15 +788,15 @@ describe('the models service', () => {
         vi.mocked(installedDsh).mockReturnValueOnce(undefined)
         await local.options.appModels()
         expect(scanAppModels).toHaveBeenLastCalledWith({ node: process.execPath, packageDir: null, env: process.env })
-        // A start or stop finished: every list reads again, and the windows are told.
+        // A start or stop finished: every list reads again on its next ask; the windows are told nothing.
         local.options.onChanged()
         expect(forgetGridModels).toHaveBeenCalledOnce()
-        expect(core.clients.gridModelsChanged).toHaveBeenCalledOnce()
+        expect(windowsTold(core)).toEqual([])
         expect(await ask('grid_fleet_models_list')).toMatchObject({ models: [] })
       })
     })
 
-    describe('what an agent can be launched on besides a model: the saved APIs and the Codex profiles', () => {
+    describe('what an agent can be launched on besides a model: the saved APIs', () => {
       it('api_connections: only the owner manages the saved APIs, kept in the data folder', async () => {
         const { requests } = setup([], { dataDir: '/data/here' })
         expect(apis.stores.at(-1)).toBe('/data/here')
@@ -840,52 +843,12 @@ describe('the models service', () => {
         expect(vi.mocked(apiTargetAnswer).mock.calls.at(-1)!.slice(1)).toEqual(['a', 'm'])
       })
 
-      it('codex_profiles_list: the folders this machine lists, with the ones the asker has seen; a failed scan is said', async () => {
-        const { ask } = setup()
-        const { core } = setup()
-        const id = (path: string) => profileId(core.daemon.machineId(), 'codex', path)
-        expect(await ask('codex_profiles_list', { observedPaths: ['/home/me/.codex-work', 7] })).toEqual({ profiles: [{ path: '/home/me/.codex-work', label: 'Codex', id: id('/home/me/.codex-work') }] })
-        // The default Codex home answers with the one id of the default account, marked default.
-        expect(await ask('codex_profiles_list', { observedPaths: ['/home/me/.codex'] })).toEqual({ profiles: [{ path: '/home/me/.codex', label: 'Codex', id: id('default'), default: true }] })
-        expect(listCodexProfiles).toHaveBeenLastCalledWith(['/home/me/.codex'])
-        expect(await ask('codex_profiles_list')).toEqual({ profiles: [] })
-        vi.mocked(listCodexProfiles).mockImplementationOnce(() => { throw new Error('unreadable') })
-        expect(await ask('codex_profiles_list')).toEqual({ error: 'CODEX_PROFILES_FAILED' })
-      })
-
-      it('codex_profile_link: links the folder and answers the profile, or why not; a failure to save answers INTERNAL, as the socket did', async () => {
-        const { ask } = setup()
-        expect(await ask('codex_profile_link', { path: '/home/me/.codex-work' })).toEqual({ profile: { path: '/home/me/.codex-work', label: 'Linked' } })
-        expect(await ask('codex_profile_link', { path: 42 })).toEqual({ error: 'INVALID_PATH' })
-        expect(linkCodexProfile).toHaveBeenLastCalledWith('')
-        const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-        vi.mocked(linkCodexProfile).mockImplementationOnce(() => { throw new Error('disk full') })
-        expect(await ask('codex_profile_link', { path: '/home/me/.codex-work' })).toEqual({ error: 'INTERNAL' })
-        expect(log).toHaveBeenCalledWith('[backend] dispatch codex_profile_link failed:', 'Error')
-        log.mockRestore()
-      })
-
-      it('the Claude and Codex profile requests answer OWNER_REQUIRED to a guest', async () => {
+      it('answers none of the profile requests: the accounts service has the folders linked by hand (#5896)', () => {
         const { requests } = setup()
         for (const type of ['claude_profiles_list', 'claude_profile_link', 'codex_profiles_list', 'codex_profile_link']) {
-          expect(await requests[type]!({ path: '/x' }, { local: false, owner: false })).toEqual({ error: 'OWNER_REQUIRED' })
+          expect(requests[type], type).toBeUndefined()
+          expect(MODELS_REQUESTS, type).not.toContain(type)
         }
-      })
-
-      it('claude_profiles_list: the folders this machine lists under its own machine id; a failed scan is said', async () => {
-        const { ask, core } = setup()
-        expect(await ask('claude_profiles_list', { observedPaths: ['/home/me/.claude-work', 7] })).toEqual({ profiles: [{ id: 'p', path: '/home/me/.claude-work', label: 'Claude' }] })
-        expect(listClaudeProfiles).toHaveBeenLastCalledWith(['/home/me/.claude-work'], { machineId: core.daemon.machineId() })
-        expect(await ask('claude_profiles_list')).toEqual({ profiles: [] })
-        vi.mocked(listClaudeProfiles).mockImplementationOnce(() => { throw new Error('unreadable') })
-        expect(await ask('claude_profiles_list')).toEqual({ error: 'CLAUDE_PROFILES_FAILED' })
-      })
-
-      it('claude_profile_link: links the folder and answers the profile, or why not', async () => {
-        const { ask, core } = setup()
-        expect(await ask('claude_profile_link', { path: '/home/me/.claude-work' })).toEqual({ profile: { id: 'p', path: '/home/me/.claude-work', label: 'Linked' } })
-        expect(await ask('claude_profile_link', { path: 42 })).toEqual({ error: 'INVALID_PATH' })
-        expect(linkClaudeProfile).toHaveBeenLastCalledWith('', core.daemon.machineId())
       })
     })
   })

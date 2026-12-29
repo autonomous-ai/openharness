@@ -128,18 +128,19 @@ export function linkSessions(h: EvalHome): void {
   if (!lstat(sessions)) symlinkSync(THREADS, sessions)
 }
 
-/** What each home was last staged with, until it is cleared. */
-const stagedWith = new WeakMap<EvalHome, HomeFiles>()
+/** What each home was last staged with, and its dial skill's name (Staged.skillName), until it is cleared. */
+const stagedWith = new WeakMap<EvalHome, { files: HomeFiles; dial?: string }>()
 
-/** Says what the home was staged with, for the clear that comes next. */
-export function tellStaged(h: EvalHome, files: HomeFiles): void {
-  stagedWith.set(h, files)
+/** Says what the home was staged with, for the clear that comes next. `dial` names the dial skill's folder, so a change
+ *  to it is told as the dial's whatever its name. */
+export function tellStaged(h: EvalHome, files: HomeFiles, dial?: string): void {
+  stagedWith.set(h, { files, dial })
 }
 
 /** The first thing in the home that its runner did not put there, by what it was last staged with, or null. */
 export function foreignIn(h: EvalHome): string | null {
-  const files = stagedWith.get(h)
-  return files ? foreignFault(h.dir, files) : takenFault(h.dir)
+  const staged = stagedWith.get(h)
+  return staged ? foreignFault(h.dir, staged.files, staged.dial) : takenFault(h.dir)
 }
 
 /** Removes all a run left, so the next one reads nothing of it. Follows no link. Refused, and the home retired, where something
@@ -421,7 +422,7 @@ function loginFault(file: string, uid: number): string | null {
 }
 
 /** Codex writes a new file beside the login and renames it, under a lock it opens for reading and writing by the login's name
- *  (codex-rs/login/src/auth/storage_commit.rs and storage_file.rs at rust-v0.172.0). */
+ *  (codex-rs/login/src/auth/storage_commit.rs and storage_file.rs at rust-v0.180.0). */
 function writeFault(file: string, uid: number): string | null {
   const may = (path: string, how: number): boolean => {
     try {

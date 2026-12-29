@@ -6,7 +6,6 @@ import { settings } from './steps.mjs';
 
 export const FLOWS = [
   { name: 'error-banner', scenario: 'error-banner' },
-  { name: 'new-device', scenario: 'new-device' },
   { name: 'shared-link', scenario: 'signin', path: '/s/0b6f6a8e-2c1d-4f3e-9a7b-5d4c3b2a1f00#key=fixture' },
   { name: 'viewer-incomplete', scenario: 'workspace', path: '/?viewer=1' },
   { name: 'viewer-page', scenario: 'workspace', path: '/?viewer=1&machine=m1&agent=a1' },

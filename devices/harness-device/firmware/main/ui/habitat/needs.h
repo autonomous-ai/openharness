@@ -7,7 +7,7 @@
 // The Needs you rows, in the frame's order (the daemon sends the newest first), and the screen that shows them (Diego,
 // 2026-11-30). Pure: every time is the caller's `now`, and what is drawn or sent is the caller's too. A row's state is of
 // its id, in RAM, for as long as the row is in the list: after a reboot or a replug every row is behind the pill.
-#define HT_NEEDS_MAX 8
+#define HT_NEEDS_MAX 20
 #define HT_NEEDS_DEAD_MS 700u       // P2: nothing takes a touch this long after the screen or its page came by itself
 #define HT_NEEDS_QUIET_MS 2000u     // P2: the last touch must be this old before it may
 #define HT_NEEDS_CLARIFY_MS 80000u  // P15: past the longest route's 75 s
@@ -48,7 +48,7 @@ typedef struct {
     uint32_t last_touch;
 } ht_needs_guard_t;
 // A card's whole text, asked of the daemon for the page on the glass and the next. Its own struct, not in ht_needs_t,
-// which must stay under 4,096 B.
+// which must stay under 9 KB.
 typedef struct {
     char id[16], text[HT_NEEDS_TEXT_BYTES];   // id "": the slot is free
     ht_lv_line_t line[HT_NEEDS_TEXT_LINES];

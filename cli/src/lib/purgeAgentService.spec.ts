@@ -10,11 +10,19 @@ import { AgentCreationReceiptError } from './agentCreationReceipt.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { SessionCheckpointStore } from './sessionCheckpoint.js'
 import { PurgeAgentService, inspectNativeHistory, eraseNativeHistory, sessionDataBytes, type PurgeDeps, type PurgeRequest } from './purgeAgentService.js'
-import { builtinSqlite, closeSqliteHandles } from './sqliteBuiltin.js'
+import { builtinSqlite, closeSqliteHandles, type DatabaseLike } from './sqliteBuiltin.js'
 import type { StopAgentOptions } from './stopAgentService.js'
+import * as secureState from './secureState.js'
 import * as worktrees from './worktreeDeletion.js'
 import { WORKSPACES_OFF } from '../core/api.js'
 import { env } from '../config/env.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// The clock a write checks its deadline on, held too (beforeEach holds the deadline's timer); a registry image sync
+// stands in for a loaded disk.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
 
 let root: string, session: RegisteredSession, stopped: StoppedAgentStore, checkpoints: SessionCheckpointStore
 let service: PurgeAgentService, target: Omit<PurgeRequest, 'mode'>, now: number
@@ -26,6 +34,9 @@ let eraseFirst = vi.fn<(session: RegisteredSession) => Promise<void>>()
 let workspaces: PurgeDeps['worktrees']
 let restarting = false
 beforeEach(async () => {
+  // A write the disk stalls fails by design (the product's 5 s deadline); no case here means it to, so the deadline is
+  // held off the host's clock: a loaded runner expired one, #5240.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
   // The temp folder as git and the review name it: a runner's TEMP can be 8.3 (RUNNER~1), which JS realpathSync keeps.
   root = realpathSync.native(mkdtempSync(join(tmpdir(), 'harness-purge-')))
   const codexHome = join(root, 'profile'), cwd = join(root, 'project')
@@ -126,6 +137,7 @@ describe('selected session and worktree cleanup', () => {
   it('refuses unreviewed, protected, empty or dirty selections before stopping', async () => {
     for (const scenario of ['legacy', 'protected', 'empty', 'dirty', 'path']) {
       vi.restoreAllMocks()
+      deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) // the restore ends it; this case writes on
       const tree = { ...treeReview(), dirty: scenario === 'dirty', changes: ['?? draft'] }
       vi.spyOn(worktrees, 'inspectWorktree').mockImplementation(async () => {
         if (scenario === 'protected') throw new Error('Main project folder is protected.')
@@ -150,6 +162,17 @@ describe('selected session and worktree cleanup', () => {
     expect(plan).toMatchObject({ choices: { sessionData: { available: true, paths: [] }, worktreeData: { available: true } } })
     expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
     expect(existsSync(originalPath)).toBe(true)
+  })
+  // A Delete that keeps the conversation leaves its record, home and conversation as they were: an account removed takes it
+  // to System default like any other stopped one (#5895; lifecycle.spec.ts `agent_saved_home`, kept out of this spec, which
+  // windows.yml runs).
+  it('keeps the record of one whose conversation is kept, with its home and conversation', async () => {
+    const tree = treeReview()
+    vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
+    vi.spyOn(worktrees, 'removeReviewedWorktree').mockResolvedValue()
+    const plan = await service.request({ ...target, mode: 'inspect', includeWorktree: true })
+    expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
+    expect(stopped.get(session.agentId)).toMatchObject({ codexHome: session.codexHome, transcriptPath: session.transcriptPath })
   })
   // A worktree's removal is git's, in the workspaces service: asked again before the stop, the harness's first step that
   // cannot be undone, so a delete it cannot finish leaves the harness running and every file where it was.
@@ -208,6 +231,19 @@ it('previews without stopping, then deletes only reviewed history and checkpoint
   expect(await remove(plan.reviewId)).toHaveProperty('error')
   expect(stop).toHaveBeenCalledOnce()
 })
+// The size is asked for every harness each minute, and the folder keeps a checkpoint of each one ever closed.
+it('sizes a harness by its own checkpoint alone, and reads no other', async () => {
+  const another = { ...session, agentId: 'another-agent' }
+  await checkpoints.save(another)
+  await checkpoints.save(session)
+  const { sessionBytes } = await review(), manifest = (s: RegisteredSession) => checkpoints.deletionFiles(s).at(-1)
+  const own = manifest(session), others = manifest(another), read = vi.spyOn(secureState, 'readPrivateStateFile')
+  expect(await sessionDataBytes(session, new SessionCheckpointStore(join(root, 'checkpoints')))).toBe(sessionBytes)
+  const paths = read.mock.calls.map(([path]) => path)
+  expect(paths).toContain(own)
+  expect(paths).not.toContain(others)
+})
+
 describe('every record of a harness', () => {
   const KEPT = { what: 'engine-store', reason: "OpenClaw's store is kept: delete its session with OpenClaw." }
 
@@ -474,20 +510,32 @@ it('binds worktree deletion to the reviewed path and dirty consent, blocking con
 })
 
 describe('shared native databases', () => {
+  /** Write transactions committed to a store so far: SQLite's file change counter, the header's 4 big-endian bytes at
+   * offset 24. Every commit flushes the disk, which one stalled Windows runner paid 29 times in one fixture (#5244).
+   * The counter rises once per commit only in rollback-journal mode (WAL leaves it to checkpoints); these stores run
+   * SQLite's default, `delete`, as checked here. */
+  const commits = (db: DatabaseLike, path: string) => {
+    expect(db.prepare('PRAGMA journal_mode').all()).toEqual([{ journal_mode: 'delete' }])
+    return readFileSync(path).readUInt32BE(24)
+  }
   const dbFixture = () => {
     const home = join(root, 'hermes'); mkdirSync(home)
     const Database = builtinSqlite()!
     const db = new Database(join(home, 'state.db'), { readOnly: false })
-    db.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY, parent_session_id TEXT); CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT REFERENCES sessions(id), content TEXT); INSERT INTO sessions VALUES ('selected-session', NULL), ('keep', NULL); INSERT INTO messages VALUES (1, 'selected-session', 'remove'), (2, 'keep', 'retained');")
+    // One commit: each one flushes the disk (#5244).
+    db.exec("BEGIN; CREATE TABLE sessions(id TEXT PRIMARY KEY, parent_session_id TEXT); CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT REFERENCES sessions(id), content TEXT); INSERT INTO sessions VALUES ('selected-session', NULL), ('keep', NULL); INSERT INTO messages VALUES (1, 'selected-session', 'remove'), (2, 'keep', 'retained'); COMMIT;")
     Object.assign(session, { engine: 'hermes', hermesHome: home, transcriptPath: null })
     return db
   }
   it('deletes only one conversation atomically, retaining the shared database and other sessions', async () => {
     const db = dbFixture()
     try {
+      const path = join(session.hermesHome!, 'state.db')
+      expect(commits(db, path)).toBe(1)
       const history = await inspectNativeHistory(session)
       expect(history.bytes).toBeGreaterThan(0)
       await eraseNativeHistory(history)
+      expect(commits(db, path)).toBe(2)
       expect(db.prepare('SELECT id FROM sessions').all()).toEqual([{ id: 'keep' }])
       expect(db.prepare('SELECT content FROM messages').all()).toEqual([{ content: 'retained' }])
       expect(existsSync(join(session.hermesHome!, 'state.db'))).toBe(true)
@@ -539,7 +587,8 @@ describe('shared native databases', () => {
     const Database = builtinSqlite()!
     const db = new Database(join(data, 'opencode.db'), { readOnly: false })
     const cascade = "REFERENCES session_v2(id) ON DELETE CASCADE"
-    db.exec(`CREATE TABLE project(id TEXT PRIMARY KEY);
+    // One commit, not 29: each one flushes the disk, and a stalled Windows runner took 47 s over them (#5244).
+    db.exec(`BEGIN; CREATE TABLE project(id TEXT PRIMARY KEY);
       CREATE TABLE session(id TEXT PRIMARY KEY);
       CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE, parent_id TEXT, fork_session_id TEXT);
       CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT NOT NULL ${cascade}, data TEXT);
@@ -557,6 +606,7 @@ describe('shared native databases', () => {
       INSERT INTO blob_ref VALUES ('${id}', '${id}-m', 'h');
       INSERT INTO instruction_entry VALUES ('${id}', 'k'); INSERT INTO instruction_state VALUES ('${id}');
       INSERT INTO session_inbox VALUES ('${id}-i', '${id}'); INSERT INTO schedule VALUES ('${id}-s', '${id}');`)
+    db.exec('COMMIT')
     Object.assign(session, { engine: 'opencode', transcriptPath: null })
     return { db, restore: () => { db.close(); (env as { OPENCODE_DATA_DIR: string }).OPENCODE_DATA_DIR = was } }
   }
@@ -565,7 +615,11 @@ describe('shared native databases', () => {
   it('deletes an OpenCode 2 conversation with everything that names it, keeping the others and the shared blobs', async () => {
     const { db, restore } = opencode2Fixture()
     try {
+      // The fixture is one commit, and the erase is one more: one transaction, whatever it deletes.
+      const path = join(env.OPENCODE_DATA_DIR, 'opencode.db')
+      expect(commits(db, path)).toBe(1)
       await eraseNativeHistory(await inspectNativeHistory(session))
+      expect(commits(db, path)).toBe(2)
       for (const table of opencode2Tables) {
         const column = table === 'session_v2' ? 'id' : 'session_id'
         expect(db.prepare(`SELECT ${column} AS id FROM ${table}`).all(), table).toEqual([{ id: 'keep' }])

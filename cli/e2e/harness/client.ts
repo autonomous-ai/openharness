@@ -18,7 +18,7 @@ export function payloadOf(frame: Frame): NonNullable<Frame['payload']> {
 }
 
 /** `since` is an index into the list a wait looks back over. A `Date.now()` passed as `since` made the look back always
- *  empty, so a frame that came before its waiter was never seen (`e2e/harnessWatch.e2e.ts`, nightly run 43247147594). */
+ *  empty, so a frame that came before its waiter was never seen (nightly run 43247147594). */
 function checkSince(method: 'waitFor' | 'waitForBinary', list: 'frames' | 'binaries', length: number, since: number): void {
   if (!(Number.isInteger(since) && since >= 0 && since <= length)) throw new Error(`${method}: since must be an index into ${list} (0 to ${length}), not ${since}`)
 }
@@ -150,6 +150,15 @@ export class LocalClient {
   /** Stops reading the socket, as a client that hangs does: the daemon's writes back up behind it. */
   pauseReading(): void {
     (this.ws as unknown as { _socket?: { pause(): void } })._socket?.pause()
+  }
+
+  /** Once the daemon has read every frame sent so far, whatever its requests still wait for: a pong comes in the order of
+   *  the frames, where a request's answer waits for the requests before it (backendSocket.ts `enqueueDown`). */
+  async allRead(): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      this.ws.once('pong', () => resolve())
+      this.ws.ping((error?: Error) => { if (error) reject(error) })
+    })
   }
 
   close(): void {

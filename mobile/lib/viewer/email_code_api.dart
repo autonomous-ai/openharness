@@ -96,8 +96,8 @@ class EmailCodeApi {
           'app': _app,
         },
       );
-    } on DioException {
-      throw const DirectAuthException(_unreachable);
+    } on DioException catch (error) {
+      throw DirectAuthException(_unreachable, unreachable: neverReached(error));
     }
     // Neither is being told to slow down or to come back later (429, 408): that says nothing
     // about the token. It is exactly what a phone hammering a refresh after a wake gets told.

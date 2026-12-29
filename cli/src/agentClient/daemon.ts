@@ -19,7 +19,7 @@ import { daemonUnreachableText } from '../lib/unreachable.js'
 import { paneOwner, sendPane } from '../messages/command.js'
 
 export class AgentClientError extends Error {
-  /** [reason]: which limit or rule refused, for a refusal (`SPAWN_LIMIT`'s `OPEN_LIMIT`, `TURNED_OFF`'s `SWITCH_OFF`). */
+  /** [reason]: which limit or rule refused, for a refusal (`SPAWN_LIMIT`'s `START_RATE`, `TURNED_OFF`'s `SWITCH_OFF`). */
   constructor(readonly code: string, message: string, readonly reason?: string) { super(message) }
 }
 
@@ -35,24 +35,26 @@ export interface Where {
 export interface Daemon {
   /** The machine this line reaches. */
   machineId: string
+  /** What this daemon says it can do (localWsServer.ts `LOCAL_TOOL_FEATURES`); none from one older than the list. A line a
+   *  test makes may have none. */
+  features?: readonly string[]
+  /** Sent under an id of its own, unless [payload] has a `requestId`: a question's answer goes under the question's id, or
+   *  under an empty one when its words alone say which question it answers. */
   request(type: string, payload?: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown>>
   /**
    * Follows [agentIds] by what the daemon pushes (`agents_watch`, core/toolWatches.ts): [heard] is told the harness each
    * state event is about. False from a daemon too old to push to tools, or one that refused the watch; the caller then
-   * looks for itself. A line a test makes may have none.
+   * looks for itself. [lost] is told once when the line ends, unless the caller closed it: nothing more is pushed then.
+   * With `turnsOnly` the daemon looks for no question of theirs on this watch's account, which it does by reading their
+   * panes, and tells it of each prompt too, without its words; a daemon from before it looks as for any watch. A line a
+   * test makes may have none.
    */
-  watch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void): Promise<boolean>
-  /**
-   * Follows [agentIds] on the machine this line reaches by what it pushes (`harness_watch`, gateway/harnessWatch.ts):
-   * names and states only, [heard] told each `harness_event`. The answer: the lease and what each is doing now, or the
-   * refusal by name. A lease lasts five minutes; asking again renews it. A line a test makes may have none.
-   */
-  harnessWatch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void): Promise<Record<string, unknown>>
+  watch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void, lost?: (error: AgentClientError) => void, options?: { turnsOnly?: true }): Promise<boolean>
   close(): void
 }
 
-/** What the daemon pushes a watch (core/toolWatches.ts), and another machine a harness watch (gateway/harnessWatch.ts). */
-const PUSHED = new Set(['agent_activity', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted', 'harness_event'])
+/** What the daemon pushes a watch (core/toolWatches.ts). */
+const PUSHED = new Set(['agent_activity', 'turn_ended', 'user_message', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
 
 /** A pushed event as a listener hears it: its type and payload. */
 export interface PushedEvent { type: string; payload: Record<string, unknown> }
@@ -94,15 +96,22 @@ export async function connectSocket(where: Where, options: LocalDaemonOptions = 
 
 export const DEFAULT_TIMEOUT_MS = 20_000
 
-/** Opens a line to [machineId] (this machine when left out) through [where]'s daemon. */
-export async function openDaemon(where: Where, machineId: string = where.machineId, connect: Connect = connectSocket): Promise<Daemon> {
+/** A question that was open as a line opened: the harness that asks it, and the question with its words. */
+export type Asked = (agentId: string, payload: Record<string, unknown>) => void
+
+/** Opens a line to [machineId] (this machine when left out) through [where]'s daemon. [asked] is told each question that is
+ *  open then, before any request is answered: the daemon says their words as a line opens and never after
+ *  (localWsServer.ts; a watch is pushed that one was asked). */
+export async function openDaemon(where: Where, machineId: string = where.machineId, connect: Connect = connectSocket, asked?: Asked): Promise<Daemon> {
   if (!where.machineId) throw new AgentClientError('NOT_SIGNED_IN', 'This computer has no Harness machine id yet. Run `harness login`.')
   const socket = await connect(where)
   return new Promise((resolveOpen, rejectOpen) => {
     const waiting = new Map<string, { done: (payload: Record<string, unknown>) => void; fail: (error: Error) => void; timer: NodeJS.Timeout }>()
     let ready = false, closed = false
     let heard: ((agentId: string, event: PushedEvent) => void) | null = null
+    let lost: ((error: AgentClientError) => void) | undefined
     const failAll = (error: AgentClientError): void => {
+      if (!closed) lost?.(error)
       closed = true
       for (const entry of waiting.values()) { clearTimeout(entry.timer); entry.fail(error) }
       waiting.clear()
@@ -130,7 +139,7 @@ export async function openDaemon(where: Where, machineId: string = where.machine
         ready = true
         const request: Daemon['request'] = (type, payload = {}, timeoutMs = DEFAULT_TIMEOUT_MS) => new Promise((done, fail) => {
           if (closed) { fail(new AgentClientError('DISCONNECTED', 'The connection to Harness closed.')); return }
-          const requestId = randomUUID()
+          const requestId = typeof payload.requestId === 'string' ? payload.requestId : randomUUID()
           const text = JSON.stringify({ type, payload: { ...payload, requestId } })
           // Past what the daemon's socket takes, said here with its size: sent, the daemon would refuse it and close the line.
           const bytes = Buffer.byteLength(text)
@@ -142,21 +151,21 @@ export async function openDaemon(where: Where, machineId: string = where.machine
           waiting.set(requestId, { done, fail, timer })
           socket.send(text)
         })
+        const features = frame.payload?.features
         resolveOpen({
           machineId,
+          features: Array.isArray(features) ? features.filter((feature): feature is string => typeof feature === 'string') : [],
           close: () => { closed = true; socket.close() },
           request,
-          watch: async (agentIds, listener) => {
+          watch: async (agentIds, listener, ended, options) => {
             // Listening before the daemon answers: a change pushed between its answer and the caller's next look is kept.
             heard = listener
-            const reply = await request('agents_watch', { agentIds })
+            lost = ended
+            const reply = await request('agents_watch', { agentIds, ...options })
             if (reply.ok === true) return true
             heard = null
+            lost = undefined
             return false
-          },
-          harnessWatch: async (agentIds, listener) => {
-            heard = listener
-            return await request('harness_watch', { agentIds })
           },
         })
         return
@@ -166,6 +175,7 @@ export async function openDaemon(where: Where, machineId: string = where.machine
       if (!entry) {
         // A question's own requestId is the daemon's, never one of ours.
         const agentId = frame.agentId ?? frame.payload?.agentId
+        if (frame.type === 'commander_question' && typeof agentId === 'string' && frame.payload?.questions) asked?.(agentId, frame.payload)
         if (heard && PUSHED.has(frame.type ?? '') && typeof agentId === 'string' && agentId) heard(agentId, { type: frame.type!, payload: frame.payload ?? {} })
         return
       }

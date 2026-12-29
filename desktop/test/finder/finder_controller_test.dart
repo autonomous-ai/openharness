@@ -188,4 +188,19 @@ void main() {
     expect(controller.git.isIgnored(fakePath('README.md')), isTrue);
     expect(controller.git.isIgnored(fakePath('lib')), isFalse);
   });
+
+  test(
+    'a rescan asks Git for ignored marks once, for every open folder',
+    () async {
+      await controller.tree.expand(fakePath('lib'));
+      git
+        ..ignoredPaths = {fakePath('README.md'), fakePath('lib/main.dart')}
+        ..ignoredAsks = 0;
+      await controller.rescan();
+      // One `git check-ignore` start, not one a folder (#5528).
+      expect(git.ignoredAsks, 1);
+      expect(controller.git.isIgnored(fakePath('README.md')), isTrue);
+      expect(controller.git.isIgnored(fakePath('lib/main.dart')), isTrue);
+    },
+  );
 }

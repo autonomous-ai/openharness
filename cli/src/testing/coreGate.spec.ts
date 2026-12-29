@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, matchesGlob } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   braceGlob,
   CORE_BASELINE,
@@ -222,5 +222,21 @@ describe('the core gate\'s config', () => {
       expect(coverage.thresholds, 'no global threshold: vitest applies it to every file').not.toHaveProperty(metric)
     }
     for (const glob of percentGlobs) expect(coverage.thresholds[glob]).toEqual(FULL)
+  })
+
+  it('checks the spec list as vitest starts the gate, not as a spec imports its config', async () => {
+    type Hooked = { plugins?: { config?: () => void }[] }
+    const assertCoreSpecsCurrent = vi.fn()
+    vi.resetModules()
+    vi.doMock('./coreSpecs.js', () => ({ assertCoreSpecsCurrent }))
+    try {
+      const config = (await import('../../vitest.core.config.js' as string) as { default: Hooked }).default
+      expect(assertCoreSpecsCurrent).not.toHaveBeenCalled()
+      for (const plugin of config.plugins ?? []) plugin.config?.()
+      expect(assertCoreSpecsCurrent).toHaveBeenCalledExactlyOnceWith(srcDir)
+    } finally {
+      vi.doUnmock('./coreSpecs.js')
+      vi.resetModules()
+    }
   })
 })

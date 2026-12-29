@@ -8,9 +8,8 @@ import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_accounts.dart';
-import 'package:harness/usage/usage_controller.dart';
-import 'package:harness/usage/usage_source.dart';
 import 'package:harness/usage/usage_window.dart';
 import 'package:harness/widgets/new_agent_dialog.dart';
 import 'package:harness/widgets/new_harness_form.dart';
@@ -19,6 +18,7 @@ import 'package:harness/ws/ws_conn.dart';
 import 'support/agent_picker.dart';
 import 'support/launch_menu.dart';
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 Map<String, dynamic> catalog() => {
@@ -65,6 +65,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'grid_models_list':
         modelReads++;
@@ -109,20 +110,15 @@ class _Connection extends WsConn {
   }
 }
 
-class _Source implements UsageSource {
-  _Source(this.provider, this.account);
-  @override
-  final UsageProvider provider;
-  final String account;
-  @override
-  Future<ProviderUsage> read() async => ProviderUsage(
-    provider: provider,
-    status: UsageStatus.ok,
-    account: account,
-    fetchedAt: DateTime.now(),
-    windows: const [UsageWindow(label: 'Session', usedPercent: 25)],
-  );
-}
+/// [provider]'s subscription on [account], as a machine's daemon reports it.
+ProviderUsage _subscription(UsageProvider provider, String account) =>
+    ProviderUsage(
+      provider: provider,
+      status: UsageStatus.ok,
+      account: account,
+      fetchedAt: DateTime.now(),
+      windows: const [UsageWindow(label: 'Session', usedPercent: 25)],
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -327,7 +323,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('new-agent-codex-profile-field')),
+          find.byKey(const Key('new-agent-codex-account-field')),
           findsNothing,
         );
         if (terminal) {
@@ -467,7 +463,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
-  test('subscription details identify the selected Codex profile and retain it when returning from a model', () async {
+  test('subscription details identify the selected Codex account and retain it when returning from a model', () async {
     final box = controller(
       draft: const NewHarnessDraft(
         machineId: 'm',
@@ -589,33 +585,43 @@ void main() {
     await box.refreshModels();
   });
   test('subscription usage matches the engine and selected machine, never another account', () async {
-    final usage = UsageController(
-      sources: [
-        _Source(UsageProvider.codex, '1111111111111111'),
-        _Source(UsageProvider.claude, '2222222222222222'),
-      ],
-      remote: () async => [
-        MachineUsage(
-          machineName: 'M2',
-          readings: [
-            ProviderUsage(
-              provider: UsageProvider.codex,
-              status: UsageStatus.ok,
-              account: '3333333333333333',
-              fetchedAt: DateTime.now(),
-              windows: const [UsageWindow(label: 'Session', usedPercent: 40)],
-            ),
-          ],
-        ),
-      ],
-      autoStart: false,
+    final menu = ModelsMenuController(
+      machines: () => const ['local', 'm2'],
+      readMachine: (id) async => MachineUsageRead(
+        MachineUsageOutcome.answered,
+        id == 'local'
+            ? MachineUsage(
+                machineName: 'This Mac',
+                isLocal: true,
+                readings: [
+                  _subscription(UsageProvider.codex, '1111111111111111'),
+                  _subscription(UsageProvider.claude, '2222222222222222'),
+                ],
+              )
+            : MachineUsage(
+                machineName: 'M2',
+                readings: [
+                  ProviderUsage(
+                    provider: UsageProvider.codex,
+                    status: UsageStatus.ok,
+                    account: '3333333333333333',
+                    fetchedAt: DateTime.now(),
+                    windows: const [
+                      UsageWindow(label: 'Session', usedPercent: 40),
+                    ],
+                  ),
+                ],
+              ),
+      ),
     );
-    final menu = ModelsMenuController(usage: usage);
     addTearDown(menu.dispose);
-    addTearDown(usage.dispose);
     await menu.refresh();
     expect(
-      menu.subscriptionFor('codex', local: true, machineName: '')?['accountKey'],
+      menu.subscriptionFor(
+        'codex',
+        local: true,
+        machineName: '',
+      )?['accountKey'],
       '1111111111111111',
     );
     expect(
@@ -633,8 +639,9 @@ void main() {
     final box = controller(usage: menu);
     await load(box);
     expect(box.options.first.title, 'OpenAI');
-    expect(box.options.first.meta, '60% remaining');
-    expect(box.options.first.detail, isNot(contains('remaining')));
+    // A plan with no week says which window its figure is (#6267).
+    expect(box.options.first.meta, 'Session 40% used');
+    expect(box.options.first.detail, isNot(contains('used')));
     select(box, NewHarnessField.agent, 'claude');
     await load(box);
     expect(box.options.first.title, 'Anthropic');

@@ -14,6 +14,9 @@ import {
   type RuntimeProfileManager,
 } from './runtimeProfile.js'
 
+/** How long a change waits for its engine's worker to link again. A restart takes 2-3 s; the phone gives the whole request
+ *  45 s and the change itself may take 30 s (MODEL_CONTROL_WAIT_MS), so this leaves 5 s for the reads between. */
+const ENGINE_RELINK_MS = 10_000
 const COMMAND_CONFIRM_MS = 8_000
 const PICKER_OPEN_MS = 3_000
 const PICKER_STEP_MS = 2_000
@@ -31,6 +34,8 @@ function hermesProviderMatches(row: string, provider: string): boolean {
 export interface RuntimeProfileControllerDeps {
   modelControlFor: ModelControlFor
   readScreen: ScreenReader
+  /** The link of an engine's worker (core/engines/engineLinks.ts): the times it was lost, and a bounded wait for it. */
+  engineLinks: { lost(engine: string): number; ready(engine: string, ms: number): Promise<boolean> }
   manager: Pick<RuntimeProfileManager, 'getState' | 'selectedModel' | 'codexCatalog' | 'modelsForSession'
     | 'beginControl' | 'finishControl' | 'cancelControl' | 'confirmEffort' | 'waitForProfile' | 'waitForModel'
     | 'devinTarget' | 'opencodeCatalog' | 'commandcodeTarget' | 'ingestConfig' | 'hermesTarget' | 'cursorTarget' | 'confirmControlProfile'> & {
@@ -122,7 +127,27 @@ export class RuntimeProfileController {
     return engineNow(name, 'a switch was driven')!
   }
 
+  /**
+   * Every model and effort change. One that meets its engine's worker restarting waits for it, before anything is read or
+   * bound. One whose worker's link went under it answers ENGINE_RESTARTING, whatever error that surfaced as (#6061: it
+   * was BUSY, which the phone reads as unsent text in the prompt, or INTERNAL). It is never made again here: part of it may
+   * have been typed, so only the person asks again.
+   */
   async setProfile(sessionId: string, encoded: unknown): Promise<void> {
+    const engine = this.deps.getSession(sessionId)?.engine
+    if (!engine) throw new RuntimeProfileControlError('AGENT_NOT_FOUND')
+    const restarting = (why: string): RuntimeProfileControlError => {
+      console.warn(`[runtime-profile] ${sessionId.slice(0, 8)} ${engine} model change: ENGINE_RESTARTING (${why})`)
+      return new RuntimeProfileControlError('ENGINE_RESTARTING')
+    }
+    // Only one that was linked is on its way back: a worker's first start is on demand, asked for by the reads below.
+    if (this.deps.engineLinks.lost(engine) && !await this.deps.engineLinks.ready(engine, ENGINE_RELINK_MS)) throw restarting('not back')
+    const lost = this.deps.engineLinks.lost(engine)
+    try { await this.changeProfile(sessionId, encoded) }
+    catch (error) { throw this.deps.engineLinks.lost(engine) === lost ? error : restarting('link lost') }
+  }
+
+  private async changeProfile(sessionId: string, encoded: unknown): Promise<void> {
     const registeredSession = this.deps.getSession(sessionId)
     if (!registeredSession) throw new RuntimeProfileControlError('AGENT_NOT_FOUND')
     const observed = this.deps.manager.getState(registeredSession.sessionId)

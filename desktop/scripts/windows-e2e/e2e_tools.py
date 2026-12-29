@@ -127,7 +127,7 @@ def _norm(name):
 
 
 def zip_info(path):
-    """What a desktop zip holds (the install layout: Harness.exe, Harness.ico, current, app\\<ver>\\)."""
+    """What a desktop zip holds (Tim's install layout: Tim.exe, Tim.ico, current, app\\<ver>\\)."""
     path = Path(path)
     with zipfile.ZipFile(path) as zf:
         infos = zf.infolist()
@@ -139,7 +139,7 @@ def zip_info(path):
     version = raw.decode('utf-8-sig').strip()
     if not VERSION.match(version):
         raise ValueError(f'{path.name}: current names {version!r}, not a version')
-    for required in ('Harness.exe', 'Harness.ico', f'app/{version}/harness_pipe_io.dll'):
+    for required in ('Tim.exe', 'Tim.ico', f'app/{version}/harness_pipe_io.dll'):
         if required not in entries or entries[required].is_dir():
             raise ValueError(f'{path.name}: missing {required}')
     folders = sorted({n.split('/')[1] for n in entries if n.startswith('app/') and len(n.split('/')) > 2 and n.split('/')[1]})
@@ -150,9 +150,9 @@ def zip_info(path):
         'name_version': match['version'] if match else None,
         'arch': match['arch'] if match else None,
         'app_folders': folders,
-        'has_launcher': 'Harness.exe' in entries,
+        'has_launcher': 'Tim.exe' in entries,
         'has_exe': f'app/{version}/{EXE}' in entries,
-        'has_icon': 'Harness.ico' in entries,
+        'has_icon': 'Tim.ico' in entries,
         'has_pipe_io': f'app/{version}/harness_pipe_io.dll' in entries,
         'current_bom': raw.startswith(b'\xef\xbb\xbf'),
         'backslashes': backslashes,
@@ -233,13 +233,13 @@ def layout(version, arch):
     manifest = f'{base}/metadata.json'
     return {
         'zip_name': name, 'zip_object': obj, 'zip_url': f'https://{CDN_HOST}/{obj}',
-        'manifest_object': manifest, 'manifest_url': f'{STORAGE_BASE}/{manifest}', 'manifest_key': f'desktop-windows-{arch}',
+        'manifest_object': manifest, 'manifest_url': f'{STORAGE_BASE}/{manifest}', 'manifest_key': f'tim-windows-{arch}',
     }
 
 
 def verify(manifest, arch, zip_path):
     """(ok, sentence): a zip of the version the manifest offers must have its sha256 and size."""
-    key = f'desktop-windows-{arch}'
+    key = f'tim-windows-{arch}'
     entry = (manifest or {}).get(key)
     info = zip_info(zip_path)
     if not isinstance(entry, dict):
@@ -268,7 +268,7 @@ def cdn_stage(root, specs):
             raise ValueError(f'expected <arch>=<zip>[@<claimed zip>]: {spec}')
         served, _, claimed = rest.partition('@')
         claimed = claimed or served
-        key = f'desktop-windows-{arch}'
+        key = f'tim-windows-{arch}'
         if key in manifest:
             raise ValueError(f'{key} is given twice')
         info = zip_info(claimed)

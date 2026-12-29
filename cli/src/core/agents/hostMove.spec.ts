@@ -7,6 +7,7 @@ import type { RestartAgentDeps } from '../../lib/restartAgent.js'
 import type { RestoreLaunch } from '../../lib/restoreAgents.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import type { ProcessIdentity, TerminalRuntimeRef } from '../../lib/terminalTypes.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { MoveGate } from '../../lib/hostMove/gate.js'
 import { MOVE_MARKER_ENV } from '../../lib/hostMove/moveAgent.js'
@@ -57,7 +58,9 @@ function wiring(overrides: Partial<HostMoveWiring> = {}) {
     terminate: vi.fn(async () => 'terminated' as const),
     respawn: vi.fn(async () => ({ ok: true })),
     waitForProcess: vi.fn(async () => ({ ...OLD_ID, pid: 44 })),
+    engineEnded: vi.fn(async () => true),
     buildArgv: vi.fn(() => ['claude', '--resume', 's1']),
+    server: vi.fn(async () => '4242:1766000000'),
     prepareResume: vi.fn(),
     log: vi.fn(),
   } satisfies RestartAgentDeps
@@ -65,6 +68,9 @@ function wiring(overrides: Partial<HostMoveWiring> = {}) {
   const w: HostMoveWiring = {
     registry: {
       byAgent: vi.fn(() => row),
+      clearProcessIdentity: vi.fn((_id: string, awaited?: string | true) => { row.processIdentity = null; if (awaited) row.awaitsEngine = awaited; else delete row.awaitsEngine; return true }),
+      updateProcessIdentity: vi.fn((_id: string, identity: RegisteredSession['processIdentity']) => { row.processIdentity = identity; delete row.awaitsEngine; return true }),
+      putBackPaneLaunch: vi.fn(() => true),
       confirmLaunch: vi.fn<HostMoveWiring['registry']['confirmLaunch']>(async (_id, input, authority) => {
         if (authority?.current?.() === false) return { state: 'not-published' }
         Object.assign(row, input, { active: true, launch: { state: 'ready' } })
@@ -134,7 +140,7 @@ describe('the move, wired to the core', () => {
     expect(calls.map(call => call[1].runtimes)).toEqual([[NEW], [NEW]])
     expect(calls[0]![2]!.expires).toEqual(expect.any(Number))
     expect(calls[1]![2]!.expires).toBe(calls[0]![2]!.expires)
-    expect(w.restore.probeProcess).toHaveBeenCalledWith(NEW, 'claude')
+    expect(w.restore.probeProcess).toHaveBeenCalledWith(NEW, 'claude', 'a1')
     expect(w.invalidateControl).toHaveBeenCalledExactlyOnceWith('a1')
     expect(w.log).toHaveBeenCalledWith('[move] publication · engine renamed · a1')
     deps.complete()
@@ -192,13 +198,25 @@ describe('the move, wired to the core', () => {
     }))
   })
 
+  it('remembers the tmux server a pane was made on, over the one the agent had under that number before', async () => {
+    const { w, target } = wiring()
+    const pane: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
+    paneServers.made('a1', pane, '10:1')
+    // Its row names a pane of another host since: the old server is still known.
+    paneServers.keep([session()])
+    vi.mocked(target.create).mockResolvedValue({ state: 'succeeded', dispatch: 'executed', runtime: pane, server: '20:2' })
+    expect(await hostMoveDeps(session(), () => true, w).createSeeded(session(), 'seed')).toEqual({ ok: true, runtime: pane })
+    expect(paneServers.of('a1', pane)).toBe('20:2')
+    paneServers.keep([])
+  })
+
   it('starts the engine in the new pane with the whole launch, its Windows pane launch included', async () => {
     const { w } = wiring()
     let live = true
     const deps = hostMoveDeps(session(), () => live, w)
     const launch = deferredLaunch()
     await deps.respawn(NEW, launch)
-    expect(w.restore.respawn).toHaveBeenCalledWith(NEW, launch, { current: expect.any(Function) })
+    expect(w.restore.respawn).toHaveBeenCalledWith(NEW, launch, { current: expect.any(Function) }, 'a1')
     const control = vi.mocked(w.restore.respawn).mock.calls[0]![2]!
     expect(control.current!()).toBe(true)
     live = false
@@ -322,7 +340,7 @@ describe('the move, wired to the core', () => {
     // active, the pane released, announced, and its grid assignment refreshed.
     expect(w.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ processIdentity: { ...OLD_ID, pid: 44 }, grid: GRID }), expect.anything())
     expect(w.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.anything(), expect.anything())
-    expect(old.releaseHold).toHaveBeenCalledWith(OLD, expect.any(Function))
+    expect(old.releaseHold).toHaveBeenCalledWith(OLD, expect.any(Function), undefined)
     expect(w.announce).toHaveBeenCalled()
     expect(w.refreshGridAssignment).toHaveBeenCalledWith(row)
   })
@@ -347,6 +365,17 @@ describe('the move, wired to the core', () => {
     expect(w.registry.confirmLaunch).not.toHaveBeenCalled()
   })
 
+  // #6146: as a restart's, the engine that comes up later in the old pane is this agent's.
+  it.each(['starting', 'held'] as const)('after a relaunch whose engine was not seen, %s, the row names the process it should', async (left) => {
+    const { w, swapDeps, row } = wiring()
+    vi.mocked(w.paneSwapDeps).mockReturnValue({ ...swapDeps, waitForProcess: async () => null, engineEnded: async () => false, heldShell: async () => left === 'held' } as never)
+    const deps = hostMoveDeps(row, () => true, w)
+    await deps.buildLaunch(row, { resumeSessionId: 's1', current: () => true, prepare: false })
+    expect(await deps.relaunchOld(row)).toBe(false)
+    expect(swapDeps.respawn).toHaveBeenCalledOnce()
+    expect([row.processIdentity, row.awaitsEngine]).toEqual(left === 'starting' ? [null, '4242:1766000000'] : [OLD_ID, undefined])
+  })
+
   it('a relaunch in the old pane that failed is logged by its code, or its detail\'s length', async () => {
     const { w, swapDeps, row } = wiring()
     vi.mocked(w.paneSwapDeps).mockReturnValueOnce({ ...swapDeps, launchRefusal: () => 'refused in /Users/sentinel.' } as never)
@@ -368,7 +397,19 @@ describe('the move, wired to the core', () => {
     vi.mocked(target.kill).mockResolvedValue({ state: 'failed', dispatch: 'rejected', reason: 'busy' })
     expect(await deps.killPane(NEW)).toBe(false)
     await deps.releaseHold(NEW)
-    expect(target.releaseHold).toHaveBeenCalledWith(NEW, expect.any(Function))
+    expect(target.releaseHold).toHaveBeenCalledWith(NEW, expect.any(Function), undefined)
+  })
+
+  it('closes the old pane on the server it was on as the move began, once the row names it no more', async () => {
+    const { w, target, row } = wiring()
+    paneServers.made('a1', OLD, '41:9')
+    paneServers.keep([row])
+    const deps = hostMoveDeps(row, () => true, w)
+    paneServers.keep([{ agentId: 'a1', runtimes: [NEW] }])
+    expect(paneServers.of('a1', OLD)).toBeUndefined()
+    vi.mocked(w.terminals.backendFor).mockReturnValue(target)
+    expect(await deps.killPane(OLD)).toBe(true)
+    expect(target.kill).toHaveBeenCalledWith(OLD, expect.any(Function), '41:9')
   })
 
   it('the new pane waits printing nothing over its seed', () => {
@@ -432,7 +473,7 @@ describe('the move, wired to the core: the paths that do not go through', () => 
     const deps = hostMoveDeps(session(), () => true, w)
     expect(await deps.capture(session())).toBeNull()
     expect(await deps.probeProcess(NEW, 'claude')).toEqual(NEW_ID)
-    expect(w.restore.probeProcess).toHaveBeenCalledWith(NEW, 'claude')
+    expect(w.restore.probeProcess).toHaveBeenCalledWith(NEW, 'claude', 'a1')
     await deps.retarget('a1', NEW)
     expect(w.retarget).toHaveBeenCalledWith('a1', NEW)
     deps.log('a line')

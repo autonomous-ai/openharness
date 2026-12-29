@@ -20,8 +20,8 @@ explains the operation. Existing branches and worktrees retain their branch name
 The model control retains the provider/subscription picker and shared models.
 Per-agent model selection stays in the agent's own UI. Model, Approvals, Account,
 Worktree, and Branch remain on one row; narrow windows scroll horizontally
-instead of wrapping settings onto another line. Named accounts are currently
-Codex-only; an unnamed account reads **Default account**. Fresh forms and recovered
+instead of wrapping settings onto another line. Account is Codex-only and lists
+**System default** first, then each added account by its name. Fresh forms and recovered
 launches focus the prompt. Terminal, which takes no task, focuses New Harness. In the message,
 Enter submits and Shift-Enter inserts a newline, respecting composition and the
 active keymap. Tab/Shift-Tab traverse the visible controls. Arrow keys navigate
@@ -106,8 +106,8 @@ confirmation dialog is shown. Failed saves do not start a replacement; uncertain
 creation replies retain one receipt for retry.
 
 Explicit entry choices and pending receipts win over remembered defaults. A
-remembered agent, package, project, or profile that is unavailable requires an
-explicit replacement. A package requested explicitly keeps its identity. Packages
+remembered agent, package, or project, or a recovered launch's account, that is
+unavailable requires an explicit replacement. A package requested explicitly keeps its identity. Packages
 offered by the machine can install when started; the dialog narrates installation and
 failure details. Another agent or project machine clears that narration.
 Machine changes re-evaluate compatibility and never silently substitute at
@@ -115,8 +115,8 @@ launch. The installed package's compatibility takes precedence over a newer
 catalog listing.
 
 The existing local state store remembers one global **last successful launch**:
-agent and specialized harness, model route, approvals, and account/profile.
-A profile path is only reusable on its original machine. Worktree is a global
+agent and specialized harness, model route, and approvals. The account is never
+remembered: each form starts on the one new agents use. Worktree is a global
 choice from the last successful Git launch; plain folders leave that choice alone.
 Choosing options, cancelling, or a failed start never changes these defaults.
 A confirmed start saves them even when creation has already replaced the form.
@@ -311,17 +311,20 @@ included, filters the recent projects as before.
   GitHub host**. Another computer's daemon checks its own aliases at launch.
 - A terminal takes no project, so it clones nothing: a link shows a disabled **A terminal
   can't clone**, and changing to Terminal with a clone chosen asks for a folder or an agent.
-- While it clones the line reads **Cloning owner/repo…**. A checkout of that
-  repository already in the projects folder (`~/harnesses`, or `~/projects` on Harness
-  OS, under any spelling of its name) is used, not cloned, and the line
-  stays **Starting harness…**, as it does when the computer cannot say. A clone refused
-  access tries the other transport, then up to three `~/.ssh/config` aliases
-  leading to github.com. It moves on after a refusal or a host key ssh will not
-  trust, never after a network failure or a timeout. Through an alias, the workspace
-  says **Cloned via \<alias\>** once. Refused everywhere: **No access to owner/repo on
-  \<computer\>**, with the task and choices kept. When an untrusted host key was among
-  the failures, the line names the key and `ssh -T git@github.com` instead: GitHub
-  was not asked, and that key may have changed.
+- Start closes New Harness at once, and the clone pane shows the clone
+  (desktop-design-system.md, Clone pane). Every machine clones its own, this
+  computer included. A checkout of that repository already in the projects
+  folder (`~/harnesses`, or `~/projects` on Harness OS, under any spelling of its
+  name) is used, not cloned. Before it clones, the machine probes each way in
+  (`git ls-remote`, 15 s each): the other transport after a refusal, then up to
+  three `~/.ssh/config` aliases leading to github.com. It moves on after a
+  refusal or a host key ssh will not trust, never after a network failure or a
+  timeout, and clones once, by the first way that answers. Through an alias, the
+  workspace says **Cloned via \<alias\>** once. Refused everywhere: **No access to
+  owner/repo on \<computer\>** in the pane, with Retry and Choose folder. When an
+  untrusted host key was among the failures, the line names the key and
+  `ssh -T git@github.com` instead: GitHub was not asked, and that key may have
+  changed.
 - A remote path ending in a hidden folder is asked about by its own path, because
   its parent's listing leaves it out; there it shows **Open**.
 - An alias `ssh -G` cannot read stays offered, and its launch says so; only an
@@ -338,7 +341,7 @@ coverage gate; branch coverage and the native fixtures provide additional eviden
 not a guarantee about every possible external machine or agent failure.
 
 - `test/new_harness_controller_edges_test.dart`: late discovery, unavailable
-  main, conflicting worktrees, profile validation/link errors, stale choices,
+  main, conflicting worktrees, account validation/link errors, stale choices,
   generated-name collisions, bounded folder caches, and lost creation receipts.
 - `test/new_harness_scenarios_test.dart`: keyboard and pointer parity, Unicode
   editing and composition, unavailable replacements, long errors, small windows,
@@ -371,10 +374,10 @@ not a guarantee about every possible external machine or agent failure.
 - `test/generated_project_launch_test.dart` and
   `test/new_harness_project_context_test.dart`: generated versus edited names,
   collisions, delayed replies, and machine-specific project choices.
-- `test/project_exists_test.dart` and `test/repository_clone_test.dart`: an
-  explicit name's existing folder offered and used only when chosen, on this
-  computer and another machine, and a clone reusing a checkout of the same
-  repository. `cli/src/lib/projectFolder.spec.ts` covers the daemon's side.
+- `test/project_exists_test.dart`: an explicit name's existing folder offered
+  and used only when chosen, on this computer and another machine.
+  `cli/src/lib/projectFolder.spec.ts` covers the daemon's side, a clone reusing
+  a checkout of the same repository included.
 - `integration_test/native_workspace_e2e_test.dart`: native onboarding,
   Cmd-T/Cmd-Shift-P creation, edited defaults, Store product switching for Open/Try,
   the Models menu, and terminal input immediately after starting without a

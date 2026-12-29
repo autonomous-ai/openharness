@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as nativeReads from 'node:fs/promises'
 import { join } from 'node:path'
@@ -19,12 +19,16 @@ import { Watcher } from '../../watcher/watcher.js'
 import { createLiveTransport } from '../engines/liveTransport.js'
 import { createLiveWatcher } from '../engines/liveWatcher.js'
 import { createCancel } from '../turns/cancel.js'
+import type { StopOver } from '../../lib/sessionInput.js'
 import { createTurnHooks, STOP_HOOK_GRACE_MS } from '../turns/turnHooks.js'
 import { createAttach } from './attach.js'
 import { createIngest } from './ingest.js'
 import { createSessionNormalizers } from './normalizers.js'
 import { notAFile } from '../../testing/notAFile.js'
 import { inProcessOtherStreams } from '../../testing/otherStreamsInProcess.js'
+
+/** A Stop that pressed its key and read nothing of the screen. */
+const stopOver = async (_id: string, over?: (stop: StopOver) => Promise<void>): Promise<boolean> => { await over?.({ read: false }); return true }
 
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
@@ -70,7 +74,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
     },
     reattach: session => { void attach.attachSession(session, true) } })
-  const normalizers = createSessionNormalizers(others.streams, { held: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
+  const normalizers = createSessionNormalizers(others.streams, { open: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
   let worker = engineLiveRequests('claude')
   const asking = new Set<{ type: string; at: number }>()
   const transport = createLiveTransport({ call: async (_service, type, payload) => {
@@ -96,7 +100,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     runtimeProfiles: { transcriptFields: () => [], beginHydrate: () => profile, hydrate: vi.fn(), hydrateEvidence: vi.fn(), ingest: () => false,
       ingestConfig: async () => false, ingestPane: () => false, capturePane: async () => null },
     cursorDiscovery: { add: async () => {} }, device: () => undefined, captureTerminal: async () => holds.pane ?? null,
-    emit, settled, tokenUsage: { changed: () => {} }, questionWatcher: { start: vi.fn() }, terminalLabel: () => 'private fixture',
+    emit, settled, tokenUsage: { changed: () => {} }, questionWatcher: { linger: vi.fn() }, terminalLabel: () => 'private fixture',
     storeOf: async () => holds.store ?? null, concurrency: 1, refused })
   const ingest = createIngest({ liveFor, has: () => true, bySession: () => row, normalizers,
     tokenUsage: { changed: vi.fn() }, device: () => undefined, runtimeProfiles: { ingest: () => false, evidence: () => false },
@@ -108,15 +112,15 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       return true
     } })
   ingest.wireWatcher(watcher)
-  const cancels = { input: { cancel: vi.fn(), cancelConfirmed: vi.fn(async () => true) }, device: { turnEnded: vi.fn() },
-    stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn() }, mirror: { cancel: vi.fn() }, turnActivity: { observe: vi.fn() },
+  const cancels = { input: { cancel: vi.fn(stopOver), cancelConfirmed: vi.fn(stopOver) }, device: { turnEnded: vi.fn() },
+    stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn(), linger: vi.fn() }, mirror: { cancel: vi.fn() }, turnActivity: { observe: vi.fn() },
     turnStartedAt: new Map<string, number>(), tell: vi.fn() }
-  const cancel = createCancel({ ...cancels, device: () => cancels.device, resolve: () => row, beforeCancel: attach.beforeCancel, normalizers })
+  const cancel = createCancel({ ...cancels, drain: async () => watcher.pollSession(row.sessionId), emit, device: () => cancels.device, resolve: () => row, beforeCancel: attach.beforeCancel, normalizers })
   const stopLog = vi.fn()
   const hooks = createTurnHooks({ resolve: () => row, normalizers, others: others.streams, holdStop: attach.holdStop, afterStop: attach.afterStop,
     emit, drain: async () => watcher.pollSession(row.sessionId), announceTurnAborted: vi.fn(),
-    armAgyIdleWatch: vi.fn(), clearAgyIdleWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
-    turnActivity: { withdraw: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), log: stopLog })
+    armWaitWatch: vi.fn(), clearWaitWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
+    turnActivity: { withdraw: vi.fn(), snapshot: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), startHeartbeat: vi.fn(), log: stopLog })
   const hold = () => { row.identityHold = 'native evidence unavailable'; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1 }
   const recover = (words = 'recovering') => { delete row.identityHold; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; row.interpretationHold = words }
   cleanups.push(async () => { attach.forget(row.sessionId); await watcher.stop(); await others.stop(); rmSync(root, { recursive: true, force: true }) })
@@ -129,6 +133,21 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       worker = { ...worker, [LIVE_PREPARE]: reply, [LIVE_READ]: reply }
     } }
 }
+
+// Closed before the engine's own line was read, a stopped turn's end was told by nobody, and its row said working on (#6216).
+it.each((['inline', 'worker'] as const).flatMap((mode) => ([['as it stops', 1], ['after the Stop told it', 2]] as const).map(([when, reads]) => [mode, when, reads] as const)))(
+  '%s tells a stopped turn\'s end once, Claude Code writing its own line %s', async (mode, _when, reads) => {
+    const t = setup(mode), interrupted = prompt('[Request interrupted by user]')
+    await t.attach.attachSession(t.row)
+    t.emit.mockClear()
+    t.cancels.turnStartedAt.set(t.row.sessionId, 1)
+    t.emit.mockImplementation((id: string, events: Array<{ type: string }>) => { if (events.some((event) => event.type === 'turn_ended')) t.cancels.turnStartedAt.delete(id) })
+    t.cancels.input.cancel.mockImplementationOnce(async (id, over) => { if (reads === 1) appendFileSync(t.file, interrupted); return stopOver(id, over) })
+    expect(await t.cancel(t.row.agentId)).toBe(true)
+    if (reads === 2) { appendFileSync(t.file, interrupted); await t.watcher.pollSession(t.row.sessionId) }
+    expect(t.emit.mock.calls.flatMap(([, events]) => events).filter((event: { type: string }) => event.type === 'turn_ended')).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  })
 
 it.each(['inline', 'worker'] as const)('%s preserves Cancel → failed recovery → later prompt ordering', async mode => {
   const t = setup(mode)
@@ -706,11 +725,13 @@ it.skipIf(win).each(replacedModes.flatMap(([mode, turn, end]) => (['replaced', '
   t.cancels.turnStartedAt.set(t.row.sessionId, 1)
   expect(await t.cancel(t.row.agentId)).toBe(true)
   expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
-  expect(t.cancels.input.cancel).toHaveBeenCalledExactlyOnceWith(t.row.agentId)
+  expect(t.cancels.input.cancel).toHaveBeenCalledExactlyOnceWith(t.row.agentId, expect.any(Function), 'app')
   expect(t.cancels.device.turnEnded).toHaveBeenCalledExactlyOnceWith(t.row.agentId, true)
-  for (const told of [t.cancels.stopHeartbeat, t.cancels.questionWatcher.stop, t.cancels.mirror.cancel, t.cancels.tell]) {
+  for (const told of [t.cancels.stopHeartbeat, t.cancels.mirror.cancel, t.cancels.tell]) {
     expect(told).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
   }
+  // Its key read nothing of the screen: a question asked is read as at a turn's end (#6141).
+  expect(t.cancels.questionWatcher.linger).toHaveBeenCalledExactlyOnceWith(t.row.sessionId, 'turn')
   expect(t.cancels.turnActivity.observe).toHaveBeenCalledExactlyOnceWith(t.row.sessionId, 'turn_ended')
   expect(t.cancels.turnStartedAt.size).toBe(0)
   expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
@@ -1255,4 +1276,29 @@ it.each(Object.keys(causes).flatMap(cause => (causes[cause].engines ?? stopEngin
   await settled(t)
   const kept = engine === 'devin' ? 'store' : 'words', own = causes[cause][kept]?.[control]
   expect(t.held()).toBe(own === undefined ? unresolved[control][kept] : own ?? undefined)
+})
+
+// Codex names a resumed rollout by its real path while its restart follows an account's linked `sessions`: a turn that
+// ended between the restart's attach and the hook's was folded as history by the hook's, and never told (#6088). Under a
+// master the engine worker tails Claude Code and Codex (core/engines/liveSessions.ts), and it takes the same rule.
+it.each(['inline', 'worker'] as const)("%s: a turn that ended before the hook's attach, on the other spelling, is told live once (#6088)", async mode => {
+  const answer = (id: string) => JSON.stringify({ type: 'assistant', uuid: id, message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }) + '\n'
+  const t = setup(mode, prompt('first') + answer('a1'))
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const alias = join(t.file, '..', 'alias')
+  symlinkSync(join(t.file, '..'), alias, win ? 'junction' : 'dir')
+  const restarted = join(alias, 'session.jsonl')
+  t.row.transcriptPath = restarted
+  expect(await t.attach.attachSession(t.row)).toBe(true)
+  appendFileSync(t.file, prompt('and now?') + answer('a2'))
+  // The registry took the hook's path for the same conversation: SessionStart attaches it again (agents/bind.ts).
+  t.row.transcriptPath = t.file
+  expect(await t.attach.attachSession(t.row, true)).toBe(true)
+  await t.watcher.pollSession(t.row.sessionId)
+  const live = t.emit.mock.calls.filter(([, , read]) => !read?.replay && !read?.resumed && !read?.over)
+    .flatMap(([, events]) => events as Array<{ type: string; payload: { userMessage?: string } }>)
+  expect(live.filter(event => event.type === 'turn_started').map(event => event.payload.userMessage)).toEqual(['and now?'])
+  expect(live.filter(event => event.type === 'turn_ended')).toHaveLength(1)
+  expect(userTurns(t)).toEqual(['and now?'])
+  expect([t.watcher.tails(t.row.sessionId, t.file), t.watcher.tails(t.row.sessionId, restarted)]).toEqual([true, true])
 })

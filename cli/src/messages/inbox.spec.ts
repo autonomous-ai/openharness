@@ -1,10 +1,11 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { messagesCommand, writeMessagesHook } from '../engines/kit/messagesHook.js'
+import { STUCK_EXIT } from '../lib/windows/__fixtures__/stuckExit.js'
 import { PaneInbox } from './inbox.js'
 
 // Spy-able, for a removal that fails.
@@ -205,4 +206,58 @@ describe('the messages hook, as an engine runs it', () => {
     writeMessagesHook(agentMessages())
     expect(readFileSync(file, 'utf8')).not.toBe('stale')
   })
+})
+
+describe('the messages hook ends by itself (#5784)', () => {
+  // Under STUCK_EXIT, process.exit never returns, as Node's can (nodejs/node#54918, #5775): a hook that calls it hangs.
+  const BOUND_MS = 20_000
+  const message = { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'hello' } }
+  const hook = (input: string, opts: { stdinLeftOpen?: boolean, stdoutClosed?: boolean } = {}) => {
+    const dir = join(root, 'agent-messages')
+    writeMessagesHook(dir)
+    const child = spawn(process.execPath, ['--import', STUCK_EXIT, join(dir, 'hook.mjs'), '--root', dir], {
+      env: { PATH: process.env.PATH, TMUX_PANE: '%3' },
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
+    if (opts.stdoutClosed) child.stdout.destroy()
+    // The hook may let go of its input before all of it is written.
+    child.stdin.on('error', () => {})
+    child.stdin.write(input)
+    if (!opts.stdinLeftOpen) child.stdin.end()
+    return new Promise<{ status: number | null, stdout: string, stderr: string }>((resolve, reject) => {
+      const bound = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`hook.mjs did not end: ${stderr}`)) }, BOUND_MS)
+      child.on('close', (status) => { clearTimeout(bound); child.stdin.destroy(); resolve({ status, stdout, stderr }) })
+    })
+  }
+  const waiting = () => inbox.put('%3', 'm0000001-aaaa', { session: '', text: 'hello' })
+
+  it('gives what waits, whole, and ends with 0', async () => {
+    waiting()
+    const result = await hook(JSON.stringify({ session_id: 's1', hook_event_name: 'PostToolUse' }))
+    expect({ ...result, stdout: JSON.parse(result.stdout) }).toEqual({ status: 0, stdout: message, stderr: '' })
+  }, 30_000)
+
+  it('ends with 0 when nothing waits', async () => {
+    expect(await hook('{}')).toEqual({ status: 0, stdout: '', stderr: '' })
+  }, 30_000)
+
+  it('ends after its wait on input that never closes', async () => {
+    waiting()
+    const result = await hook('{"session_id":"s1"', { stdinLeftOpen: true })
+    expect({ ...result, stdout: JSON.parse(result.stdout) }).toEqual({ status: 0, stdout: message, stderr: '' })
+  }, 30_000)
+
+  it('ends past its cap on input that never closes', async () => {
+    waiting()
+    const result = await hook('x'.repeat(1024 * 1024 + 1), { stdinLeftOpen: true })
+    expect({ ...result, stdout: JSON.parse(result.stdout) }).toEqual({ status: 0, stdout: message, stderr: '' })
+  }, 30_000)
+
+  it('ends with 0, saying nothing, when the engine closed its output', async () => {
+    waiting()
+    expect(await hook('{}', { stdoutClosed: true })).toMatchObject({ status: 0, stderr: '' })
+  }, 30_000)
 })

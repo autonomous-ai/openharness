@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
@@ -11,13 +14,19 @@ import type { TerminalRootObservation } from './terminalTypes.js'
 
 const processRows = vi.hoisted(() => vi.fn())
 const agentCommandOwnershipSnapshotAsync = vi.hoisted(() => vi.fn())
+const engineProcessMatchScore = vi.hoisted(() => vi.fn())
+const probeProfileHome = vi.hoisted(() => vi.fn())
 
 // The row's pid is made up: the real image probe would read whatever process has it on the machine running the spec
 // (#4985). It stands in with what that gave for a pid no process has: no image.
-vi.mock('./processTable.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./processTable.js')>(),
-  processRows,
-  enrichProcessRows: vi.fn(async (rows: unknown) => rows),
+vi.mock('./processTable.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./processTable.js')>()
+  engineProcessMatchScore.mockImplementation(actual.engineProcessMatchScore)
+  return { ...actual, processRows, engineProcessMatchScore, enrichProcessRows: vi.fn(async (rows: unknown) => rows) }
+})
+// A pane's engine process here is a fixture row: no process to read a profile of.
+vi.mock('../engines/discoveries.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../engines/discoveries.js')>(), probeProfileHome,
 }))
 vi.mock('./engineBin.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./engineBin.js')>()
@@ -35,6 +44,7 @@ const backendWith = (roots: TerminalRootObservation[]): TerminalBackend =>
   ({ name: 'tmux', instanceId: 'tmux', inventory: async () => ({ state: 'available', roots }) }) as unknown as TerminalBackend
 
 beforeEach(async () => {
+  probeProfileHome.mockReset().mockResolvedValue(null)
   // The pass that sees a pane reads PATH: never the machine's, whose folders decide what engineBin.ts covers.
   vi.stubEnv('PATH', '')
   processRows.mockReset()
@@ -91,5 +101,45 @@ describe('a discovery pass after one that saw a pane', () => {
     expect(await pass([pane]), 'while there are panes: read beside them').toEqual(['ps', 'panes'])
     expect(await pass([]), 'the pass that finds them gone').toEqual(['ps', 'panes'])
     expect(await pass([]), 'at rest again').toEqual(['panes'])
+  })
+})
+
+/**
+ * A pass every 30 s at rest, and one within 5 s of activity, still scored each pane's processes against every engine
+ * every time (#5674). How one matches holds while it runs, so it is kept until the process leaves the panes or the
+ * engines on PATH change. Its home is asked each pass: what costs a listing is kept where it is read.
+ */
+describe('a discovery pass over the same engine process', () => {
+  const pane: TerminalRootObservation = { runtime: { backend: 'tmux', paneId: '%1' }, rootPid: 10, cwd: '/work' }
+  const probe = (engine: string) => {
+    processRows.mockResolvedValue([row(10, 1, 'bash'), row(11, 10, engine)])
+    return probeTerminalAgents([backendWith([pane])], ['tmux'], 999)
+  }
+
+  // An exec keeps the pid and the start, and runs another command: the home the last one had is not its own.
+  it('names the home of the command a process runs now', async () => {
+    probeProfileHome.mockImplementation(async ({ executable }: ProcessRow) => executable === 'codex' ? '/home/codex-work' : '/home/codex-play')
+    expect((await probe('codex')).agents).toMatchObject([{ engine: 'codex', codexHome: '/home/codex-work' }])
+    expect((await probe('/opt/codex')).agents).toMatchObject([{ engine: 'codex', codexHome: '/home/codex-play' }])
+  })
+
+  it('scores a known process against the engines once per ownership fingerprint', async () => {
+    const empty = mkdtempSync(join(tmpdir(), 'harness-engines-'))
+    try {
+      await probe('codex')
+      expect(engineProcessMatchScore).toHaveBeenCalled()
+      engineProcessMatchScore.mockClear()
+
+      const second = await probe('codex')
+      expect(engineProcessMatchScore).not.toHaveBeenCalled()
+      expect(second.agents).toMatchObject([{ engine: 'codex' }])
+
+      // Another PATH is another set of engine commands: every process is scored again.
+      vi.stubEnv('PATH', empty)
+      await probe('codex')
+      expect(engineProcessMatchScore).toHaveBeenCalled()
+    } finally {
+      rmSync(empty, { recursive: true, force: true })
+    }
   })
 })

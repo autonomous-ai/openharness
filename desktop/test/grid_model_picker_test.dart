@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 // The pane header's model picker: two sections, the way back always offered, and a marked row that
 // says where the agent actually is.
@@ -14,10 +15,16 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/theme/app_theme.dart' show AppColors;
+import 'package:harness/usage/remote_usage.dart';
+import 'package:harness/usage/usage_accounts.dart';
+import 'package:harness/usage/usage_window.dart';
 import 'package:harness/widgets/grid_model_picker.dart';
 import 'package:harness/widgets/workspace_bar_control.dart';
 import 'package:harness/widgets/model_picker_chrome.dart';
 import 'package:harness/ws/ws_conn.dart';
+
+import 'support/capture.dart';
 
 /// A connection that answers the picker's one RPC immediately. Without it the menu waits out the
 /// request's own 12-second timeout, and a spinner that never stops means `pumpAndSettle` never
@@ -95,6 +102,35 @@ class _DelayedConn extends _Conn {
         SchedulerPhase.persistentCallbacks;
     return reply.future;
   }
+}
+
+/// A window whose one machine reads [reading] for the Models menu every picker shares.
+class _UsageApp extends AppNotifier {
+  _UsageApp(this.reading)
+    : super(
+        config: AppConfig.dev,
+        authSession: AuthSession(),
+        configStore: null,
+        connectionForTest: (_) => _Conn(const [
+          {'id': 'Qwen-Test', 'node': 'macbook'},
+        ]),
+      );
+
+  final ProviderUsage reading;
+
+  @override
+  Iterable<String> get usageMachineIds => const ['local'];
+
+  @override
+  Future<MachineUsageRead> readMachineUsage(String machineId) async =>
+      MachineUsageRead(
+        MachineUsageOutcome.answered,
+        MachineUsage(
+          machineName: 'This Mac',
+          isLocal: true,
+          readings: [reading],
+        ),
+      );
 }
 
 void main() {
@@ -1443,13 +1479,88 @@ void main() {
     expect(() => shared.addListener(() {}), returnsNormally);
   });
 
+  // ── what the subscription row says of the account ─────────────────────────────────────────────
+  //
+  // A spent 5-hour window stops the account though its week is low (#6267): the row says Limited, alone, over the
+  // week's bar. Running low is for a high week that stops nothing yet; a plain one says nothing under its figure.
+
+  group("the subscription row's status", () {
+    ProviderUsage reading({required double session, required double week}) {
+      final now = DateTime.now();
+      return ProviderUsage(
+        provider: UsageProvider.claude,
+        status: UsageStatus.ok,
+        account: 'aabbccddeeff0011',
+        fetchedAt: now,
+        windows: [
+          UsageWindow(
+            label: 'Session',
+            usedPercent: session,
+            resetsAt: now.add(const Duration(minutes: 21, seconds: 30)),
+          ),
+          UsageWindow(
+            label: kWeeklyWindowLabel,
+            usedPercent: week,
+            resetsAt: now.add(const Duration(days: 3, hours: 9)),
+          ),
+        ],
+      );
+    }
+
+    Future<void> openOn(WidgetTester tester, ProviderUsage usage) async {
+      notifier.dispose();
+      notifier = _UsageApp(usage);
+      await notifier.modelsMenu.refresh();
+      await open(tester);
+    }
+
+    testWidgets('a limited account says Limited alone, over its week', (
+      tester,
+    ) async {
+      final pictures = Platform.environment['HARNESS_MODELS_CAPTURE_DIR'];
+      if (pictures != null) {
+        await tester.runAsync(() => loadCaptureFonts(pictures));
+      }
+      await openOn(tester, reading(session: 100, week: 8));
+      // Its reset under it: the whole line is wider than the row's right-hand column.
+      for (final line in ['Limited', 'resets in 21m']) {
+        expect(find.text(line), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.text(line)).style?.color,
+          AppColors.warning,
+        );
+      }
+      expect(find.text('Healthy'), findsNothing);
+      expect(find.text('Running low'), findsNothing);
+      expect(find.textContaining('% used'), findsNothing);
+      final row = rowFor(tester, 'Anthropic');
+      expect(row.meter, .08);
+      expect(row.note, AppColors.warning);
+      await captureWindow(tester, pictures, 'desktop-model-picker-limited');
+    });
+
+    testWidgets('a high week says Running low', (tester) async {
+      await openOn(tester, reading(session: 40, week: 85));
+      expect(find.text('85% used'), findsOneWidget);
+      expect(find.text('Running low'), findsOneWidget);
+      expect(find.text('Healthy'), findsNothing);
+    });
+
+    testWidgets('a plain week says nothing under its figure', (tester) async {
+      await openOn(tester, reading(session: 40, week: 8));
+      expect(find.text('8% used'), findsOneWidget);
+      expect(find.text('Healthy'), findsNothing);
+      expect(find.text('Running low'), findsNothing);
+    });
+  });
+
   group('which subscription row the picker shows', () {
     Map<String, Object?> row(String account, {double? percent}) => {
       'title': 'Anthropic',
       'engine': 'claude',
       'account': account,
-      'status': percent == null ? 'Not signed in' : '$percent% remaining',
-      'remainingPercent': percent,
+      'status': percent == null ? 'Not signed in' : '$percent% used',
+      'usedPercent': percent,
     };
 
     test('prefers a live account over this Mac signed out', () {

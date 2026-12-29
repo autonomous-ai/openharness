@@ -13,9 +13,10 @@ export { HANDOFF_REQUESTS }
  *  lib/agentHandoff.ts's git and discovery limits. */
 export function startHandoff(core: CoreApi, _ports?: CorePorts, prepare = prepareAgentHandoff,
   limits: Pick<HandoffDeps, 'deadlineMs' | 'gitTimeoutMs' | 'discoverMs'> = {},
-  migrateDeps: (reads: CoreApi['conversations']) => MigrateDeps = productionMigrateDeps): ServiceRequests {
+  migrateDeps: (reads: CoreApi['conversations'], statusEndedByHarness: () => void) => MigrateDeps = productionMigrateDeps): ServiceRequests {
   const reads = core.conversations
-  const migrate = createSessionMigrate(migrateDeps(reads))
+  // The target's `codex login status` that Harness ended past its bound (lib/engineAccount.ts, #5995), by name alone.
+  const migrate = createSessionMigrate(migrateDeps(reads, () => { core.count?.('account_status_codex_ended_by_harness') }))
   const deps: HandoffDeps = {
     resolve: (id) => reads.resolve(id),
     readHistory: (session) => core.transcripts.databaseHistory(session),

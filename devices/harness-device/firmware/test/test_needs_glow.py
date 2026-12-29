@@ -265,31 +265,31 @@ static void known_ids(void)
     // To 0 rows and back.
     assert(!upd(&k, "", 0));
     assert(!upd(&k, "A", 1));
-    // The unseen remainder rising past the 8.
+    // The unseen remainder rising past those held.
     memset(&k, 0, sizeof k);
     assert(upd(&k, "abcdefgh", 8));
     assert(!upd(&k, "abcdefgh", 8));
     assert(upd(&k, "abcdefgh", 9));
     assert(k.unseen == 1);
-    // A row moving into the 8 from past it is not new; two new where one fell is.
+    // A row moving into those held from past them is not new; two new where one fell is.
     memset(&k, 0, sizeof k);
     assert(upd(&k, "abcdefgh", 10));
     assert(!upd(&k, "abcdefgX", 9));
     memset(&k, 0, sizeof k);
     assert(upd(&k, "abcdefgh", 10));
     assert(upd(&k, "abcdefXY", 9));
-    // The bound: 16 ids, most recent first.
+    // The bound: 40 ids, most recent first.
     memset(&k, 0, sizeof k);
     assert(upd(&k, "A", 1));
-    const char *fresh = "0123456789ijklmn";   // X1..X16
-    for (int i = 0; i < 16; i++) {
+    const char *fresh = "0123456789BCDEFGHIJKLMNOPQRSTUVWXYZijklmn";
+    for (int i = 0; i < HT_NEEDS_KNOWN; i++) {
         char one[2] = {fresh[i], 0};
         assert(upd(&k, one, 1));
         assert(k.count <= HT_NEEDS_KNOWN);
     }
-    assert(k.count == HT_NEEDS_KNOWN);
-    assert(!upd(&k, "1", 1));   // X2: 15 others seen since
-    assert(upd(&k, "A", 1));    // A: 16 others seen since it left
+    assert(HT_NEEDS_KNOWN == 40 && k.count == HT_NEEDS_KNOWN);
+    assert(!upd(&k, "1", 1));   // 38 others seen since
+    assert(upd(&k, "A", 1));    // 40 others seen since it left
     assert(k.count == HT_NEEDS_KNOWN);
     puts("known_ids PASS");
 }

@@ -421,9 +421,12 @@ class _Recorder extends FakeVoiceRecorder {
   }
 
   @override
-  Future<void> start() async {
+  Future<void> start(
+    void Function(Uint8List pcm) onPcm, {
+    VoidCallback? onInterrupted,
+  }) async {
     if (startFails) throw Exception('in use by another app');
-    await super.start();
+    await super.start(onPcm, onInterrupted: onInterrupted);
   }
 }
 

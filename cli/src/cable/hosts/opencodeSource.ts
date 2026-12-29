@@ -232,7 +232,8 @@ export class OpencodeSource implements HostSource {
     const name = (row?.agent ?? agent).name
     const refuse = (what: 'busy' | 'waiting' | 'too-long' | 'no-answer', reason: string): SendResult => {
       this.deps.count(what)
-      return { ok: false, reason }
+      // Busy alone may wait for its prompt (#5177).
+      return what === 'busy' ? { ok: false, reason, busy: true } : { ok: false, reason }
     }
     const busy = `${name} is busy. Say it when it is done.`
     const waiting = `${name} is waiting for your answer in opencode.`
@@ -243,12 +244,16 @@ export class OpencodeSource implements HostSource {
     const session = row.agent.sessionId
     if (row.agent.state === 'working' || this.sending.has(session)) return refuse('busy', busy)
     this.sending.add(session)
-    let outcome: OpencodePrompt
+    let outcome: OpencodePrompt | undefined
     try {
       outcome = await this.deps.client.prompt(session, text, this.deps.messageId())
     } finally {
       // One that throws leaves the session free for the next words, not busy for good.
       this.sending.delete(session)
+      // Newer words were refused as busy meanwhile, which the row does not show: words held for its prompt wait for a
+      // change (#5177). Words that landed start a turn, and a busy or waiting session ends its turn or its permission,
+      // which opencode tells; any other end it never tells, so that the session is free again is told here.
+      if (outcome !== 'sent' && outcome !== 'busy' && outcome !== 'waiting') this.emit()
     }
     if (outcome === 'sent') {
       this.deps.count('opencode')

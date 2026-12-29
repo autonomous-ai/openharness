@@ -5,14 +5,16 @@
  */
 import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { promisify } from 'node:util'
-import { afterAll, describe, expect, it } from 'vitest'
-import { CLI_ROOT } from './harness/daemon.js'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { modulesByPath, runPowershellAsync } from '../src/lib/windows/powershell.js'
+import { consoleWindowsDuring } from './harness/consoleWindows.js'
+import { CLI_ROOT, until } from './harness/daemon.js'
 import { besideEnvironment, endedWithin, ownHomes, sealedPath } from './harness/windowsDaemon.js'
 
 const DESK = join(CLI_ROOT, 'scripts', 'windows-dial-e2e', 'desk.mts')
@@ -203,5 +205,59 @@ describe('the Windows dial tools', () => {
     expect([cached, input].every((at) => at >= 0 && at < runs)).toBe(true)
     // The setter alone throws with no console, unseen: one way, the one that holds.
     expect(wrapper).not.toContain('[Console]::OutputEncoding =')
+  })
+
+  // Whose a window is by what led to it: src/testing/consoleWindows.spec.ts, on every platform.
+  it.runIf(process.platform === 'win32')('the watch for console windows tells ours, also once the program that started it has gone, from the computer\'s own, and sees no hidden one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'console windows '))
+    const log = vi.spyOn(console, 'log')
+    const shows = (name: string): string => `ping -n 3 127.0.0.1 >nul & echo ended> ${name}`
+    const ended = (name: string): Promise<boolean> => until(`the end of ${name}`, () => existsSync(join(dir, name)), 60_000)
+    /** cmd.exe with no console of its own: what it runs opens one. */
+    const cmd = (command: string, options: object = { detached: true }): void => {
+      spawn('cmd.exe', ['/d', '/s', '/c', `"${command}"`], { cwd: dir, stdio: 'ignore', windowsVerbatimArguments: true, ...options }).unref()
+    }
+    // Windows' own service starts this one: no program of this run led to it.
+    const create = `${modulesByPath('CimCmdlets')}\n[void](Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:LINE; CurrentDirectory = $env:DIR })`
+    // It starts itself again and ends a second later; only then does the second one open its window.
+    writeFileSync(join(dir, 'left.cjs'), `const { spawn } = require('node:child_process')
+      const run = (file, args) => spawn(file, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: file === 'cmd.exe' }).unref()
+      const gone = (pid) => { try { process.kill(pid, 0) } catch { return true } }
+      if (process.argv[2] === 'first') { run(process.execPath, ['left.cjs']); setTimeout(() => {}, 1_000) }
+      else {
+        const look = setInterval(() => {
+          if (!gone(process.ppid)) return
+          clearInterval(look)
+          run('cmd.exe', ['/d', '/s', '/c', ${JSON.stringify(`"${shows('left')}"`)}])
+        }, 50)
+      }`)
+    try {
+      expect(await consoleWindowsDuring(dir, async () => { cmd(shows('seen')); await ended('seen') }))
+        .toMatch(/^ConsoleWindowClass of ping\.exe < cmd\.exe < node\.exe$/i)
+      expect(await consoleWindowsDuring(dir, async () => {
+        spawn(process.execPath, ['left.cjs', 'first'], { cwd: dir, detached: true, stdio: 'ignore' }).unref()
+        await ended('left')
+      })).toMatch(/^ConsoleWindowClass of ping\.exe < cmd\.exe < node\.exe < node\.exe < node\.exe$/i)
+      expect(await consoleWindowsDuring(dir, async () => { cmd(shows('hidden'), { windowsHide: true }); await ended('hidden') })).toBe('')
+      log.mockClear()
+      // The classic host shows it, as the watch makes it for the run: it names its starters, even where Windows Terminal is
+      // the default (#5779, x64: there it named none, and it was taken for ours). A second program the computer starts
+      // meanwhile stands for the runner's own windows, as its wsl.exe on CI's ARM machines (#5779, run 50852150778).
+      expect(await consoleWindowsDuring(dir, async () => {
+        expect(await runPowershellAsync(create, { LINE: `cmd.exe /d /c "${shows('theirs')}"`, DIR: dir }, 60_000)).toMatchObject({ status: 0, stderr: '' })
+        expect(await runPowershellAsync(create, { LINE: 'powershell.exe -NoProfile -Command "ping -n 3 127.0.0.1 >$null; \'ended\' > other"', DIR: dir }, 60_000))
+          .toMatchObject({ status: 0, stderr: '' })
+        await ended('theirs')
+        await ended('other')
+      })).toBe('')
+      // Both among the lines, not alone: the runner may log windows of its own.
+      expect(log.mock.calls.flat()).toEqual(expect.arrayContaining([
+        expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i),
+        expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of powershell\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i),
+      ]))
+    } finally {
+      log.mockRestore()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    }
   })
 })

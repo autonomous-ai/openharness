@@ -1,0 +1,23 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/work/made-up/projects/real[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mhello there[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mChurned for 0s · done 9:27 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mWAIT8 DO:Bash {"command":"date >> ran.txt","description":"write the date"}[39m
+[49m
+  [38;5;248mDid not run [1m1[0m[38;5;248m call[39m
+[38;5;248m  ⎿  $ date >> ran.txt[39m
+[38;5;248m  ⎿  Interrupted · What should Claude do instead?[39m
+
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[39m❯ half a made-up sentence[7m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+
+[39m  [38;5;248m⏸ manual mode on[39m

@@ -1,0 +1,9 @@
+{
+  "name": "harbour-tides",
+  "version": "0.6.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "fetch-tide": "node scripts/fetch-tide.js"
+  }
+}

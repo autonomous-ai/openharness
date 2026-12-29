@@ -161,7 +161,6 @@ void main() {
         ownerAccountId: 'u-alice',
         ownerEmail: 'alice@example.com',
         ownerMachineId: 'ma',
-        leader: null,
         members: const [],
         harnesses: [
           h('x1', 'Fix login test'),
@@ -201,7 +200,6 @@ void main() {
       ownerAccountId: 'u-alice',
       ownerEmail: 'alice@example.com',
       ownerMachineId: 'ma',
-      leader: null,
       members: const [],
       harnesses: hs,
       invites: const [],

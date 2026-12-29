@@ -4,15 +4,25 @@ import type { TurnState } from '../../lib/normalize.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { createSessionNormalizers } from '../transcripts/normalizers.js'
 import { noOtherStreams } from '../../testing/otherStreams.js'
-import { createTurnHooks, HOOK_SILENCE_MS, HOOKS_KEPT, STOP_HOOK_GRACE_MS, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX, type TurnHookDeps } from './turnHooks.js'
+import { createTurnHooks, FIRST_STOP_MS, HOOK_SILENCE_MS, HOOKS_KEPT, STOP_HOOK_GRACE_MS, type TurnHookDeps, type TurnHooks } from './turnHooks.js'
+import { SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX, WRITES_WAIT_MS } from '../../engines/kit/runningSubagents.js'
 import { engineHooks } from '../../engines/hooks.js'
+import { STOP_RULES } from '../../engines/otherEngines.js'
+import { live as claudeLive } from '../../engines/claude/live.js'
 import { live as codexLive } from '../../engines/codex/live.js'
 import type { HookTurnContext } from '../../engines/facets/hooks.js'
+import type { ScreenReading } from '../../engines/facets/screen.js'
 import type { LiveEvent } from '../../engines/kit/events.js'
-import { TurnActivity } from '../../lib/turnActivity.js'
+import { inspectCloseActivity } from '../../lib/closeAgentService.js'
+import { TurnActivity, WORK_EVIDENCE_MS } from '../../lib/turnActivity.js'
+import type { TranscriptRead } from '../transcripts/ingest.js'
+import { createTurnActivity } from './activity.js'
+import { createHeartbeats } from './heartbeats.js'
 
 const END: LiveEvent[] = [{ type: 'turn_ended', payload: {} }]
 const ABORT: LiveEvent[] = [{ type: 'turn_ended', payload: { aborted: true } }]
+/** A failed turn's end: aborted, so no recap follows, and failed, so the apps say so (#6170). A stopped one is ABORT. */
+const FAILED: LiveEvent[] = [{ type: 'turn_ended', payload: { aborted: true, error: true } }]
 
 /** Another engine's parser, in its worker, with the turn calls the hooks make of its stream (core/engines/otherStreams.ts). */
 const engineState = (turnOpen = true) => {
@@ -26,7 +36,8 @@ const engineState = (turnOpen = true) => {
 }
 
 function setup(engine: string, over: Partial<TurnHookDeps> = {}) {
-  const normalizers = createSessionNormalizers(noOtherStreams(), { held: () => false, closed: () => {}, forget: () => {} })
+  let hooks!: TurnHooks
+  const normalizers = createSessionNormalizers(noOtherStreams(), { open: id => hooks.open(id), closed: () => {}, forget: () => {} })
   const states = new Map<string, ReturnType<typeof engineState>>()
   const others = {
     get: (id: string) => states.get(id) as never,
@@ -44,15 +55,17 @@ function setup(engine: string, over: Partial<TurnHookDeps> = {}) {
     emit: vi.fn(),
     drain: vi.fn(async () => {}),
     announceTurnAborted: vi.fn(),
-    armAgyIdleWatch: vi.fn(),
-    clearAgyIdleWatch: vi.fn(),
+    armWaitWatch: vi.fn(),
+    clearWaitWatch: vi.fn(),
     mirror: { noteEngineStopped: vi.fn() },
-    turnActivity: { withdraw: vi.fn() },
+    turnActivity: { withdraw: vi.fn(), snapshot: vi.fn() },
     tell: vi.fn(),
     awaitDialog: vi.fn(),
+    startHeartbeat: vi.fn(),
     ...over,
   }
-  return { deps, normalizers, others, states, hooks: createTurnHooks(deps) }
+  hooks = createTurnHooks(deps)
+  return { deps, normalizers, others, states, hooks }
 }
 
 // Existing hook scenarios control transcript arrival without exposing mutable state through the port.
@@ -339,19 +352,29 @@ describe('turn hooks', () => {
         run.hooks.onTurnStop({ sessionId: 's1', status: 'error' })
         await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
         expect(run.deps.announceTurnAborted).toHaveBeenCalledWith('s1', engine, expect.stringContaining('ended the turn early'))
-        expect(run.deps.emit).toHaveBeenCalledWith('s1', ABORT)
+        expect(run.deps.emit).toHaveBeenCalledWith('s1', FAILED)
+      })
+
+      it(`${engine}: marks only the end failed, not what closes before it`, async () => {
+        const run = setup(engine)
+        const normalizer = engineState()
+        normalizer.abortTurn.mockImplementation(() => { normalizer.turnOpen = false; return [...TEXT, ...ABORT] })
+        put(run, normalizer)
+        run.hooks.onTurnStop({ sessionId: 's1', status: 'error' })
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        expect(run.deps.emit).toHaveBeenCalledWith('s1', [...TEXT, ...FAILED])
       })
     }
 
-    it('agy: a Stop that waits for sub-agents arms the backstop and closes nothing; any other clears it', async () => {
+    it('agy: a Stop that says it still waits arms the watch agy declares and closes nothing; any other clears it', async () => {
       const run = setup('agy')
       put(run, engineState())
       run.hooks.onTurnStop({ sessionId: 's1', status: 'waiting' })
-      expect(run.deps.armAgyIdleWatch).toHaveBeenCalledWith('s1')
+      expect(run.deps.armWaitWatch).toHaveBeenCalledWith('s1', STOP_RULES.agy!.backstop)
       expect(run.deps.drain).not.toHaveBeenCalled()
       vi.spyOn(console, 'log').mockImplementation(() => {})
       run.hooks.onTurnStop({ sessionId: 's1' })
-      expect(run.deps.clearAgyIdleWatch).toHaveBeenCalledWith('s1')
+      expect(run.deps.clearWaitWatch).toHaveBeenCalledWith('s1')
       await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
       expect(run.deps.emit).toHaveBeenCalledWith('s1', END)
     })
@@ -408,7 +431,7 @@ describe('turn hooks', () => {
       run.hooks.onTurnStop({ sessionId: 's1', status: 'error' })
       await vi.advanceTimersByTimeAsync(0)
       expect(run.deps.announceTurnAborted).toHaveBeenCalledWith('s1', 'grok', 'Grok ended the turn with an error')
-      expect(run.deps.emit).toHaveBeenCalledWith('s1', ABORT)
+      expect(run.deps.emit).toHaveBeenCalledWith('s1', FAILED)
       // With no stream there is nothing of it to close.
       run.states.delete('s1')
       run.hooks.onTurnStop({ sessionId: 's1', status: 'error' })
@@ -489,8 +512,8 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
   const stopRule = it.runIf(engine === 'claude')
 
   /** A session whose engine has sent one Stop in this daemon run, with nothing emitted since. */
-  const hookDriven = async () => {
-    const run = setup(engine)
+  const hookDriven = async (over: Partial<TurnHookDeps> = {}) => {
+    const run = setup(engine, over)
     run.hooks.onTurnStop({ sessionId: 's1' })
     await vi.advanceTimersByTimeAsync(0)
     vi.mocked(run.deps.emit).mockClear()
@@ -509,7 +532,7 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     run.hooks.transcript('s1', END, { turn: { ...turn } })
   }
 
-  it('an engine that has sent no Stop (one older than the event, or its first turn): every read goes on as it came, the same array', () => {
+  it('a session none of whose hooks came in this daemon run (an engine older than the event, or one running before the daemon): every read goes on as it came, the same array', () => {
     const { deps, hooks } = setup(engine)
     hooks.transcript('s1', END, { turn: turnOf('t1') })
     hooks.transcript('s1', TEXT, { replay: true })
@@ -517,10 +540,62 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     expect(vi.mocked(deps.emit).mock.calls).toEqual([['s1', END], ['s1', TEXT, { replay: true }], ['s1', START, { resumed: true }]])
     expect(vi.mocked(deps.emit).mock.calls[0][1]).toBe(END)
     expect(hooks.held('s1')).toBe(false)
-    // A prompt hook alone proves nothing about the Stop.
+  })
+
+  // A Codex Stop closes nothing (R2): its prompt hook says nothing of how its turns end.
+  it.runIf(engine === 'codex')('a prompt hook alone leaves its turns to their reads', () => {
+    const { deps, hooks } = setup(engine)
     hooks.onPromptHook('s1', 1_000)
     hooks.transcript('s1', END, { turn: turnOf('t1') })
-    expect(deps.emit).toHaveBeenLastCalledWith('s1', END)
+    expect(deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+    expect(hooks.withheld('s1')).toBe(false)
+  })
+
+  // #5620: a pane's first turn, the main case a 401 "run /login" on its first prompt, rang as finished and not as
+  // failed: its turns ended by hook only from its first Stop, so that turn's end went on before its StopFailure came.
+  /** A session whose engine has run its prompt hook alone in this daemon run, its first turn read to its end. */
+  const firstTurn = () => {
+    const run = setup(engine)
+    run.hooks.onPromptHook('s1', 1_000)
+    run.hooks.transcript('s1', [...START, ...TEXT, ...END], { turn: turnOf('t1', 1_100) })
+    return run
+  }
+  stopRule('a first turn, only its prompt hook heard: its end waits for its StopFailure, which rings it failed, once', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const run = firstTurn()
+    expect(run.hooks.held('s1')).toBe(true)
+    run.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'authentication_failed', firedAt: 2_000 })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(vi.mocked(run.deps.emit).mock.calls).toEqual([['s1', [...START, ...TEXT]], ['s1', FAILED]])
+    expect(run.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'Signed out: run /login')
+    expect(vi.mocked(run.deps.announceTurnAborted).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(run.deps.emit).mock.invocationCallOrder[1])
+  })
+
+  stopRule('a first turn, only its prompt hook heard: its Stop ends it once, as finished', async () => {
+    const run = firstTurn()
+    run.hooks.onTurnStop({ sessionId: 's1', firedAt: 2_000 })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(vi.mocked(run.deps.emit).mock.calls).toEqual([['s1', [...START, ...TEXT]], ['s1', END]])
+    expect(run.deps.announceTurnAborted).not.toHaveBeenCalled()
+  })
+
+  // An engine that sends no Stop (its hooks half installed, or a release without one) ends its turns from the transcript
+  // as before (e2e/hookStatus.e2e.ts): with only its prompt hooks heard, an end waits FIRST_STOP_MS for its Stop, not the
+  // 2 minutes (R6) of a session whose Stops come, and so does each later turn's.
+  stopRule('turns whose Stop never comes, only prompt hooks heard: each end goes on at the first beat FIRST_STOP_MS after it was read', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const run = firstTurn()
+    vi.advanceTimersByTime(FIRST_STOP_MS - 1); run.hooks.beat('s1')
+    expect(run.hooks.held('s1')).toBe(true)
+    vi.advanceTimersByTime(1); run.hooks.beat('s1')
+    expect(vi.mocked(run.deps.emit).mock.calls).toEqual([['s1', [...START, ...TEXT]], ['s1', END]])
+    expect(run.hooks.held('s1')).toBe(false)
+    run.hooks.onPromptHook('s1', 3_000)
+    run.hooks.transcript('s1', [...START, ...END], { turn: turnOf('t2', 3_100) })
+    vi.advanceTimersByTime(FIRST_STOP_MS); run.hooks.beat('s1')
+    expect(vi.mocked(run.deps.emit).mock.calls.slice(2)).toEqual([['s1', START], ['s1', END]])
+    expect(log.mock.calls.map(call => String(call[0]))).toEqual(Array(2).fill('[turn] s1 ended by its transcript · no Stop in 5 s'))
   })
 
   stopRule('a normal turn: its end is read and held, the turn reads open, and its Stop delivers it once', async () => {
@@ -785,6 +860,105 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     expect(run.deps.emit).toHaveBeenCalledTimes(2)
   })
 
+  // #5620: a pane's Claude Code turn that ended on an API error drew a finished tile and never rang as failed. Its
+  // failure takes every other pane engine's path: one error card, then the turn's end aborted, so no recap follows.
+  /** The card went out once, with those words, before the turn's one end. */
+  const cardThenEnd = (run: ReturnType<typeof setup>, words: string) => {
+    expect(run.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', words)
+    expect(vi.mocked(run.deps.announceTurnAborted).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(run.deps.emit).mock.invocationCallOrder[0])
+  }
+  stopRule('a StopFailure of an API error: its card, then its end aborted, held, read after it or force-closed', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const held = await hookDriven()
+    held.hooks.transcript('s1', END, { turn: turnOf('t1') })
+    held.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error' })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(held.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', FAILED)
+    cardThenEnd(held, 'API overloaded or down')
+    // Its end read after it, by the turn open as it came.
+    const late = await hookDriven()
+    const turn = parse(late, 't1')
+    late.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'authentication_failed' })
+    await vi.advanceTimersByTimeAsync(200)
+    end(late, turn)
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(late.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', FAILED)
+    cardThenEnd(late, 'Signed out: run /login')
+    // Its end read after it, by the time it ran, when none of its turn was read yet.
+    const unread = await hookDriven()
+    unread.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error', firedAt: 3_000 })
+    await vi.advanceTimersByTimeAsync(0)
+    unread.hooks.transcript('s1', [...START, ...TEXT, ...END], { turn: turnOf('t1', 2_000) })
+    expect(unread.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', [...START, ...TEXT, ...FAILED])
+    cardThenEnd(unread, 'API overloaded or down')
+    // A later turn's end is not that failure's: it is held for its own Stop.
+    unread.hooks.transcript('s1', [...START, ...END], { turn: turnOf('t2', 4_000) })
+    expect(unread.deps.emit).toHaveBeenLastCalledWith('s1', START)
+    expect(unread.deps.announceTurnAborted).toHaveBeenCalledOnce()
+    // None read within the grace: force-closed.
+    const wedged = await hookDriven()
+    const open = parse(wedged, 't1')
+    wedged.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'model_not_found' })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(open.turnOpen).toBe(false)
+    expect(wedged.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', FAILED)
+    cardThenEnd(wedged, 'API error')
+    // Subagents run: a failure ends the turn all the same.
+    const lead = await hookDriven()
+    lead.hooks.onSubagent({ sessionId: 's1', started: true })
+    lead.hooks.transcript('s1', END, { turn: turnOf('t1') })
+    lead.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error' })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(lead.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', FAILED)
+    cardThenEnd(lead, 'API overloaded or down')
+  })
+
+  // A Stop, the first hook of its session this daemon run heard (its turn began before the daemon did), finds its turn's
+  // end gone on already, as no end was held for a Stop yet:
+  // its recap rings that turn, and a card after it would ring it a second time and draw a turn over as one still to
+  // start. Nor does a failure about an earlier turn touch the turn open now.
+  stopRule('a StopFailure whose end went on before it, or about an earlier turn: no card, and nothing more ends', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    for (const firedAt of [3_000, undefined]) {
+      const gone = setup(engine)
+      const turn = parse(gone, 't1', 2_000)
+      end(gone, turn)
+      gone.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'unknown', firedAt })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+      expect(gone.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      expect(gone.deps.announceTurnAborted).not.toHaveBeenCalled()
+    }
+    const earlier = await hookDriven()
+    earlier.hooks.onPromptHook('s1', 2_000)
+    const next = parse(earlier, 't2', 2_500)
+    earlier.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error', firedAt: 1_000 })
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+    expect(next.turnOpen).toBe(true)
+    end(earlier, next)
+    expect(earlier.deps.emit).not.toHaveBeenCalled()
+    expect(earlier.deps.announceTurnAborted).not.toHaveBeenCalled()
+  })
+
+  // A quota stop keeps its own row (the harness-device plugin's quota report), and a hook too old to say the kind says
+  // nothing of one.
+  stopRule('a Stop, a quota StopFailure and one with no kind: no card, and the end as before', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    for (const stop of [{}, { status: 'error', reason: 'rate_limit' }, { status: 'error' }]) {
+      const held = await hookDriven()
+      held.hooks.transcript('s1', END, { turn: turnOf('t1') })
+      held.hooks.onTurnStop({ sessionId: 's1', ...stop })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+      expect(held.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      const wedged = await hookDriven()
+      parse(wedged, 't1')
+      wedged.hooks.onTurnStop({ sessionId: 's1', ...stop })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+      expect(wedged.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      expect([held, wedged].flatMap(run => vi.mocked(run.deps.announceTurnAborted).mock.calls)).toEqual([])
+    }
+  })
+
   stopRule('a Stop heard twice, or two at once, ends the turn once', async () => {
     const run = await hookDriven()
     run.hooks.transcript('s1', END, { turn: turnOf('t1') })
@@ -1014,6 +1188,7 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     it('a wait hook run before the latest prompt hook opens nothing', () => {
       const run = waiting()
       run.hooks.onPromptHook('s1', 3_000)
+      parse(run, 't1')
       run.hooks.onWait({ sessionId: 's1', firedAt: 2_000 })
       expect(run.lease.snapshot('s1')!.state).toBe('working')
       expect(run.deps.tell).not.toHaveBeenCalled()
@@ -1096,6 +1271,17 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
       subagent(run, false)
       run.hooks.onTurnStop({ sessionId: 's1' }); await vi.runAllTimersAsync()
       expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+    })
+
+    // The core names the shell of an engine killed now: its turn is open and nothing of it is held (#5545).
+    it('a foreground subagent at work, the lead\'s end not read: nothing is held', async () => {
+      const run = await hookDriven()
+      parse(run, 't1')
+      subagent(run, true)
+      expect(run.hooks.atWork('s1')).toBe(true)
+      expect(run.hooks.held('s1')).toBe(false)
+      // Its turn's heartbeat runs already.
+      expect(run.deps.startHeartbeat).not.toHaveBeenCalled()
     })
 
     it('a Stop that beats the lead\'s end while one runs does not close its turn after the grace', async () => {
@@ -1213,6 +1399,201 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
       expect(run.hooks.atWork('s1')).toBe(true)
       subagent(run, false)
       expect(run.hooks.atWork('s1')).toBe(false)
+    })
+  })
+
+  // Claude Code names its subagents, and at each Stop what runs (#6054). A subagent's end comes to its lead as a prompt,
+  // which counted none: a lead was told finished while the others worked on.
+  describe.runIf(engine === 'claude')('subagents by id', () => {
+    const lines = (log: { mock: { calls: unknown[][] } }) => log.mock.calls.map(call => String(call[0]))
+    const T = 1_000_000
+    /** A lead whose hooks say ids and times, [at] milliseconds after its first. */
+    const leading = async () => {
+      vi.setSystemTime(T + 100_000)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const run = await hookDriven({ resolve: (id) => id === 's1'
+        ? ({ agentId: 'a1', sessionId: 's1', engine, transcriptPath: '/p/s1.jsonl' } as RegisteredSession) : undefined })
+      return { ...run, log,
+        start: (subagentId: string, at: number) => run.hooks.onSubagent({ sessionId: 's1', started: true, subagentId, firedAt: T + at }),
+        stopped: (subagentId: string, at: number) => run.hooks.onSubagent({ sessionId: 's1', started: false, subagentId, firedAt: T + at }),
+        prompt: (at: number) => run.hooks.onPromptHook('s1', T + at),
+        /** The lead's turn ends in its transcript, and its Stop comes, naming [ids]. */
+        stop: async (at: number, ids?: string[], unnamed?: true) => {
+          run.hooks.transcript('s1', END, { turn: turnOf(`t${at}`) })
+          run.hooks.onTurnStop({ sessionId: 's1', firedAt: T + at, ...(ids ? { running: { ids, ...(unnamed ? { unnamed } : {}) } } : {}) })
+          await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+        } }
+    }
+    const open = (run: Awaited<ReturnType<typeof leading>>) => {
+      expect(run.deps.emit).not.toHaveBeenCalled()
+      expect(run.hooks.held('s1')).toBe(true)
+      expect(run.hooks.atWork('s1')).toBe(true)
+    }
+    const ended = (run: Awaited<ReturnType<typeof leading>>) => {
+      expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      expect(run.hooks.atWork('s1')).toBe(false)
+    }
+
+    it('a prompt while a subagent runs, then its Stop: open until the Stop that lists none', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2, ['a']); open(run)
+      run.prompt(3)
+      expect(run.hooks.atWork('s1')).toBe(true)
+      // The end held for the first answer goes on with the next turn's start right behind it, as before.
+      run.hooks.transcript('s1', START, { turn: turnOf('t3') })
+      expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', [...END, ...START])
+      vi.mocked(run.deps.emit).mockClear()
+      await run.stop(4, ['a']); open(run)
+      run.stopped('a', 5); run.prompt(6); await run.stop(7, []); ended(run)
+    })
+
+    it('a late failure of the turn before leaves this turn\'s subagents at work', async () => {
+      const run = await leading()
+      run.prompt(2); run.start('a', 3)
+      run.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'rate_limit', firedAt: T + 1 })
+      expect(run.hooks.atWork('s1')).toBe(true)
+    })
+
+    it('a prompt that lands after its own turn\'s subagent started, with no list: open until that subagent stops', async () => {
+      const run = await leading()
+      run.start('a', 2); run.prompt(1)
+      await run.stop(3); open(run)
+      run.stopped('a', 4); await run.stop(5); ended(run)
+    })
+
+    it('two subagents, the first one\'s notice, then the Stop: open while the second works', async () => {
+      const run = await leading()
+      run.start('a', 1); run.start('b', 2); await run.stop(3, ['a', 'b'])
+      run.stopped('a', 4); run.prompt(5); await run.stop(6, ['b']); open(run)
+      run.stopped('b', 7); run.prompt(8); await run.stop(9, []); ended(run)
+    })
+
+    it('a subagent that was killed sends no stop: the Stop with an empty list ends the turn', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2, ['a']); open(run)
+      await run.stop(3, []); ended(run)
+    })
+
+    it('a stop taken before its start, and a Stop\'s list taken before a later start', async () => {
+      const run = await leading()
+      run.stopped('a', 2); run.start('a', 1)
+      expect(run.hooks.atWork('s1')).toBe(false)
+      run.start('b', 5); await run.stop(4, []); open(run)
+      run.stopped('b', 6); await run.stop(7, []); ended(run)
+    })
+
+    it('a workflow, listed alone: open past a prompt, and between two of its agents', async () => {
+      const run = await leading()
+      run.start('of-it', 1); await run.stop(2, ['flow'], true); open(run)
+      run.prompt(3); await run.stop(4, ['flow'], true); open(run)
+      run.stopped('of-it', 5); await run.stop(6, ['flow'], true); open(run)
+      await run.stop(7, []); ended(run)
+    })
+
+    it('an entry of a type it does not know, an agent started: open until that agent stops', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2, [], true); open(run)
+      run.prompt(3); await run.stop(4, [], true); open(run)
+      run.stopped('a', 5); await run.stop(6, [], true); ended(run)
+    })
+
+    it('only a monitor or a command runs: the Stop ends the turn', async () => {
+      const run = await leading()
+      await run.stop(1, []); ended(run)
+    })
+
+    it('no list, from an older version: a prompt clears them, and the Stop ends the turn', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2); open(run)
+      run.prompt(3); await run.stop(4); ended(run)
+    })
+
+    // The person and the switch must see the failure, though its subagent runs on.
+    it('a limit or an error while a subagent runs: told once, at once, and the agent reads no work', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2, ['a']); open(run)
+      run.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'rate_limit', firedAt: T + 3 })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+      expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      expect(run.hooks.withheld('s1')).toBe(true)
+      expect(run.hooks.atWork('s1')).toBe(false)
+      // Its end opens a new turn, which reads working and ends by its own Stop.
+      run.stopped('a', 4); run.prompt(5)
+      vi.mocked(run.deps.emit).mockClear()
+      const turn = parse(run, 't5')
+      expect(run.hooks.withheld('s1')).toBe(false)
+      turn.turnOpen = false
+      await run.stop(6, []); ended(run)
+    })
+
+    describe('at the 10-minute limit', () => {
+      const reads = () => vi.spyOn(engineHooks.claude, 'subagentsWroteAt')
+      /** A lead open with one subagent, 10 minutes silent. */
+      const silent = async () => {
+        const run = await leading()
+        run.start('a', 1); await run.stop(2, ['a']); run.log.mockClear()
+        vi.advanceTimersByTime(SUBAGENT_TIMEOUT_MS)
+        return run
+      }
+
+      it('its transcript grows: open, and the limit counts from that write', async () => {
+        const read = reads(), run = await silent()
+        const wrote = Date.now() - 60_000
+        read.mockResolvedValueOnce(wrote)
+        run.hooks.beat('s1'); run.hooks.beat('s1')
+        expect(read).toHaveBeenCalledExactlyOnceWith('/p/s1.jsonl', ['a'])
+        await vi.advanceTimersByTimeAsync(0); open(run)
+        vi.advanceTimersByTime(SUBAGENT_TIMEOUT_MS - 60_000 - 1); run.hooks.beat('s1')
+        expect(read).toHaveBeenCalledOnce()
+        read.mockResolvedValueOnce(wrote)
+        vi.advanceTimersByTime(1); run.hooks.beat('s1'); await vi.advanceTimersByTimeAsync(0)
+        expect(read).toHaveBeenCalledTimes(2)
+        ended(run)
+      })
+
+      it('its transcript still, or none: ends, with one line', async () => {
+        const read = reads(), run = await silent()
+        read.mockResolvedValueOnce(undefined)
+        run.hooks.beat('s1')
+        expect(run.deps.emit).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(0); ended(run)
+        expect(lines(run.log)).toEqual(['[turn] s1 subagent count reset · no hook or progress in 10 min'])
+      })
+
+      it('a read that hangs for good: its turn ends after the wait, and the next turn at its own limit, with no other read', async () => {
+        const read = reads(), run = await silent()
+        read.mockReturnValue(new Promise(() => {}))
+        run.hooks.beat('s1'); await vi.advanceTimersByTimeAsync(WRITES_WAIT_MS); ended(run)
+        vi.mocked(run.deps.emit).mockClear()
+        run.prompt(3); run.start('b', 4); await run.stop(5, ['b']); open(run)
+        vi.advanceTimersByTime(SUBAGENT_TIMEOUT_MS)
+        run.hooks.beat('s1'); ended(run)
+        expect(read).toHaveBeenCalledOnce()
+      })
+
+      it.each<[string, (run: Awaited<ReturnType<typeof leading>>) => void]>([
+        ['a hook', (run) => run.start('b', 10)],
+        ['a prompt', (run) => run.prompt(10)],
+        ['progress', (run) => run.hooks.transcript('s1', TEXT)],
+      ])('%s during the read: its answer is dropped', async (_, moves) => {
+        const read = reads(), run = await silent()
+        let answer!: (at?: number) => void
+        read.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+        run.hooks.beat('s1'); moves(run); answer()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(run.hooks.atWork('s1')).toBe(true)
+        expect(run.hooks.held('s1')).toBe(true)
+      })
+
+      it('its session forgotten during the read: nothing more', async () => {
+        const read = reads(), run = await silent()
+        let answer!: (at?: number) => void
+        read.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+        run.hooks.beat('s1'); run.hooks.forget('s1'); answer()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(run.deps.emit).not.toHaveBeenCalled()
+        expect(run.log).not.toHaveBeenCalled()
+      })
     })
   })
 
@@ -1387,7 +1768,9 @@ it('rejects delayed engine emissions after its binding changes, even if the hold
     run.hooks.transcript('s1', END, { turn: { identity: 't1', turnOpen: false, continued: false } })
     row.evidenceRevision = 2
     context.emit('s1', [{ type: 'turn_ended', payload: {} }])
-    expect(context.deliverHeldEnd('s1')).toBe(false)
+    expect(context.deliverHeldEnd('s1', 'API error')).toBe(false)
+    context.announceTurnAborted('s1', 'API error')
+    expect(run.deps.announceTurnAborted).not.toHaveBeenCalled()
     expect(holdStop).toHaveBeenCalledWith(row, true)
     expect(run.deps.emit).not.toHaveBeenCalled()
     expect(run.hooks.held('s1')).toBe(true)
@@ -1408,4 +1791,600 @@ it.each([
     expect(afterStop).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', engine }))
     expect(state.turnOpen).toBe(false)
   } finally { vi.useRealTimers() }
+})
+
+// Claude Code hands its lead each subagent's end as a prompt that opens no turn, so what the lead writes then comes after its
+// turn's end was read. It read Idle in the middle of a command, 2 minutes after that subagent's end (#6121).
+describe('a lead that works on after a subagent ends', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(Date.parse('2026-12-24T12:22:00Z')) })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  const record = (type: 'user' | 'assistant', content: unknown, stop?: string, more = {}) =>
+    JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content, ...(stop ? { stop_reason: stop } : {}) }, ...more })
+  const ESC = '[Request interrupted by user]'
+
+  /** A lead as the daemon follows it: the real parser, turn table, turn hooks, heartbeats and work lease. [history] is what
+   *  its transcript held when the daemon started: an attach folds it and sends none of it (core/transcripts/attach.ts). */
+  const follow = (history: string[] = []) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const row = { agentId: 'a1', sessionId: 's1', engine: 'claude', active: true,
+      processIdentity: { pid: 1, startMarker: 'a', executable: 'claude' } } as RegisteredSession
+    const resolve = (id: string) => id === 's1' ? row : undefined
+    const told: LiveEvent[] = [], rests: string[] = [], cards: string[] = []
+    /** Its pane's sign of work, which moves whenever it is read, or stands still, and how often it was read. */
+    const pane = { moves: true, reads: 0 }
+    const parser = claudeLive.create(row)
+    for (const line of history) parser.ingest(line)
+    let hooks!: TurnHooks, beats!: ReturnType<typeof createHeartbeats>, spinner = 0
+    const normalizers = createSessionNormalizers(noOtherStreams(), { open: id => hooks.open(id), closed: id => hooks.closed(id), forget: id => hooks.forget(id) })
+    normalizers.liveParsers.set('s1', parser)
+    const { turnActivity, runtimeActivity } = createTurnActivity({
+      readScreen: async () => ({ activity: { indicator: `${pane.moves ? ++spinner : spinner}` }, stoppedGoal: false }) as unknown as ScreenReading,
+      terminals: { capture: async () => { pane.reads++; return { state: 'succeeded', value: 'pane' } } },
+      bySession: resolve, sessionTurnOpen: normalizers.sessionTurnOpen, drain: async () => {}, nativeActivity: async () => 'unknown',
+      withheld: id => hooks.withheld(id), atWork: id => hooks.atWork(id), claimed: id => beats.watchClaim(id),
+    })
+    beats = createHeartbeats({
+      bySession: resolve, sessionTurnOpen: normalizers.sessionTurnOpen, agentIdFor: () => 'a1', runtimeActivity, turnActivity,
+      mirror: { heartbeat: () => false }, turns: { beat: id => hooks.beat(id) },
+      clients: { send: (frame) => {
+        const { state } = (frame.payload as { activity: { state: string } }).activity
+        if (state !== 'working') rests.push(`${new Date().toISOString().slice(11, 19)} told ${state}`)
+      } },
+    })
+    hooks = createTurnHooks({
+      resolve, normalizers, others: { get: () => undefined } as unknown as TurnHookDeps['others'], drain: async () => {},
+      emit: (id, events, opts) => {
+        for (const event of events) {
+          told.push(event)
+          turnActivity.observe(id, event.type, !!opts?.replay)
+          if (event.type === 'turn_started') beats.startHeartbeat(id)
+        }
+      },
+      announceTurnAborted: (_id, _engine, card) => { cards.push(card) },
+      armWaitWatch: vi.fn(), clearWaitWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
+      turnActivity, tell: beats.tell, awaitDialog: vi.fn(), startHeartbeat: beats.startHeartbeat,
+    })
+    const read = (line: string, how: TranscriptRead = {}) => {
+      const { events, at, over } = parser.ingest(line)
+      hooks.transcript('s1', events, { at, over, turn: parser.snapshot(), ...how })
+    }
+    /** What an account switch and `harness wait` ask of it before they act (core/agents/close.ts), its pane not read. */
+    const look = () => inspectCloseActivity(row, null, normalizers.sessionTurnState('s1'), false)
+    const state = () => turnActivity.snapshot('s1')?.state
+    /** [seconds] go by. Each one its row and that look are asked, and one that does not read working is kept in `rests`. */
+    const after = async (seconds: number) => {
+      for (let i = 0; i < seconds; i++) {
+        await vi.advanceTimersByTimeAsync(1_000)
+        if (state() !== 'working' || look() !== 'working') rests.push(`${new Date().toISOString().slice(11, 19)} ${state()} ${look()}`)
+      }
+    }
+    const run = {
+      row, hooks, normalizers, told, rests, cards, pane, read, look, state, after,
+      until: (time: string) => after((Date.parse(`2026-12-24T${time}Z`) - Date.now()) / 1_000),
+      ends: () => told.filter(event => event.type === 'turn_ended'),
+      turns: () => told.filter(event => event.type === 'turn_started').length,
+      prompt: (text = 'go') => { hooks.onPromptHook('s1', Date.now()); read(record('user', text)) },
+      call: (id: string, tool = 'Bash') => read(record('assistant', [{ type: 'tool_use', id, name: tool, input: {} }], 'tool_use')),
+      result: (id: string, of = {}) => read(record('user', [{ type: 'tool_result', tool_use_id: id, content: 'ok' }], undefined, of)),
+      says: (text = 'done') => read(record('assistant', [{ type: 'text', text }], 'end_turn')),
+      /** Its Stop, naming the subagents that run. */
+      stop: (ids: string[], firedAt = Date.now()) => hooks.onTurnStop({ sessionId: 's1', firedAt, running: { ids } }),
+      /** The API refuses its request (real 2.1.357): the error is its turn's last words, and a StopFailure comes for a Stop. */
+      refused: () => read(record('assistant', [{ type: 'text', text: 'API Error: 400' }], 'stop_sequence', { isApiErrorMessage: true })),
+      fails: (reason = 'unknown') => hooks.onTurnStop({ sessionId: 's1', status: 'error', reason, firedAt: Date.now() }),
+      esc: () => read(record('user', ESC)),
+      /** Harness's own Stop, whose Esc is read after it. */
+      cancel: () => { normalizers.closeTurns('s1'); run.esc() },
+      starts: (id: string) => hooks.onSubagent({ sessionId: 's1', started: true, subagentId: id, firedAt: Date.now() }),
+      stops: (id: string) => hooks.onSubagent({ sessionId: 's1', started: false, subagentId: id, firedAt: Date.now() }),
+      /** It runs a background subagent: its call is answered as it starts. */
+      agent: (id: string) => {
+        run.call(`call-${id}`, 'Agent'); run.starts(id)
+        run.result(`call-${id}`, { toolUseResult: { isAsync: true, status: 'async_launched', agentId: id } })
+      },
+      /** The lead is told a subagent's end: in a prompt that wakes it, its hook and then its record, or, at work, in an
+       *  attachment. */
+      hears: (id: string, by: 'prompt' | 'hook' | 'record' | 'attachment' = 'prompt') => {
+        const notice = `<task-notification>\n<tool-use-id>call-${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`
+        if (by === 'prompt' || by === 'hook') hooks.onPromptHook('s1', Date.now())
+        if (by === 'prompt' || by === 'record') read(record('user', notice))
+        if (by === 'attachment') read(JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: notice } }))
+      },
+      /** That subagent ends, and its notice wakes the lead. */
+      wakes: (id: string) => { run.stops(id); run.hears(id) },
+    }
+    return run
+  }
+  type Lead = ReturnType<typeof follow>
+  /** A lead whose one subagent has just ended, its own turn's end held since before. */
+  const woken = async (): Promise<Lead> => {
+    const run = follow()
+    run.prompt(); run.agent('a'); await run.after(2)
+    run.says('one runs'); run.stop(['a']); await run.after(10)
+    run.wakes('a')
+    expect(run.normalizers.sessionTurnOpen('s1')).toBe(true)
+    return run
+  }
+
+  it('as it happened: it works on through a 2-minute command and two more subagents, never idle, and one finish is told', async () => {
+    const run = follow()
+    await run.until('12:22:01'); run.rests.length = 0; run.prompt()
+    await run.until('12:22:02'); run.agent('a')
+    await run.until('12:22:04'); run.says('one runs'); run.stop(['a'])
+    await run.until('12:22:17'); run.wakes('a')
+    await run.until('12:22:20'); run.call('b1')
+    await run.until('12:22:22'); run.result('b1')
+    await run.until('12:22:28'); run.call('b2')
+    await run.until('12:24:31'); run.result('b2'); run.agent('b')
+    await run.until('12:25:24'); run.agent('c')
+    await run.until('12:26:44'); run.says('two run'); run.stop(['b', 'c'])
+    await run.until('12:28:00'); run.wakes('b'); await run.after(3); run.says('one runs'); run.stop(['c'])
+    await run.until('12:30:15'); run.wakes('c')
+    await run.until('12:30:20')
+    expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+    run.says(); run.stop([]); await run.after(2)
+    expect(run.ends()).toEqual(END)
+    expect(run.told.filter(event => event.type === 'turn_started')).toHaveLength(1)
+    expect(run.look()).not.toBe('working')
+    await run.after(600)
+    expect(run.ends()).toEqual(END)
+    expect(run.state()).toBe('idle')
+  })
+
+  it.each<[string, LiveEvent[]]>([
+    ['a subagent\'s call', [{ type: 'tool_start', payload: { id: 'sub', tool: 'Read', input: {}, parentToolUseId: 'call-a' } }]],
+    ['a subagent\'s result', [{ type: 'tool_end', payload: { id: 'sub', tool: 'Read', output: '', isError: false, summary: '', parentToolUseId: 'call-a' } }]],
+    ['a subagent\'s end', [{ type: 'subagent_finished', payload: { id: 'call-a', status: 'completed' } }]],
+    ['a result of a call made before its end', [{ type: 'tool_end', payload: { id: 'call-a', tool: 'Agent', output: '', isError: false, summary: '' } }]],
+    ['its thinking, and a title', [{ type: 'thinking_delta', payload: { content: 'hm', thinkingId: 't' } }, { type: 'thinking_title', payload: { thinkingId: 't', title: 'hm' } }]],
+    ['a compaction', [{ type: 'context_compact', payload: { message: 'compacted' } }]],
+    ['a record with no event (a token count, a title)', []],
+  ])('%s is not the lead at work: its lost Stop is counted as before', async (_, events) => {
+    const run = await woken(); run.pane.moves = false
+    await run.after(60); run.hooks.transcript('s1', events, { at: Date.now() })
+    await run.after(55); expect(run.ends()).toEqual([])
+    await run.after(10); expect(run.ends()).toEqual(END)
+  })
+
+  it('a lost Stop: 2 minutes from the last hook with nothing of its own written, else from the last it wrote', async () => {
+    const lost = async () => { const run = await woken(); run.pane.moves = false; return run }
+    const still = await lost()
+    await still.after(115); expect(still.ends()).toEqual([])
+    await still.after(10); expect(still.ends()).toEqual(END)
+    const words = await lost()
+    await words.after(60); words.says()
+    await words.after(115); expect(words.ends()).toEqual([])
+    await words.after(10); expect(words.ends()).toEqual(END)
+    const result = await lost()
+    result.call('b1'); await result.after(60); result.result('b1')
+    await result.after(115); expect(result.ends()).toEqual([])
+    await result.after(10); expect(result.ends()).toEqual(END)
+  })
+
+  it('minutes of thought, or of an answer being written: at work while its pane\'s sign moves, and its Stop ends it once', async () => {
+    const run = await woken()
+    await run.after(180)
+    expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+    run.says(); run.stop([]); await run.after(2)
+    expect(run.ends()).toEqual(END)
+  })
+
+  it('its heartbeat reads its pane once a beat, as any open turn\'s, and no file', async () => {
+    const files = vi.spyOn(engineHooks.claude, 'subagentsWroteAt')
+    const run = await woken(); run.call('b1'); run.pane.reads = 0
+    await run.after(300)
+    expect(run.pane.reads).toBe(60); expect(files).not.toHaveBeenCalled()
+  })
+
+  it('its pane\'s sign stands still: its Stop is lost, at the limit or as the last claim of work lapses', async () => {
+    const still = await woken(); still.pane.moves = false
+    await still.after(115); expect(still.ends()).toEqual([])
+    await still.after(10); expect(still.ends()).toEqual(END)
+    const later = await woken()
+    await later.after(180); later.pane.moves = false
+    await later.after(WORK_EVIDENCE_MS / 1_000 - 10); expect(later.ends()).toEqual([])
+    await later.after(20); expect(later.ends()).toEqual(END)
+  })
+
+  it('no Stop sent yet: its end goes on after 5 seconds, though its words just claimed work', async () => {
+    const run = follow()
+    run.prompt(); run.says(); await run.after(FIRST_STOP_MS / 1_000 + 5)
+    expect(run.ends()).toEqual(END)
+  })
+
+  it('a command longer than the limit: at work until its Stop, which ends it once', async () => {
+    const run = await woken()
+    run.call('b1'); run.call('b2'); await run.after(30); run.result('b1')
+    await run.after(900)
+    expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+    run.result('b2'); run.says(); run.stop([]); await run.after(2)
+    expect(run.ends()).toEqual(END)
+  })
+
+  it('a command longer than the subagents\' limit, one of their ends lost: the turn outlives their count', async () => {
+    const run = await woken()
+    run.starts('b'); run.call('b1')
+    await run.after(SUBAGENT_TIMEOUT_MS / 1_000 + 60)
+    expect(run.hooks.atWork('s1')).toBe(false)
+    expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+    run.result('b1'); run.stop([]); await run.after(2)
+    expect(run.ends()).toEqual(END)
+  })
+
+  describe('a command whose result is never written', () => {
+    /** Its command has run for longer than the limit. */
+    const stuck = async (): Promise<Lead> => {
+      const run = await woken()
+      run.call('b1'); await run.after(180)
+      expect(run.ends()).toEqual([])
+      return run
+    }
+    /** Its turn is over, told as [ends], and nothing of it is told later. */
+    const over = async (run: Lead, ends: LiveEvent[]) => {
+      expect(run.look()).not.toBe('working')
+      await run.after(600)
+      expect(run.ends()).toEqual(ends)
+      expect(run.state()).toBe('idle')
+    }
+
+    it('its Stop ends it', async () => {
+      const run = await stuck()
+      run.stop([]); await run.after(2)
+      expect(run.ends()).toEqual(END); await over(run, END)
+    })
+
+    // Esc runs no Stop hook, and the parser, whose turn ended before, has none to end.
+    it('an Esc ends it at once, aborted, and one before the lead wrote a word too', async () => {
+      const run = await stuck()
+      run.read(record('user', ESC))
+      expect(run.ends()).toEqual(ABORT); expect(run.state()).toBe('idle'); await over(run, ABORT)
+      const early = await woken()
+      early.read(record('user', ESC))
+      expect(early.ends()).toEqual(ABORT); await over(early, ABORT)
+    })
+
+    it('a cancel ends it, told nothing', async () => {
+      const run = await stuck()
+      run.normalizers.closeTurns('s1')
+      expect(run.look()).not.toBe('working'); expect(run.ends()).toEqual([])
+    })
+
+    it('the next prompt ends it, before its own turn starts', async () => {
+      const run = await stuck()
+      run.told.length = 0; run.prompt('next')
+      expect(run.told.map(event => event.type)).toEqual(['turn_ended', 'turn_started'])
+    })
+
+    it('its process gone: told as a turn it left open, and in a process restarted in its place its Stop is lost', async () => {
+      const run = await stuck()
+      // The core names the shell of an engine that died now (lib/retainExitedSession.ts).
+      expect(run.hooks.held('s1')).toBe(false)
+      run.row.processIdentity = { pid: 2, startMarker: 'b', executable: 'claude' }; run.pane.moves = false
+      await run.after(WORK_EVIDENCE_MS / 1_000 + 5); await over(run, END)
+    })
+  })
+
+  // An engine that leaves its pane now is told as stopped mid-turn, or not (#5545, lib/retainExitedSession.ts).
+  it('its end reads held while it rests, and not while it works on', async () => {
+    const run = await woken()
+    const held = () => run.hooks.held('s1')
+    expect(held()).toBe(true)
+    run.call('b1'); expect(held()).toBe(false)
+    run.result('b1'); expect(held()).toBe(false)
+    run.says(); expect(held()).toBe(true)
+    run.call('b2'); run.starts('b'); run.stop(['b']); expect(held()).toBe(true)
+  })
+
+  // Each hook is a process of its own: under load the Stop of the end before came after the lead was at work again.
+  it.each([['after', 0, 1], ['before', 1, 0]])('a late Stop of the end before, taken %s its first call: at work; its own ends it once', async (_, late, first) => {
+    const run = follow()
+    run.prompt(); run.agent('a'); await run.after(2)
+    run.says('one runs'); const ranAt = Date.now(); await run.after(10)
+    run.wakes('a'); await run.after(1)
+    if (first) run.call('b1')
+    run.stop(['a'], ranAt); await run.after(4)
+    if (late) run.call('b1')
+    await run.after(300)
+    expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+    run.result('b1'); run.says(); run.stop([]); await run.after(2)
+    expect(run.ends()).toEqual(END)
+  })
+
+  // The lead was writing its answer as a subagent ended: that Stop lists none, and Claude Code wakes it right after.
+  describe('a subagent that ends while its lead is at work', () => {
+    const writing: [string, (run: Lead) => Promise<void>][] = [
+      ['in its own turn', async run => { run.stops('a'); run.hears('a', 'attachment') }],
+      ['in a wrap-up', async run => { run.says('two run'); run.stop(['a', 'b']); await run.after(10); run.wakes('a'); run.call('b0'); run.result('b0') }],
+    ]
+    const ending = async (before: (run: Lead) => Promise<void>): Promise<Lead> => {
+      const run = follow()
+      run.prompt(); run.agent('a'); run.agent('b'); await run.after(2)
+      await before(run); expect(run.hooks.held('s1')).toBe(false)
+      run.stops('b'); await run.after(1); run.says()
+      return run
+    }
+
+    it.each(writing)('%s: the Stop before it is told ends nothing, and the one after ends the turn once', async (_, before) => {
+      const run = await ending(before)
+      run.stop([]); await run.after(1); run.hears('b'); await run.after(4)
+      run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect(run.ends()).toEqual(END)
+      await run.after(600); expect(run.ends()).toEqual(END)
+    })
+
+    it.each(writing)('%s, and it is told nothing after: its Stop ends the turn', async (_, before) => {
+      const run = await ending(before)
+      run.stop([]); await run.after(2); expect(run.ends()).toEqual(END)
+      // The next turn's waits for nothing.
+      run.prompt('next'); run.says(); run.stop([]); await vi.advanceTimersByTimeAsync(0)
+      expect(run.ends()).toEqual([...END, ...END])
+    })
+
+    it.each(writing)('%s, and it is woken but writes nothing: that Stop counts as lost', async (_, before) => {
+      const run = await ending(before); run.pane.moves = false
+      run.stop([]); await run.after(1); run.hears('b')
+      await run.after(110); expect(run.ends()).toEqual([])
+      await run.after(20); expect(run.ends()).toEqual(END)
+    })
+
+    // Real 2.1.357: that prompt comes 4 ms after the Stop, whose turn's last words can be read 200 ms after it.
+    it.each([['Stop, prompt, words'], ['prompt, Stop, words'], ['prompt, words, Stop']])('%s, as they are taken: at work, and told once', async (order) => {
+      const run = follow()
+      run.prompt(); run.agent('b'); await run.after(2)
+      run.stops('b'); await run.after(1)
+      const ranAt = Date.now(); await vi.advanceTimersByTimeAsync(4)
+      for (const taken of order.split(', ')) {
+        if (taken === 'Stop') run.stop([], ranAt)
+        else if (taken === 'prompt') run.hears('b', 'hook')
+        else { run.says(); run.hears('b', 'record') }
+        await vi.advanceTimersByTimeAsync(100)
+      }
+      await run.after(4); run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect(run.ends()).toEqual(END)
+    })
+
+    it('two that end together, the second told after it answered the first: at work, and told once', async () => {
+      const run = follow()
+      run.prompt(); run.agent('a'); run.agent('b'); await run.after(2)
+      run.says('two run'); run.stop(['a', 'b']); await run.after(10)
+      run.stops('a'); run.stops('b'); run.hears('a'); await run.after(3)
+      run.says('one is done'); run.stop([]); await run.after(1)
+      run.hears('b'); await run.after(4); run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect(run.ends()).toEqual(END)
+    })
+
+    it('the notice of one before it read again is not its own: its Stop still waits for that', async () => {
+      const run = await ending(writing[0][1])
+      run.hooks.transcript('s1', [{ type: 'subagent_finished', payload: { id: 'call-a', status: 'completed' } }], { replay: true })
+      run.stop([]); await run.after(1); run.hears('b'); await run.after(4)
+      expect(run.ends()).toEqual([])
+    })
+
+    it('told while it works: its Stop ends the turn with no wait', async () => {
+      const run = await ending(writing[0][1])
+      run.hears('b', 'attachment'); run.stop([]); await vi.advanceTimersByTimeAsync(0)
+      expect(run.ends()).toEqual(END)
+    })
+  })
+
+  it('read again, a call\'s result still answers it and an Esc still ends it, and its words are no new work', async () => {
+    const again: TranscriptRead = { replay: true }
+    const answered = await woken()
+    answered.call('b1'); await answered.after(180)
+    answered.hooks.transcript('s1', [{ type: 'tool_end', payload: { id: 'b1', tool: 'Bash', output: '', isError: false, summary: '' } }], again)
+    answered.pane.moves = false
+    await answered.after(115); expect(answered.ends()).toEqual([])
+    await answered.after(10); expect(answered.ends()).toEqual(END)
+    const words = await woken(); words.pane.moves = false
+    await words.after(60); words.hooks.transcript('s1', TEXT, again)
+    await words.after(65); expect(words.ends()).toEqual(END)
+    const esc = await woken()
+    esc.call('b1'); esc.hooks.transcript('s1', [], { ...again, over: true })
+    expect(esc.ends()).toEqual(ABORT); expect(esc.look()).not.toBe('working')
+  })
+
+  describe('subagents at work with no turn open', () => {
+    /** A lead whose turn is over and told. */
+    const rested = async (): Promise<Lead> => {
+      const run = follow()
+      run.prompt(); run.says(); run.stop([]); await run.after(60)
+      expect([run.ends(), run.state(), run.look()]).toEqual([END, 'idle', 'unknown'])
+      run.rests.length = 0
+      return run
+    }
+    /** At work by its first heartbeat, for good. */
+    const works = async (run: Lead) => {
+      expect(run.look()).toBe('working')
+      await run.after(5); run.rests.length = 0
+      await run.after(300); expect(run.rests).toEqual([])
+    }
+
+    it('they are an open turn; their end tells no finish, nor does the Stop after it', async () => {
+      const run = await rested()
+      run.starts('b'); await works(run)
+      run.stops('b'); expect(run.look()).not.toBe('working')
+      await run.after(WORK_EVIDENCE_MS / 1_000 + 5); expect(run.state()).toBe('idle')
+      run.says(); run.stop([]); await run.after(600)
+      expect(run.state()).toBe('idle'); expect(run.ends()).toEqual(END)
+    })
+
+    it('a Stop that names one too, and their limit ends them, told nothing', async () => {
+      const run = await rested()
+      run.stop(['b']); await works(run)
+      await run.after(SUBAGENT_TIMEOUT_MS / 1_000 - 300 + WORK_EVIDENCE_MS / 1_000 + 5)
+      expect([run.state(), run.look(), run.hooks.atWork('s1')]).toEqual(['idle', 'unknown', false])
+      expect(run.ends()).toEqual(END)
+    })
+
+    // Claude Code 2.1.358: an Esc kills a subagent its lead waits on, which sends no stop. One in the background runs on, and
+    // sends its own when it ends.
+    it.each<[string, (run: Lead) => void]>([
+      ['in its lead\'s turn', () => {}],
+      ['after its end, held for them', run => { run.says(); run.stop(['b']) }],
+    ])('an Esc %s: those in the background are work until their own end, and the one it waited on is gone', async (_, before) => {
+      const run = follow()
+      run.prompt(); run.agent('b'); before(run); run.call('call-c', 'Agent'); run.starts('c'); await run.after(5)
+      run.read(record('user', ESC)); expect(run.ends()).toEqual(ABORT)
+      await works(run)
+      run.stops('b'); expect(run.look()).not.toBe('working')
+      await run.after(600)
+      expect([run.state(), run.ends()]).toEqual(['idle', ABORT])
+    })
+
+    const wrapsUp = (run: Lead): void => { run.agent('a'); run.says('two run'); run.stop(['a', 'b']); run.wakes('a') }
+    // The turn it was launched in is over, told aborted, so nothing is held for the answer its end wakes the lead to.
+    it.each<[string, (run: Lead) => void]>([
+      ['an Esc', run => run.esc()],
+      ['a cancel, whose Esc is read after it', run => run.cancel()],
+      ['a failure', run => { run.refused(); run.fails() }],
+      ['a failure its hook tells first', run => { run.fails(); run.refused() }],
+      ['a failure that only its hook tells', run => run.fails()],
+      ['a failure of its lead\'s wrap-up', run => { wrapsUp(run); run.refused(); run.fails() }],
+      ['a failure of its lead\'s wrap-up that only its hook tells', run => { wrapsUp(run); run.fails() }],
+    ])('one outlives %s: its lead\'s answer to its end is a turn, at work to its Stop, and told once', async (_, stopped) => {
+      const run = follow()
+      run.prompt(); run.agent('b'); await run.after(5)
+      stopped(run); await run.after(60)
+      run.told.length = run.rests.length = 0
+      run.wakes('b'); run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect(run.ends()).toEqual(END); expect(run.look()).not.toBe('working')
+      expect(run.turns()).toBe(1)
+    })
+
+    it('one told after its lead\'s Stop closed the turn itself, its last words unread: that answer is a turn too', async () => {
+      const run = follow()
+      run.prompt(); run.agent('b'); await run.after(2)
+      run.stops('b'); run.stop([]); await run.after(5); expect(run.ends()).toEqual(END)
+      run.told.length = run.rests.length = 0
+      run.hears('b'); run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect([run.turns(), run.ends()]).toEqual([1, END])
+    })
+
+    it('each wake that fails too is a failed turn, told once: one a subagent, and no more', async () => {
+      const run = follow()
+      run.prompt(); run.agent('b'); run.agent('c'); await run.after(5)
+      run.refused(); run.fails(); await run.after(10)
+      for (const [id, turns] of [['b', 2], ['c', 3]] as const) {
+        run.wakes(id); await run.after(2); run.refused(); run.fails(); await run.after(10)
+        expect([run.turns(), run.ends().length, run.cards.length]).toEqual([turns, turns, turns])
+      }
+      await run.after(600)
+      expect(run.ends()).toEqual([...FAILED, ...FAILED, ...FAILED]); expect([run.state(), run.look()]).toEqual(['idle', 'unknown'])
+    })
+
+    it('an Esc with nothing of the lead\'s open or held: the same, told nothing', async () => {
+      const run = await rested()
+      run.stop(['b']); run.starts('c'); await run.after(5)
+      run.read(record('user', ESC)); await works(run)
+      run.stops('b'); expect(run.look()).not.toBe('working'); expect(run.ends()).toEqual(END)
+    })
+
+    it('a background one whose hook lands after its lead\'s call was answered is one still', async () => {
+      const run = follow()
+      run.prompt(); run.call('call-b', 'Agent')
+      run.result('call-b', { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'b' } }); run.starts('b'); await run.after(5)
+      run.read(record('user', ESC)); await works(run)
+    })
+
+    // Each hook is a process of its own: the start of one its lead waited on can come after the Esc that ended it is read, and
+    // it sends no stop. Counted, it was work for 10 minutes, and kept a switch waiting.
+    it.each<[string, (run: Lead) => void]>([
+      ['an Esc', () => {}],
+      ['a cancel, whose Esc is read after it', run => run.normalizers.closeTurns('s1')],
+    ])('one its lead waited on, its start taken after %s: no work', async (_, stopped) => {
+      const run = follow()
+      run.prompt(); run.call('call-c', 'Agent'); const ranAt = Date.now(); await run.after(1)
+      stopped(run); run.read(record('user', ESC))
+      run.hooks.onSubagent({ sessionId: 's1', started: true, subagentId: 'c', firedAt: ranAt })
+      expect(run.look()).not.toBe('working')
+      await run.after(WORK_EVIDENCE_MS / 1_000 + 5); expect(run.state()).toBe('idle')
+    })
+
+    it('an Esc read as history: the one its lead waited on is gone, and one started since runs', async () => {
+      const run = follow()
+      run.prompt(); run.call('call-c', 'Agent'); run.starts('c'); await run.after(5)
+      const esc = record('user', ESC); await run.after(5); run.starts('d')
+      run.read(esc, { replay: true }); expect(run.look()).toBe('working')
+      run.stops('d'); expect(run.look()).not.toBe('working')
+    })
+
+    // R5's one exception: a turn its engine failed, or the person stopped from Harness, reads Idle though its subagents run, or a
+    // switch of its model or its account waited for them.
+    describe.each<[string, (run: Lead) => void, LiveEvent[]]>([
+      ['its engine failed it', run => { run.refused(); run.fails() }, FAILED],
+      ['a usage limit ended it', run => { run.refused(); run.fails('rate_limit') }, END],
+      // Told by the cancel itself (core/turns/cancel.ts).
+      ['Harness\'s own Stop ended it', run => run.cancel(), []],
+    ])('a turn over with two at work, as %s', (_, stopped, ends) => {
+      const over = async (): Promise<Lead> => {
+        const run = follow()
+        run.prompt(); run.agent('b'); run.agent('c'); await run.after(5)
+        stopped(run); await run.after(WORK_EVIDENCE_MS / 1_000 + 5)
+        expect([run.state(), run.look(), run.ends()]).toEqual(['idle', 'unknown', ends])
+        return run
+      }
+
+      it('reads Idle while they run; its finish is told once, and none as they end', async () => {
+        const run = await over()
+        await run.after(300); expect([run.state(), run.look()]).toEqual(['idle', 'unknown'])
+        run.stops('b'); await run.after(5); run.stops('c'); await run.after(600)
+        expect([run.state(), run.look(), run.turns(), run.ends()]).toEqual(['idle', 'unknown', 1, ends])
+      })
+
+      it('until the next prompt: at work, and past its Stop, which names them', async () => {
+        const run = await over()
+        run.prompt('next'); expect(run.look()).toBe('working')
+        run.says(); run.stop(['b', 'c']); await works(run)
+      })
+
+      it('until its lead works, woken by one: past its Stop too, which names the other', async () => {
+        const run = await over()
+        run.wakes('b'); run.call('b1'); expect(run.look()).toBe('working')
+        run.result('b1'); run.says(); run.stop(['c']); await works(run)
+      })
+
+      it('until a subagent starts after it: at work to that one\'s end', async () => {
+        const run = await over()
+        run.starts('d'); await works(run)
+        run.stops('d'); expect(run.look()).not.toBe('working')
+        expect(run.ends()).toEqual(ends)
+      })
+    })
+
+    it('a lost Stop is no failure: they are work past its limit, and so is one that starts after Harness ended the turn', async () => {
+      const run = await rested()
+      run.pane.moves = false; run.prompt('next'); run.agent('b'); run.says('one runs'); await works(run)
+      expect(run.ends()).toEqual(END)
+      run.wakes('b'); await run.after(HOOK_SILENCE_MS / 1_000 + 5)
+      expect([run.look(), run.ends()]).toEqual(['unknown', [...END, ...END]])
+      run.starts('d'); await works(run)
+    })
+  })
+
+  // The daemon keeps nothing of a turn past its own end: the attach reads that turn as over and tells it once, as history
+  // (core/transcripts/attach.spec.ts), so what comes after tells none.
+  it('a daemon restarted while it works on: never at work for good, and no finish is told', async () => {
+    const run = follow([record('user', 'go'), record('assistant', [{ type: 'tool_use', id: 'call-a', name: 'Agent', input: {} }], 'tool_use'),
+      record('user', [{ type: 'tool_result', tool_use_id: 'call-a', content: 'ok' }]), record('assistant', [{ type: 'text', text: 'one runs' }], 'end_turn'),
+      record('user', '<task-notification>\n<tool-use-id>call-a</tool-use-id>\n<status>completed</status>\n</task-notification>'),
+      record('assistant', [{ type: 'tool_use', id: 'b1', name: 'Bash', input: {} }], 'tool_use')])
+    expect(run.look()).not.toBe('working')
+    run.result('b1'); run.agent('b'); await run.after(5)
+    expect([run.state(), run.look()]).toEqual(['working', 'working'])
+    run.says('one runs'); run.stop(['b']); await run.after(60); run.wakes('b')
+    run.says(); run.stop([]); await run.after(60)
+    expect([run.state(), run.look()]).toEqual(['idle', 'unknown'])
+    expect(run.ends()).toEqual([])
+  })
 })

@@ -124,6 +124,24 @@ describe('runtime worker contract', () => {
     expect((await t.send({ operation: { kind: 'effort', model: 'opus', effort: 'high', listed: null } })).answer.effortAllowed).toBe(false)
   })
 
+  it('answers without the names when they fail or do not come, and never ends the worker for them (#6271)', async () => {
+    const operation = { kind: 'records', records: [runtimeFor('claude')!.decode({ type: 'assistant', effort: 'high', message: { model: 'claude-opus-5-6' } })!] }
+    for (const names of [() => { throw new Error('unreadable') }, async () => { throw new Error('unreadable') }, () => new Promise<never>(() => {})]) {
+      const t = setup(); Object.assign(t.adapter, { names })
+      vi.useFakeTimers()
+      let reply: Record<string, any> | undefined
+      const sent = t.send({ operation }).then(answer => { reply = answer })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(reply?.answer).toMatchObject({ selectedModel: 'runtime-v1:agent:claude:opus@high' })
+      expect(reply!.answer).not.toHaveProperty('modelId')
+      await sent
+      await vi.advanceTimersByTimeAsync(RUNTIME_WAIT_MS)
+      expect(t.recycle).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+      vi.useRealTimers()
+    }
+  })
+
   it('refuses public callers and malformed snapshots before loading any engine', async () => {
     const t = setup()
     for (const asker of [{ owner: false, local: true }, { owner: true, local: false }, { ...who, connection: 'client' }]) {

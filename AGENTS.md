@@ -65,16 +65,26 @@ The core is the one process every agent depends on (`cli/src/core/`). Protect it
    traffic is end-to-end encrypted. No feature goes into [the daemon core](#the-daemon-core).
    Exception: Harness Device app (`device-app/`): Rust + Tauri, UI webview TypeScript.
 10. **Every platform.** The pull request names the platforms it affects and it is tested where it runs. Windows looks
-    and works as on a Mac ([Windows rules](docs/windows-rules.md)).
+    and works as on a Mac ([Windows rules](docs/windows-rules.md)). Every computer too: see 14.
 11. **Readable.** Names and copy follow the [Naming System](docs/naming-system.md). Comments say why.
-12. **One task, one pull request**, with its evidence: the red-then-green test, numbers, screenshots, platforms.
+12. **One task, one change of its own**, with its evidence: the red-then-green test, numbers, screenshots, platforms;
+    finished ones go to `main` in a [batch pull request](docs/joining.md#batch-pull-requests).
 13. **Code over prompts.** A rule a program can check is code.
+14. **One Harness, every computer.** A person's computers are one Harness to them. What they have, set, are told and can
+    do is the same whichever computer they sit at and whichever computer it lives on: an agent, a tab, a setting, an
+    account, a limit, a notice. Each screen keeps its own view (its window, what is open and in front): one computer
+    never mirrors another. That holds from a feature's first pull request, not as a later fix. Only what cannot be
+    differs (a computer that is off, a file or device that lives on one), and the person is told why. Where being the
+    same would make the experience worse, the better experience wins, and the spec says why.
 
 # Merge and release
 
 Follow [validation and release](docs/validation-and-release.md). Pick the checks before starting them; never skip a
 required check or start an extra CI run. Run the local gates PR CI does not (`npm run test:core` and the others) when you
-touch their area, and record them in the pull request. Merge with `make merge-pr`. If it refuses only because `main`
-moved, and the required checks are green on the head and GitHub shows the pull request mergeable with no conflict and
-no unresolved review conversation, merge with `gh pr merge <PR> --squash --admin --match-head-commit <head>`. On a
-conflict, integrate `main`, review the combined change and rerun only the affected checks.
+touch their area, and record them in the pull request. Merge with `make merge-pr`, run in the merge clone (a separate
+clone used only for merges) from a clean checkout of `origin/main`; a pull request that changes `.github/workflows/`
+or `.github/actions/` is merged by hand after its two security reviews ([pm.md](docs/joining/pm.md)). If it refuses
+only because `main` moved and says the direct path is clear for main's current commit, and the required checks are
+green on the head and GitHub shows the pull request mergeable with no conflict and no unresolved review conversation,
+merge with the command `make merge-pr`'s answer gives (it checks `main` just before it merges). On a conflict,
+integrate `main`, review the combined change and rerun only the affected checks.

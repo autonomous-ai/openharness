@@ -4,6 +4,7 @@
  * (`board: 'pro'`, `appCards: 'v1'` and the rest), and the daemon's fake `open`.
  * - The welcome names `apps.switch`, `question.tier` and `resync`; every `apps` row carries `working`, a turn counting
  *   1 then 0, and every `apps` frame carries the `seq` after the frame before it.
+ * - A Pro that says `clock` is sent the computer's time after its welcome: its rest screen shows it.
  * - `app.pick` turns the ring to that app and brings it.
  * - With a window open, the Pro on an app's ring is still sent the window's `swarms`; a round dial beside it gets none.
  * - On tmux's page, two agents whose tmux clients are in two apps: the Pro's swipes, each an `agent.open`, stay on that
@@ -16,6 +17,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { localOffsetMin } from '../src/cable/dialClock.js'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
@@ -171,7 +173,10 @@ describe('the Harness Pro\'s apps', () => {
     const pro = await plugged(desk, PRO)
     const named = features(pro)
     expect(named).toEqual(expect.arrayContaining(['apps.switch', 'question.tier', 'resync']))
-    expect(named.length).toBeLessThanOrEqual(11)
+    // The Pro's firmware reads none of the names past 16 (cable_features.c), so the bound is the firmware's, not
+    // today's count: a new feature that still fits must not fail here (#5643 added `ask`).
+    expect(named).toContain('ask')
+    expect(named.length).toBeLessThanOrEqual(16)
     const { ghostty: [g1] } = await threeAgents(d, pro)
     await showing(pro, 'every working 0', (apps) => apps.apps.every((a) => a.working === 0))
     let since = pro.messages.length
@@ -191,6 +196,18 @@ describe('the Harness Pro\'s apps', () => {
       // A welcome restarts the count at 0, and it is the message before the next one too.
       expect(m.seq).toBe((pro.messages[at - 1].seq as number) + 1)
     })
+  })
+
+  it('a Pro that says clock gets a clock frame near the computer\'s time', async () => {
+    const { d, desk } = await fresh()
+    const pro = await plugged(desk, { ...PRO, clock: 'v1' })
+    const welcome = await pro.next((m) => m.t === 'welcome', 60_000, 'a welcome')
+    const clock = await pro.next((m) => m.t === 'clock', 60_000, 'a clock frame')
+    expect(pro.messages.indexOf(clock)).toBeGreaterThan(pro.messages.indexOf(welcome))
+    expect(clock).toMatchObject({ t: 'clock', offsetMin: localOffsetMin(Date.now()), h24: expect.any(Boolean) })
+    expect(Number.isInteger(clock.epochS)).toBe(true)
+    expect(Math.abs((clock.epochS as number) - Date.now() / 1000)).toBeLessThanOrEqual(5)
+    await until('the clock in the daemon\'s log', () => d.log().includes('cable: clock · session'), 30_000, 50)
   })
 
   it('app.pick from a Pro turns its ring to VS Code and brings VS Code', async () => {

@@ -73,6 +73,10 @@ class Buffer {
   /// screen, starting from 0.
   int get cursorY => _cursorY;
 
+  /// AUTONOMOUS PATCH (#5817): the columns from the cursor to the end of its
+  /// line, 0 while a write waits to wrap: what REP may fill, as in tmux.
+  int get columnsToEnd => max(viewWidth - _cursorX, 0);
+
   /// Index of the first line in the scroll region.
   int get marginTop => _marginTop;
 

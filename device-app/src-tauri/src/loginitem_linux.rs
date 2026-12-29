@@ -9,7 +9,7 @@
 
 use crate::app_list::write;
 #[cfg(target_os = "linux")]
-use crate::loginitem::{LoginItem, SystemLoginItem};
+use crate::loginitem::{LoginItem, SystemLoginItem, TURNED_OFF, TURNED_ON};
 use crate::types::APP_NAME;
 use std::ffi::OsStr;
 use std::fs;
@@ -156,19 +156,78 @@ fn is_off(line: &str) -> bool {
     )
 }
 
+/// Whether the desktop session starts the app, or the daemon, from the entry.
+pub fn is_on(existing: Option<&str>) -> bool {
+    existing.is_some_and(|entry| !entry.lines().any(is_off))
+}
+
+/// The entry turned off: `Hidden=true`, which every desktop reads, in its `[Desktop Entry]` group and written as the
+/// installer looks for it, in place of any `Hidden` line it has.
+pub fn turned_off(existing: &str) -> String {
+    let hidden = |line: &&str| line.split_once('=').is_some_and(|(key, _)| key.trim() == "Hidden");
+    let mut entry = String::new();
+    let mut said = false;
+    for line in existing.split_inclusive('\n').filter(|line| !hidden(line)) {
+        entry.push_str(line);
+        if !line.ends_with('\n') {
+            entry.push('\n');
+        }
+        if !said && line.trim_end() == "[Desktop Entry]" {
+            entry.push_str("Hidden=true\n");
+            said = true;
+        }
+    }
+    if !said {
+        entry.push_str("Hidden=true\n");
+    }
+    entry
+}
+
+/// The entry turned on: with no line that says off, and the app's own, as `change` makes one that is on.
+pub fn turned_on(existing: Option<&str>, exec: &str) -> String {
+    let on = existing.map(|entry| entry.split_inclusive('\n').filter(|line| !is_off(line)).collect::<String>());
+    match change(on.as_deref(), exec, true) {
+        Change::Write(entry) => entry,
+        Change::Leave => on.unwrap_or_default(),
+    }
+}
+
+/// The person's click on the menu's row. Off with no entry is off already.
+pub fn set(entry: &Path, appimage: Option<&Path>, launcher: &Path, on: bool) -> Result<(), String> {
+    let existing = read(entry).map_err(|error| failed("set", &error))?;
+    let text = if on {
+        let exec = exec_line(appimage.ok_or(NOT_AN_APPIMAGE)?, launcher).ok_or(PATH_NOT_SUPPORTED)?;
+        turned_on(existing.as_deref(), &exec)
+    } else {
+        let Some(existing) = existing else { return Ok(()) };
+        turned_off(&existing)
+    };
+    write(entry, text.as_bytes()).map_err(|error| failed("set", &error))
+}
+
+/// The entry's text, None when there is no entry.
+fn read(entry: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(entry) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What the menu's row shows.
+pub fn on_at(entry: &Path) -> Result<bool, String> {
+    read(entry).map(|existing| is_on(existing.as_deref())).map_err(|error| failed("read", &error))
+}
+
 /// Brings the entry at `entry` to what `change` says for this run's AppImage file, None outside one. Ok(true): it
 /// wrote the entry.
 pub fn apply(entry: &Path, appimage: Option<&Path>, launcher: &Path, first: bool) -> Result<bool, String> {
     let Some(appimage) = appimage else { return skipped(first, NOT_AN_APPIMAGE) };
     let Some(exec) = exec_line(appimage, launcher) else { return skipped(first, PATH_NOT_SUPPORTED) };
-    let existing = match fs::read_to_string(entry) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(failed(&error)),
-    };
+    let existing = read(entry).map_err(|error| failed("set", &error))?;
     match change(existing.as_deref(), &exec, first) {
         Change::Leave => Ok(false),
-        Change::Write(text) => write(entry, text.as_bytes()).map(|()| true).map_err(|error| failed(&error)),
+        Change::Write(text) => write(entry, text.as_bytes()).map(|()| true).map_err(|error| failed("set", &error)),
     }
 }
 
@@ -178,10 +237,10 @@ fn skipped(first: bool, why: &str) -> Result<bool, String> {
 }
 
 /// The error's code only, as on macOS and Windows.
-fn failed(error: &io::Error) -> String {
+fn failed(to: &str, error: &io::Error) -> String {
     match error.raw_os_error() {
-        Some(code) => format!("Login item not set (error {code})."),
-        None => format!("Login item not set ({:?}).", error.kind()),
+        Some(code) => format!("Login item not {to} (error {code})."),
+        None => format!("Login item not {to} ({:?}).", error.kind()),
     }
 }
 
@@ -195,17 +254,30 @@ impl LoginItem for SystemLoginItem {
     fn refresh(&self) -> Result<bool, String> {
         system(false)
     }
+
+    fn is_on(&self) -> Result<bool, String> {
+        paths().map_or(Ok(false), |(entry, _)| on_at(&entry))
+    }
+
+    fn set(&self, on: bool) -> Result<&'static str, String> {
+        let (entry, launcher) = paths().ok_or(PATH_NOT_SUPPORTED)?;
+        set(&entry, this_appimage().as_ref().map(|run| run.file.as_path()), &launcher, on)?;
+        Ok(if on { TURNED_ON } else { TURNED_OFF })
+    }
+}
+
+/// The entry, and the launcher the installer puts in ~/.local/bin. None with a relative home, which would put the entry
+/// under the app's working folder.
+#[cfg(target_os = "linux")]
+fn paths() -> Option<(PathBuf, PathBuf)> {
+    let home = std::env::home_dir().filter(|home| home.is_absolute())?;
+    let entry = entry_path(std::env::var_os("XDG_CONFIG_HOME").as_deref(), &home);
+    Some((entry, home.join(".local").join("bin").join("harness")))
 }
 
 #[cfg(target_os = "linux")]
 fn system(first: bool) -> Result<bool, String> {
-    // A relative home would put the entry under the app's working folder.
-    let Some(home) = std::env::home_dir().filter(|home| home.is_absolute()) else {
-        return skipped(first, PATH_NOT_SUPPORTED);
-    };
-    let entry = entry_path(std::env::var_os("XDG_CONFIG_HOME").as_deref(), &home);
-    // The launcher the installer puts in ~/.local/bin.
-    let launcher = home.join(".local").join("bin").join("harness");
+    let Some((entry, launcher)) = paths() else { return skipped(first, PATH_NOT_SUPPORTED) };
     apply(&entry, this_appimage().as_ref().map(|run| run.file.as_path()), &launcher, first)
 }
 
@@ -448,6 +520,94 @@ mod tests {
             for first in [true, false] {
                 assert_eq!(change(Some(&entry), &exec(), first), Change::Leave, "{off}");
             }
+        }
+    }
+
+    /// The lines install.sh's login_entry_off looks for, whole (`grep -x`).
+    const INSTALLERS_OFF: [&str; 3] =
+        ["Hidden=true", "X-GNOME-Autostart-enabled=false", "X-MATE-Autostart-enabled=false"];
+
+    #[test]
+    fn the_row_is_on_while_an_entry_is_there_and_not_off() {
+        assert!(!is_on(None));
+        assert!(is_on(Some(&fresh(&exec()))));
+        // The installer's own, which starts the daemon.
+        assert!(is_on(Some(&format!("[Desktop Entry]\nType=Application\nName=Harness\n{INSTALLERS}\n"))));
+        for off in INSTALLERS_OFF {
+            assert!(!is_on(Some(&format!("{}{off}\n", fresh(&exec())))), "{off}");
+        }
+    }
+
+    #[test]
+    fn off_is_one_line_every_desktop_and_the_installer_read() {
+        let off = "[Desktop Entry]\nHidden=true\nType=Application\n";
+        assert_eq!(turned_off("[Desktop Entry]\nType=Application\n"), off);
+        // Never a second Hidden key.
+        for hidden in ["Hidden=false\n", "Hidden = false\n", "Hidden=true\n"] {
+            assert_eq!(turned_off(&format!("[Desktop Entry]\nType=Application\n{hidden}")), off, "{hidden}");
+        }
+        // In the entry's own group, and the rest kept.
+        let grouped = "# mine\n[Desktop Entry]\nType=Application\n\n[Desktop Action x]\nExec=x\n";
+        let expected = "# mine\n[Desktop Entry]\nHidden=true\nType=Application\n\n[Desktop Action x]\nExec=x\n";
+        assert_eq!(turned_off(grouped), expected);
+        // No header, no last newline: a line of its own.
+        assert_eq!(turned_off("Type=Application"), "Type=Application\nHidden=true\n");
+        for entry in [fresh(&exec()), "Type=Application".into(), "[Desktop Entry]".into()] {
+            let entry = turned_off(&entry);
+            assert!(entry.lines().any(|line| INSTALLERS_OFF.contains(&line)), "{entry}");
+            // The app's next start leaves it off, as an update's does.
+            assert_eq!(change(Some(&entry), &exec(), false), Change::Leave);
+        }
+    }
+
+    #[test]
+    fn on_again_is_the_apps_entry_with_no_line_that_says_off() {
+        assert_eq!(turned_on(None, &exec()), fresh(&exec()));
+        assert_eq!(turned_on(Some(&turned_off(&fresh(&exec()))), &exec()), fresh(&exec()));
+        for off in INSTALLERS_OFF.into_iter().chain(["Hidden = true"]) {
+            let entry = format!("[Desktop Entry]\nType=Application\nName=Harness\n{INSTALLERS}\n{off}\nX-Mine=kept\n");
+            let on = turned_on(Some(&entry), &exec());
+            let expected =
+                format!("[Desktop Entry]\nType=Application\nName=Harness Device\nExec={}\nX-Mine=kept\n", exec());
+            assert_eq!(on, expected, "{off}");
+            assert!(is_on(Some(&on)), "{off}");
+        }
+    }
+
+    #[test]
+    fn a_click_writes_the_entry_and_off_outlasts_a_new_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, entry) = (dir.path().join("H.AppImage"), entry_path(None, dir.path()));
+        let (launcher, moved) = (Path::new(LAUNCHER), dir.path().join("moved").join("H.AppImage"));
+        let read = || fs::read_to_string(&entry).ok();
+        // Off with no entry: it is off already, and nothing is written.
+        assert_eq!(set(&entry, Some(&file), launcher, false), Ok(()));
+        assert_eq!(read(), None);
+        assert_eq!(set(&entry, Some(&file), launcher, true), Ok(()));
+        assert!(is_on(read().as_deref()));
+        assert_eq!(set(&entry, Some(&file), launcher, false), Ok(()));
+        let off = read();
+        assert!(off.is_some() && !is_on(off.as_deref()), "{off:?}");
+        // A new launch, and an update's, from another file.
+        for file in [&file, &moved] {
+            assert_eq!(apply(&entry, Some(file), launcher, false), Ok(false));
+            assert_eq!(read(), off);
+        }
+        // Off needs no AppImage. On does, and one that cannot be written leaves the entry off.
+        assert_eq!(set(&entry, None, launcher, false), Ok(()));
+        assert_eq!(set(&entry, None, launcher, true), Err("Login item not set (not an AppImage).".into()));
+        assert_eq!(read(), off);
+        assert_eq!(set(&entry, Some(&moved), launcher, true), Ok(()));
+        assert_eq!(read(), Some(fresh(&exec_line(&moved, launcher).unwrap())));
+        // One that cannot be read is an error with its code, never an entry written over it.
+        fs::remove_file(&entry).unwrap();
+        fs::create_dir(&entry).unwrap();
+        assert_eq!(on_at(&entry), Err(format!("Login item not read (error {}).", libc::EISDIR)));
+        for on in [true, false] {
+            assert_eq!(
+                set(&entry, Some(&file), launcher, on),
+                Err(format!("Login item not set (error {}).", libc::EISDIR))
+            );
         }
     }
 

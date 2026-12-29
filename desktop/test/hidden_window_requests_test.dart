@@ -3,7 +3,8 @@
 ///
 /// The window: signed in, this computer connected (its agent list relayed like any machine's), as a
 /// person leaves it at the end of a day. Then the window is hidden — minimised, or closed to the
-/// menu bar — and ten simulated minutes pass. Every read the app model makes is counted by kind;
+/// menu bar — and fifteen simulated minutes pass, one backend tick
+/// (`AppNotifier.machineListSafetyNetInterval`). Every read the app model makes is counted by kind;
 /// the test prints requests per minute and asserts none was made on a clock. Run on main's code it
 /// prints the before.
 ///
@@ -225,7 +226,7 @@ void main() {
 
       final machines0 = asked.machineReads, desk0 = asked.deskReads;
       final socket0 = Map.of(asked.socket);
-      const minutes = 10;
+      const minutes = 15;
       for (var minute = 1; minute <= minutes; minute++) {
         async.elapse(const Duration(minutes: 1));
       }
@@ -247,7 +248,7 @@ void main() {
       );
       expect(perKind, isEmpty, reason: 'no request on a clock while hidden');
 
-      // Back in sight: each reads once.
+      // Back in sight: each read that came due while away reads once; the 15-minute tick did.
       app.appLifecycleChanged(AppLifecycleState.inactive);
       app.appLifecycleChanged(AppLifecycleState.resumed);
       async.elapse(const Duration(seconds: 2));

@@ -12,7 +12,8 @@ import 'swarm_state_test.dart' show createApp;
 /// it — and nothing else: a pane that is fine, one that closed on its own, a
 /// shared read-only view, or one the daemon would refuse are all left alone.
 /// Nor a pane a guest of a shared harness holds: that one waits for a person
-/// to press Take control on it (#5035).
+/// to press Take control on it (#5035). One taken by nobody named may be a
+/// guest's, so where the machine can, it is asked for politely (#5358).
 void main() {
   late AppNotifier app;
   final sent = <String, List<String>>{};
@@ -164,6 +165,27 @@ void main() {
     expect(payloads['a1']!.single['takeover'], isTrue);
     expect(payloads['a2']!.single['takeover'], isTrue);
   });
+
+  // A taker nobody named may be a guest: a click elsewhere asks for that pane,
+  // and the answer decides (#5358). One another Mac took is taken at once.
+  test(
+    'asks politely for a pane nobody named took, where the machine can',
+    () async {
+      app.stateOf('m')!.terminalNoTakeoverAvailable = true;
+      app.adoptSessionForTest(session('a0'));
+      app.adoptSessionForTest(
+        session('a1')
+          ..takenOverBy = const TerminalClientDescriptor(
+            kind: 'desktop',
+            name: 'MacBook Pro',
+          ),
+      );
+
+      await app.retakeTakenOverPanes();
+      expect(payloads['a0']!.single['takeover'], isFalse);
+      expect(payloads['a1']!.single['takeover'], isTrue);
+    },
+  );
 
   testWidgets('keeps an owner pane watching after a guest takes it', (
     tester,

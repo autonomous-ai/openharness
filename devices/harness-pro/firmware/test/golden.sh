@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Golden hashes of every Pets and Inbox-mode screen pod_render draws (dev tool for refactors that must not change a pixel).
+# Golden hashes of every Pets screen pod_render draws (dev tool for refactors that must not change a pixel).
 #   test/golden.sh           writes the baseline: test/golden.txt, or test/golden-liberation.txt when PRO_FONT is Liberation
 #   test/golden.sh --check   compares a fresh render with that baseline: exit 0 match, 1 differs, 2 no baseline
 #   --skin pets              accepted and ignored (Pets is the only interface)
@@ -35,16 +35,15 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  recap:desk:toast@200 recap:desk:toast@2500 recap:docs:toast@4900
  recap:desk recap:desk:unread recap:desk:long recap:desk:long:mid recap:desk:long:end recap:desk:scroll recap:desk:viet recap:desk:short recap:desk:medium recap:docs:long recap:docs:unreadfail agent:fw:unread recap:docs recap:kilo recap:desk:testfail recap:desk:extreme recap:desk:banner
  talk:fw talk:fw:quiet talk:fw:send talk:cur talk:cur:send talk:be talk:be:send
- inbox inbox:viet inbox:quiet inbox:failed ota:0 ota:62 ota:100 ota:restart
+ inbox inbox:viet inbox:quiet inbox:failed ota:0 ota:62 ota:100 ota:restart notice:queued rest rest:nosync rest:0 rest:linkdown rest:need rest:need:aside
  tabs:switch tabs:notices:switch apps apps:harness apps:noicon apps:nowindow agent:chatgpt:seeit
- need:short need:long need:long:mid need:long:end need:one need:answerin need:pane need:proceed need:line need:offline need:again need:sending need:reply
+ need:short need:long need:long:mid need:long:end need:one need:answerin need:pane need:proceed need:line need:offline need:again need:sending need:reply need:ignored need:ignored:last
+ need:menu need:menu:picked need:menu:sending need:menu:upgrade need:menu:closed need:menu:line need:menu:longest
  inbox:needs agent:fw:need agent:be:needs tabs:needs tabs:notices:needs
  recap:desk:short:need recap:desk:long:need recap:desk:long:mid:need
- needs:calm:standby needs:calm:standby:h12 needs:calm:standby:0 needs:calm:orbit needs:calm:orbit:0 needs:calm:orbit:openapp needs:calm:orbit:nocable
- needs:page needs:page:3 needs:page:long needs:page:said needs:page:sending needs:page:off needs:page:noapp needs:sent
- needs:talk needs:talk:scrolled needs:talk:norecents needs:talk:band needs:talk:offline needs:tabs needs:agents:tab needs:agents:offline needs:agents:app
- needs:pets:fw:talk needs:pets:fw:send needs:pets:fw:w needs:pets:fw:r needs:pets:desk:talk needs:pets:desk:send needs:pets:desk:w needs:pets:desk:r
- needs:pets:cli:talk needs:pets:cli:send needs:pets:cli:w needs:pets:cli:r needs:pets:fw:r:band needs:pets:fw:r:long needs:pets:fw:ask:band)
+ agent:fw:builder
+ agent:site agent:site:asks agent:site:asks:press agent:fw:asks agent:fw:asks:press recap:desk:asks recap:desk:asks:press
+ agent:site:asks:need)
 for s in "${screens[@]}"; do
     for now in 0 600 1234 2500 5000; do
         "$out/pod_render" "$s" "$out/r.ppm" "$now" >/dev/null

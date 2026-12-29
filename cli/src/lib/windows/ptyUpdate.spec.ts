@@ -88,6 +88,7 @@ function harness(over: {
   entry?: () => PtyEntry | null
   prepare?: PtyUpdaterDeps['prepare']
   withLock?: <T>(fn: () => Promise<T>) => Promise<T>
+  holdStage?: (host: string) => boolean
   intervalMs?: number
   deps?: Partial<PtyUpdaterDeps>
 } = {}) {
@@ -103,6 +104,7 @@ function harness(over: {
     url: 'https://cdn.test/pty/metadata.json', key: 'win32-x64', rootDir: root, intervalMs: over.intervalMs ?? 20,
     installedCli: () => '1.2.3',
     withLock: lock,
+    ...(over.holdStage ? { holdStage: over.holdStage } : {}),
     onStaged: (version) => { events.push(`staged ${version} ${held ? 'locked' : 'unlocked'}`); staged.push(version) },
     deps: {
       fetchEntry: async () => { events.push('fetch'); return over.entry ? over.entry() : entryOf() },
@@ -117,6 +119,21 @@ function harness(over: {
 }
 
 describe('startPtyUpdater', () => {
+  // #6367: a terminal host alone restarts the daemon too.
+  it('keeps the prepared host while holdStage holds it, then installs it', async () => {
+    const before = pointer()
+    const asked: string[] = []
+    let held = true
+    const { staged, events } = harness({ holdStage: (host) => { asked.push(host); return held } })
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(2))
+    expect(new Set(asked)).toEqual(new Set(['terminal host 0.11.0']))
+    expect(pointer()).toBe(before)
+    expect(staged).toEqual([])
+    held = false
+    await vi.waitFor(() => expect(staged).toEqual(['0.11.0']))
+    expect(events.filter((event) => event.startsWith('prepare'))).toHaveLength(1)
+  })
+
   it('a newer entry is installed under the lock and onStaged gets its version', async () => {
     const h = harness()
     await vi.waitFor(() => expect(h.staged).toEqual(['0.11.0']), { timeout: 2_000 })
@@ -516,6 +533,19 @@ describe('the start sweep', () => {
     expect(readdirSync(bin).filter((name) => name.startsWith('hn.exe'))).toEqual([expect.stringMatching(/^hn\.exe\.old-\d+-\d+$/)])
     sweepPtyLeftovers(root, () => {})
     expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe'])
+  })
+
+  it('says so when a running hn.exe stays held and cannot be moved aside', () => {
+    const held = {
+      rm: (path: string) => { if (path.endsWith('hn.exe')) throw Object.assign(new Error('running'), { code: 'EPERM' }); rmSync(path) },
+      rename: (from: string, to: string) => { if (from.endsWith('hn.exe')) throw Object.assign(new Error('held'), { code: 'EBUSY' }); renameSync(from, to) },
+      // No real waiting between the bounded tries.
+      sleep: () => {},
+    }
+    const lines: string[] = []
+    sweepPtyLeftovers(root, (line) => lines.push(line), held)
+    expect(readdirSync(bin).filter((name) => name.startsWith('hn.exe'))).toEqual(['hn.exe'])
+    expect(lines).toEqual(['[update] bin\\hn.exe could not be moved aside (EBUSY) — it stays on PATH until a later start moves it, and is safe to delete by hand'])
   })
 
   it('puts a missing bin file back from its newest aside file, and sweeps nothing while one stays missing', () => {

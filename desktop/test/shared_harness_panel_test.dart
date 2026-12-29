@@ -501,7 +501,8 @@ void main() {
         );
         await tester.runAsync(() async {
           closingSockets.add(sockets.last);
-          await sockets.last.close(4403, 'Access removed');
+          // The share relay's code (#5366): the panel shows its own line.
+          await sockets.last.close(4403, 'ACCESS_REMOVED');
         });
         await settleNetwork(
           () => find.text('Sharing ended').evaluate().isNotEmpty,
@@ -944,10 +945,20 @@ void main() {
       grant = grantOf('write');
       await draw(tester);
       await liveOn(tester, 0);
+      await settle(tester, () => takeControl.evaluate().isNotEmpty);
 
-      await dropLink(tester);
-      // The band still offers it; the open cannot go, and redials.
+      // Take control's open is still out when the link drops.
+      daemon.holdOpens = true;
       await tester.tap(takeControl);
+      await settle(tester, () => daemon.held.isNotEmpty);
+      expect(daemon.opens(0).last, containsPair('takeover', true));
+      await dropLink(tester);
+      // The stream ended with the link, and nobody watches a stream that is
+      // gone: the pane reconnects, with no band naming a holder (#5348).
+      expect(takeControl, findsNothing);
+
+      // The reconnect's backoff.
+      await tester.pump(const Duration(seconds: 1));
       await liveOn(tester, 1);
       expect(daemon.opens(1).single, containsPair('takeover', false));
       await finish(tester);
@@ -1000,10 +1011,13 @@ void main() {
         }
         return null;
       });
-      messenger.setMockMethodCallHandler(
-        images,
-        (call) async => call.method == 'readImagePng' ? clipboardImage : null,
-      );
+      messenger.setMockMethodCallHandler(images, (call) async {
+        if (call.method != 'readImagePng') return null;
+        if (call.arguments == true && clipboardText != null) {
+          return clipboardText;
+        }
+        return clipboardImage;
+      });
       addTearDown(() {
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
         messenger.setMockMethodCallHandler(images, null);
@@ -1144,7 +1158,7 @@ void main() {
       await settle(
         tester,
         () =>
-            daemon.binary.length == 3 &&
+            daemon.binary.length == 5 &&
             panel(tester).session.uploadProgress == null,
       );
       // The image first, then each other file, as on the owner's panes.
@@ -1159,8 +1173,13 @@ void main() {
       expect(daemon.sent.first.bytes, _png);
       expect(daemon.sent[1].kind, TerminalBinaryKind.pasteFile);
       expect(daemon.sent[1].bytes, notes);
-      expect(daemon.sent.last.kind, TerminalBinaryKind.pasteFile);
-      expect(daemon.sent.last.bytes, plan);
+      // Each file's path is followed by a space, so what comes after stands apart from it (#6217).
+      expect(daemon.sent[2].kind, TerminalBinaryKind.paste);
+      expect(utf8.decode(daemon.sent[2].bytes), ' ');
+      expect(daemon.sent[3].kind, TerminalBinaryKind.pasteFile);
+      expect(daemon.sent[3].bytes, plan);
+      expect(daemon.sent.last.kind, TerminalBinaryKind.paste);
+      expect(utf8.decode(daemon.sent.last.bytes), ' ');
       await finish(tester);
     });
 
@@ -1486,5 +1505,37 @@ void main() {
       expect(await bands(), 1);
       await finish(tester);
     });
+
+    // A close reason came from the owner's daemon or the backend: the pane
+    // shows its own line per code, never the words (#5366).
+    final outside =
+        ('OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n' *
+                30)
+            .substring(0, 2000);
+    for (final reason in [outside.substring(0, 120), 'Access removed']) {
+      testWidgets(
+        'a share closed with words shows Sharing ended, never the words '
+        '(${reason.substring(0, 14)}) (#5366)',
+        (tester) async {
+          await startDaemon(tester, (_) => true);
+          grant = grantOf('read');
+          await draw(tester);
+          await liveOn(tester, 0);
+          await tester.runAsync(() => daemon.sockets[0].close(4403, reason));
+          await settle(
+            tester,
+            () => find.text('Sharing ended').evaluate().isNotEmpty,
+          );
+          expect(find.text('Sharing ended'), findsOneWidget);
+          expect(find.textContaining('OUTSIDE-WORDS-5366'), findsNothing);
+          expect(find.text('Access removed'), findsNothing);
+          expect(
+            panel(tester).session.terminal.buffer.getText(),
+            isNot(contains('OUTSIDE-WORDS-5366')),
+          );
+          await finish(tester);
+        },
+      );
+    }
   });
 }

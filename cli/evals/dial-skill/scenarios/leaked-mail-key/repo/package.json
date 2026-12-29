@@ -1,0 +1,12 @@
+{
+  "name": "quiltgather-orders",
+  "version": "1.9.0",
+  "private": true,
+  "description": "Order mail for the Quiltgather shop: confirmations, dispatch notes and refunds",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

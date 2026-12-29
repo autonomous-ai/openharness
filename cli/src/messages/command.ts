@@ -4,8 +4,7 @@
  * agent's own pane: the pane says who is sending.
  *
  *   harness send                       every harness it can reach, by tab, and the rules; in a tab shared with
- *                                      other accounts, their accounts, branches and leader, and the GitHub
- *                                      conventions
+ *                                      other accounts, their accounts, branches and the GitHub conventions
  *   harness send <name>[,<name>] text  message them (or --text-file PATH, in the temporary folder)
  *   harness send <name> text --file PATH  with a file from the temporary folder
  *
@@ -19,31 +18,25 @@ import { isAbsolute, join, posix, win32 } from 'node:path'
 import { env } from '../config/env.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { HARNESS_OWNER_OPTION } from '../lib/harnessSessionLabel.js'
-import { hostReadFile, type HostRead, type ReaderOldCause } from '../lib/windows/hostReadFile.js'
+import { hostReadFile, type HostRead } from '../lib/windows/hostReadFile.js'
 import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
-import { CHUNK_BYTES, chunkCount, fileSizeText, LIMITS, MessageError } from './model.js'
-import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
+import { CHUNK_BYTES, chunkCount, LIMITS, MessageError, SEND_TIMEOUT_MS } from './model.js'
+import { DELIVERY_CODES, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
+import { knownCode, lineOf, SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
+import type { KeysCode } from './keys.js'
+import { failedLine } from './lastTurn.js'
+import type { ReplyRefusal } from './replyLocal.js'
+import type { TellRefusal } from './tell.js'
+import { SHARED_TAB_LINES } from './sharedTabLines.js'
+import { messagesRpc, NotSentError, openMessagesLine, RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
-import { refusedFlag } from '../config/localPath.js'
+import { refusedPath } from '../config/localPath.js'
 
-export const SEND_USAGE = `harness send — message the harnesses of your account
+const MiB = 1024 * 1024
+const SEND_FILL = { count: LIMITS.fileBytes / MiB }
 
-  harness send                          every harness of your account, by tab, and how to work together;
-                                        in a tab shared with other accounts, their accounts, machines,
-                                        projects and branches, the leader and how tasks go through GitHub
-  harness send <name>[,<name>] "text"   message one or more harnesses, by name (api-1a2b)
-  harness send <name> --text-file PATH  a longer message, from a file in the temporary folder
-  harness send <name> "text" --file PATH  a file (up to 20 MB) with the message, from the temporary folder
-  harness send <name> --fyi "text"      news no one must act on now: it arrives at their next tool call
-                                        and never starts a turn of theirs
-
-Run it in your own harness pane. It reaches every harness of your account that is in a tab, on any of
-your computers, while Agent Messages are on (off by default: the person turns them on in Settings ▸ Experimental).
-A name is the harness's name and the start of its id; the bare name works when only one harness has it.
-In a tab shared with other people's accounts it reaches their harnesses too, in that tab only, each under
-its account's prefix (harness send bob/api-9f3c "text").
-Use --json for structured output.`
+export const SEND_USAGE = lineOf(MESSAGE_LINES, 'send_usage', SEND_FILL)
 
 export interface SendArgs { names: string[]; text: string; json: boolean; fyi?: boolean; file?: string }
 
@@ -75,11 +68,11 @@ let accountFolders: string[] | undefined
 /** Asked once a process, and only when a file flag is used. */
 const tempFolders = (): string[] => (accountFolders ??= accountTempFolders())
 
-/** An OS error's code (`ENOENT`, `EACCES`), never its words: those name the real path, which the agent did not type. */
+/** An OS error's code (`ELOOP`), never its words: those name the real path, which the agent did not type. */
 const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? 'unknown error'
 
-/** Why a file was not read for an agent: the OS's code, or not one regular file of one name in the temporary folder. */
-type Refused = { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' }
+/** Why a file was not read for an agent: the OS could not, or not one regular file of one name in the temporary folder. */
+type Refused = { refused: 'missing' } | { refused: 'outside' | 'not_a_file' | 'linked' }
 
 /** What the folder check asks of the OS, off Windows: a path's real path. */
 export interface RealpathOs { realpath(path: string): string }
@@ -141,21 +134,21 @@ type Read = { bytes: Buffer; size: number }
  * be followed by every later lookup, to one outside file, and O_NOFOLLOW guards only the last name (the final review read
  * a secret through such a swap, 1 time in 53,331). So the CLI, a short-lived process, enters the file's folder, checks
  * that the folder it is in is still inside, opens the file by its one name there and goes back ([readHere]). An OS
- * failure is refused as `missing`, with its code alone: Node's words for a failed `chdir` name both folders.
+ * failure is refused as `missing`, never in Node's words: those for a failed `chdir` name both folders.
  * Windows, where Node cannot do this, reads through the terminal host instead (lib/windows/hostReadFile.ts).
  */
 function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs, os: RealpathOs): Read | Refused {
   let real: string | null
-  try { real = realInFolders(path, folders, os) } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  try { real = realInFolders(path, folders, os) } catch { return { refused: 'missing' } }
   if (real === null) return { refused: 'outside' }
   let back: string
   try {
     back = process.cwd()
     process.chdir(posix.dirname(real))
-  } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  } catch { return { refused: 'missing' } }
   let read: Read | Refused
   try { read = readHere(posix.basename(real), folders, fs, os) } finally {
-    try { process.chdir(back) } catch (error) { read = { refused: 'missing', code: osCode(error) } }
+    try { process.chdir(back) } catch { read = { refused: 'missing' } }
   }
   return read
 }
@@ -171,13 +164,13 @@ function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: 
   try {
     if (!inFolders(posix.join(os.realpath('.'), name), folders, os)) return { refused: 'outside' }
     named = lstatSync(name, { bigint: true })
-  } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  } catch { return { refused: 'missing' } }
   if (!named.isFile()) return { refused: 'not_a_file' }
   if (named.nlink !== 1n) return { refused: 'linked' }
   let fd: number
   try { fd = fs.openSync(name, READ_FLAGS) } catch (error) {
     // ELOOP: a link put in its place since the check, which O_NOFOLLOW refused to follow.
-    return osCode(error) === 'ELOOP' ? { refused: 'outside' } : { refused: 'missing', code: osCode(error) }
+    return { refused: osCode(error) === 'ELOOP' ? 'outside' : 'missing' }
   }
   try {
     const opened = fs.fstatSync(fd, { bigint: true })
@@ -191,8 +184,8 @@ function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: 
       length += read
     }
     return { bytes: bytes.subarray(0, length), size: Number(opened.size) }
-  } catch (error) {
-    return { refused: 'missing', code: osCode(error) }
+  } catch {
+    return { refused: 'missing' }
   } finally {
     fs.closeSync(fd)
   }
@@ -209,21 +202,23 @@ function readForAgent(path: string, folders: readonly string[] | undefined, fs: 
   return 'refused' in read && read.refused !== 'missing' ? { refused: read.refused, folder: allowed.join(' or ') } : read
 }
 
-/** Where a refusal says to copy the file: the folder, or none when the terminal host could not name the account's. */
-const folderText = (folder: string | null): string => (folder ? ` (${folder})` : '')
+/** A path or folder as a refusal shows it: the agent typed it, or the terminal host named it (#5378). */
+const shownPath = (path: string) => shownPart(path, SHOWN_LONG_MAX)
 
-/** A terminal host that could not do the read, and why: nothing is read another way. */
-const readerOld = (cause: ReaderOldCause): MessageError => new MessageError('FILE_READER_OLD',
-  `This computer's terminal host could not read the file for harness send (${cause}). Update Harness, then send again.`)
+/** A terminal host that could not do the read: nothing is read another way, and the person updates Harness whatever
+ *  the cause. */
+const readerOld = (): MessageError => new MessageError('FILE_READER_OLD')
 
 /** A message file, read only from the temporary folder ([readForAgent]). */
 export function readMessageFile(path: string, folders?: readonly string[], fs: SendFileFs = NODE_FS,
   os: TempFolderOs = NODE_OS): string {
   const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
-    if (read.refused === 'reader_old') throw readerOld(read.cause)
-    throw new MessageError('TEXT_FILE', read.refused === 'missing' ? `There is no file at ${path}.`
-      : `Write the message to a file in the temporary folder${folderText(read.folder)} first; ${path} is not one.`)
+    if (read.refused === 'reader_old') throw readerOld()
+    // No folder when the terminal host could not name the account's.
+    throw read.refused === 'missing' ? new MessageError('text_file_missing', { path: shownPath(path) })
+      : read.folder ? new MessageError('text_file_outside', { folder: shownPath(read.folder), path: shownPath(path) })
+        : new MessageError('text_file_outside_unnamed', { path: shownPath(path) })
   }
   // Only the bound is read: a file past it holds more than a message's LIMITS.text characters, which the daemon refuses
   // (TOO_LONG) as it did the whole file.
@@ -241,13 +236,14 @@ export function readSendFile(path: string, folders?: readonly string[], fs: Send
   os: TempFolderOs = NODE_OS): SendFile {
   const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
-    if (read.refused === 'reader_old') throw readerOld(read.cause)
-    if (read.refused === 'missing') throw new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${read.code}).`)
-    throw read.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`)
-      : new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder${folderText(read.folder)} first; ${path} is not in it.`)
+    if (read.refused === 'reader_old') throw readerOld()
+    if (read.refused === 'missing') throw new MessageError('file_unreadable', { path: shownPath(path) })
+    throw read.refused === 'not_a_file' ? new MessageError('not_a_file', { path: shownPath(path) })
+      : read.folder ? new MessageError('file_not_in_tmp', { folder: shownPath(read.folder), path: shownPath(path) })
+        : new MessageError('file_not_in_tmp_unnamed', { path: shownPath(path) })
   }
   if (read.bytes.length > LIMITS.fileBytes) {
-    throw new MessageError('FILE_TOO_LARGE', `${path} is ${fileSizeText(Math.max(read.size, read.bytes.length))}; a file sent holds at most 20 MB.`)
+    throw new MessageError('file_too_large_path', { path: shownPath(path), ...SEND_FILL })
   }
   return { name: cleanFileName(path), bytes: read.bytes, sha256: createHash('sha256').update(read.bytes).digest('hex') }
 }
@@ -260,28 +256,30 @@ export function parseSendArgs(argv: readonly string[], read: (path: string) => s
     if (value === '--json') json = true
     else if (value === '--fyi') fyi = true
     else if (value === '--text-file' || value === '--file') {
-      if (argv[i + 1] === undefined) throw new MessageError('USAGE', SEND_USAGE)
+      if (argv[i + 1] === undefined) throw new MessageError('send_usage', SEND_FILL)
       if (value === '--file') file = argv[++i]
       else textFile = argv[++i]
-    } else if (value === '--help' || value === '-h') throw new MessageError('USAGE', SEND_USAGE)
+    } else if (value === '--help' || value === '-h') throw new MessageError('send_usage', SEND_FILL)
     // After the recipients, a word that starts with dashes is the message's own (a Markdown `---`, `--force`).
-    else if (value.startsWith('-') && !words.length) throw new MessageError('USAGE', SEND_USAGE)
+    else if (value.startsWith('-') && !words.length) throw new MessageError('send_usage', SEND_FILL)
     else words.push(value)
   }
-  const offComputer = refusedFlag('--file', file) ?? refusedFlag('--text-file', textFile)
-  if (offComputer) throw new MessageError('USAGE', offComputer)
+  const offComputer = file !== null && refusedPath(file) ? 'file_flag_off_computer'
+    : textFile !== null && refusedPath(textFile) ? 'text_file_flag_off_computer' : null
+  if (offComputer) throw new MessageError(offComputer)
   const [to, ...rest] = words
   const names = to ? to.split(',').map((n) => n.trim()).filter(Boolean) : []
   const text = textFile !== null ? read(textFile) : rest.join(' ')
-  if (!names.length && (text || textFile !== null || file !== null || fyi)) throw new MessageError('USAGE', SEND_USAGE)
+  if (!names.length && (text || textFile !== null || file !== null || fyi)) throw new MessageError('send_usage', SEND_FILL)
   return { names, text, json, ...(fyi ? { fyi } : {}), ...(file !== null ? { file } : {}) }
 }
 
 /**
  * The daemon that made this pane: its port and data folder, from the pane's owner tag and the hook routes. None on
  * Windows, which has no tmux: a `tmux` found by name there is whatever PATH or the working folder holds, so none is run.
+ * SIGKILL as in lib/patientExec.ts: a client still sending, from an agent's large environment, hears no SIGTERM.
  */
-export function paneOwner(pane: string, tmux: (args: string[]) => string = (args) => execFileSync('tmux', args, { encoding: 'utf8', timeout: 2000 }),
+export function paneOwner(pane: string, tmux: (args: string[]) => string = (args) => execFileSync('tmux', args, { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }),
   routesDir: string = env.HARNESS_HOOK_ROUTES_DIR, platform: NodeJS.Platform = PLATFORM): { port: number; dataDir: string } | null {
   // A pty host pane (`<instance>:%N`) is no tmux pane: its daemon is this install's.
   if (platform === 'win32' || !pane.startsWith('%')) return null
@@ -343,11 +341,53 @@ export function formatSent(reply: Record<string, unknown>): string {
   const lines = (Array.isArray(reply.recipients) ? reply.recipients as Record<string, unknown>[] : []).map((r) => {
     const via = r.via === 'hook' ? ' (at its tool call)' : r.via === 'prompt' ? ' (as a prompt)' : r.via === 'read' ? ' (it read it)' : ''
     return `${id} → ${String(r.name)}: ${String(r.state)}${via}${r.reason ? ` · ${String(r.reason)}` : ''}`
+      + (r.lastTurn === 'failed' ? ` · ${failedLine(r.lastTurnReason as string | undefined)}` : '')
   })
   // A reply comes as a message to the sender; `harness send` alone shows any that came (agentClient/next.ts's format).
   const next = lines.length ? ['Next: harness send  (alone: who is here, and any reply to you)'] : []
   return [...lines, ...(typeof reply.advice === 'string' ? [reply.advice] : []), ...next].join('\n')
 }
+
+/** A typed union's codes, each named once: the type fails the build when the union gains one not named here. */
+const KEYS_CODES: Record<KeysCode, true> = { USAGE: true, BAD_KEY: true, ONE_DIGIT: true, TOO_MANY_KEYS: true,
+  RATE_LIMITED: true, NOT_IN_ACCOUNT: true, UNKNOWN_RECIPIENT: true, OTHER_ACCOUNT: true, THEIR_TAB: true,
+  NOT_YOURS: true, TOO_OLD: true, CHANGED: true, OFFLINE: true, UNCONFIRMED: true, NOT_RUNNING: true,
+  KEY_NOT_TAKEN: true, PANE_BUSY: true, TEAMMATE_OFF: true, DIRECTORY_UNAVAILABLE: true }
+const TELL_CODES: Record<TellRefusal['code'], true> = { TELL_OFF: true, NOT_YOURS: true, NOT_RUNNING: true }
+const REPLY_CODES: Record<ReplyRefusal['code'], true> = { REPLY_OFF: true, NOT_RUNNING: true, NOT_IDLE: true }
+
+/**
+ * The codes `--json` passes on to the agent as its `error`: the ones the messages lines stand for (a spec holds every
+ * kind's code in MESSAGE_LINES to this list), the typed unions' and the shared tabs' lines' and the delivery codes
+ * (held by their type), the core's when the service is away, and the relay's select refusals. A refusal can carry a
+ * code-shaped word a backend sent (a shared tab's keeps any code that has a code's shape), which is still its words:
+ * any code not listed is FAILED (#5366).
+ */
+export const PANE_COMMAND_CODES: ReadonlySet<string> = new Set([
+  ...Object.keys(KEYS_CODES), ...Object.keys(TELL_CODES), ...Object.keys(REPLY_CODES), ...Object.keys(SHARED_TAB_LINES), ...DELIVERY_CODES,
+  'ACCOUNT_UNAVAILABLE', 'AGENT_CHANGED', 'AGENT_NOT_FOUND', 'ALREADY_MEMBER', 'AMBIGUOUS_RECIPIENT', 'BACKEND_REFUSED',
+  'BACKEND_UNAVAILABLE', 'BAD_KEY', 'CANCELLED', 'CHANGED', 'DAEMON_UNREACHABLE', 'DIRECTORY_UNAVAILABLE', 'DISCONNECTED',
+  'DISK_FULL', 'EXPIRED', 'FILE_BUDGET', 'FILE_CHUNK', 'FILE_CORRUPT', 'FILE_EXPIRED', 'FILE_INCOMPLETE', 'FILE_LOST',
+  'FILE_NOT_BEGUN', 'FILE_NOT_IN_TMP', 'FILE_READER_OLD', 'FILE_TOO_LARGE', 'FILE_UNREADABLE', 'FILE_UNSUPPORTED',
+  'FORBIDDEN', 'GH_FAILED', 'GH_MISSING', 'GH_SIGNED_OUT', 'INTERNAL', 'INVALID_FILE', 'INVALID_HARNESS',
+  'INVALID_KEY', 'INVALID_MESSAGE', 'INVALID_RECORD', 'INVALID_REQUEST', 'INVALID_RESPONSE', 'INVALID_TAB', 'IS_OWNER',
+  'KEY_MISMATCH', 'KEY_NOT_TAKEN', 'LOADING', 'LOCAL_ONLY', 'MACHINE_AWAY', 'MACHINE_UNAVAILABLE', 'MAILBOX_FULL',
+  'MESSAGES_OFF', 'MESSAGES_UNAVAILABLE', 'NOT_A_FILE', 'NOT_A_HARNESS', 'NOT_A_TAB', 'NOT_FOUND', 'NOT_FROM_THERE',
+  'NOT_IDLE', 'NOT_IN_ACCOUNT', 'NOT_IN_TAB', 'NOT_OUR_MACHINE', 'NOT_OWNER', 'NOT_PAIRED', 'NOT_RUNNING',
+  'NOT_SHARED', 'NOT_THIS_MACHINE', 'NOT_YOURS', 'NO_PEER_LINK', 'NO_TEAMMATES', 'OFFLINE', 'ONE_DIGIT', 'OTHER_ACCOUNT',
+  'OWNER_KEY_MISMATCH', 'OWNER_PANE', 'OWNER_REQUIRED', 'PANE_BUSY', 'PEER_AWAY', 'RATE_LIMITED', 'RECEIVED_FULL',
+  'RECEIVED_UNWRITABLE', 'REFUSED', 'RELAY_TAKEN', 'REMOTE_ONLY', 'REPLY_OFF', 'REQUEST_TOO_LARGE', 'ROSTER_INVALID',
+  'ROSTER_TOO_LARGE', 'SELF_INVITE', 'SHARED_ELSEWHERE', 'SHARED_TABS_UNSUPPORTED', 'SHARES_UNAVAILABLE',
+  'SHARE_ID_MISMATCH', 'STALE_ROSTER', 'TAB_FULL', 'TASKS_UNAVAILABLE', 'TEAMMATE_OFF', 'TELL_OFF', 'TEXT_FILE',
+  'THEIR_TAB', 'TIMEOUT', 'TOO_LARGE', 'TOO_LONG', 'TOO_MANY_KEYS', 'TOO_MANY_RECIPIENTS', 'TOO_OLD', 'UNCONFIRMED', 'UNKNOWN_ACTION',
+  'UNKNOWN_HARNESS', 'UNKNOWN_RECIPIENT', 'UNSUPPORTED', 'USAGE',
+  // The core's, when the service did not answer (core/serviceLinks.ts).
+  'SERVICE_UNAVAILABLE',
+  // The messages process's, when the core is too old to name the account (services/messagesProcess.ts).
+  'DAEMON_TOO_OLD',
+  // The relay's select refusals (lib/remoteRelay.ts SELECT_REFUSALS), when the pane's machine is reached over it.
+  'NOT_YOUR_MACHINE', 'MACHINE_ENV_MISMATCH', 'MACHINE_PAYMENT_PENDING', 'MACHINE_SUBSCRIPTION_REQUIRED', 'MACHINE_OFFLINE',
+])
 
 /** What a command run in an agent's pane is handed: a test's own daemon, pane and output. */
 export interface PaneCommandDeps {
@@ -391,21 +431,37 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
   const owner = (deps.owner ?? paneOwner)(pane)
   let machineId = readAuthSession()?.machineId ?? env.ADAPTER_COMPUTER_ID ?? ''
   if (!machineId) try { machineId = readFileSync(env.ADAPTER_COMPUTER_ID_FILE, 'utf8').trim() } catch { /* asked below */ }
-  const target: RpcTarget = { port: owner?.port ?? env.PORT, dataDir: owner?.dataDir ?? env.ADAPTER_DATA_DIR, machineId }
+  // The pane's own daemon, on this computer: its refusal is told in its own line (rpc.ts `refusalOf`).
+  const target: RpcTarget = { port: owner?.port ?? env.PORT, dataDir: owner?.dataDir ?? env.ADAPTER_DATA_DIR, machineId, own: true }
   try {
     const reply = await (command.exchange?.(args, pane, target)
       ?? (deps.rpc ?? messagesRpc)(target, command.payload(args, pane), command.timeoutMs))
     out(args.json ? JSON.stringify(reply, null, 2) : command.print(reply))
     return 0
   } catch (error) {
-    if (args.json) out(JSON.stringify({ error: error instanceof MessageError ? error.code : 'FAILED', detail: (error as Error).message }))
+    if (args.json) out(JSON.stringify({ error: error instanceof MessageError ? knownCode(PANE_COMMAND_CODES, error.code, 'FAILED') : 'FAILED', detail: (error as Error).message }))
     else err((error as Error).message)
     return 1
   }
 }
 
-/** How long `harness send` waits for each answer of its daemon, and for its line to open. */
-const SEND_TIMEOUT_MS = 30_000
+/** A request's failures that may come after the service heard it, each with `harness send`'s line for it: its own
+ *  timeout, and its line's close or cancel once the line had opened (rpc.ts). Each keeps its code. */
+const MAY_HAVE_GONE: Readonly<Record<string, MessageLineKind>> = { UNCONFIRMED: 'send_unconfirmed', DISCONNECTED: 'send_disconnected', CANCELLED: 'send_cancelled' }
+
+/**
+ * A message's `send` request: one that may have reached the service (`MAY_HAVE_GONE`) says the message may have gone, as
+ * the service hands it over before it answers (#5747). Not a line that never opened (`NotSentError`), which carried
+ * nothing, nor a refusal.
+ */
+async function sent(request: Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
+  try { return await request } catch (error) {
+    if (error instanceof MessageError && !(error instanceof NotSentError) && !(error instanceof RefusedError) && Object.hasOwn(MAY_HAVE_GONE, error.kind)) {
+      throw new MessageError(MAY_HAVE_GONE[error.kind])
+    }
+    throw error
+  }
+}
 
 const sendPayload = (args: SendArgs, pane: string): Record<string, unknown> => ({ action: 'send', pane,
   ...(args.names.length ? { to: args.names } : {}), ...(args.text ? { text: args.text } : {}), ...(args.fyi ? { fyi: true } : {}) })
@@ -422,12 +478,12 @@ async function sendWithFile(args: SendArgs, path: string, pane: string, target: 
     const { transfer } = await line.request({ action: 'file_begin', pane, to: args.names, name: file.name, size: file.bytes.length,
       sha256: file.sha256 }, SEND_TIMEOUT_MS)
     // A `send` naming no transfer would deliver the text without its file.
-    if (typeof transfer !== 'string') throw new MessageError('INVALID_RESPONSE', 'The daemon answered something that is not a message reply.')
+    if (typeof transfer !== 'string') throw new MessageError('INVALID_RESPONSE')
     for (let index = 0; index < chunkCount(file.bytes.length); index++) {
       const data = file.bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString('base64')
       await line.request({ action: 'file_chunk', pane, transfer, index, data }, SEND_TIMEOUT_MS)
     }
-    return await line.request({ ...sendPayload(args, pane), transfer }, SEND_TIMEOUT_MS)
+    return await sent(line.request({ ...sendPayload(args, pane), transfer }, SEND_TIMEOUT_MS))
   } finally {
     line.close()
   }
@@ -438,7 +494,9 @@ export function sendCommand(argv: readonly string[], deps: PaneCommandDeps = {})
     name: 'send',
     parse: (words) => parseSendArgs(words),
     payload: sendPayload,
-    exchange: (args, pane, target) => (args.file === undefined ? undefined : sendWithFile(args, args.file, pane, target, deps)),
+    // `harness send` alone, or with no text, sends nothing: its timeout is the daemon's line.
+    exchange: (args, pane, target) => (args.file !== undefined ? sendWithFile(args, args.file, pane, target, deps)
+      : args.names.length && args.text ? sent((deps.rpc ?? messagesRpc)(target, sendPayload(args, pane), SEND_TIMEOUT_MS)) : undefined),
     print: formatSent,
     timeoutMs: SEND_TIMEOUT_MS,
   })

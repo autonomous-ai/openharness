@@ -147,8 +147,6 @@ abstract class EscapeHandler {
 
   void setUnknownDecMode(int mode, bool enabled);
 
-  void resize(int cols, int rows);
-
   void sendSize();
 
   /* Select Graphic Rendition (SGR) */
@@ -214,5 +212,6 @@ abstract class EscapeHandler {
   /// OSC 8: cells printed from now on link to [uri]; null ends the link.
   void setHyperlink(String? uri);
 
-  void unknownOSC(String code, List<String> args);
+  /// [wrapped]: it came inside a DCS for tmux to pass on (OSC 52 alone does).
+  void unknownOSC(String code, List<String> args, {bool wrapped = false});
 }

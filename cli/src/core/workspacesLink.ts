@@ -8,7 +8,7 @@
  * bounded data, or as not answered: the process down, slow, or too old to know the question. A process says it makes
  * folders (`folders`) each time it connects; one from before never does, and is asked nothing it would leave unanswered.
  *
- * Branch naming is a command: each terminal-title pass (every few seconds) tells the process to name branches, with the
+ * Branch naming is a command: each discovery pass, once it has read the titles, tells the process to name branches, with the
  * live agents, and one it misses is followed by the next. After a rename the process asks the core to send the agent's
  * frame again (`branchNamed`), and the frame shows the new name now rather than when the core's read of the folder
  * expires.
@@ -19,6 +19,7 @@ import { fileId } from '../lib/transcriptBoundary.js'
 import { safeSshAlias } from '../lib/githubRepository.js'
 import { parseScmLaunchRecord } from '../scm/types.js'
 import { WORKSPACES_OFF, type CoreApi, type PreparedFolder, type WorkspacesPort, type WorktreeAnswer } from './api.js'
+import { answerCount } from './agentQueries.js'
 import type { ServiceFrame } from './serviceLinks.js'
 
 type Payload = Record<string, unknown>
@@ -31,8 +32,9 @@ export type CallWorkspaces = (type: string, payload: Payload, waitMs: number) =>
 /** How long a create waits for its folder. A backstop, never the work's own limit: the process ends a clone that stops
  *  making progress within two minutes and a worktree's checkout within ten (lib/gitProjectFolder.ts, lib/gitProject.ts),
  *  and its process going (killed, or hung and killed by the master's heartbeat watch) answers at once. A clone that keeps
- *  progressing may take long on a slow connection. */
-export const PREPARE_FOLDER_MS = 60 * 60_000
+ *  progressing may take long on a slow connection, and a clone queued behind three others waits its turn inside this
+ *  wait too: an hour cut off large clones still making progress (#5664), so four. */
+export const PREPARE_FOLDER_MS = 4 * 60 * 60_000
 /** How long a worktree's review waits: under the 30 s Desktop gives a purge's review, so it hears why. A review is several
  *  git reads and a `du`; `git status` alone takes seconds on a large repository. */
 export const WORKTREE_REVIEW_MS = 25_000
@@ -90,7 +92,7 @@ export function reviewAnswer(answer: Payload): WorktreeAnswer | null {
 }
 
 export function createWorkspacesLink(
-  core: Pick<CoreApi, 'agents'>,
+  core: Pick<CoreApi, 'agents' | 'count'>,
   notify: NotifyWorkspaces,
   call: CallWorkspaces,
 ) {
@@ -152,6 +154,8 @@ export function createWorkspacesLink(
     answer(query: string, payload: Payload): Payload {
       if (query === 'branchNamed') return branchNamed(payload)
       if (query === 'folders') { folders = true; return { ok: true } }
+      // A clone's measures, by the same check every service's counter is (core/agentQueries.ts `answerCount`).
+      if (query === 'count') return answerCount(core, payload)
       return { error: 'UNKNOWN_QUERY' }
     },
     /** The process's connection ended: the next one says again whether it makes folders. */

@@ -25,7 +25,7 @@ const TOAST_WITHIN_MS = 2_000
 
 // As the daemon greets a Pro (cableSession.ts): the window's tab list, and the apps with Claude's shown, made up.
 const WELCOME = { t: 'welcome', proto: 3, app: 'Harness', machine: { id: 'eval-mac', name: 'Eval Mac' }, selected: 'eval-mac',
-  voiceLang: 'en', features: ['voice.draft', 'agents.refresh', 'resync', 'apps.switch', 'question.tier', 'needs', 'needsText', 'settings'] }
+  voiceLang: 'en', features: ['voice.draft', 'agents.refresh', 'resync', 'ask', 'apps.switch', 'question.tier', 'needs', 'needsText', 'settings'] }
 const SWARMS = { t: 'swarms', selected: 'eval-desk', items: [{ id: 'eval-desk', name: 'Main', agents: 0, agentIds: [], panes: 0 }], tiles: [] }
 const APPS = { t: 'apps', shown: 'claude', apps: [{ id: 'codex', name: 'Codex', count: 1, waiting: 0, working: 0 },
   { id: 'claude', name: 'Claude', count: 3, waiting: 0, working: 0 }] }

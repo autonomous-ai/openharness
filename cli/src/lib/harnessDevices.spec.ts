@@ -43,9 +43,9 @@ describe('owner device management', () => {
     expect(deviceSettingsPatchSchema.safeParse({ uiSkin: 1 }).success).toBe(false)
     expect(deviceSettingsPatchSchema.safeParse({ uiSkin: 'x' }).success).toBe(false)
   })
-  it('validates a Pro\'s screen mode', () => {
-    expect(deviceSettingsPatchSchema.safeParse({ screen: 'inbox' }).success).toBe(true)
-    expect(deviceSettingsPatchSchema.safeParse({ screen: 'focus' }).success).toBe(false)
+  it('refuses a screen mode: the Pro has none', () => {
+    expect(deviceSettingsPatchSchema.safeParse({ screen: 'pets' }).success).toBe(false)
+    expect(deviceSettingsPatchSchema.safeParse({ screen: 'inbox' }).success).toBe(false)
   })
   it('refuses missing, disconnected, updating and invalid targets without a write', async () => {
     const { service, set } = fixture()

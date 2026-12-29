@@ -9,6 +9,7 @@ import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
 import 'package:harness_mobile/e2ee/password_pake.dart';
 import 'package:harness_mobile/viewer/direct_auth.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart';
 import 'package:harness_mobile/viewer/direct_auth_api.dart';
 import 'package:harness_mobile/viewer/direct_link.dart';
 import 'package:harness_mobile/viewer/email_code_api.dart';
@@ -36,6 +37,16 @@ class _ReadOnlyStore implements LocalKeyValueStore {
 
   @override
   Future<void> delete(String key) async => values.remove(key);
+}
+
+/// The account's list at its limit, with [on] on it.
+class _FullList extends Fake implements ViewerDeviceLog {
+  _FullList({this.on});
+
+  final String? on;
+
+  @override
+  Future<bool> hasRoom(String machineId) async => machineId == on;
 }
 
 const _config = AppConfig(apiBaseUrl: 'https://h.invalid');
@@ -74,6 +85,26 @@ void main() {
     );
     return (link, socket, keys);
   }
+
+  test('the account\'s list full: one more is refused before anything is dialled, one on it is not', () async {
+    final (link, socket, keys) = await linkClient();
+    PasswordMachine(socket, machineIdentity, verifier);
+    link.deviceLog = _FullList();
+
+    for (final result in [
+      await link.connect('machine-1', 'pw'),
+      await link.connectWithCode('machine-1', 'K7QM4XPT', label: 'phone'),
+    ]) {
+      expect(result.error, tooManyDevices);
+    }
+    expect(socket.protocols, isNull);
+    expect(await keys.peer('machine-1'), isNull);
+
+    link.deviceLog = _FullList(on: 'machine-1');
+    final result = await link.connect('machine-1', 'pw');
+    expect(result.error, isNull);
+    expect((await keys.peer('machine-1'))!.pub, machineIdentity.pub);
+  });
 
   group('by password', () {
     test('pins the machine it proved, and lists it', () async {

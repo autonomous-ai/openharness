@@ -260,7 +260,11 @@ void main() {
         final pane = app.adoptSessionForTest(terminal('a0', input));
         final session = pane.session;
         await mount(tester, app, nativeTabs: native);
-        for (final field in StatusLineField.values) {
+        for (final field in [
+          StatusLineField.machine,
+          StatusLineField.project,
+          StatusLineField.branch,
+        ]) {
           if (field == StatusLineField.machine) {
             await openHarnessPicker(tester);
             expect(resourceSearch(tester).scopePrefix, isEmpty);
@@ -302,7 +306,7 @@ void main() {
           expect(ids, switch (field) {
             StatusLineField.machine => {'a0', 'a1', 'a2', 'a3', 'a4'},
             StatusLineField.project => {'a0', 'a1', 'a3', 'a4', 'remote'},
-            StatusLineField.branch => {'a0', 'remote'},
+            _ => {'a0', 'remote'},
           });
           expect(pane.session, same(session));
           expect(input, isEmpty);

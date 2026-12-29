@@ -1,0 +1,11 @@
+{
+  "name": "yield-estimates",
+  "version": "1.1.0",
+  "private": true,
+  "description": "What a small turbine would make at a site, for the Lintwhistle Wind Co-op",
+  "scripts": {
+    "test": "node --test",
+    "estimate": "node scripts/estimate.js"
+  },
+  "engines": { "node": ">=20" }
+}

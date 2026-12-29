@@ -8,6 +8,7 @@
  */
 import type { Readable, Writable } from 'node:stream'
 import { runningPane, UNPROVEN, type PaneProbe } from '../lib/callerPane.js'
+import { shownLines, shownOneLine } from '../lib/cleanText.js'
 import { browserHelp, parseBrowserArgs } from './browserArgs.js'
 import { BrowserFilesError, capOutput, saveScreenshot } from './browserOutput.js'
 import { EXIT } from './commands.js'
@@ -85,7 +86,8 @@ const NOT_READY: Record<string, Fix> = {
 
 /** The line for a `NOT_READY` reply on [platform]; a state this CLI does not know is [UNAVAILABLE]. */
 export function notReadyLine(reply: Record<string, unknown>, platform: NodeJS.Platform): string {
-  const m = typeof reply.machine === 'string' ? ` ${reply.machine}` : ''
+  // Its machine's name, which the line puts in a command too: on one line as it is (`shownOneLine`).
+  const m = typeof reply.machine === 'string' ? ` ${shownOneLine(reply.machine)}` : ''
   return own(NOT_READY, reply.state)?.(platform === 'darwin', m, reply) ?? UNAVAILABLE
 }
 
@@ -151,7 +153,7 @@ export async function browserCommand(argv: readonly string[], io: BrowserIo = pr
     } finally { daemon.close() }
   } catch (error) {
     if (!(error instanceof AgentClientError)) throw error
-    return say(io.stderr, error.code === 'TIMEOUT' ? `${command} timed out` : error.message, EXIT.failed)
+    return say(io.stderr, error.code === 'TIMEOUT' ? `${command} timed out` : shownOneLine(error.message), EXIT.failed)
   }
   if (reply.ok !== true) {
     if (reply.error === 'NOT_READY') return say(io.stderr, notReadyLine(reply, platform), EXIT.failed)
@@ -163,11 +165,13 @@ export async function browserCommand(argv: readonly string[], io: BrowserIo = pr
     return say(io.stderr, own(NOT_READY, state) ? notReadyLine({ state }, platform) : UNAVAILABLE, EXIT.failed)
   }
   if (command === 'stop') return say(io.stdout, 'Browser stopped.', EXIT.ok)
+  // The page's words, written here and not through the agent verbs' guard (commands.ts `run`): each line as it is shown
+  // (`shownLines`), with no escape sequence, bidi override or zero-width mark. A cut file keeps them as the page has them.
   const text = typeof reply.text === 'string' ? reply.text : ''
-  if (reply.failed === true) return say(io.stderr, text, EXIT.failed)
+  if (reply.failed === true) return say(io.stderr, shownLines(text), EXIT.failed)
   try {
     // No image bytes reach the terminal: the agent reads the file with its own file tool.
-    const out = typeof reply.image === 'string' ? saveScreenshot(env, reply.image) : capOutput(env, text)
+    const out = typeof reply.image === 'string' ? saveScreenshot(env, reply.image) : shownLines(capOutput(env, text))
     return say(io.stdout, out, EXIT.ok)
   } catch (error) {
     if (!(error instanceof BrowserFilesError)) throw error

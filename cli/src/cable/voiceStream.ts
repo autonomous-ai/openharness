@@ -1,0 +1,440 @@
+import { WebSocket, type RawData } from 'ws'
+
+import { DeviceLine } from './deviceLine.js'
+import { FrameLevels, voiceOf } from './voiceGain.js'
+import { VoiceLevel } from './voiceLevel.js'
+import { raisesAny, recordingRate, VoiceSegments, type AgainEnd, type RecordingLevel, type SegmentCounts, type SegmentTimer,
+  type SegmentTranscriber, type VoiceRecording } from './voiceSegments.js'
+
+/** The backend's streaming speech socket (backend/src/lib/voiceStreamWs.ts). */
+export const VOICE_STREAM_PATH = '/api/voice-stream-ws'
+/** The upgrade's wait. */
+export const STREAM_OPEN_MS = 3_000
+/** From the upgrade to `ready`. The backend gives Deepgram 3 s to open and says UPSTREAM_FAILED past them: this only
+ *  bounds a backend that says nothing. */
+export const STREAM_READY_MS = 4_000
+/** From voice.end to a whole `done`. The backend's own finalize wait is 2 s, so a whole done lands before this. */
+export const STREAM_FINAL_MS = 2_500
+/** The longest and the largest clip the backend's fallback takes (FALLBACK_MAX_MS, and FALLBACK_MAX_BYTES past its room
+ *  for the header, in backend/src/routes/voice.ts): voiceStream.spec.ts fails when they differ. Past either the route
+ *  would ask Deepgram, which the stream already did, so the clip is not sent again. */
+export const AGAIN_MAX_SECONDS = 305
+export const AGAIN_MAX_BYTES = AGAIN_MAX_SECONDS * 16_000 * 2
+/** How long the second ask for an empty rest may take: the person's confirmed words wait for it (#6306). */
+const REST_AGAIN_MS = 15_000
+/** The word lags a turn keeps for its p50: about 25 minutes of partials, past the 615 s a turn may run. */
+const LAGS_MAX = 2_048
+/** The confirmed words a turn may hold, in characters: over 100 a second for all of its 615 s, where fast speech is about
+ *  30, so only a broken backend passes it. */
+const CONFIRMED_MAX = 64 * 1024
+/** The backend's frames: a result's text is at most 4 KB. */
+const MAX_PAYLOAD = 64 * 1024
+
+/** The backend's error codes; any other is `unknown`, so no other text reaches the log. */
+const STREAM_CODES: ReadonlySet<string> = new Set(['DAILY_VOICE_LIMIT_REACHED', 'VOICE_QUOTA_UNAVAILABLE',
+  'UPSTREAM_FAILED', 'UPSTREAM_SLOW', 'TOO_LONG', 'BAD_AUDIO'])
+
+/** Where a recording streams, and the account's sign-in it carries as its first subprotocol (cableHost.ts). */
+export interface VoiceStreamDial { url: string; token(options?: { force?: boolean; failedToken?: string }): Promise<string> }
+
+type Phase = 'opening' | 'live' | 'done' | 'gone'
+type StreamEnd = 'done' | 'batch' | 'again' | 'error'
+
+/**
+ * One dial's Talk turn or Reply streamed to the backend as it is spoken (#5666, #5916, design §5.3, §5.4): the final
+ * text is one finalize round trip after the tap that stops. The dial is shown no words as they come: it keeps its own
+ * Listening screen (#5804).
+ *
+ * The audio is kept as it came, so when the stream cannot give a final it trusts (it would not open, dropped, said an
+ * error, or no whole `done` came within 2.5 s of the end), the words it confirmed stay, and only the audio after the
+ * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. So does a quiet recording a
+ * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A rest that holds
+ * speech and comes back with no words is asked for once more, as a whole such turn is (again()). A day's quota
+ * spent ends the turn in the daily limit's words instead: today's path would be refused the same way.
+ */
+export class VoiceStream implements VoiceRecording {
+  private readonly rate: number
+  private readonly lang: string
+  private readonly joiner: string
+  private readonly dial: VoiceStreamDial
+  private readonly transcribe: SegmentTranscriber
+  private readonly timer: SegmentTimer
+  private readonly againByMs: number
+  private readonly now: () => number
+  private readonly log: (line: string) => void
+  /** The recording as it came: what a takeover and again() send. Bounded by the session's VOICE_MAX_BYTES. */
+  private chunks: Buffer[] = []
+  private bytes = 0
+  /** Chunks that came before `ready`: the backend refuses audio before it. */
+  private queue: Buffer[] = []
+  private phase: Phase = 'opening'
+  private ws?: WebSocket
+  /** The token the socket was opened with, for the one refresh a 401 earns. */
+  private token = ''
+  private refreshed = false
+  /** The upgrade's or `ready`'s wait. */
+  private opening?: unknown
+  /** The final's wait, from voice.end. */
+  private final?: unknown
+  /** The words Deepgram confirmed, joined, and where the last of them ends in the audio, in ms. */
+  private confirmed = ''
+  private confirmedMs = 0
+  private batch?: VoiceSegments
+  /** The spent day's words, said at the end. */
+  private refusal?: DeviceLine
+  private finishing = false
+  private waiting?: { resolve(text: string): void; reject(error: unknown): void }
+  private settled = false
+  private aborted = false
+  /** A whole `done` with no words: again() may ask the fallback, once. */
+  private emptyDone = false
+  private againUsed = false
+  private againController?: AbortController
+  private retries = 0
+  private meter?: RecordingLevel
+  // The turn's line (design §7): numbers only.
+  private readonly startedAt: number
+  private firstChunkAt?: number
+  private endAt = 0
+  private openMs?: number
+  private firstMs?: number
+  private finalMs?: number
+  private partials = 0
+  private readonly lags: number[] = []
+  private end?: StreamEnd
+  private kind = 'none'
+  private reported = false
+
+  constructor(options: { rate: number; lang: string; dial: VoiceStreamDial; transcribe: SegmentTranscriber;
+    timer: SegmentTimer; /** From voice.end, how long a second ask may run until. */ againByMs: number;
+    now?: () => number; log(line: string): void }) {
+    this.rate = recordingRate(options.rate)
+    this.lang = options.lang
+    // As VoiceSegments joins its texts: Japanese is written without spaces between words.
+    this.joiner = options.lang === 'ja' ? '' : ' '
+    this.dial = options.dial
+    this.transcribe = options.transcribe
+    this.timer = options.timer
+    this.againByMs = options.againByMs
+    this.now = options.now ?? (() => performance.now())
+    this.log = options.log
+    this.startedAt = this.now()
+    // Opened at once, so the first audio does not wait for it.
+    this.open()
+  }
+
+  push(chunk: Buffer): void {
+    if (this.aborted || this.finishing) return
+    this.chunks.push(chunk)
+    this.bytes += chunk.length
+    this.firstChunkAt ??= this.now()
+    if (this.batch) this.batch.push(chunk)
+    else if (this.phase === 'live') this.ws?.send(chunk)
+    else if (this.phase === 'opening') this.queue.push(chunk)
+  }
+
+  /** Called once, at voice.end. */
+  finish(): Promise<string> {
+    this.finishing = true
+    this.endAt = this.now()
+    const finished = new Promise<string>((resolve, reject) => { this.waiting = { resolve, reject } })
+    if (this.refusal) this.fail(this.refusal)
+    else if (this.batch) this.finishBatch()
+    else {
+      // Before ready, ready() sends it after the queued audio.
+      if (this.phase === 'live') this.send({ type: 'finalize' })
+      this.final = this.timer.set(() => { this.final = undefined; this.takeOver('final_timeout') }, STREAM_FINAL_MS)
+    }
+    // Read once, the finalize on its way: the whole recording is in.
+    if (!this.batch) this.meter = this.read()
+    return finished
+  }
+
+  abort(): void {
+    if (this.aborted) return
+    this.aborted = true
+    if (!this.settled) {
+      this.end = this.end === 'batch' ? 'batch' : 'error'
+      if (this.end === 'error' && !this.refusal) this.kind = 'aborted'
+    }
+    this.leave()
+    this.clearFinal()
+    this.batch?.abort()
+    this.againController?.abort()
+    this.fail(new DOMException('Voice recording cancelled', 'AbortError'))
+    this.chunks = []
+    this.queue = []
+    this.report()
+  }
+
+  /** The kept clip read as VoiceSegments reads a recording, with no gain: the stream sends it as it came. A takeover's
+   *  is today's path's own. */
+  level(): RecordingLevel {
+    return this.batch?.level() ?? this.meter ?? this.read()
+  }
+
+  /**
+   * After a whole `done` with no words, for a recording that held speech: the kept clip, as it came, to the backend's
+   * fallback transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip the fallback
+   * takes. A takeover's is today's path's own.
+   */
+  again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
+    if (this.batch) return this.batch.again(ms)
+    const used = this.againUsed
+    this.againUsed = true
+    if (used || !this.emptyDone || this.aborted || ms <= 0 ||
+      this.bytes > Math.min(AGAIN_MAX_SECONDS * this.rate * 2, AGAIN_MAX_BYTES)) return undefined
+    this.retries = 1
+    this.end = 'again'
+    const pcm = this.clip()
+    const controller = new AbortController()
+    this.againController = controller
+    return new Promise(resolve => {
+      let timedOut = false
+      controller.signal.addEventListener('abort', () => resolve({ text: '', end: timedOut ? 'timed out' : 'aborted' }), { once: true })
+      const timeout = this.timer.set(() => { timedOut = true; controller.abort() }, ms)
+      this.transcribe(pcm, controller.signal, { fallback: true })
+        .then(answer => resolve({ text: typeof answer?.transcript === 'string' ? answer.transcript.trim() : '', end: 'answered' }),
+          () => resolve({ text: '', end: 'failed' }))
+        .finally(() => this.timer.clear(timeout))
+    })
+  }
+
+  counts(): SegmentCounts {
+    return this.batch?.counts() ?? { segments: 1, early: 0, retries: this.retries }
+  }
+
+  /** A URL or token the socket refuses throws as it is made: the batch path, never a rejection left unhandled, which
+   *  would end the devices process. */
+  private open(): void {
+    this.connect().catch(() => this.takeOver('bad_dial'))
+  }
+
+  private async connect(): Promise<void> {
+    this.opening = this.timer.set(() => { this.opening = undefined; this.takeOver('open_timeout') }, STREAM_OPEN_MS)
+    let token: string
+    try {
+      token = await (this.refreshed ? this.dial.token({ force: true, failedToken: this.token }) : this.dial.token())
+    } catch {
+      return this.takeOver('token')
+    }
+    if (this.phase !== 'opening' || this.aborted) return
+    this.token = token
+    const ws = new WebSocket(this.dial.url, [token], { perMessageDeflate: false, maxPayload: MAX_PAYLOAD })
+    this.ws = ws
+    let status = 0
+    ws.on('unexpected-response', (_request, response) => {
+      status = response.statusCode ?? 0
+      response.resume()
+      ws.terminate()
+    })
+    // Every failure ends in `close`, which decides.
+    ws.on('error', () => undefined)
+    ws.on('open', () => {
+      if (this.ws !== ws) return
+      this.clearOpening()
+      this.opening = this.timer.set(() => { this.opening = undefined; this.takeOver('ready_timeout') }, STREAM_READY_MS)
+    })
+    ws.on('message', (data: RawData, binary: boolean) => {
+      if (this.ws === ws && !binary) this.frame(data)
+    })
+    ws.on('close', () => {
+      if (this.ws !== ws) return
+      this.ws = undefined
+      this.closed(status)
+    })
+  }
+
+  private closed(status: number): void {
+    if (status === 401 && !this.refreshed && this.phase === 'opening') {
+      this.refreshed = true
+      this.clearOpening()
+      this.open()
+    } else if (this.phase === 'opening' || this.phase === 'live') {
+      this.takeOver(status ? `http${status}` : this.phase === 'opening' ? 'unopened' : 'dropped')
+    }
+  }
+
+  private frame(data: RawData): void {
+    let frame: { type?: unknown; text?: unknown; final?: unknown; end?: unknown; code?: unknown; partial?: unknown }
+    try {
+      frame = JSON.parse(data.toString()) as typeof frame
+    } catch {
+      return this.takeOver('unknown')
+    }
+    if (!frame || typeof frame !== 'object') return this.takeOver('unknown')
+    if (frame.type === 'ready' && this.phase === 'opening') return this.ready()
+    if (frame.type === 'partial' && this.phase === 'live') return this.partial(frame)
+    if (frame.type === 'done' && this.phase === 'live') {
+      if (!this.finishing) return this.takeOver('unknown')
+      if (frame.partial === true) return this.takeOver('partial')
+      const text = typeof frame.text === 'string' ? frame.text.trim() : ''
+      // A quiet voice the gate did not hear, which today's path would raise. Once: the takeover hears no later frame. It
+      // raises nothing under a second: a word that short, and speech today's path would not raise, are again()'s, which
+      // asks the fallback. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
+      if (!text && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
+      this.phase = 'done'
+      this.emptyDone = !text
+      this.end = 'done'
+      this.leave()
+      return this.settle(text)
+    }
+    if (frame.type === 'error') {
+      const code = typeof frame.code === 'string' && STREAM_CODES.has(frame.code) ? frame.code : 'unknown'
+      // A spent day only: today's path would be refused the same way, so the turn ends in the daily limit's words.
+      // A quota the backend could not read is the batch route's to read again.
+      if (code === 'DAILY_VOICE_LIMIT_REACHED') return this.refuse(new DeviceLine('voice_limit'), code)
+      return this.takeOver(code)
+    }
+  }
+
+  private ready(): void {
+    this.phase = 'live'
+    this.clearOpening()
+    this.openMs = this.now() - this.startedAt
+    for (const chunk of this.queue) this.ws?.send(chunk)
+    this.queue = []
+    if (this.finishing) this.send({ type: 'finalize' })
+  }
+
+  private partial(frame: { text?: unknown; final?: unknown; end?: unknown }): void {
+    this.partials++
+    const text = typeof frame.text === 'string' ? frame.text.trim() : ''
+    const endMs = typeof frame.end === 'number' && Number.isFinite(frame.end) && frame.end >= 0 ? frame.end * 1000 : undefined
+    const at = this.now()
+    if (this.firstChunkAt !== undefined) {
+      if (text && this.firstMs === undefined) this.firstMs = at - this.firstChunkAt
+      if (endMs !== undefined && this.lags.length < LAGS_MAX) this.lags.push(at - (this.firstChunkAt + endMs))
+    }
+    if (frame.final !== true) return
+    if (text) this.confirmed = this.confirmed ? this.confirmed + this.joiner + text : text
+    if (this.confirmed.length > CONFIRMED_MAX) {
+      // No word of such a stream is trusted, nor where one ends: today's path hears the whole recording.
+      this.confirmed = ''
+      this.confirmedMs = 0
+      return this.takeOver('unknown')
+    }
+    if (endMs !== undefined) this.confirmedMs = Math.max(this.confirmedMs, endMs)
+  }
+
+  /**
+   * The stream gave no final it can trust: close it and hear nothing more from it, and hand the audio after the last
+   * confirmed word, and the chunks still to come, to today's path (design §5.4).
+   */
+  private takeOver(kind: string): void {
+    if (this.phase === 'done' || this.phase === 'gone' || this.aborted) return
+    this.phase = 'gone'
+    this.end = 'batch'
+    this.kind = kind
+    this.leave()
+    this.clearFinal()
+    // After confirmed words, a short quiet rest may still hold the last of them (from 250 ms: VoiceSegments).
+    const batch = new VoiceSegments({ rate: this.rate, lang: this.lang, transcribe: this.transcribe, timer: this.timer,
+      afterWords: this.confirmed !== '', triedAsCame: kind === 'quiet' })
+    this.batch = batch
+    // Whole samples, so no sample is split.
+    const from = Math.min(this.bytes, Math.floor(this.confirmedMs * this.rate / 1000) * 2)
+    if (this.bytes > from) batch.push(this.clip().subarray(from))
+    this.queue = []
+    if (this.finishing) this.finishBatch()
+  }
+
+  private finishBatch(): void {
+    const batch = this.batch!
+    batch.finish().then(text => text || !this.confirmed ? text : this.restAgain(batch)).then(
+      text => this.settle([this.confirmed, text].map(part => part.trim()).filter(Boolean).join(this.joiner)),
+      error => this.fail(error))
+  }
+
+  /** The words of a rest that came back with none though it held speech: the confirmed ones would otherwise
+   *  go without it, and nothing would say so. '' when there are still none. */
+  private async restAgain(batch: VoiceSegments): Promise<string> {
+    const ms = Math.min(REST_AGAIN_MS, this.againByMs - (this.now() - this.endAt))
+    const again = batch.level().speech ? await batch.again(ms) : undefined
+    if (!again) return ''
+    this.log(`cable: voice rest again · ${again.end === 'answered' ? `transcript=${again.text.length}` : again.end}`)
+    this.end = 'again'
+    return again.text
+  }
+
+  private refuse(line: DeviceLine, kind: string): void {
+    if (this.phase === 'done' || this.phase === 'gone' || this.aborted) return
+    this.phase = 'gone'
+    this.refusal = line
+    this.end = 'error'
+    this.kind = kind
+    this.leave()
+    this.clearFinal()
+    this.queue = []
+    if (this.finishing) this.fail(line)
+  }
+
+  private settle(text: string): void {
+    if (this.settled || !this.waiting) return
+    this.settled = true
+    this.clearFinal()
+    this.finalMs = this.now() - this.endAt
+    this.waiting.resolve(text)
+  }
+
+  private fail(error: unknown): void {
+    if (this.settled || !this.waiting) return
+    this.settled = true
+    this.clearFinal()
+    this.finalMs = this.now() - this.endAt
+    this.waiting.reject(error)
+  }
+
+  /** Stops hearing the socket; an open one is told `close` first, so the backend ends its stream unpaid. */
+  private leave(): void {
+    this.clearOpening()
+    const ws = this.ws
+    this.ws = undefined
+    if (!ws) return
+    if (ws.readyState === WebSocket.OPEN) {
+      this.send({ type: 'close' }, ws)
+      ws.close(1000)
+    } else {
+      ws.terminate()
+    }
+  }
+
+  private send(frame: { type: string }, ws = this.ws): void {
+    try { ws?.send(JSON.stringify(frame)) } catch { /* its close says so */ }
+  }
+
+  private clearOpening(): void {
+    if (this.opening !== undefined) this.timer.clear(this.opening)
+    this.opening = undefined
+  }
+
+  private clearFinal(): void {
+    if (this.final !== undefined) this.timer.clear(this.final)
+    this.final = undefined
+  }
+
+  private clip(): Buffer {
+    if (this.chunks.length > 1) this.chunks = [Buffer.concat(this.chunks, this.bytes)]
+    return this.chunks[0] ?? Buffer.alloc(0)
+  }
+
+  private read(): RecordingLevel {
+    const pcm = this.clip()
+    const level = new VoiceLevel(this.rate)
+    level.add(pcm)
+    const frames = new FrameLevels(Math.floor(this.rate / 50))
+    frames.add(pcm)
+    return { ...level.read(), ...voiceOf(frames), gain: 0 }
+  }
+
+  /** The turn's one line, numbers only (design §7). */
+  private report(): void {
+    if (this.reported) return
+    this.reported = true
+    const ms = (value: number | undefined) => value === undefined ? '-' : String(Math.round(value))
+    const lags = [...this.lags].sort((a, b) => a - b)
+    this.log(`cable: voice stream open=${ms(this.openMs)} first=${ms(this.firstMs)} ` +
+      `lag=${ms(lags[Math.floor(lags.length / 2)])} partials=${this.partials} ` +
+      `final=${ms(this.finalMs)} end=${this.end ?? 'error'} kind=${this.kind}`)
+  }
+}

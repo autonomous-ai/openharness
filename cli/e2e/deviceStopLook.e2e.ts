@@ -13,16 +13,17 @@
  * - the person away, a question ends the turn: one yes printed (Claude Code's additional context, Codex's block), the
  *   first end not told, the notice rings once and the continuation's end is told once, silent, for Claude Code and for
  *   Codex, whichever hook comes first;
- * - no question, the person there, a notice rung in the turn, no dial, or a second look before the person's next
- *   prompt: nothing printed, and the devices' one word for it;
+ * - the person there, a question ends the turn: one yes, as when away (#5489), and the continuation's end silent under
+ *   rule:present;
+ * - no question, a notice rung in the turn, no dial, or a second look before the person's next prompt: nothing printed,
+ *   and the devices' one word for it;
  * - a block the engine lost: its end told once, when the hold goes quiet;
  * - a late report holds the end until it comes; no report: told at 6 s, and the session no longer waited for; a
  *   session that never reported rests on the grace, as before;
- * - a Harness agent's yes, its report after its turn's done as Claude Code's reader ends the turn first: the person reads
- *   as away through its continuation, whose notice rings with its tile on screen, and as there at its tile once the
- *   continuation ended, where its open card is still reminded of. The fake engine runs no plugin hook and continues on no
- *   block, so a turn sent to the agent stands in for its continuation, which reaches the devices as one does: its first
- *   card after the yes, and its done.
+ * - a Harness agent's yes, its report after its turn's done as Claude Code's reader ends the turn first: its
+ *   continuation's notice rings with its tile on screen, and its next stop, inside the once rule, is still reminded of
+ *   its open card. The fake engine runs no plugin hook and continues on no block, so a turn sent to the agent stands in
+ *   for its continuation, which reaches the devices as one does: its first card after the yes, and its done.
  * The reminder of open cards (docs/plans/2026-12-08-dial-needs-list-design.md, section 2): a card from an earlier turn
  * and a question at one stop print one line, the yes then the reminder; a stop with an open card and no question gets
  * the reminder alone, once in 30 minutes; a turn that rang or ran `--done` gets none, and the devices' word for each.
@@ -36,7 +37,7 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { CONTINUE_MAX_MS, CONTINUE_QUIET_MS, REPORT_WAIT_MS } from '../src/cable/hosts/observed.js'
 import { harnessPath, thisComputer } from '../src/config/harnessHome.js'
 import { DIAL_STOP_REASON, stopOutput } from '../src/deviceClaude/stop.js'
-import { DIAL_PLUGIN_ID } from '../src/devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILL_NAMES } from '../src/devices/dialSkill.js'
 import { tellDevices } from '../src/devices/listenerClient.js'
 import { reminderHead, reminderLine } from '../src/lib/dialReminder.js'
 import { LocalClient } from './harness/client.js'
@@ -70,7 +71,8 @@ const reminded = (engine: Engine, cards: Array<{ id: string; line: string }>, ye
   return { code: 0, stdout: `${stopOutput(engine, yes ? `${DIAL_STOP_REASON} ${reminder}` : reminder)}\n`, stderr: '' }
 }
 
-const skillOf = (home: string): string => join(home, 'skills', 'dial', 'SKILL.md')
+/** [engine]'s skill in [home], under its name. */
+const skillOf = (home: string, engine: Engine): string => join(home, 'skills', DIAL_SKILL_NAMES[engine], 'SKILL.md')
 /** The plugin folder the setup carries, in Harness's marketplace folder for the daemon's home. */
 const carried = (d: IsolatedDaemon): string =>
   join(harnessPath('claude-marketplace', d.env.HOME!, process.platform, thisComputer(d.env)), 'plugins', 'harness-device')
@@ -219,7 +221,7 @@ describe('a second look when a turn stops', () => {
     launcher(d)
     if (engine === 'claude') {
       const claudeHome = claudeHomeOf(d)
-      await until('Claude Code\'s skill', () => existsSync(skillOf(claudeHome)), 45_000, 100)
+      await until('Claude Code\'s skill', () => existsSync(skillOf(claudeHome, 'claude')), 45_000, 100)
       await until('the carried Claude Code Stop hook', () => existsSync(join(carried(d), 'hooks', 'stop')), 45_000, 100)
       // The plugin as `claude plugin install` leaves it: its entry in the user settings.
       const settings = join(claudeHome, 'settings.json')
@@ -228,7 +230,7 @@ describe('a second look when a turn stops', () => {
     } else {
       // The fake Codex is older than MIN_CODEX, so the setup writes no plugin table: the test writes it.
       const codexHome = d.env.CODEX_HOME!
-      await until('Codex\'s skill', () => existsSync(skillOf(codexHome)), 45_000, 100)
+      await until('Codex\'s skill', () => existsSync(skillOf(codexHome, 'codex')), 45_000, 100)
       await until('the carried Codex Stop hook', () => existsSync(join(carried(d), 'hooks', 'codex-stop')), 45_000, 100)
       writeFileSync(join(codexHome, 'config.toml'), `[plugins."${DIAL_PLUGIN_ID}"]\nenabled = true\n`)
     }
@@ -271,7 +273,7 @@ describe('a second look when a turn stops', () => {
   /** When [message] reached the dial. */
   const arrived = (dial: FakeDial, message: DialMessage): number => dial.arrivedAt[dial.messages.indexOf(message)]!
 
-  /** The devices' words for each report so far, in order: `yes`, `no ask`, `no dial`, `notice`, `present`, `nudged`. */
+  /** The devices' words for each report so far, in order: `yes`, `no ask`, `no dial`, `notice`, `nudged`. */
   const nudges = (d: IsolatedDaemon): string[] =>
     d.log().split('\n').flatMap((line) => /\[device\] nudge · (?:claude|codex) · ([a-z ]+)$/.exec(line)?.[1] ?? [])
   /** The words of the reports after [before], once as many as [words] are logged. */
@@ -383,7 +385,8 @@ describe('a second look when a turn stops', () => {
     clean(d, a, b)
   })
 
-  it('the person there: no block', async () => {
+  // Presence never quiets a need (Ken, 2026-12-15, #5489).
+  it('the person there: one block, as when away (#5489)', async () => {
     const { d, dial, a, b } = await attached('claude')
     await reportedOnce(d, dial, a)
     // Orca in front and the dial on A; the person's prompt to it comes next.
@@ -392,9 +395,14 @@ describe('a second look when a turn stops', () => {
     const before = nudges(d).length
     const asked = await turn(dial, a, true)
     await a.stop({ stop_hook_active: false, last_assistant_message: asked })
-    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(quiet)
-    await reported(d, before, ['present'])
-    await summaryOf(dial, a, since)
+    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked('claude'))
+    const continued = `${CANARY} nothing is needed after all.`
+    a.answer(continued)
+    await a.stop({ stop_hook_active: true, last_assistant_message: continued })
+    expect(await a.look({ stop_hook_active: true, last_assistant_message: continued })).toEqual(quiet)
+    // An ordinary turn end with the person there: still rule:present's.
+    expect(await summaryOf(dial, a, since)).toMatchObject({ tier: 'silent' })
+    await reported(d, before, ['yes', 'no ask'])
     clean(d, a, b)
   })
 
@@ -664,7 +672,7 @@ describe('a second look when a turn stops', () => {
     clean(d, a, b)
   })
 
-  it('a Harness agent, the person away: away through its continuation, whose notice rings, and there at its tile once it ended, reminded of its card', async () => {
+  it('a Harness agent\'s yes: its continuation\'s notice rings with its tile on screen, and its next stop, inside the once rule, gets no second yes and is reminded of its card', async () => {
     const { d, dial } = await attached('claude')
     const window = await LocalClient.connect(d)
     const h = await harnessAgent(d, window, 'stop-look-h')
@@ -696,11 +704,11 @@ describe('a second look when a turn stops', () => {
     writeFileSync(join(d.engineConfig.root, 'stop-look-h.release'), '')
     await dial.next((m) => m.t === 'turn.done' && m.agentId === h.id, 45_000, 'its continuation\'s end', since)
 
-    // Its continuation over: the person's next turn at its tile finds them there, so no yes. Its plain card stays through
-    // that turn, and the reminder of it comes whether the person is there or not.
+    // Its continuation over: the person's next turn at its tile is inside the once rule, so no yes. Its plain card stays
+    // through that turn, and the reminder of it comes whether the person is there or not.
     await ended('thanks')
     expect(await look()).toEqual(reminded('claude', [{ id: idOf(shown), line: LINE }]))
-    await reported(d, before, ['yes', 'present'])
+    await reported(d, before, ['yes', 'nudged'])
     window.close()
     clean(d, h)
   })

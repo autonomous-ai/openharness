@@ -16,7 +16,8 @@ Uint8List scrypt(
   required int p,
   required int dkLen,
 }) {
-  if (n < 2 || (n & (n - 1)) != 0) throw ArgumentError('scrypt: N must be a power of 2');
+  if (n < 2 || (n & (n - 1)) != 0)
+    throw ArgumentError('scrypt: N must be a power of 2');
   if (r < 1 || p < 1) throw ArgumentError('scrypt: r and p must be positive');
   final blockWords = 32 * r;
   final b = _bytesToWords(_pbkdf2Once(password, salt, 128 * r * p));
@@ -34,13 +35,15 @@ Uint8List scrypt(
 Uint8List _pbkdf2Once(List<int> password, List<int> salt, int length) {
   final out = BytesBuilder(copy: false);
   for (var block = 1; out.length < length; block++) {
-    out.add(hmacSha256(password, [
-      ...salt,
-      (block >> 24) & 0xff,
-      (block >> 16) & 0xff,
-      (block >> 8) & 0xff,
-      block & 0xff,
-    ]));
+    out.add(
+      hmacSha256(password, [
+        ...salt,
+        (block >> 24) & 0xff,
+        (block >> 16) & 0xff,
+        (block >> 8) & 0xff,
+        block & 0xff,
+      ]),
+    );
   }
   return Uint8List.sublistView(out.takeBytes(), 0, length);
 }

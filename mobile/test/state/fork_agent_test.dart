@@ -2,17 +2,24 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
+import '../desk_fixture.dart';
 import '../viewer_app_fixture.dart';
 
 /// Fork from the phone: a second harness that starts with another one's conversation, in the
 /// same folder — the desktop's Fork Harness. What the machine is asked, and that a lost reply is
 /// checked under the same receipt rather than answered with a second fork.
 void main() {
-  /// A signed-in phone whose machine `m` lists [agents] and forks the way a current machine does.
-  Future<ViewerRig> rigWith(List<Map<String, dynamic>> agents) async {
+  /// A signed-in phone whose machine `m` lists [agents] and forks the way a current machine does,
+  /// with [deskTabs] on its desk when given.
+  Future<ViewerRig> rigWith(
+    List<Map<String, dynamic>> agents, {
+    List<DeskTab>? deskTabs,
+  }) async {
     final rig = viewerApp();
+    rig.api.deskTabs = deskTabs;
     rig.api.onMachines = () async => [remoteMachine('m')];
     final answers = rig.conn('m').answers;
     answers['agents_list'] = (_) => {'agents': agents};
@@ -24,6 +31,10 @@ void main() {
       'agent': agentJson('f', name: p['name'] as String?),
     };
     await rig.app.bootstrap();
+    if (deskTabs != null) {
+      await rig.app.deskSyncForTest();
+      rig.app.handleAppPaused();
+    }
     await settle();
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await settle();
@@ -307,5 +318,46 @@ void main() {
       isFalse,
       reason: 'no longer the one held',
     );
+  });
+
+  group('where a fork goes', () {
+    Future<ViewerRig> rigWithDesk() => rigWith(
+      [agentJson('a', sessionId: 's1')],
+      deskTabs: [
+        deskTab('t1', 'Desktop', ['b', 'a']),
+        deskTab('t2', 'Docker', ['c']),
+      ],
+    );
+
+    Map<String, dynamic> addedTo(String tabId) => {
+      'op': 'pane.add',
+      'tabId': tabId,
+      'machineId': 'm',
+      'agentId': 'f',
+    };
+
+    test(
+      'a fork made on All joins its source’s tab, and the pick stays All',
+      () async {
+        final rig = await rigWithDesk();
+
+        await rig.app.forkAgent('m', 'a');
+        await settle();
+
+        expect(rig.api.deskWrites, [addedTo('t1')]);
+        expect(rig.app.activeDeskTabId, isNull);
+      },
+    );
+
+    test('a fork made in a tab its source is in joins that tab', () async {
+      final rig = await rigWithDesk();
+      rig.app.selectDeskTab('t1');
+
+      await rig.app.forkAgent('m', 'a');
+      await settle();
+
+      expect(rig.api.deskWrites, [addedTo('t1')]);
+      expect(rig.app.activeDeskTabId, 't1');
+    });
   });
 }

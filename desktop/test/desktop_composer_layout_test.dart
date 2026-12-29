@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/engine_availability.dart';
@@ -29,9 +30,14 @@ import 'package:harness/widgets/new_harness_paste.dart';
 
 import 'box_render_preview_test.dart' show loadPreviewFonts;
 import 'keymap_host_test.dart' show MemoryKeymap, key;
+import 'support/codex_accounts.dart';
 
 /// A launch boundary that records the user's reviewed choices without starting
 /// an agent, preparing a worktree, or contacting a real machine.
+const _folders = [
+  {'id': 'work', 'path': '/profiles/work', 'label': 'Work'},
+];
+
 class _ReviewApp extends AppNotifier {
   _ReviewApp({
     required String machineName,
@@ -65,6 +71,15 @@ class _ReviewApp extends AppNotifier {
   final bool git;
   final List<String> branchNames;
   final launches = <Map<String, Object?>>[];
+
+  /// Work is an account of this computer's, and its folder is Work's.
+  @override
+  late final AccountsController accounts = AccountsController(
+    computers: () => const [
+      (id: 'review', name: 'office', here: true, online: true),
+    ],
+    ask: (_, _, _) async => codexAccounts(_folders),
+  );
   final folders = <String, List<String>>{};
 
   @override
@@ -103,11 +118,7 @@ class _ReviewApp extends AppNotifier {
   Future<Map<String, dynamic>> listCodexProfiles(
     String machineId, {
     Set<String> observedPaths = const {},
-  }) async => {
-    'profiles': [
-      {'path': '/profiles/work', 'label': 'Work'},
-    ],
-  };
+  }) async => {'profiles': _folders};
 
   @override
   Future<Map<String, dynamic>> listRemoteFolder(
@@ -480,7 +491,7 @@ void main() {
       for (final (name, message) in [
         ('model', 'Choose model: OpenAI'),
         ('approvals', 'Choose approval mode: Auto-approve'),
-        ('profile', 'Choose Codex account: Default account'),
+        ('profile', 'Choose Codex account: System default'),
       ]) {
         final tooltip = tester.widget<Tooltip>(
           find.descendant(of: _field(name), matching: find.byType(Tooltip)),
@@ -1301,7 +1312,7 @@ void main() {
       'Repo, office:/work/autonomous-harness',
       'Model, OpenAI',
       'Approvals, Auto-approve',
-      'Account, Default account',
+      'Account, System default',
     ]) {
       final node = tester.getSemantics(find.bySemanticsLabel(label));
       expect(node.getSemanticsData().hasAction(ui.SemanticsAction.tap), isTrue);

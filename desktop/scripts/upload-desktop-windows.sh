@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
-# Upload one desktop release's Windows files and write their two scratch manifests, which release-desktop.yml's
+# Upload one desktop release's Windows files and write their scratch manifests, which release-desktop.yml's
 # publish job merges with the other platforms' (docs/superpowers/specs/2026-10-19-windows-installer-design.md §2.2).
 # It runs on ubuntu, so the Windows build runners never need gcloud.
 #
 # Usage: bash desktop/scripts/upload-desktop-windows.sh <X.Y.Z> <folder>
-#   <folder> holds Harness-windows-x64.zip, Harness-windows-arm64.zip and harness-install.exe.
+#   <folder> holds Tim-windows-x64.zip, Tim-windows-arm64.zip and Tim-install.exe.
 # Environment, from release-desktop.yml's version job: ARTIFACT_PREFIX (harness/desktop/<version>, a candidate's
 # prefix, or the disposable promotion check's), SCRATCH_PREFIX (harness/desktop/.ci/<run>-<attempt>),
-# CDN_ASSET_BASE_URL and GCS_BUCKET.
+# CDN_ASSET_BASE_URL and GCS_BUCKET. SIGN_RESULT, the sign-windows job's result, and FILES_SHA256: the upload takes only
+# the files the signing job recorded, `<name>=<sha-256>` for the three in the order above with one space between, a
+# kept Tim-install.exe's from the windows-installer job (#6363). A dot follows each character of a sum: GitHub may drop
+# an output. The line may be empty only when sign-windows was `skipped`.
+# INSTALLER_KEPT, `true` when Tim-install.exe is the last release's (#6348), and then INSTALLER_BUILT, who built it.
 set -euo pipefail
 set +x
 
 VERSION="${1:-}"
 DIR="${2:-}"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ -z "$DIR" ] || [ "$#" -ne 2 ]; then
-  echo "usage: $0 <X.Y.Z> <folder with Harness-windows-x64.zip, Harness-windows-arm64.zip and harness-install.exe>" >&2
+  echo "usage: $0 <X.Y.Z> <folder with Tim-windows-x64.zip, Tim-windows-arm64.zip and Tim-install.exe>" >&2
   exit 2
 fi
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -22,6 +26,10 @@ GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 CDN_ASSET_BASE_URL="${CDN_ASSET_BASE_URL:-https://cdn.autonomous.ai}"
 ARTIFACT_PREFIX="${ARTIFACT_PREFIX:-harness/desktop/$VERSION}"
 SCRATCH_PREFIX="${SCRATCH_PREFIX:-}"
+SIGN_RESULT="${SIGN_RESULT:-}"
+INSTALLER_KEPT="${INSTALLER_KEPT:-}"
+INSTALLER_BUILT="${INSTALLER_BUILT:-}"
+FILES_SHA256="${FILES_SHA256:-}"
 if [[ ! "$GCS_BUCKET" =~ ^[a-z0-9][a-z0-9._-]*[a-z0-9]$ ]]; then
   echo "error: GCS_BUCKET must be a bucket name without a path; nothing was uploaded." >&2
   exit 2
@@ -35,65 +43,120 @@ if [[ ! "$SCRATCH_PREFIX" =~ ^harness/desktop/\.ci/[1-9][0-9]*-[1-9][0-9]*$ ]]; 
   echo "error: SCRATCH_PREFIX '$SCRATCH_PREFIX' is not harness/desktop/.ci/<run>-<attempt>; nothing was uploaded." >&2
   exit 2
 fi
+if [[ ! "$SIGN_RESULT" =~ ^(success|skipped)$ ]]; then
+  echo "error: SIGN_RESULT '$SIGN_RESULT' is not success or skipped; nothing was uploaded." >&2
+  exit 2
+fi
+# The signing job cannot run again: it signed its own input, and cleanup has taken the other platforms' parts away.
+if [ "$SIGN_RESULT" = success ] || [ "$INSTALLER_KEPT" = true ]; then
+  for name in Tim-windows-x64.zip Tim-windows-arm64.zip Tim-install.exe; do
+    if [[ " $FILES_SHA256" != *" $name="[!\ ]* ]]; then
+      job=sign-windows
+      [ "$name $INSTALLER_KEPT" != "Tim-install.exe true" ] || job=windows-installer
+      echo "error: $job handed on no sha256 of $name; nothing was uploaded: start a new run;" \
+        "a release goes out as the next version." >&2
+      exit 2
+    fi
+  done
+fi
+SUM='([0-9a-f]\.){64}'
+if [ -n "$FILES_SHA256" ] &&
+  [[ ! "$FILES_SHA256" =~ ^Tim-windows-x64\.zip=$SUM\ Tim-windows-arm64\.zip=$SUM\ Tim-install\.exe=$SUM$ ]]; then
+  echo "error: FILES_SHA256 '$FILES_SHA256' does not name Tim-windows-x64.zip, Tim-windows-arm64.zip and Tim-install.exe" \
+    "in this order, once each, as <name>=<64 lower-case hex, a dot after each>; nothing was uploaded." >&2
+  exit 2
+fi
+BUILT='^$'
+[ "$INSTALLER_KEPT" != true ] || BUILT='^[0-9]+\.[0-9]+\.[0-9]+$'
+if [[ ! "$INSTALLER_BUILT" =~ $BUILT ]]; then
+  echo "error: INSTALLER_BUILT '$INSTALLER_BUILT' must be X.Y.Z for a kept Tim-install.exe and empty for a new one; nothing was uploaded." >&2
+  exit 2
+fi
 for tool in gcloud python3; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool is required" >&2; exit 1; }
 done
 
-NAMES=(Harness-windows-x64.zip Harness-windows-arm64.zip harness-install.exe)
-for name in "${NAMES[@]}"; do
-  [ -f "$DIR/$name" ] || { echo "error: $DIR/$name is missing; nothing was uploaded." >&2; exit 1; }
+FILES=("$DIR/Tim-windows-x64.zip" "$DIR/Tim-windows-arm64.zip" "$DIR/Tim-install.exe")
+for path in "${FILES[@]}"; do
+  [ -f "$path" ] || { echo "error: $path is missing; nothing was uploaded." >&2; exit 1; }
 done
-python3 "$REPO/desktop/scripts/check-windows-zip.py" "$DIR/Harness-windows-x64.zip" "$VERSION"
-python3 "$REPO/desktop/scripts/check-windows-zip.py" "$DIR/Harness-windows-arm64.zip" "$VERSION"
-[ "$(head -c 2 "$DIR/harness-install.exe")" = MZ ] || {
-  echo "error: $DIR/harness-install.exe is not a Windows program; nothing was uploaded." >&2
-  exit 1
-}
+# Before any file is opened: each is the one that was recorded, or nothing goes up.
+if [ -n "$FILES_SHA256" ]; then
+  for path in "${FILES[@]}"; do
+    name="$(basename "$path")"
+    recorded=" $FILES_SHA256"
+    recorded="${recorded#*" $name="}"
+    recorded="${recorded%% *}"
+    recorded="${recorded//./}"
+    sum="$(sha256sum <"$path" | cut -d' ' -f1)"
+    if [ "$sum" != "$recorded" ]; then
+      echo "error: $name has sha256 $sum, not the recorded $recorded; nothing was uploaded: start a new run;" \
+        "a release goes out as the next version." >&2
+      exit 1
+    fi
+  done
+fi
+for path in "${FILES[@]}"; do
+  case "$path" in
+    *.zip) python3 -I "$REPO/desktop/scripts/check-windows-zip.py" "$path" "$VERSION" ;;
+    *)
+      [ "$(head -c 2 "$path")" = MZ ] || {
+        echo "error: $path is not a Windows program; nothing was uploaded." >&2
+        exit 1
+      }
+      # The check after publish reads the same, too late to stop a release.
+      built="${INSTALLER_BUILT:-$VERSION}"
+      python3 -I "$REPO/scripts/verify-desktop-release.py" "$built" --installer "$path" || {
+        echo "error: $path is not the installer $built built; nothing was uploaded." >&2
+        exit 1
+      } ;;
+  esac
+done
 
-# gcs_cp <src> <dst> [cache-control] [content-type] [generation-match], as upload-desktop-linux.sh has it.
-gcs_cp() {
-  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" generation="${5:-}" args=(storage cp)
-  if [ -n "$cc" ]; then args+=("--cache-control=$cc"); fi
-  if [ -n "$ct" ]; then args+=("--content-type=$ct"); fi
-  if [ -n "$generation" ]; then args+=("--if-generation-match=$generation"); fi
-  gcloud "${args[@]}" "$src" "$dst"
-}
-
+# The one check before every versioned upload (#5382): nothing there uploads create-only, the same sha-256 skips
+# (a rerun of the release goes on), other bytes fail naming the path and are never overwritten.
+PUT_ONCE="$REPO/scripts/gcs_put_once.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-python3 - "$WORK" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "$DIR" <<'PY'
+mkdir "$WORK/parts"
+python3 -I - "$WORK/parts" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "${INSTALLER_BUILT:-$VERSION}" \
+  "${FILES[@]}" <<'PY'
 import hashlib
 import json
 import pathlib
 import sys
 
-work, version, base, folder = sys.argv[1:5]
+work, version, base, built, *paths = sys.argv[1:]
+files = {pathlib.Path(path).name: pathlib.Path(path) for path in paths}
 
 
 def entry(name):
-    data = (pathlib.Path(folder) / name).read_bytes()
+    data = files[name].read_bytes()
     return dict(version=version, url=f"{base}/{name}", sha256=hashlib.sha256(data).hexdigest(), size=len(data))
 
 
-# publish-desktop-manifest.py's PARTS: the installer comes from the x64 job, one x64 program for every PC.
+# publish-desktop-manifest.py's PARTS: the installer goes with x64, one x64 program for every PC.
 parts = {
-    "windows-x64.json": {"desktop-windows-x64": entry("Harness-windows-x64.zip"),
-                         "desktop-windows-installer": entry("harness-install.exe")},
-    "windows-arm64.json": {"desktop-windows-arm64": entry("Harness-windows-arm64.zip")},
+    "windows-x64.json": {"tim-windows-x64": "Tim-windows-x64.zip", "tim-windows-installer": "Tim-install.exe"},
+    "windows-arm64.json": {"tim-windows-arm64": "Tim-windows-arm64.zip"},
 }
-for name, part in parts.items():
+for name, keys in parts.items():
+    part = {key: entry(file) for key, file in keys.items()}
+    if installer := part.get("tim-windows-installer"):
+        installer["built"] = built
     (pathlib.Path(work) / name).write_text(json.dumps(part, indent=2) + "\n")
 PY
 
-for name in "${NAMES[@]}"; do
-  FILE="$DIR/$name"
+for FILE in "${FILES[@]}"; do
+  name="$(basename "$FILE")"
   GCS_PATH="$ARTIFACT_PREFIX/$name"
   echo ">> uploading $name ($(wc -c < "$FILE" | tr -d ' ') bytes) to gs://${GCS_BUCKET}/${GCS_PATH}"
-  # Create-only: a versioned file is immutable, because the CDN keeps the first bytes it served for a path
-  # (upload-desktop.sh, gcs_refuse_republish). A re-run fails here instead of replacing them.
-  gcs_cp "$FILE" "gs://${GCS_BUCKET}/${GCS_PATH}" "public, max-age=31536000, immutable" "" 0
+  # A versioned file is immutable, because the CDN keeps the first bytes it served for a path (upload-desktop.sh).
+  # A rerun skips this file if it is there with the same bytes.
+  python3 -I "$PUT_ONCE" "$FILE" "gs://${GCS_BUCKET}/${GCS_PATH}"
 done
-for part in windows-x64.json windows-arm64.json; do
-  gcs_cp "$WORK/$part" "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/$part" "no-cache, no-store, must-revalidate" "application/json" 0
+for part in "$WORK"/parts/*.json; do
+  python3 -I "$PUT_ONCE" "$part" "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/$(basename "$part")" \
+    --cache-control "no-cache, no-store, must-revalidate" --content-type application/json
 done
 echo ">> Windows desktop $VERSION uploaded to gs://${GCS_BUCKET}/${ARTIFACT_PREFIX}/ and its parts to ${SCRATCH_PREFIX}/"

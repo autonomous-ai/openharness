@@ -5,7 +5,7 @@ import {
   CODEX_0145_ALL_MODELS, CODEX_0145_REASONING, CODEX_0160_ADVANCED, CODEX_0160_ALL_MODELS, CODEX_0160_ALL_MODELS_NARROW,
   CODEX_0160_ALL_MODELS_REFRESHED, CODEX_0160_ALL_MODELS_SPACED, CODEX_0160_COMPOSER, CODEX_0160_QUICK_MENU,
   CODEX_0160_QUICK_MENU_SHARED_NAME, CODEX_0160_REASONING, CODEX_0160_REASONING_SPACED, CODEX_0160_RESERVE,
-  CODEX_0160_RESERVE_REASONING, CODEX_0160_SHARED_NAMES,
+  CODEX_0160_RESERVE_REASONING, CODEX_0160_SHARED_NAMES, CODEX_0180_ALL_MODELS, CODEX_0180_NAMES,
 } from '../../lib/__fixtures__/codexModelPickers.js'
 import {
   chooseCodexRow, codexDigitPressable, codexEffortRows, isCodexAutoModel, parseCodexCatalog, parseCodexPicker,
@@ -138,6 +138,47 @@ describe('the row a target is reached through', () => {
     // Renumbered by a refresh: the same model, a row further down.
     expect(chooseCodexRow(parsed(CODEX_0160_ALL_MODELS_REFRESHED), { model: 'gpt-6-luna', effort: 'high' }, CATALOG))
       .toMatchObject({ row: { number: 5 } })
+  })
+
+  it('finds each 0.180 row, drawn with a space where the catalog has a hyphen, for its own model alone', () => {
+    const catalog = CODEX_0180_NAMES.map(([slug, name]) => model(slug, name, ['low', 'high']))
+    const list = parsed(CODEX_0180_ALL_MODELS)
+    const reached = catalog.map(({ slug }) => {
+      const choice = chooseCodexRow(list, { model: slug, effort: 'high' }, catalog)
+      return [slug, 'error' in choice ? choice.error : choice.row.name]
+    })
+    expect(reached).toEqual([
+      ['gpt-6.3-astra', 'GPT-6.3 Astra'], ['gpt-6.2-sol', 'GPT-6.2 Sol'], ['gpt-6.2-astra', 'GPT-6.2 Astra'],
+      ['gpt-6-astra', 'GPT-6 Astra'], ['gpt-6.1-sol', 'GPT-6.1 Sol'], ['gpt-6.1-terra', 'GPT-6.1 Terra'],
+      ['gpt-6-sol', 'GPT-6 Sol'], ['gpt-6-luna', 'GPT-6 Luna'],
+      ...['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'].map((slug) => [slug, 'MODEL_UNAVAILABLE']),
+    ])
+  })
+
+  it('presses nothing where a hyphen or a space is all that tells two names apart, even for the exact one', () => {
+    const fail = { error: 'MODEL_UNAVAILABLE' }
+    const target = { model: 'gpt-a', effort: 'low' }
+    const list = (...rows: string[]) => parsed(['  Select Model and Effort', '', ...rows.map((row, i) => `  ${i + 1}. ${row}`)].join('\n'))
+    const a = model('gpt-a', 'Nova-2 Sol', ['low', 'high'])
+    // Two rows on the screen, one of them unknown to the catalog.
+    expect(chooseCodexRow(list('Nova-2 Sol', 'Nova-2-Sol'), target, [a])).toEqual(fail)
+    // One row, two listed models.
+    expect(chooseCodexRow(list('Nova-2 Sol'), target, [a, model('gpt-b', 'Nova-2-Sol', ['low'])])).toEqual(fail)
+    expect(chooseCodexRow(list('Nova-2 Sol'), target, [a, model('Nova-2-Sol', 'Other', ['low'])])).toEqual(fail)
+    // One that Codex does not list is no row's.
+    expect(chooseCodexRow(list('Nova-2 Sol'), target, [a, model('gpt-b', 'Nova-2-Sol', ['low'], 'low', false)])).toMatchObject({ row: { number: 1 } })
+  })
+
+  it.each(['gpt-6.2 sol', 'GPT-62 Sol', 'GPT-6.2Sol', 'GPT-6.2 S…', 'GPT-6.2', 'GPT-6.2 Sol Fast', 'GPT-6.2--Sol', 'GPT-6.2 -Sol', 'GPT-6.2_Sol'])(
+    'takes no other difference for the same name: %s', (drawn) => {
+      const catalog = [model('gpt-x', 'GPT-6.2-Sol', ['low', 'high'])]
+      expect(chooseCodexRow(parsed(`  Select Model and Effort\n\n  1. ${drawn}`), { model: 'gpt-x', effort: 'low' }, catalog))
+        .toEqual({ error: 'MODEL_UNAVAILABLE' })
+    })
+
+  it('presses a row no catalog entry names only when it is the slug itself', () => {
+    expect(chooseCodexRow(parsed('  Select Model and Effort\n\n  1. gpt-7 sol'), { model: 'gpt-7-sol', effort: 'low' }, CATALOG))
+      .toEqual({ error: 'MODEL_UNAVAILABLE' })
   })
 
   it('goes through All models from the quick menu for any model that is not a quick preset', () => {

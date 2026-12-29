@@ -6,7 +6,7 @@ import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
-import { CloseAgentService, inspectCloseActivity, type CloseAgentServiceDeps, type CloseMode } from '../../lib/closeAgentService.js'
+import { CloseAgentService, inspectCloseActivity, type CloseActivity, type CloseAgentServiceDeps, type CloseMode, type Inspected } from '../../lib/closeAgentService.js'
 import type { OpenTabProtection } from '../../lib/openTabProtection.js'
 import { sid } from '../../lib/log.js'
 import { openclawUserRowSince } from '../../lib/openclawStore.js'
@@ -33,11 +33,35 @@ export interface ClosingDeps {
   stopAgent: CloseAgentServiceDeps['stop']
   announceSession: CloseAgentServiceDeps['changed']
   /** Once the engine's worker is linked again, or the wait is over (core/engines/engineLinks.ts). */
-  engineReady: (engine: string, ms: number) => Promise<void>
+  engineReady: (engine: string, ms: number) => Promise<unknown>
   /** The agents stopped and kept: a close of one already closed is answered closed. */
   stoppedAgents?: Pick<StoppedAgentStore, 'get' | 'resumeReservedAt'>
   /** How many background commands an idle agent still runs, as core/main.ts hands it in; absent, none is read. */
   backgroundCommands?: CloseAgentServiceDeps['backgroundCommands']
+  inputUnderWay?: CloseAgentServiceDeps['inputUnderWay']
+  /** Whether a turn is held open only because its engine said it still waits (core/turns/waitBackstop.ts). */
+  waits?: (sessionId: string) => boolean
+}
+
+/** Close's own idle check, for another caller that stops an engine only while it is idle. */
+export interface IdleCheck {
+  /** [refusesConversation]: the dialog is one by which the engine refused to open its conversation (#5900). `over`, only
+   *  with [asksOver]: the turn is over, or only waits, and this is the reading, off the same capture, that says what
+   *  still runs. */
+  activity(s: RegisteredSession, asksOver?: true): Promise<{ activity: CloseActivity; dialog: string | null; refusesConversation?: true
+    over?: Inspected['over'] }>
+  /** Cheap, for each step after the last `activity` read: false once a turn, a question or a hold began. [refusing]: the
+   *  read was a refusal of the conversation, whose dialog is the question open (#5900). */
+  current(s: RegisteredSession, refusing?: boolean): boolean
+  /** `null` when Harness cannot know: none is read, or the read failed. */
+  backgroundCommands(s: RegisteredSession): Promise<number | null>
+}
+
+/** Whether its pane shows, now, a screen its engine draws before any conversation: the one test for the close and the
+ *  delete of an unused chat, read from the reading's flag so no dialog kind is named in the core (#5640). */
+export async function showsBeforeConversation(readScreen: ScreenReader, captureTerminal: ClosingDeps['captureTerminal'],
+  s: RegisteredSession): Promise<boolean> {
+  return (await readScreen(s, await captureTerminal(s.agentId, 80)))?.beforeConversation === true
 }
 
 /** How long a close waits for an engine worker that restarted under its read, before reading once more. */
@@ -45,8 +69,13 @@ export const CLOSE_READ_RECONNECT_MS = 10_000
 
 export function createAgentClosing({
   readScreen, registry, cleanupTabs, watcher, captureTerminal, sessionTurnState, openQuestions, terminals, sessionCheckpoints,
-  stopAgent, announceSession, engineReady, stoppedAgents, nativeRecoveryReady = () => true, backgroundCommands,
-}: ClosingDeps) {
+  stopAgent, announceSession, engineReady, stoppedAgents, nativeRecoveryReady = () => true, backgroundCommands, inputUnderWay,
+  waits = () => false,
+}: ClosingDeps): {
+  closeAgentService: CloseAgentService
+  cleanupPreview: () => Promise<Record<string, unknown>>
+  idle: IdleCheck
+} {
   const ready = (s: RegisteredSession): boolean =>
     !s.identityHold && !s.admissionHold && !s.interpretationHold && nativeRecoveryReady(s)
   /**
@@ -72,10 +101,8 @@ export function createAgentClosing({
       }
     }
   }
-  const closeAgentService = new CloseAgentService({
-    registry,
-    openTabs: cleanupTabs,
-    activity: async s => {
+  const idle: IdleCheck & Pick<CloseAgentServiceDeps, 'activity'> = {
+    activity: async (s, asksOver) => {
       // Automatic cleanup can see an old idle parser while native admission or
       // recovery deliberately holds its reader. Keep that work through every
       // await; a fresh empty composer alone does not make it safe to close.
@@ -84,18 +111,37 @@ export function createAgentClosing({
         const latest = registry.byAgent(s.agentId)
         return !!latest && paneReadIdentity(latest) === identity && ready(latest)
       }
-      if (!current()) return 'unknown'
+      const unknown = { activity: 'unknown' as const, dialog: null }
+      if (!current()) return unknown
       if (s.sessionId) await drain(s)
-      if (!current()) return 'unknown'
+      if (!current()) return unknown
       const screen = await captureTerminal(s.agentId, 80)
-      if (!current()) return 'unknown'
+      if (!current()) return unknown
       const reading = await readScreen(s, screen)
-      if (!current()) return 'unknown'
-      return inspectCloseActivity(s, reading, sessionTurnState(s.sessionId), openQuestions.has(s.sessionId))
+      if (!current()) return unknown
+      const turnOpen = sessionTurnState(s.sessionId)
+      const activity = inspectCloseActivity(s, reading, turnOpen, openQuestions.has(s.sessionId))
+      // The dialog's kind, a code and never its words, for `harness show` and `ps` to say needs you (#5479).
+      const dialog = activity === 'needs_input' ? reading?.dialog ?? null : null
+      const waiting = activity === 'working' && waits(s.sessionId)
+      // With no turn held open the screen alone tells a turn at work, which its count is not said for (backgroundCount).
+      const over = activity === 'idle' || waiting || (turnOpen === false && (activity === 'working' || activity === 'draft'))
+      return { activity, dialog, ...dialog && reading?.refusesConversation ? { refusesConversation: true } : {},
+        ...asksOver && over ? { over: { screen: reading, ...waiting && { waits: true } } } : {} }
     },
-    idleCurrent: s => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false) && !openQuestions.has(s.sessionId),
-    // The question the engine asks before any conversation, as its pane shows it now (lib/closeAgentService.ts).
-    atStartupQuestion: async s => (await readScreen(s, await captureTerminal(s.agentId, 80)))?.messageHold === 'trust_open',
+    current: (s, refusing) => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false)
+      && (refusing === true || !openQuestions.has(s.sessionId)),
+    backgroundCommands: async s => {
+      try { return await backgroundCommands?.(s) ?? null } catch { return null }
+    },
+  }
+  const closeAgentService = new CloseAgentService({
+    registry,
+    openTabs: cleanupTabs,
+    activity: idle.activity,
+    idleCurrent: idle.current,
+    // A screen the engine draws before any conversation, as its pane shows it now (lib/closeAgentService.ts, #5640).
+    atStartupQuestion: s => showsBeforeConversation(readScreen, captureTerminal, s),
     checkpoint: async (s, phase) => {
       const captured = phase === 'before' ? await terminals.captureRetained(s, { historyLines: 2000 }) : null
       await sessionCheckpoints.save(s, { screen: captured?.state === 'succeeded' ? captured.value : null })
@@ -103,6 +149,7 @@ export function createAgentClosing({
     stop: stopAgent,
     changed: announceSession,
     backgroundCommands,
+    inputUnderWay,
     // OpenClaw binds its key at launch, before any task: a key whose store has no user row has nothing to resume. A
     // record already closed is read by its folder alone: its TUI exited, and its pid may now be another OpenClaw's.
     conversationEmpty: async s => s.engine === 'openclaw' && !!s.sessionId
@@ -138,7 +185,7 @@ export function createAgentClosing({
     }
     return { version: 1, agents, kept: sessions.length - agents.length }
   }
-  return { closeAgentService, cleanupPreview }
+  return { closeAgentService, cleanupPreview, idle }
 }
 
 /**

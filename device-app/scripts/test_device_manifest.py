@@ -378,20 +378,53 @@ class ManifestTests(TempTest):
                 self.assertEqual(json.loads(sums.read_text()), {
                     name: {"sha256": hashlib.sha256((everything / name).read_bytes()).hexdigest(),
                            "size": (everything / name).stat().st_size} for name in names})
-                # Its artifact alone misses no other part's file, and a changed file of another part is not its own.
-                alone, mixed = make_build(self.root / part, (part,)), self.root / f"{part}-mixed"
-                shutil.copytree(everything, mixed)
-                for name in set(ALL_FILES) - set(names):
-                    flip(mixed / name)
-                for folder in (alone, mixed):
-                    result = run("sums", "--part", part, "--dir", folder, "--check", sums)
-                    self.assertEqual(result.returncode, 0, result.stderr)
+                # Its artifact alone misses no other part's file.
+                alone = make_build(self.root / part, (part,))
+                result = run("sums", "--part", part, "--dir", alone, "--check", sums)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 flip(alone / names[-1])
                 result = run("sums", "--part", part, "--dir", alone, "--check", sums)
                 refused(self, result)
                 self.assertIn(names[-1], result.stderr)
         # Without --part the part is macOS's, as the macOS job's calls have it.
         self.assertEqual(default.read_text(), (self.root / "macos.json").read_text())
+
+    def test_each_part_brings_only_its_own_files(self):
+        def linked(path):
+            # The same bytes, so the sums alone would pass.
+            path.rename(self.root / f"moved-{path.name}")
+            path.symlink_to(self.root / f"moved-{path.name}")
+
+        def folded(path):
+            path.unlink()
+            path.mkdir()
+
+        for part, names in PARTS.items():
+            # A file with another part's name: the part before it, macOS's with an AppImage's.
+            other = PARTS[ALL[ALL.index(part) - 1]][0]
+            for case, (entries, change) in {
+                "another part's name": ([other], lambda folder: (folder / other).write_text("more")),
+                "a hidden file": ([".hidden"], lambda folder: (folder / ".hidden").write_text("more")),
+                "a link": (["link"], lambda folder: (folder / "link").symlink_to(names[0])),
+                "a folder": (["more"], lambda folder: (folder / "more").mkdir()),
+                "two entries": ([".hidden", "more"], lambda folder: [(folder / name).write_text("more")
+                                                                     for name in ("more", ".hidden")]),
+                "its own name, a link": ([names[0]], lambda folder: linked(folder / names[0])),
+                "its own name, a folder": ([names[-1]], lambda folder: folded(folder / names[-1])),
+                "its sums, a link": (["sums.json"], lambda folder: linked(folder / "sums.json")),
+            }.items():
+                with self.subTest(part=part, case=case):
+                    folder = make_build(self.root / f"{part} {case}", (part,))
+                    sums = folder / "sums.json"
+                    result = run("sums", "--part", part, "--dir", folder, "--out", sums)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    result = run("sums", "--part", part, "--dir", folder, "--check", sums)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    change(folder)
+                    result = run("sums", "--part", part, "--dir", folder, "--check", sums)
+                    refused(self, result)
+                    self.assertEqual(result.stderr, f"ERROR the {part} part in {folder} may hold only its own plain files, "
+                                                    f"not {', '.join(entries)}\n")
 
 
 class PublishTests(TempTest):

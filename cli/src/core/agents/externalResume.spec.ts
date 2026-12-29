@@ -427,19 +427,19 @@ it('reserves stopped conversations before any pane exists and cleans up an alloc
   expect(test.deps.launch).not.toHaveBeenCalled()
 })
 
-it('opens and cancels an adoption on a ptyhost pane through that pane\'s own backend', async () => {
+it('opens and cancels an adoption on a ptyhost pane through that pane\'s own backend, given the server it was made on', async () => {
   const test = setup(); test.inspect.mockResolvedValue(externalUnavailable())
   const pty = { backend: 'ptyhost' as const, instance: 'p1', paneId: '%3' }
   test.create.mockImplementationOnce(async request => {
     test.panes.set(pty.paneId, request.command!.at(-1)!)
-    return { state: 'succeeded', dispatch: 'executed', runtime: pty }
+    return { state: 'succeeded', dispatch: 'executed', runtime: pty, server: '41:9' }
   })
   const id = await test.stage(); await test.controller.settled()
   expect(test.rows.get(id)!.runtimes).toEqual([pty])
   const ptyKill = vi.fn(async (..._args: unknown[]) => ({ state: 'succeeded' as const, dispatch: 'executed' as const }))
   vi.mocked(test.deps.backendFor).mockImplementation(runtime => runtime.backend === 'ptyhost' ? { killHeld: ptyKill } : undefined)
   expect(await test.controller.cancel(test.rows.get(id)!)).toBe(true)
-  expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, test.rows.get(id)?.externalResume?.token ?? expect.any(String), expect.any(Function))
+  expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, test.rows.get(id)?.externalResume?.token ?? expect.any(String), expect.any(Function), '41:9')
   expect(test.killHeld).not.toHaveBeenCalled()
   expect(test.deps.forget).toHaveBeenCalledWith(id)
 })

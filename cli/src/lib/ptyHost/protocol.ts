@@ -178,7 +178,7 @@ export interface PaneStateInfo {
   command: string[]
   engineExit: number | null
   /** `command` joined by single spaces: tmux's `#{pane_start_command}`, which a held shell is told by
-   *  (nativePaneHold.ts `heldPaneFormat`). */
+   *  (nativePaneHold.ts `paneStartFormat`). */
   startCommand: string
 }
 export interface PaneInfo {
@@ -187,6 +187,8 @@ export interface PaneInfo {
   /** null once the pane's process has exited. */
   pid: number | null
   tty: string
+  /** Its height; a host of an older build doesn't say. */
+  rows?: number
 }
 
 /** `create`'s and `respawn`'s `afterExit` (pty/src/protocol.rs `AfterExit`): what the pane runs once its child exits by
@@ -229,7 +231,8 @@ export interface PtyOpReplies {
   paneState: { state: PaneStateInfo | 'gone' }
   /** A pane the host does not have is a `no_pane` failure, never a null `info`. */
   paneInfo: { info: PaneInfo }
-  capture: { text: string }
+  /** How the pane is drawn, all three together; a host of an older build says none. */
+  capture: { text: string; cols?: number; rows?: number; alternate?: boolean }
   write: Record<string, never>
   paste: Record<string, never>
   key: Record<string, never>

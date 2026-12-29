@@ -9,6 +9,7 @@
 
 #include "audio/audio_capture.h"
 #include "audio/voice_buffer.h"
+#include "cable/cable_frame.h"
 #include "cable/cable_types.h"
 #include "cable/pro_cable.h"
 #include "esp_heap_caps.h"
@@ -22,7 +23,12 @@
 
 #define CAPTURE_SAMPLES 160       // 10 ms at 16 kHz
 #define BUFFER_BYTES 32768        // the same ring as the round firmware: a power of two, in PSRAM
-#define VOICE_CHUNK 1024          // one cable frame of PCM
+// One cable frame of PCM, 32 ms. The sender waits for a whole one (or the clip's end): ~31 frames a second, not one per
+// 10 ms capture, so the port is taken a third as often (#5475). The daemon appends any chunk up to CABLE_MAX_PAYLOAD.
+#define VOICE_CHUNK 1024
+_Static_assert(VOICE_CHUNK + CABLE_HEADER_BYTES + CABLE_CRC_BYTES <= CABLE_MAX_FRAME, "a PCM frame fits the cable's limit");
+// The tail moves in whole chunks until the clip's last, so a chunk never wraps the ring: a peek sees it whole.
+_Static_assert(BUFFER_BYTES % VOICE_CHUNK == 0, "whole chunks tile the ring");
 
 static const char *TAG = "pro_rec";
 static TaskHandle_t s_capture_task, s_sender_task;
@@ -30,6 +36,7 @@ static uint8_t *s_storage;
 static voice_buffer_t s_buffer;
 static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_done, s_mic_tried, s_heard;
 static atomic_uint s_level;
+static atomic_uint s_envelope;   // the meter's, beside its 0..4 level: one read, both published
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_agent[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];   // s_reply: a Needs you row's id
 // Where s_upload stands with the daemon, under s_mux, so a cancel and the sender's end-or-abort decision cannot both
@@ -71,6 +78,7 @@ static void capture(void *unused)
                 if (atomic_load(&s_abort)) break;
                 voice_gate_feed(&gate, pcm, (size_t)n / 2, AUDIO_SAMPLE_RATE);
                 atomic_store_explicit(&s_level, voice_level_feed(&meter, pcm, (size_t)n / 2), memory_order_relaxed);
+                atomic_store_explicit(&s_envelope, meter.envelope, memory_order_relaxed);
                 atomic_store(&s_heard, gate.heard);
                 if (!voice_buffer_write(&s_buffer, (uint8_t *)pcm, (size_t)n)) {
                     ESP_LOGE(TAG, "cable stalled beyond the PCM buffer; discarding utterance");
@@ -80,11 +88,13 @@ static void capture(void *unused)
                 s_produced += (uint32_t)n;
                 const uint32_t used = voice_buffer_used(&s_buffer);
                 if (used > s_high_water) s_high_water = used;
-                xTaskNotifyGive(s_sender_task);
+                if (used >= VOICE_CHUNK) xTaskNotifyGive(s_sender_task);   // it sends whole chunks only: no wake before
+
             }
             audio_capture_stop();
         }
         atomic_store_explicit(&s_level, 0, memory_order_relaxed);
+        atomic_store_explicit(&s_envelope, 0, memory_order_relaxed);
         atomic_store(&s_recording, false);
         atomic_store_explicit(&s_capture_done, true, memory_order_release);
         xTaskNotifyGive(s_sender_task);
@@ -104,7 +114,9 @@ static void sender(void *unused)
         s_discarded[0] = 0;
         const bool started = atomic_load(&s_active);
         portEXIT_CRITICAL(&s_mux);
-        if (cancel[0]) (void)pro_cable_voice_cancel(cancel);
+        // Not taken (the port held past its wait, #5475): once more, or the daemon delivers a clip the person discarded.
+        if (cancel[0] && !pro_cable_voice_cancel(cancel) && !pro_cable_voice_cancel(cancel))
+            ESP_LOGE(TAG, "discard not sent: the cable did not take it twice");
         if (!started) continue;
         char agent[ID_MAX], upload[24], reply[sizeof s_reply], lang[CFG_VLANG_MAX];
         portENTER_CRITICAL(&s_mux);
@@ -120,14 +132,13 @@ static void sender(void *unused)
         uint32_t delivered = 0, send_max_us = 0;
         for (;;) {
             if (atomic_load(&s_abort)) break;
+            // Acquire done before the peek: a capture that has finished has published its last bytes, which go out
+            // whatever their size; until then only whole chunks do.
+            const bool done = atomic_load_explicit(&s_capture_done, memory_order_acquire);
             const uint8_t *data;
             const size_t n = voice_buffer_peek(&s_buffer, &data, VOICE_CHUNK);
-            if (!n) {
-                if (atomic_load_explicit(&s_capture_done, memory_order_acquire)) {
-                    // Acquire done before the final head check: do not lose the producer's last chunk.
-                    if (!voice_buffer_peek(&s_buffer, &data, VOICE_CHUNK)) break;
-                    continue;
-                }
+            if (!n && done) break;
+            if (n < VOICE_CHUNK && !done) {
                 ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
                 continue;
             }
@@ -142,15 +153,21 @@ static void sender(void *unused)
         atomic_store(&s_stop, true);
         while (!atomic_load_explicit(&s_capture_done, memory_order_acquire)) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
         portENTER_CRITICAL(&s_mux);
-        const bool aborted = atomic_load(&s_abort);
+        bool aborted = atomic_load(&s_abort);
         s_phase = aborted ? UPLOAD_CLOSED : UPLOAD_ENDED;
         portEXIT_CRITICAL(&s_mux);
-        // A dead cable (pro_rec_abort(quiet)) is sent nothing.
-        if (aborted) {
-            if (!atomic_load(&s_quiet)) (void)pro_cable_voice_abort(upload, "capture or cable interrupted");
-        } else {
-            (void)pro_cable_voice_end(upload);
+        // A voice.end the cable did not take (the port held past its wait, #5475) is tried once more; taken by neither,
+        // the clip ends as a refused frame ends it, with voice.abort, which a cancel meanwhile needs no second of.
+        if (!aborted && !pro_cable_voice_end(upload) && !pro_cable_voice_end(upload)) {
+            portENTER_CRITICAL(&s_mux);
+            s_phase = UPLOAD_CLOSED;
+            s_discarded[0] = 0;
+            portEXIT_CRITICAL(&s_mux);
+            atomic_store(&s_abort, true);
+            aborted = true;
         }
+        // A dead cable (pro_rec_abort(quiet)) is sent nothing.
+        if (aborted && !atomic_load(&s_quiet)) (void)pro_cable_voice_abort(upload, "capture or cable interrupted");
         ESP_LOGI(TAG,
                  "voice_ms=%lu produced=%lu delivered=%lu ring_peak=%lu read_max_us=%lu send_max_us=%lu "
                  "rx_overruns=%lu aborted=%d heard=%d stack_rx=%u stack_tx=%u",
@@ -209,6 +226,7 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
     voice_buffer_init(&s_buffer, s_storage, BUFFER_BYTES);
     atomic_store(&s_heard, false);
     atomic_store(&s_level, 0);
+    atomic_store(&s_envelope, 0);
     atomic_store(&s_stop, false);
     atomic_store(&s_abort, false);
     atomic_store(&s_quiet, false);
@@ -257,3 +275,4 @@ bool pro_rec_recording(void) { return atomic_load(&s_recording); }
 bool pro_rec_mic_tried(void) { return atomic_load(&s_mic_tried); }
 bool pro_rec_heard(void) { return atomic_load(&s_heard); }
 unsigned pro_rec_level(void) { return atomic_load_explicit(&s_level, memory_order_relaxed); }
+uint32_t pro_rec_envelope(void) { return atomic_load_explicit(&s_envelope, memory_order_relaxed); }

@@ -17,6 +17,7 @@ import { accountHome } from '../lib/accountHome.js'
 import type { CoreApi, ServiceRequests } from '../core/api.js'
 import { bootId, BRIDGE_FILE, readBridge, removeBridge, serveOldPaths, type Served } from '../homeMove/bridge.js'
 import { oldUsers, procRows, type ProcRow } from '../homeMove/oldUsers.js'
+import { panesListed, type TmuxAnswer } from '../homeMove/panes.js'
 import { OWN_FILES } from '../homeMove/plan.js'
 import { readMoveRecord, writeMoveRecord, type MoveRecord } from '../homeMove/record.js'
 import { connectorsDir } from '../lib/connectors/store.js'
@@ -68,16 +69,12 @@ export interface HomeBridgeDeps {
   log(line: string): void
 }
 
-type TmuxAnswer = { status: number | null; stdout: string; stderr?: string; error?: NodeJS.ErrnoException }
-
 const IDLE = { stop: () => {}, connected: () => {} }
-
-/** What tmux says with no server to list: none was ever started, or the last one ended (client.c). */
-const NO_SERVER = /^no server running on |^error connecting to .* \(No such file or directory\)$/m
 
 /** The default server is where the daemon makes its panes (homeMove/panes.ts); the daemon never inherits a TMUX naming another. */
 function listPanes(binary: string): TmuxAnswer {
-  return spawnSync(binary, ['list-panes', '-a', '-F', `#{pane_pid} #{${HARNESS_OWNER_OPTION}}`], { encoding: 'utf8', timeout: TMUX_LIMIT_MS })
+  // SIGKILL as there.
+  return spawnSync(binary, ['list-panes', '-a', '-F', `#{pane_pid} #{${HARNESS_OWNER_OPTION}}`], { encoding: 'utf8', timeout: TMUX_LIMIT_MS, killSignal: 'SIGKILL' })
 }
 
 /** Loaded at the first check, which only a bridge brings: the Store's index module brings zod, which the edge host otherwise
@@ -175,14 +172,8 @@ export function startHomeBridge(core: CoreApi, given: Partial<HomeBridgeDeps> = 
     const found = await deps.tmuxAt()
     // No tmux found is a tmux not installed: no pane.
     if (found.state === 'absent') return []
-    const { status, stdout, stderr = '', error } = deps.tmux(found.state === 'adopted' ? found.path : 'tmux')
-    if (status !== 0) {
-      // A tmux that is missing, or has no server, has no pane. Any other failure, a timeout or another version's server,
-      // says nothing of them: the check is tried again.
-      if (error?.code === 'ENOENT' || NO_SERVER.test(stderr)) return []
-      throw new Error(`tmux could not list its panes: ${error?.code ?? (stderr.trim().split('\n')[0] || `status ${status}`)}`)
-    }
-    return stdout.split('\n').flatMap((line) => {
+    // One that cannot say which panes there are throws: the check is tried again.
+    return panesListed(deps.tmux(found.state === 'adopted' ? found.path : 'tmux')).flatMap((line) => {
       const [pid, tag] = line.split(' ')
       return tag === bridge.newTag ? [Number(pid)] : []
     })

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import type { ReviewedAnswer } from '../cable/questionInbox.js'
 // `MachineFleet` for real: the REST machine list, plus one device socket to whichever machine the dial is
 // currently on.
@@ -18,6 +20,9 @@ import { SELECT_SUPERSEDED, SESSION_GONE, type DeviceFrame, type DeviceLink, typ
 /** How long the socket lingers after the dial goes back to local, so flicking between two machines does
  *  not pay a full dial each way. Mirrors RemoteRelayPool's own linger for the same reason. */
 const LINGER_MS = 60_000
+
+/** How long a Stop's answer is waited for: a computer whose terminal doesn't answer says so after some 20 s. */
+const STOP_ANSWER_MS = 30_000
 
 /** Consecutive failed round trips before a machine's E2EE session is thrown away — see `rpc()`. */
 const RESET_AFTER_FAILURES = 2
@@ -98,6 +103,8 @@ export class DeviceFleet implements MachineFleet {
    * requests timed out, so every pair of timeouts threw away a session that was answering (42 drops in a day).
    */
   private readonly answers = new Map<string, number>()
+  /** Each Stop whose answer is out, by its request. */
+  private readonly stops = new Map<string, { machineId: string; ended: (stopped: boolean) => void }>()
 
   constructor(private readonly opts: DeviceFleetOpts) {
     this.opts.link.onFrame((frame) => this.onFrame(frame))
@@ -278,8 +285,21 @@ export class DeviceFleet implements MachineFleet {
     this.tagged(machineId, { type: 'message', payload: { content: text, agentId, mode: 'auto', resumeLatest: true } })
   }
 
-  stopTurn(machineId: string, agentId: string): void {
-    this.tagged(machineId, { type: 'cancel', payload: { agentId } })
+  /** Not through `rpc`: an older computer never answers a Stop, and that silence would count as a miss. */
+  stopTurn(machineId: string, agentId: string): Promise<boolean> {
+    const requestId = randomUUID()
+    return new Promise((resolve) => {
+      const ended = (stopped: boolean): void => {
+        clearTimeout(timer)
+        this.stops.delete(requestId)
+        resolve(stopped)
+      }
+      const timer = setTimeout(() => ended(true), STOP_ANSWER_MS)
+      timer.unref?.()
+      this.stops.set(requestId, { machineId, ended })
+      // A dial's press, routed: the computer it reaches reads whose it was (core/turns/cancel.ts, #6252).
+      this.tagged(machineId, { type: 'cancel', payload: { agentId, requestId, source: 'device' } })
+    })
   }
 
   answer(machineId: string, agentId: string, requestId: string, answers: Record<string, string>): void {
@@ -301,9 +321,9 @@ export class DeviceFleet implements MachineFleet {
   }
 
   async forkAgent(machineId: string, agentId: string): Promise<string> {
+    // A refusal never reaches here as a field: the lane rejects every `*_result` that carries an error (deviceLink).
     const res = await this.rpc(machineId, 'agent_fork', { agentId })
     const agent = res.agent as { id?: unknown } | undefined
-    if (typeof res.error === 'string') throw new Error(typeof res.detail === 'string' ? res.detail : res.error)
     if (typeof agent?.id !== 'string' || !agent.id) throw new Error('the machine answered without an agent')
     return agent.id
   }
@@ -416,6 +436,11 @@ export class DeviceFleet implements MachineFleet {
     if (frame.machineId && this.opts.list.find(frame.machineId)?.local) return
 
     const payload = (frame.payload ?? {}) as Record<string, unknown>
+    if (frame.type === 'cancel_result') {
+      const stop = this.stops.get(String(payload.requestId))
+      if (stop?.machineId === from) stop.ended(payload.ok === true)
+      return
+    }
     if (frame.type === 'commander_event' && frame.agentId) {
       const kind = payload.kind
       if (kind !== 'processing' && kind !== 'done' && kind !== 'summary' && kind !== 'error') return
@@ -447,8 +472,12 @@ export class DeviceFleet implements MachineFleet {
     }
     if (frame.type === 'commander_question' && frame.agentId) {
       const requestId = payload.requestId
-      if (typeof requestId !== 'string' || !Array.isArray(payload.questions)) return
-      this.emit({ machineId: from, kind: 'question', agentId: frame.agentId, requestId, questions: payload.questions })
+      // A dialog the far engine waits on (#5479) is answered there alone, and that machine's own devices give it a row.
+      if (typeof requestId !== 'string' || !Array.isArray(payload.questions) || payload.dialog !== undefined) return
+      this.emit({ machineId: from, kind: 'question', agentId: frame.agentId, requestId, questions: payload.questions,
+        // Queued while its agent works (#5520): this computer's dials ring that agent's next one in place, as its own.
+        ...(payload.queued === true && { queued: true as const }),
+        ...(payload.permission !== undefined && { permission: payload.permission }) })
 
       return
     }
@@ -473,9 +502,10 @@ export class DeviceFleet implements MachineFleet {
    * would otherwise go on believing it was sent (Diego, 10-30: the far daemon restarted and they vanished).
    */
   private onUndelivered(what: Undelivered): void {
+    if (what.type === 'cancel') this.stops.get(what.requestId ?? '')?.ended(true)
     if (!what.agentId) return
     const name = this.opts.list.find(what.machineId)?.name || 'that computer'
-    this.emit({ machineId: what.machineId, kind: 'error', agentId: what.agentId, text: notDelivered(what.type, name), recap: 'May not have arrived' })
+    this.emit({ machineId: what.machineId, kind: 'error', agentId: what.agentId, text: notDelivered(what.type, name), recap: 'May not have arrived', undelivered: true })
   }
 
   private emit(event: FleetEvent): void {

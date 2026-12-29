@@ -10,14 +10,12 @@ import { usageTargetKey, usageTarget, validUsageTarget } from '../lib/agentUsage
  * - `agent_of_pane`: the live agent of a pane and whether it is a guest's, held to the parents of the command that names
  *   it (`CoreApi.agents.ofPane`): `harness browser` names its pane so;
  * - `count`: one of the counters a service may hand on, none other (lib/serviceMetrics.ts `SERVICE_METRICS`): a service
- *   in its own process has no other way to the recorder;
- * - `hachi_goal_done`: a goal Hachi closed, for every window of the account (`clients.hachiGoalDone`), which decides
- *   whether it is the live Hachi's.
+ *   in its own process has no other way to the recorder.
  * Each is read as it is asked, so the service works from the registry as it is at that moment.
  */
 import type { ProductUsageMetric } from '../lib/productUsageContract.js'
 import { SERVICE_METRICS } from '../lib/serviceMetrics.js'
-import type { CoreApi, HachiGoalDone } from './api.js'
+import type { CoreApi } from './api.js'
 
 const INVALID = { error: 'INVALID_REQUEST' }
 
@@ -33,12 +31,7 @@ export function answerCount(core: Pick<CoreApi, 'count'>, payload: Record<string
   return { ok: true }
 }
 
-export function answerAgentQuery(core: Pick<CoreApi, 'agents' | 'usage' | 'count' | 'clients'>, query: string, payload: Record<string, unknown> = {}): Record<string, unknown> | Promise<Record<string, unknown>> {
-  if (query === 'hachi_goal_done') {
-    const { agentId, goalId, title } = payload
-    core.clients.hachiGoalDone?.({ agentId, goalId, title } as HachiGoalDone)
-    return { ok: true }
-  }
+export function answerAgentQuery(core: Pick<CoreApi, 'agents' | 'usage' | 'count'>, query: string, payload: Record<string, unknown> = {}): Record<string, unknown> | Promise<Record<string, unknown>> {
   if (query === 'count') return answerCount(core, payload)
   if (query === 'agentUsage') {
     const target = payload.target

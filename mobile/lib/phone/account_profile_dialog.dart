@@ -10,7 +10,10 @@ import '../state/app_state.dart';
 /// Profile (task #2655), from the account row's sheet in Settings: the account's name, everywhere. The desktop's
 /// Profile (#2917) in the phone's dialog look (`rename_agent_dialog.dart`).
 Future<void> showAccountProfile(BuildContext context, AppNotifier notifier) =>
-    showAppDialog<void>(context: context, builder: (_) => _AccountProfileDialog(notifier: notifier));
+    showAppDialog<void>(
+      context: context,
+      builder: (_) => _AccountProfileDialog(notifier: notifier),
+    );
 
 /// The backend's rule (backend/src/lib/accountName.ts), said before sending when it is plain here.
 const _invalidName = 'Use 1 to 60 characters, with no hidden ones.';
@@ -39,7 +42,8 @@ class _AccountProfileDialogState extends State<_AccountProfileDialog> {
   }
 
   /// One space between words, as the backend keeps it.
-  static String _tidy(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  static String _tidy(String text) =>
+      text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
   /// Sends the name when it differs from the one the sheet opened with, and says why under its field when it is
   /// refused.
@@ -54,7 +58,9 @@ class _AccountProfileDialogState extends State<_AccountProfileDialog> {
       _busy = true;
       _nameError = null;
     });
-    final failure = name == _tidy(_openedName) ? null : await widget.notifier.setAccountName(name);
+    final failure = name == _tidy(_openedName)
+        ? null
+        : await widget.notifier.setAccountName(name);
     if (!mounted || !(ModalRoute.of(context)?.isActive ?? false)) return;
     if (failure == null) {
       Navigator.of(context).pop();
@@ -89,7 +95,11 @@ class _AccountProfileDialogState extends State<_AccountProfileDialog> {
               children: [
                 Text(
                   'Profile',
-                  style: TextStyle(color: grid.AppPalette.textPrimary, fontSize: 17, fontWeight: grid.AppFont.semibold),
+                  style: TextStyle(
+                    color: grid.AppPalette.textPrimary,
+                    fontSize: 17,
+                    fontWeight: grid.AppFont.semibold,
+                  ),
                 ),
                 const SizedBox(height: 18),
                 _label('Name'),
@@ -105,7 +115,8 @@ class _AccountProfileDialogState extends State<_AccountProfileDialog> {
                   onChanged: (_) => setState(() => _nameError = null),
                   onSubmitted: submit,
                 ),
-                if (_nameError case final error?) _error('account-profile-name-error', error, danger),
+                if (_nameError case final error?)
+                  _error('account-profile-name-error', error, danger),
                 const SizedBox(height: 20),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
@@ -133,7 +144,14 @@ class _AccountProfileDialogState extends State<_AccountProfileDialog> {
 
   Widget _label(String text) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
-    child: Text(text, style: TextStyle(color: grid.AppPalette.textPrimary, fontSize: 14, fontWeight: grid.AppFont.medium)),
+    child: Text(
+      text,
+      style: TextStyle(
+        color: grid.AppPalette.textPrimary,
+        fontSize: 14,
+        fontWeight: grid.AppFont.medium,
+      ),
+    ),
   );
 
   /// A refusal under its field, read out when it appears, in the dialog's red ink.
@@ -144,9 +162,18 @@ class _AccountProfileDialogState extends State<_AccountProfileDialog> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(padding: const EdgeInsets.only(top: 1), child: Icon(LucideIcons.circleAlert300, size: 15, color: danger)),
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(LucideIcons.circleAlert300, size: 15, color: danger),
+          ),
           const SizedBox(width: 6),
-          Expanded(child: Text(text, key: ValueKey(key), style: TextStyle(color: danger, fontSize: 13, height: 1.35))),
+          Expanded(
+            child: Text(
+              text,
+              key: ValueKey(key),
+              style: TextStyle(color: danger, fontSize: 13, height: 1.35),
+            ),
+          ),
         ],
       ),
     ),

@@ -18,6 +18,7 @@ import {
 } from './opencode.js'
 import { scanMemo } from './support.js'
 import { SYSTEM_FOLDERS } from '../../../testing/testPath.js'
+import { agentCommandOwnershipSnapshot } from '../../engineBin.js'
 import type { ProcessView, RunningProcess, ScanContext } from './types.js'
 
 const Database = builtinSqlite()!
@@ -658,7 +659,7 @@ describe('the shared helpers', () => {
   })
 
   it('matches an engine by its executable, never by a word in the arguments', () => {
-    const isOpencode = engineProcess('opencode')
+    const isOpencode = engineProcess('opencode', agentCommandOwnershipSnapshot())
     expect(isOpencode({ pid: 1, ppid: 0, executable: 'opencode', args: 'opencode' })).toBe(true)
     expect(isOpencode({ pid: 1, ppid: 0, executable: 'grep', args: 'grep opencode' })).toBe(false)
   })

@@ -3,21 +3,31 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/bootstrap/windows_self_install.dart';
+import 'package:harness/core/snapshot_store.dart';
 import 'package:path/path.dart' as p;
+
+/// A record whose writes are lost, as FileSnapshotStore's are on a full or
+/// read-only disk: it swallows the error.
+class _Unwritable extends MemorySnapshotStore {
+  @override
+  Future<void> write(String value) async {}
+}
 
 void main() {
   late Directory dir;
   late String zip;
   late String install;
+  late String legacy;
   late List<(String, List<String>)> started;
   late List<String> cleaned;
+  late SnapshotStore moves;
 
-  String layout(String root, String version) {
+  String layout(String root, String version, {String launcher = 'Tim.exe'}) {
     final folder = Directory(p.join(root, 'app', version))
       ..createSync(recursive: true);
     final exe = p.join(folder.path, 'harness-desktop.exe');
     File(exe).writeAsStringSync('');
-    File(p.join(root, 'Harness.exe')).writeAsStringSync('');
+    File(p.join(root, launcher)).writeAsStringSync('');
     File(p.join(root, 'current')).writeAsStringSync('$version\r\n');
     return exe;
   }
@@ -26,9 +36,11 @@ void main() {
     dir = Directory.systemTemp.createTempSync('self-install-');
     final profile = p.join(dir.path, "Nguyễn Văn A' & 100% !x");
     zip = p.join(profile, 'Downloads', 'harness-desktop-1.2.3-windows-x64');
-    install = p.join(profile, 'Programs', 'Harness');
+    install = p.join(profile, 'Programs', 'Tim');
+    legacy = p.join(profile, 'Programs', 'Harness');
     started = [];
     cleaned = [];
+    moves = MemorySnapshotStore();
   });
 
   tearDown(() => dir.deleteSync(recursive: true));
@@ -50,6 +62,7 @@ void main() {
       started.add((command, args));
     },
     cleanUp: cleanUp ?? (root) async => cleaned.add(root),
+    moves: moves,
   );
 
   test('zip copy starts its launcher with the exact install argv', () async {
@@ -58,9 +71,128 @@ void main() {
       await subject(exe).ensureInstalled(),
       SelfInstallOutcome.relaunching,
     );
-    expect(started.single.$1, p.join(zip, 'Harness.exe'));
+    expect(started.single.$1, p.join(zip, 'Tim.exe'));
     expect(started.single.$2, ['--install', '--wait-pid', '4242']);
     expect(cleaned, isEmpty);
+  });
+
+  test('a zip from before the app was Tim starts its Harness.exe', () async {
+    final exe = layout(zip, '1.2.3', launcher: 'Harness.exe');
+    expect(
+      await subject(exe).ensureInstalled(),
+      SelfInstallOutcome.relaunching,
+    );
+    expect(started.single.$1, p.join(zip, 'Harness.exe'));
+  });
+
+  test('the install goes to Programs\\Tim, beside the legacy Harness', () {
+    final installer = WindowsSelfInstall(
+      isWindows: true,
+      environment: {'HARNESS_DESKTOP_INSTALL_ROOT': install},
+    );
+    expect(installer.legacyRoot(), legacy);
+    final other = WindowsSelfInstall(
+      isWindows: true,
+      environment: {'HARNESS_DESKTOP_INSTALL_ROOT': legacy},
+    );
+    expect(other.legacyRoot(), isNull);
+  });
+
+  test('a legacy install hands itself over once per version', () async {
+    final exe = layout(legacy, '1.2.3', launcher: 'Harness.exe');
+    expect(
+      await subject(exe).ensureInstalled(),
+      SelfInstallOutcome.relaunching,
+    );
+    expect(started.single.$1, p.join(legacy, 'Harness.exe'));
+    expect(started.single.$2, ['--install', '--wait-pid', '4242']);
+    expect(cleaned, isEmpty);
+    // The move failed and the launcher opened it here again: it stays, and
+    // its own update cleanup goes on.
+    expect(
+      await subject(exe).ensureInstalled(),
+      SelfInstallOutcome.alreadyInstalled,
+    );
+    expect(started, hasLength(1));
+    expect(cleaned, [legacy]);
+    // The next version tries again.
+    final next = layout(legacy, '1.2.4', launcher: 'Harness.exe');
+    expect(
+      await subject(next).ensureInstalled(),
+      SelfInstallOutcome.relaunching,
+    );
+    expect(started, hasLength(2));
+  });
+
+  test('a hand-over that fails leaves the legacy install as it was', () async {
+    final exe = layout(legacy, '1.2.3', launcher: 'Harness.exe');
+    final result = await subject(
+      exe,
+      failStart: const ProcessException('Harness.exe', [], 'denied', 5),
+    ).ensureInstalled();
+    // Not a failure that turns updates off for the run: it is an install, as
+    // it was before.
+    expect(result, SelfInstallOutcome.alreadyInstalled);
+    expect(cleaned, [legacy]);
+  });
+
+  test('a hand-over it cannot record is not made, so it cannot loop', () async {
+    moves = _Unwritable();
+    final exe = layout(legacy, '1.2.3', launcher: 'Harness.exe');
+    expect(
+      await subject(exe).ensureInstalled(),
+      SelfInstallOutcome.alreadyInstalled,
+    );
+    expect(started, isEmpty);
+    expect(cleaned, [legacy]);
+  });
+
+  group('once Tim has drawn a window from its new folder', () {
+    String started_(String root, String version) {
+      final marker = File(p.join(root, 'app', version, '.started'))
+        ..writeAsStringSync('');
+      return marker.path;
+    }
+
+    test(
+      'its launcher finishes the move while the legacy install is there',
+      () async {
+        final exe = layout(install, '1.2.3');
+        layout(legacy, '1.2.2', launcher: 'Harness.exe');
+        started_(install, '1.2.3');
+        expect(await subject(exe).finishMove(), isTrue);
+        expect(started.single.$1, p.join(install, 'Tim.exe'));
+        expect(started.single.$2, ['--finish-move']);
+      },
+    );
+
+    test(
+      'a legacy folder whose removal began is finished with, whatever is left',
+      () async {
+        final exe = layout(install, '1.2.3');
+        started_(install, '1.2.3');
+        // The removal stopped at a file still open: Harness.exe went.
+        Directory(p.join(legacy, 'app', '1.2.2')).createSync(recursive: true);
+        File(p.join(install, 'legacy-removal')).writeAsStringSync('');
+        expect(await subject(exe).finishMove(), isTrue);
+        expect(started.single.$2, ['--finish-move']);
+      },
+    );
+
+    test('nothing to finish before its first window, without a legacy install, '
+        'or away from the Tim install', () async {
+      final exe = layout(install, '1.2.3');
+      layout(legacy, '1.2.2', launcher: 'Harness.exe');
+      expect(await subject(exe).finishMove(), isFalse, reason: 'no window yet');
+      started_(install, '1.2.3');
+      final fromLegacy = layout(legacy, '1.2.2', launcher: 'Harness.exe');
+      started_(legacy, '1.2.2');
+      expect(await subject(fromLegacy).finishMove(), isFalse);
+      File(p.join(legacy, 'Harness.exe')).deleteSync();
+      expect(await subject(exe).finishMove(), isFalse, reason: 'none beside');
+      expect(await subject(exe, releaseMode: false).finishMove(), isFalse);
+      expect(started, isEmpty);
+    });
   });
 
   test('installed copy schedules cleanup without waiting for it', () async {
@@ -85,15 +217,12 @@ void main() {
 
   test('installed copy with a missing launcher reports failure', () async {
     final exe = layout(install, '1.2.3');
-    File(p.join(install, 'Harness.exe')).deleteSync();
+    File(p.join(install, 'Tim.exe')).deleteSync();
 
     final result = await subject(exe).ensureInstalled();
 
     expect(result, isA<SelfInstallFailed>());
-    expect(
-      (result as SelfInstallFailed).message,
-      contains('has no Harness.exe'),
-    );
+    expect((result as SelfInstallFailed).message, contains('has no Tim.exe'));
     expect(started, isEmpty);
     expect(cleaned, isEmpty);
   });
@@ -175,12 +304,9 @@ void main() {
 
   test('missing launcher and refused spawn report a usable fallback', () async {
     final exe = layout(zip, '1.2.3');
-    File(p.join(zip, 'Harness.exe')).deleteSync();
+    File(p.join(zip, 'Tim.exe')).deleteSync();
     final missing = await subject(exe).ensureInstalled();
-    expect(
-      (missing as SelfInstallFailed).message,
-      contains('has no Harness.exe'),
-    );
+    expect((missing as SelfInstallFailed).message, contains('has no Tim.exe'));
     layout(zip, '1.2.3');
     final refused = await subject(
       exe,

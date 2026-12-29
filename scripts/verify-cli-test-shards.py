@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify that passing Vitest CI shards cover the discovered file set exactly once.
 
-Three uses: the default suite (`--suite unit`, ci.yml, four shards beside the contract job), the
+Three uses: the default suite (`--suite unit`, which no workflow runs now), the
 end-to-end suite (`--suite e2e`, cli-e2e.yml, which has no contract job), and a pull request's own e2e
 files (ci.yml's linux-e2e-summary, `--suite e2e --selected`): exactly the selected files ran, each
 collecting at least one case, and the plan's canary (`--must-pass`) passing a case and skipping none.
@@ -12,7 +12,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 
 
@@ -37,10 +37,14 @@ def verify(directory, root, shards, tests_result, contracts_result, suite="unit"
     def relative(value):
         if not isinstance(value, str):
             raise ValueError("test paths must be strings")
-        path = Path(value)
+        # By name only: merge-pr reads a run's shards on the PM's machine, where looking up a path the run names
+        # (/net/<host>/... is an automount on a Mac) would reach out before the check refuses it.
+        path = PurePosixPath(value)
         if not path.is_absolute():
             raise ValueError(f"expected an absolute Vitest file path: {value}")
-        result = path.resolve().relative_to(root.resolve()).as_posix()
+        if ".." in path.parts or not path.is_relative_to(PurePosixPath(root)):
+            raise ValueError(f"unexpected test path: {value}")
+        result = path.relative_to(PurePosixPath(root)).as_posix()
         if not result.startswith(folder) or not result.endswith(suffixes):
             raise ValueError(f"unexpected test path: {result}")
         return result

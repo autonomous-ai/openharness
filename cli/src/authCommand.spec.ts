@@ -1,6 +1,6 @@
-import { spawn, spawnSync } from 'child_process'
+import { execFileSync, spawn, spawnSync } from 'child_process'
 import { createServer, type Server } from 'http'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'fs'
+import { createReadStream, createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'fs'
 import { hostname, tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
@@ -14,6 +14,8 @@ const CLI_ROOT = fileURLToPath(new URL('..', import.meta.url))
 // The computer's name is macOS's to give, which a test cannot set: the bundle names it with a fake.
 const cli = useBundledCli({ stubs: { 'lib/computerName.ts': fileURLToPath(new URL('./__fixtures__/computerNameFake.ts', import.meta.url)) } })
 const FP = /^[0-9A-F]{4}(·[0-9A-F]{4}){3}$/
+/** Another program's words: long, with markup and a stack line. None of it may reach a person (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 const dirs: string[] = []
 const servers: Server[] = []
 
@@ -273,7 +275,7 @@ describe('signing out takes a person', () => {
     expect(line).toContain('reason=logout')
     expect(line).toContain('asked=sign-out button')
     expect(line).toContain(`parent=${process.pid}`)
-    // The parent's own command line: here, the node running this suite.
+    // The parent's program: here, the node running this suite.
     expect(line).toContain(process.execPath.split('/').pop()!)
   })
 
@@ -583,6 +585,27 @@ describe('harness login --json', () => {
     expect(calls).toContainEqual({ url: '/api/auth/qr/cancel', body: { pollToken: 'hnp_poll' } })
   }, 30_000)
 
+  it.each([['removed', false], ['on the list', true]])('a new sign-in with a key %s already shows no code: another may take its place', async (_name, active) => {
+    const root = tempRoot()
+    const { pub } = seedIdentity(root)
+    seedDevLog(root, active ? [pub] : [], active ? [] : [pub])
+    const { base } = await fakeBackend({
+      routes: {
+        '/api/auth/qr/start': () => ({ code: 'hnq_x', pollToken: 'hnp_poll', expiresIn: 120 }),
+        '/api/auth/qr/poll': () => ({ status: 'approved', email: 'dee@example.com' }),
+        '/api/auth/qr/claim': () => ({ token: 'tok_qr', refreshToken: 'r', expiresIn: 3600, email: 'dee@example.com' }),
+        '/api/auth/me': () => ({ user: { id: 'acct_qr' } }),
+      },
+      resolveComputer: () => ({ machine: { machineId: 'm_qr' } }),
+    })
+    const login = jsonChild(root, base, ['login', '--force', '--qr', '--json'])
+    expect(await login.next()).toMatchObject({ type: 'qr' })
+    expect(await login.next()).toMatchObject({ type: 'confirm' })
+    login.child.stdin.write('yes\n')
+    expect(await login.next()).toEqual({ type: 'result', status: 'success', email: 'dee@example.com' })
+    expect(await login.exit).toBe(0)
+  })
+
   it('a QR sign-in the person said yes to finishes though its app goes away right after', async () => {
     // Once the person has said yes the sign-in is theirs: the session write is quick, and taking the
     // code back then would race its claim and leave them signed out for no reason.
@@ -670,8 +693,48 @@ describe('harness login --json', () => {
     const result = await runAsync(root, ['login', '--json'], 'http://127.0.0.1:1')
     expect(result.status).toBe(1)
     const lines = result.stdout.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
-    expect(lines).toEqual([{ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: expect.any(String) }])
+    expect(lines).toEqual([{ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: 'Could not reach Harness. Check the connection and try again.' }])
   })
+
+  it('every refusal under --json is a fixed line, never the backend\'s or SSO\'s words (#5366)', async () => {
+    const signedIn = { token: 'tok_new', refreshToken: 'refresh_new', expiresIn: 3600, autonomousEnv: 'prod' }
+    const rows: Array<{ where: string; seeded?: boolean; fake: Parameters<typeof fakeBackend>[0]; landing?: string; result: Record<string, unknown> }> = [
+      { where: 'already signed in', seeded: true, fake: { resolveComputer: () => new Refusal(503, 'UNAVAILABLE', OUTSIDE) },
+        result: { code: 'BACKEND_ERROR', message: 'Harness answered 503. Try again shortly.' } },
+      { where: 'authorize', fake: { authorizeNative: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) },
+        result: { code: 'BACKEND_ERROR', message: 'Harness answered 502. Try again shortly.' } },
+      { where: 'callback', fake: {}, landing: `?error=${encodeURIComponent(OUTSIDE)}`,
+        result: { code: 'CALLBACK_ERROR', message: 'Sign-in failed in the browser. Try again.' } },
+      { where: 'exchange', fake: { exchange: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) }, landing: '?code=code_123&state=state_456',
+        result: { code: 'EXCHANGE_FAILED', message: 'Harness answered 502. Try again shortly.' } },
+      { where: 'machine', fake: { exchange: () => signedIn, resolveComputer: () => new Refusal(503, 'UNAVAILABLE', OUTSIDE) }, landing: '?code=code_123&state=state_456',
+        result: { code: 'BACKEND_ERROR', message: 'Harness answered 503. Try again shortly.' } },
+    ]
+    for (const row of rows) {
+      const root = tempRoot()
+      if (row.seeded) seedSession(root)
+      let redirectUri = ''
+      const { base } = await fakeBackend({
+        authorizeNative: (body) => { redirectUri = body.redirectUri; return { authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' } },
+        ...row.fake,
+      })
+      const login = jsonChild(root, base, ['login', '--json'])
+      let stderr = ''
+      login.child.stderr.on('data', (c: Buffer) => { stderr += c.toString() })
+      const lines: Record<string, unknown>[] = []
+      if (row.landing) {
+        lines.push(await login.next())
+        expect(lines[0], row.where).toMatchObject({ type: 'authorize_url' })
+        await fetch(`${redirectUri}${row.landing}`)
+      }
+      const result = await login.next()
+      expect(result, row.where).toEqual({ type: 'result', status: 'error', ...row.result })
+      expect(await login.exit, row.where).toBe(1)
+      lines.push(result, ...await login.rest())
+      expect(JSON.stringify(lines), row.where).not.toContain('OUTSIDE-WORDS-5366')
+      expect(stderr, row.where).not.toContain('OUTSIDE-WORDS-5366')
+    }
+  }, 60_000)
 
   it('names the account the person chose and the surface that asked, and nothing it was not told', async () => {
     // `--google` / `--apple` are what the app's two buttons and the terminal picker send; a client
@@ -812,7 +875,65 @@ describe('harness login --json', () => {
   })
 })
 
+const quote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
+/** `script(1)` gives the CLI a terminal without node-pty (as devicesCommand.spec.ts does); anything else skips. */
+const HAS_SCRIPT = (process.platform === 'darwin' || process.platform === 'linux') && spawnSync('sh', ['-c', 'command -v script && command -v mkfifo'], { stdio: 'ignore' }).status === 0
+
+/**
+ * `harness login [args]` with stdin a terminal, as over SSH, and its stdout and stderr each a pipe of their own, so
+ * what the CLI writes is read apart from the terminal's echo of what is typed. [paste] is typed at once, as a paste the
+ * terminal holds until the CLI reads it. `open` and `xdg-open` are no-ops: no browser opens on the computer running
+ * the test.
+ */
+function loginAtTerminal(root: string, backendUrl: string, args: string[], paste: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const dir = mkdtempSync(join(tmpdir(), 'harness-cli-tty-'))
+  dirs.push(dir)
+  const [keyboard, out, err] = ['keyboard', 'out', 'err'].map((name) => join(dir, name))
+  for (const fifo of [keyboard, out, err]) execFileSync('mkfifo', [fifo])
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  for (const opener of ['open', 'xdg-open']) writeFileSync(join(bin, opener), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const cmd = `${[process.execPath, cli(), 'login', ...args].map(quote).join(' ')} >${quote(out)} 2>${quote(err)}`
+  const script = process.platform === 'darwin' ? `script -q /dev/null sh -c ${quote(cmd)}` : `script -qec ${quote(cmd)} /dev/null`
+  const env = { ...envFor(root, backendUrl), PATH: `${bin}:${process.env.PATH ?? ''}` }
+  return new Promise((resolve) => {
+    // The keyboard is a FIFO piped in by cat: BSD script refuses a socket or a FIFO as stdin, not a pipe.
+    const child = spawn('sh', ['-c', `cat ${quote(keyboard)} | ${script}`], { cwd: CLI_ROOT, env, stdio: ['ignore', 'ignore', 'ignore'] })
+    const keys = createWriteStream(keyboard)
+    keys.on('error', () => {})
+    keys.write(`${paste}\n`)
+    let stdout = ''
+    let stderr = ''
+    // Apple's script writes ^D at once on end-of-input, ahead of a line it still queues, so the keyboard closes only
+    // once the CLI is done (#5857).
+    createReadStream(out).on('data', (c) => { stdout += c.toString() }).on('end', () => keys.end())
+    createReadStream(err).on('data', (c) => { stderr += c.toString() })
+    child.once('close', (status) => { keys.destroy(); resolve({ status, stdout, stderr }) })
+  })
+}
+
 describe('harness login (human)', () => {
+  // A pasted URL's `?error=` is anyone's words: it only picks a fixed line (#5366). A terminal takes a line of at
+  // most 1024 bytes, so the pasted marker is the outside text's first 300 characters, encoded.
+  it.skipIf(!HAS_SCRIPT)('a pasted URL whose ?error= holds outside words says a fixed line, never those words (#5366)', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({ authorizeNative: () => ({ authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' }) })
+    const result = await loginAtTerminal(root, base, ['--google'], `http://127.0.0.1:1/callback?error=${encodeURIComponent(OUTSIDE.slice(0, 300))}`)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('✗ Sign-in failed in the browser. Try again.')
+    expect(result.stdout + result.stderr).not.toContain('OUTSIDE-WORDS-5366')
+  }, 30_000)
+
+  it('without --json, a refusal is one line on stderr, never the backend\'s words (#5366)', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({ authorizeNative: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) })
+    const result = await runAsync(root, ['login'], base)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('✗ Harness answered 502. Try again shortly.')
+    expect(result.stderr).not.toContain('Failed to start adapter')
+    expect(result.stdout + result.stderr).not.toContain('OUTSIDE-WORDS-5366')
+  })
+
   it('already signed in: names this machine and its key code, then the start hint', async () => {
     const root = tempRoot()
     seedSession(root)
@@ -871,9 +992,24 @@ describe('harness login --ticket', () => {
     const result = await runAsync(root, ['login', '--ticket=hnp_ticket', '--json'], base)
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout.trim())).toMatchObject({ type: 'result', status: 'success', email: 'dee@example.com' })
+    // The backend's words are not shown: the machine lookup's refusal is a fixed line (#5366).
+    expect(result.stdout + result.stderr).not.toContain('try later')
     const saved = JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8')) as Record<string, unknown>
     expect(saved).toMatchObject({ accessToken: 'tok_box', method: 'qr' })
     expect(saved).not.toHaveProperty('machineId')
+  }, 30_000)
+
+  it('a machine lookup refused after the ticket is spent says a fixed line, never the backend\'s words (#5366)', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({
+      routes: { '/api/auth/qr/claim': claimed },
+      resolveComputer: () => new Refusal(503, 'UNAVAILABLE', OUTSIDE),
+    })
+    const result = await runAsync(root, ['login', '--ticket=hnp_ticket', '--json'], base)
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toEqual({ type: 'result', status: 'success', email: 'dee@example.com', fingerprint: expect.stringMatching(FP) })
+    expect(result.stderr).toContain('(machine id not resolved yet — Harness answered 503. Try again shortly.;')
+    expect(result.stdout + result.stderr).not.toContain('OUTSIDE-WORDS-5366')
   }, 30_000)
 
   it('says TICKET_INVALID for a ticket the backend refuses, and writes no session', async () => {

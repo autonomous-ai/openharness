@@ -120,6 +120,14 @@ describe('agentFrame', () => {
     expect((await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })).waitingFor).toBeNull()
     expect((await agentFrame(session(null), { selectedModel: null, terminalAvailable: true, waitingFor: () => 'engine' })).waitingFor).toBe('engine')
   })
+  // #6170: the list says a turn ended failed, so an app that was away reads what one that was there does.
+  it('says its last turn failed while the context says so, and nothing otherwise', async () => {
+    expect(await agentFrame(session(null), { selectedModel: null, terminalAvailable: true, lastTurnFailed: () => true }))
+      .toMatchObject({ lastTurn: 'failed' })
+    for (const lastTurnFailed of [undefined, () => false]) {
+      expect(await agentFrame(session(null), { selectedModel: null, terminalAvailable: true, lastTurnFailed })).not.toHaveProperty('lastTurn')
+    }
+  })
   // Absent is a real answer here: an agent without Browser has no browser, and the panel draws nothing for it.
   it('browser field present only when the context has it', async () => {
     expect(await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })).not.toHaveProperty('browser')
@@ -184,6 +192,12 @@ describe('agentFrame', () => {
     expect(JSON.stringify(frame)).not.toContain('Fix the parser')
   })
 
+  it('that words may be in its box never rides the agent\'s frame', async () => {
+    const process = { pid: 7, executable: 'claude', startMarker: 'fixture-7' }
+    const marked = { ...session(null), processIdentity: process, wordsInBox: { process, at: 1 } }
+    expect(JSON.stringify(await agentFrame(marked, { selectedModel: null, terminalAvailable: true }))).not.toContain('wordsInBox')
+  })
+
   // Always present: a push without the key would leave a window showing a start that ended.
   it('says starting as its context reads it, and false without one', async () => {
     expect((await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })).starting).toBe(false)
@@ -243,6 +257,15 @@ describe('agentFrame', () => {
   it('reports no Codex profile as null rather than omitting the field', async () => {
     const frame = await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })
     expect(frame).toHaveProperty('codexHome', null)
+  })
+
+  it('carries the model\'s version and level beside selectedModel, and neither key while they are not known (#6271)', async () => {
+    const context = { selectedModel: 'opus', terminalAvailable: true }
+    expect(await agentFrame(session(null), { ...context, modelNames: { modelId: 'claude-opus-5-6', modelEffort: 'high' } }))
+      .toMatchObject({ selectedModel: 'opus', modelId: 'claude-opus-5-6', modelEffort: 'high' })
+    const plain = JSON.stringify(await agentFrame(session(null), context))
+    expect(plain).not.toMatch(/modelId|modelEffort/)
+    expect(JSON.stringify(await agentFrame(session(null), { ...context, modelNames: {} }))).toBe(plain)
   })
 
   it('passes through the caller-resolved model and terminal availability', async () => {
@@ -309,6 +332,13 @@ describe('agentFrame', () => {
     legacy.launch = { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: 'See terminal.' }
     expect(await agentFrame(legacy, { selectedModel: null, terminalAvailable: true }))
       .toMatchObject({ launch: { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: 'See terminal.' } })
+  })
+
+  it.each(['starting', 'ready'] as const)('never sends the home a launch is on its way to: %s', async state => {
+    const home = { home: '/homes/b', transcriptPath: '/homes/b/projects/p/s1.jsonl' }
+    const frame = await agentFrame({ ...session(null), launch: { state, home } }, { selectedModel: null, terminalAvailable: true })
+    expect(frame.launch).toEqual({ state })
+    expect(JSON.stringify(frame)).not.toContain('/homes/b')
   })
 
   // A held row is inactive in the registry (setLaunch); one the guard held starts again by itself, so every client is

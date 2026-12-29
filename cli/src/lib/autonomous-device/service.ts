@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { LiveEvent } from '../normalize.js'
 import { maskSecrets } from '../secretMask.js'
 import { maskFullText } from '../recapMask.js'
+import { picksPastLimitMenu } from '../../cable/limitMenu.js'
 import { AgentStreams, STREAM_KINDS, STREAM_TTL_DEFAULT_SEC, STREAM_TTL_MAX_SEC, StreamRequestError, type StreamKind } from './stream.js'
 
 export type AutonomousDeviceFrame = Record<string, unknown> & { type: string }
@@ -295,7 +296,7 @@ export class AutonomousDeviceService {
     if (!this.options.stepFocus) fail('FOCUS_UNAVAILABLE', 'Stepping focus is not wired on this machine')
     const target = await this.options.stepFocus(direction, before.focus?.agentId)
     if (target === 'no_agents') fail('NO_AGENTS', 'No agent is on the desk to step to')
-    if (target === 'no_app') fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to select an agent')
+    if (target === 'no_app') fail('FOCUS_UNAVAILABLE', 'Open Tim to select an agent')
     // A desk of one: the only neighbour is the agent already in front — nothing to move, nothing to await.
     if (before.focus?.machineId === target.machineId && before.focus.agentId === target.agentId) return before
     return this.waitForAppFocus(Date.now() + APP_FOCUS_WAIT_MS, s => s.focusRevision !== before.focusRevision)
@@ -312,7 +313,7 @@ export class AutonomousDeviceService {
     if (!Number.isInteger(dy) || Math.abs(dy as number) > SCROLL_DY_MAX) fail('INVALID_REQUEST', `dy must be an integer within ±${SCROLL_DY_MAX}`)
     if (!Number.isInteger(velocity) || Math.abs(velocity as number) > SCROLL_VELOCITY_MAX) fail('INVALID_REQUEST', `velocity must be an integer within ±${SCROLL_VELOCITY_MAX}`)
     if (!this.options.scroll) fail('FOCUS_UNAVAILABLE', 'Scrolling is not wired on this machine')
-    if (!this.options.scroll(phase as 'down' | 'move' | 'up', dy as number, velocity as number)) fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to scroll a terminal')
+    if (!this.options.scroll(phase as 'down' | 'move' | 'up', dy as number, velocity as number)) fail('FOCUS_UNAVAILABLE', 'Open Tim to scroll a terminal')
   }
 
   /** Enable-time fallback only. The desktop must acknowledge its selected pane. */
@@ -324,7 +325,7 @@ export class AutonomousDeviceService {
     if (!first) fail('NO_AGENTS', 'No local agent is available')
     const expiresAt = Date.now() + APP_FOCUS_WAIT_MS
     if (!this.options.requestAppFocus?.(first.agentId, expiresAt, current.focusRevision)) {
-      fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to select an agent')
+      fail('FOCUS_UNAVAILABLE', 'Open Tim to select an agent')
     }
     this.ensuringFocus = this.waitForAppFocus(expiresAt, s => !!s.focus).finally(() => { this.ensuringFocus = undefined })
     return this.ensuringFocus
@@ -334,7 +335,7 @@ export class AutonomousDeviceService {
     for (;;) {
       const snapshot = this.focusSnapshot()
       if (done(snapshot)) return snapshot
-      if (Date.now() >= expiresAt) fail('FOCUS_UNAVAILABLE', 'Harness Desktop did not acknowledge focus')
+      if (Date.now() >= expiresAt) fail('FOCUS_UNAVAILABLE', 'Tim did not acknowledge focus')
       await new Promise(resolve => setTimeout(resolve, 20))
     }
   }
@@ -574,7 +575,8 @@ export class AutonomousDeviceService {
   commander(frame: Record<string, unknown>): void {
     const agentId = typeof frame.agentId === 'string' ? frame.agentId : undefined
     const p = object(frame.payload) ? frame.payload : {}
-    if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string') {
+    // A dialog the engine waits on (#5479) is answered on the computer alone: no question the device could answer.
+    if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string' && p.dialog === undefined) {
       // The prompt is masked here, where it leaves for the device: the screen reading keeps it raw, as its approval rests on it.
       const permission = object(p.permission) && typeof p.permission.dialog === 'string' && p.permission.resolution === 'desktop'
         ? { dialog: maskDialog(p.permission.dialog), resolution: 'desktop' as const } : undefined
@@ -664,6 +666,9 @@ export class AutonomousDeviceService {
         return response({ machineId: this.options.machineId, agentId, turns: await this.options.recent(agentId, Number(n)) })
       }
       if (type === 'question.answer' && this.questions.get(agentId)?.requestId !== req.questionRequestId) fail('QUESTION_STALE', 'Question is no longer open')
+      // A device answers any row of any question: Claude Code's limit menu's rows after its first two spend or ask for
+      // money, so they are chosen on the computer alone (#6018). Refused before a reservation: Stop and Wait still go.
+      if (type === 'question.answer' && picksPastLimitMenu(this.questions.get(agentId)?.questions, req.answers as Record<string, string>)) fail('INVALID_REQUEST', 'Answer it on your computer.')
       this.reserveCapacity()
       const entry: Entry = { deviceId, digest, ...(type === 'turn.send' && ['claude', 'codex'].includes(agent.engine) ? { promptHash: inputHash(String(req.text)), reservedAt: this.now(), evidenceManaged: true } : {}), receipt: { idempotencyKey: String(req.idempotencyKey), deliveryId: randomUUID(), operation: type,
         machineId: this.options.machineId, agentId, state: 'queued', turnId: null, serverInstanceId: this.serverInstanceId, error: null, at: this.now() } }

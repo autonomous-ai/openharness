@@ -26,6 +26,7 @@ vi.mock('./hub.js', () => ({ attachHubClient: m.attach, trackSocketLiveness: () 
 
 import { handleWebUpgrade } from './webWs.js'
 import { TerminalBinaryKind } from './terminalBinary.js'
+import { droppedFrames } from './wsFrame.test-support.js'
 
 const owner = { sub: 'owner', email: 'owner@example.com', role: 'user', autonomousEnv: 'prod' }
 const mac = { machineId: 'owner-mac', userId: 'owner', autonomousEnv: 'prod', billingStatus: 'not_required', authMode: 'remote', deletedAt: null }
@@ -124,6 +125,17 @@ describe.each([['the per-user handler', userSocket], ['the legacy per-agent hand
     await flush()
     expect(hub.sendDown).toHaveBeenCalledTimes(960)
     expect(ws.rateErrors()).toEqual([RATE])
+  })
+
+  it('drops a text frame that parses to something other than a plain object, like one that does not parse, and relays the next', async () => {
+    const ws = await open()
+    const before = await droppedFrames('web')
+    for (const text of ['null', '1', '"x"', '[]']) ws.emit('message', Buffer.from(text), false)
+    ws.frame({ type: 'agent_browser_open', payload: sealed })
+    await flush()
+    expect(hub.sendDown.mock.calls.map(([frame]) => frame.type)).toEqual(['agent_browser_open'])
+    expect(ws.close).not.toHaveBeenCalled()
+    expect(await droppedFrames('web')).toBe(before + 4)
   })
 })
 

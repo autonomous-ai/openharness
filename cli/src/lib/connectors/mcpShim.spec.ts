@@ -100,7 +100,7 @@ describe.skipIf(process.platform === 'win32')('the MCP clients\' way to the brid
     vault.save('linear', { access_token: 'secret-linear', source: 'dcr', mcp_entry: { url: fake.url, headers: { authorization: 'Bearer secret-linear' } } })
     // What a client's configuration names is all it has: no address, so the holder is never asked.
     writeJson(join(home, '.claude.json'))
-    sync(vault, { ...env, CLAUDE_CONFIG_DIR: home })
+    await sync(vault, { ...env, CLAUDE_CONFIG_DIR: home })
     const entry = claudeEntry('linear')
     expect(JSON.stringify(entry)).not.toContain(String(port.port))
     const local = await serveBridgeSocket(vault, bridgeSocketPath(vault)!)
@@ -195,7 +195,7 @@ describe.skipIf(process.platform === 'win32')('the MCP clients\' way to the brid
     expect(lines[1]).toMatchObject({ id: 3 })
   })
 
-  it('the entries name the shim, with no port and no key, for every client', () => {
+  it('the entries name the shim, with no port and no key, for every client', async () => {
     env.HARNESS_CONNECTIONS_PORT = '51793'
     vault.save('linear', { access_token: 'secret-linear', source: 'dcr', mcp_entry: { url: 'https://mcp.linear.app/mcp', headers: {} } })
     mkdirSync(join(home, '.config', 'opencode'), { recursive: true })
@@ -204,7 +204,7 @@ describe.skipIf(process.platform === 'win32')('the MCP clients\' way to the brid
     const claude = join(home, '.claude.json'), codex = join(home, '.codex', 'config.toml'), opencode = join(home, '.config', 'opencode', 'opencode.json')
     for (const path of [claude, opencode]) writeJson(path)
     writeJson(codex, '')
-    sync(vault, { ...env, ...paths })
+    await sync(vault, { ...env, ...paths })
     const entry = claudeEntry('linear')
     expect(entry).toMatchObject({ type: 'stdio', command: expect.any(String) })
     expect(entry.url).toBeUndefined()
@@ -220,10 +220,10 @@ describe.skipIf(process.platform === 'win32')('the MCP clients\' way to the brid
     expect(JSON.parse(texts[2]).mcp.linear).toMatchObject({ type: 'local', enabled: true, command: expect.arrayContaining(['--socket', 'linear']) })
   })
 
-  it('an entry names no running script: the shim in the private folder, by Harness\'s own node', () => {
+  it('an entry names no running script: the shim in the private folder, by Harness\'s own node', async () => {
     vault.save('linear', { access_token: 't', source: 'dcr', mcp_entry: { url: 'https://mcp.linear.app/mcp', headers: {} } })
     writeJson(join(home, '.claude.json'))
-    sync(vault, { ...env, CLAUDE_CONFIG_DIR: home })
+    await sync(vault, { ...env, CLAUDE_CONFIG_DIR: home })
     const entry = claudeEntry('linear')
     expect(entry.command).toBe(managedNodePath())
     expect(entry.args).toEqual([join(vault.root, 'mcp-shim.mjs'), '--socket', bridgeSocketPath(vault), 'linear'])
@@ -238,7 +238,7 @@ describe.skipIf(process.platform === 'win32')('the MCP clients\' way to the brid
     writeJson(join(home, '.claude.json'))
     const running = process.argv[1]
     process.argv[1] = '/lean/0123/harnessd.mjs'
-    try { sync(vault, { ...env, CLAUDE_CONFIG_DIR: home }) } finally { process.argv[1] = running }
+    try { await sync(vault, { ...env, CLAUDE_CONFIG_DIR: home }) } finally { process.argv[1] = running }
     const entry = claudeEntry('linear')
     const local = await serveBridgeSocket(vault, bridgeSocketPath(vault)!)
     closers.push(() => local.close())
@@ -406,13 +406,13 @@ describe.skipIf(process.platform === 'win32')('the MCP clients\' way to the brid
     expect(shim.lines).toEqual([])
   })
 
-  it('moves an entry from the old address, and keeps the address where no socket fits', () => {
+  it('moves an entry from the old address, and keeps the address where no socket fits', async () => {
     env.HARNESS_CONNECTIONS_PORT = '51793'
     vault.save('linear', { access_token: 't', source: 'dcr', mcp_entry: { url: 'https://mcp.linear.app/mcp', headers: {} } })
     const claude = join(home, '.claude.json')
     writeJson(claude, JSON.stringify({ mcpServers: { linear: { type: 'http', url: 'http://127.0.0.1:51793/k/linear/mcp' } } }))
     writePrivate(join(vault.root, 'projections.json'), { claude: ['linear'] })
-    sync(vault, { ...env, CLAUDE_CONFIG_DIR: home })
+    await sync(vault, { ...env, CLAUDE_CONFIG_DIR: home })
     expect(claudeEntry('linear').url).toBeUndefined()
     const long = new Store(join(home, 'x'.repeat(120)), env)
     expect(bridgeSocketPath(long)?.replace(/\/[0-9a-f]{16}\/bridge\.sock$/, '/<hash>/bridge.sock')).toBe(join(harnessPath('s'), '<hash>', 'bridge.sock'))
@@ -455,11 +455,11 @@ describe.skipIf(process.platform === 'win32')('the MCP clients\' way to the brid
     ])
   })
 
-  it('the entries on Windows name the shim and the pipe\'s record, with no port and no key', () => {
+  it('the entries on Windows name the shim and the pipe\'s record, with no port and no key', async () => {
     env.HARNESS_CONNECTIONS_PORT = '51793'
     vault.save('linear', { access_token: 'secret-linear', source: 'dcr', mcp_entry: { url: 'https://mcp.linear.app/mcp', headers: {} } })
     writeJson(join(home, '.claude.json'))
-    sync(vault, { ...env, CLAUDE_CONFIG_DIR: home }, undefined, 'win32')
+    await sync(vault, { ...env, CLAUDE_CONFIG_DIR: home }, undefined, 'win32')
     const entry = claudeEntry('linear')
     expect(entry).toMatchObject({ type: 'stdio', command: managedNodePath() })
     expect(entry.args).toEqual([join(vault.root, 'mcp-shim.mjs'), '--pipe', bridgePipeRecord(vault), 'linear'])

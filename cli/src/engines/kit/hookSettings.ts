@@ -7,6 +7,7 @@
  */
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, win32 } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { env } from '../../config/env.js'
 import { harnessPath } from '../../config/harnessHome.js'
 import { accountHome } from '../../lib/accountHome.js'
@@ -42,6 +43,16 @@ export function notifyHookEntry(settings: HookSettings, argv: string[], platform
   return Array.isArray(quoted) ? { command: quoted[0], args: quoted.slice(1) } : { command: quoted }
 }
 
+/** An engine that starts writes its own notes into its settings (Codex, a new config.toml renamed onto the old): another
+ *  start's preparation is then held, and nothing asked for a restart, a resume, a fork or an account move again (#6146).
+ *  So a preparation that met a changed file runs again, whole, this many times in all, this long after the one before. */
+const TRIES = 3
+const TRY_AGAIN_MS = 100
+/** The bound over all tries of one install: none begins later than this after the first, and each waits on the disk only
+ *  for what is left of it, so the disk has 5 s in all, as for one. (A try that joins another caller's preparation is
+ *  bounded by that one's.) */
+const INSTALL_MS = 5_000
+
 export async function installHookSettings(engine: HookEngine, settings: HookSettings, port: number, home: string = defaultHookHome(settings), options: NativeHookOptions = {},
   platform: NodeJS.Platform = hostPlatform()): Promise<boolean> {
   const files = [join(home, settings.fileName), ...(settings.reviewed ? [join(home, settings.reviewed.fileName)] : [])]
@@ -51,7 +62,10 @@ export async function installHookSettings(engine: HookEngine, settings: HookSett
   // Before the notify.mjs check, as in nativeHookSettings.ts: an engine with no Windows runner skips its hooks there whether
   // or not the file is (#3954 review).
   if (platform === 'win32' && !settings.win32Runner) return hooksNotOnWindows(engine)
-  try {
+  const started = performance.now()
+  const left = () => (options.timeoutMs ?? INSTALL_MS) - (performance.now() - started)
+  let changed: string | undefined
+  for (let number = 1; ; number++) try {
     // Inside the try: a path the engine's Windows runner would misread is refused here (quoteHookCommand), and that
     // is a failed install with its reason, not a rejection (B4.1 review). So is a notify.mjs that is not there.
     requireHookScript(engine)
@@ -61,13 +75,21 @@ export async function installHookSettings(engine: HookEngine, settings: HookSett
     // (docs/plans/2026-11-22-needs-you-notify-design.md).
     const own = platform === 'win32' ? { ...settings, inbox: undefined } : settings
     return await runHookPreparation(files, async attempt => {
+      // Here, so that callers who share this try say it once.
+      if (changed) console.warn(`[hooks] ${engineName(engine)} hooks prepared again · ${changed} changed · try ${number}`)
       await installNotifyHooks(own, port, home, entry, attempt, platform)
       const required = files.map(file => inspectHookFile(file))
       const verifyRequired = () => { attempt.verify(); for (const file of required) file.verify() }
       if (own.inbox || own.allow) await installMessagesBlock(engine, own, home, attempt, verifyRequired, platform)
       return true
-    }, { ...options, identity: JSON.stringify([engine, identitySettings(settings, platform), port, home, entry.args ? [entry.command, entry.args] : entry.command, env.HARNESS_AGENT_MESSAGES_DIR]) })
+    }, { ...options, timeoutMs: left(), identity: JSON.stringify([engine, identitySettings(settings, platform), port, home, entry.args ? [entry.command, entry.args] : entry.command, env.HARNESS_AGENT_MESSAGES_DIR]) })
   } catch (err) {
+    changed = err instanceof HookPreparationHeld ? err.changed : undefined
+    if (changed && number < TRIES && left() > TRY_AGAIN_MS) {
+      await sleep(TRY_AGAIN_MS)
+      if (options.current?.() !== false) continue
+    }
+    if (changed) { console.error(`${hooksNotInstalled(engine)} · ${changed} changed · try ${number}`); return false }
     const held = err instanceof HookPreparationHeld ? err.hold : errorKind(err)
     if (isNamedHold(err, platform)) { console.error(`${hooksNotInstalled(engine)} · ${held}`); return false }
     console.error(settings.messages.failed.replace(/\{(file|script|port)\}/g, (_, name: string) =>
@@ -142,6 +164,8 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
     const approval = await reviewed?.commit(attempt)
     published.verify(); approval?.verify()
   } catch (err) {
+    // Another program's change ends the whole preparation, not this block alone: said by it, and maybe prepared again.
+    attempt.verify()
     const held = err instanceof HookPreparationHeld ? err.hold : errorKind(err)
     if (blockChanged) console.warn(notInstalled, held)
     // The block an earlier install wrote stays without its script: said as that, not as an allowance that was refused.

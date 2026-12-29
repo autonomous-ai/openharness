@@ -237,7 +237,7 @@ void main() {
       machine.blockedAgents.clear();
       app.dismissError();
       await tester.pump();
-      expect(find.text('No harnesses need your input'), findsOneWidget);
+      expect(find.text('No harnesses need you'), findsOneWidget);
       await key(tester, LogicalKeyboardKey.escape);
       await tester.pump();
       expect(app.panes, isEmpty);

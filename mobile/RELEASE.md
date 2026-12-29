@@ -70,6 +70,10 @@ Xcode ▸ Settings ▸ Accounts (a member of the Autonomous Inc. team): it archi
 validated first — altool cannot borrow Xcode's session — so `--validate-only` refuses this path, and
 a duplicate build number shows up as the upload failing.
 
+The Mac must be unlocked, as Xcode can't read its account behind a locked screen: the script looks
+before it builds, and stops there if it is locked. If the screen locks during the build, the signing
+fails and the archive is kept: unlock the Mac and finish with `--skip-build`.
+
 Build 49 used this path, by hand. Apple accepted the upload and started processing it. Xcode reported a
 non-blocking missing dSYM for the vendored WebRTC framework; native crashes inside that framework
 may lack symbolicated stacks until the matching symbols are supplied.
@@ -155,10 +159,31 @@ may lack symbolicated stacks until the matching symbols are supplied.
 | `1.0.12 (84)` | 2026-11-06 | TestFlight, uploaded from another Mac with `--build-number=84` (#3303). Whether it carries its entitlements was not checked. Built from `main` at `b8b8c8ea` |
 | `1.0.12 (85)`–`(88)` | — | Uploaded outside this record: ASC refused 88 as already used on 2026-11-20. Do not reuse 85–88 on either store |
 | `1.0.12 (89)` | 2026-11-20 | Submitted for App Review as 1.0.12, signed and uploaded with the Xcode account (no API key on that Mac). Change agent moves a conversation between Claude and Codex (#4496); OpenCode 2 delete and the moved-folder engine install on Linux (#4490). Built from `main` at `76871383` |
+| `1.0.13 (90)` | — | Uploaded outside this record: App Store Connect refused 90 as already used on 2026-12-16. Do not reuse 90 on either store |
+| `1.0.13 (91)` | 2026-12-16 | TestFlight. The phone app is **Tim**: its name and logo B on iOS and Android (#5407, #5456). Signed and uploaded with the Xcode account (no API key on this Mac); WebRTC's dSYM missing, as with 49. Built from `main` at `6c238cc7dd` |
+| `1.0.13 (92)` | 2026-12-17 | TestFlight. Tim's framed icon (#5626). Signed and uploaded with the Xcode account (no API key on this Mac); WebRTC's dSYM missing, as with 49 and 91. Built from `main` at `2001bde1c1` |
+| `1.0.14 (93)` | 2026-12-18 | Submitted for App Review as 1.0.14, manual release: it waits after approval until Diego and Ken release it. Same code as TestFlight 1.0.13 (92), only the version bumped; the listing's old Harness-logo screenshot removed (#5611). Built from `main` at `2001bde1c1` |
+| `1.0.15 (94)` | 2026-12-18 | TestFlight only. Shared tabs on the phone (#5627); its phone side needs the new CLI on the owner's computer. Signed and uploaded with the Xcode account. Built from `main` at `6b8a8b9797` |
+| `1.0.15 (95)` | 2026-12-18 | TestFlight only, no App Store submission. A tab holds up to 128 panes (#5642), released with backend v1.5.18 and Tim 1.4.82. Signed and uploaded with the Xcode account; processed `VALID`. Built from `main` at `1dc36c5c54` |
+| `1.0.15 (96)` | 2026-12-20 | TestFlight only, no App Store submission. Phone voice shows the words while you speak, keeps the whole take and retries once through the second transcriber (#5723, #5727, #5734); the emailed sign-in code takes 6 digits (#5739). Signed and uploaded with the Xcode account from the MacBook; Xcode again reported the non-blocking missing WebRTC dSYM. Built from `main` at `3f2f729c55`, with `+96` set only in the release worktree |
+| `1.0.15 (97)` | 2026-12-21 | TestFlight, and the build for App Review on the cancelled 1.0.14 record, as 1.0.15 with MANUAL release (the PM submits). No live words on screen while you speak, the stream kept underneath (#5803, #5805); the phone's Accounts page (#5661, #5802). Signed and uploaded with the Xcode account from the MacBook; Xcode again reported the non-blocking missing WebRTC dSYM. Built from `main` at `11ddcab0e4`, with `+97` set only in the release worktree |
+| `1.0.16 (98)` | 2026-12-22 | TestFlight only, no App Store submission. The phone's Accounts page switches accounts automatically, as the Desktop does, and says how many agents are moving (#5915); Now on a waiting switch stops the turn and switches at once (#5886); a finished switch leaves no row (#5883); an empty usage read says Usage unavailable (#5821). Signed and uploaded with the Xcode account on the Mac Studio. Built from `main` at `a984f0aef7` |
+| `1.0.16 (99)` | 2026-12-22 | TestFlight only, no App Store submission. The phone switches an agent to another account from its page's menu, as a pane does on the Desktop (#5919, needs CLI 0.7.83); it adds, signs in to and removes accounts as the Desktop does, with the Desktop's checked sign-in page (#5942); a new Codex agent picks its account by name, with no folders (#5958). Signed and uploaded with the Xcode account on the Mac Studio. Built from `main` at `80e8e7dc99` |
+| `1.0.16 (100)` | 2026-12-24 | Uploaded, never usable: App Store Connect was still processing it after 8 hours and gave no error. The number is used. Signed and uploaded with the Xcode account on the Mac Studio. Built from `main` at `414e27c617`, with `+100` set only in the release worktree |
+| `1.0.16 (101)` | 2026-12-24 | TestFlight only, no App Store submission. The same code as 100. Accounts on the phone: pause an account, and the next one goes in your order (#5904); Move all agents here, and Use asks whether running agents go too (#5820); Remove takes an account's agents back to System default and its folder leaves the lists (#5895, #5896); a second account with the same login is refused (#5899); History and Find name each agent's account (#5901, #5962); a switch that can't go on says why (#5993, #6006, #6018, #6023); Sign in on an account whose login no longer works (#6030). Signed and uploaded with the Xcode account on the Mac Studio. Built from `main` at `414e27c617`, with `+101` set only in the release worktree |
+| `1.0.16 (102)` | 2026-12-24 | TestFlight only, no App Store submission. A message its agent didn't get comes back into the box with the reason (#6057, #6124); in the chat, the place you read stays, a question stands over the box and the keyboard goes at a drag, a tap or a send (#6101); typed words stay while you look at the terminal or another agent (#6133). Signed, validated and uploaded with an App Store Connect key from the MacBook; processed `VALID`. Built from `main` at `0173abd61d`, with `+102` set only in the release worktree |
+| `1.0.16 (103)` | 2026-12-25 | TestFlight only, no App Store submission. A chat opened while the agent works shows Working and Stop until the turn is over (#6134); an agent's chat follows Light and Dark (#6151); a Claude Code question's card begins with the question (#6161); Background where an agent's commands still run after its turn (#6127, needs CLI 0.7.94); lists name an account only when it isn't System default (#6156); a new person's first task stands ready, and the mic listens (#6137); the app's own folder stays on its phone (#6160). Signed, validated and uploaded with an App Store Connect key from the MacBook; VALID, in internal testing 2 minutes after the upload. Built from `main` at `e59ce2dd06`, with `+103` set only in the release worktree |
+| `1.0.16 (104)` | 2026-12-25 | TestFlight only, no App Store submission. Back in the app, an open chat catches up by itself, every message once and in order (#6179); a message sent while the agent works shows at once with Waiting (#6149, needs CLI 0.7.95); tools fold into one line, long messages fold, code wraps and copies, a finished command shows its check mark (#6163); a command Claude Code asks to run shows the computer's own card (#6150); a teammate's message stands on the left under its sender's name (#6168, needs CLI 0.7.95); an answer that can't be drawn shows its plain words (#6174); each agent in a list shows its engine's mark (#6164); a computer that doesn't answer is "X is offline." (#6188). Processed `VALID` at 06:21Z. Built from `main` at `e08b01709a` |
+| `1.0.16 (105)` | 2026-12-26 | TestFlight; meant for the App Store as 1.0.16. The phone posts no notices of its own (#6195); a removed device's band stays until it is seen (#6200); Failed reads as on the Desktop (#6170, needs the computer's half); a link through TURN outlives its credential (#6191); Claude Code's text stays whole after the keyboard or a scroll (#6203); in the sample a tap on the box raises the keyboard (#6226), and it offers no chat until it has one (#6230). App Privacy: voice. On TestFlight at 07:35 VN (00:35Z), sent by the PM. Built from `main` at `3b8239be0f` |
+| `1.0.17 (106)` | 2026-12-26 | TestFlight, group Dev, from 01:36Z (08:36 VN); submitted for App Review at 02:27Z, in review. A picture picked in the chat shows in the message box at once, and Send waits for it (#6162); the sample's chats open with their turns (#6230); the question card shows a plain permission's answers at once (#6249), and an answer of two rows, a question with boxes and one the phone can't read show their words (#6254); Claude Code 2.1.358's folder trust question is told as Needs you (#6250); Codex: answering the first of several questions from a device sends the others too (#6262); the chat leaves the computer's terminal alone (#6210), in use only with a later build that reads the computer's `watchingChat`. Built from `main` at `56e80e56b7` |
+| `1.0.18 (107)` | 2026-12-26 | TestFlight, group Dev: uploaded at 14:31Z, valid and in testing from 14:33Z (21:33 VN). The chat's model chip and the Model sheet name the model's version and effort as the Desktop does, "Opus 5.6 · High", never Auto; the engine's word stays where the model doesn't say it, and a change shows at once with the chat open (#6271, needs CLI 0.7.99); an old account reading says its reset, never its age, and a Limited card says the week's figure and reset (#6267); a card's answer is taken when its choices changed meanwhile under the same card; the phone reads a dialog's answers only where all of them are drawn (#6258). Built from `main` at `de22fbd267` |
+| `1.0.18 (108)` | 2026-12-27 | TestFlight, group Dev: uploaded at 17:52Z, valid and in testing from 17:54Z (00:54 VN, 27 Dec). Nothing shows over the app about the account's devices: Your devices and its History say it, each History row naming who removed the device (#6276, #6280); an open phone menu never moves its rows (#6277); an answer goes only to the dialog it was given to. Built from `main` at `156e0ec31a` |
+| `1.0.18 (109)` | 2026-12-28 | TestFlight, group Dev: uploaded at 01:17Z (08:17 VN), valid. Usage is one Accounts row in Settings, and every way into Accounts opens at its computer and account, its sheet showing the limits first (#6278); History also names the device that told of a removal (#6280); a computer's page says that it was set up again, taken out of the account or one too many for its list, and an open page of a computer taken out closes (#6282, #6283, #6284); what the phone types into an agent's box is told apart from what a person types there (#6217, #6252, needs CLI 0.8.2); a voice take that fails to send is tried again by itself (#6297); Export logs under About in Settings (#6301). Built from `main` at `8882b3ddd2` |
+| `1.0.18 (110)` | — | TestFlight, group Dev. A voice stream lost while you speak opens again from the last confirmed word (#6299, needs backend 1.5.41); removing a device nobody has answered for yet says "Not confirmed yet", not that it failed, until the list settles it (#6322, needs CLI 0.8.3); the phone and the computer keep the same list by the same rules; Unlock's words are whole at the largest text on a narrow phone |
+| `1.0.18 (111)` | — | TestFlight, group Dev. Account is in the menu of your own Claude Code and Codex agents from its first opening, with one account too, and its value fills in when it comes (#6347); the unlock page's password hint reads whole at the largest text |
 
-`pubspec.yaml` is at `1.0.13+90`, the next build number. Build 89 (1.0.12) is the last build on both stores; do not
-upload 89 or anything below it again. 1.0.12 is submitted for App Review, so the next iOS build goes up as 1.0.13 under a
-new version record (App Store Connect ▸ iOS App ▸ ⊕, which needs the App Manager or Admin role). Check App Store Connect
+`pubspec.yaml` is at `1.0.18+111`, the build after 110: **bump the `+N` past 111 once 111 is uploaded.**
+Do not upload 109 or anything below it again; 90 was used outside this record. Check App Store Connect
 before uploading if another release has happened meanwhile.
 
 ### Why the app is iPhone-only
@@ -181,10 +206,16 @@ version's **Build** section.
 Fill these on *Distribution ▸ iOS App 1.0.0*. Apple will not accept the version while Description,
 Privacy Policy URL, App Privacy, age rating or pricing are blank.
 
+**Name** (30 max)
+
+```
+TIM — Tmux IMproved
+```
+
 **Subtitle** (30 max)
 
 ```
-Your coding agents, anywhere
+Manage AI agents from anywhere
 ```
 
 **Promotional Text** (170 max — editable later without a new build)
@@ -196,33 +227,7 @@ Attach to the coding agents already running on your machines. Same panes, same s
 **Description**
 
 ```
-Harness puts the coding agents running on your own computers in your pocket.
-
-Claude Code, Codex, Cursor and a dozen others already run on your Mac or Linux box. Harness keeps
-each one in a live session on the machine it runs on, and this app attaches to those sessions from
-your phone — the same panes, the same scrollback, exactly where you left them.
-
-WHAT YOU CAN DO
-• Read what an agent is doing right now, from anywhere
-• Type back: answer a prompt, approve a step, send a new instruction
-• Send a photo or screenshot straight into a session
-• Switch between machines and between agents in one list
-• Rename, restart or delete an agent without opening your laptop
-
-HOW IT WORKS
-Sessions live on your machine, not in this app and not on a server. Closing the app, losing signal or
-switching devices changes nothing about what the agent is doing — you reattach and the work is where
-it was.
-
-Everything between your phone and your machine is end-to-end encrypted. Where the network allows it
-the connection is peer-to-peer; where it does not, the relay carries ciphertext it cannot read.
-
-WHAT YOU NEED
-• An Autonomous account
-• At least one Mac or Linux machine running the free Harness CLI, paired to that account
-
-Harness for iPhone is a companion to that setup, not a standalone editor or a general-purpose SSH
-client. Without a paired machine there is nothing for it to attach to.
+At the beach. In a taxi. Away from your desk. Your agents keep working—and you can check progress, answer questions, and give them their next task, right from your phone.
 ```
 
 **Keywords** (100 max, commas, no spaces)
@@ -245,7 +250,7 @@ terminal,tmux,ssh,claude,codex,cursor,coding,agent,developer,remote,shell,devops
 
 Answer these from what the code actually does, not from habit. Swarm remote notifications have
 been removed: the app no longer registers APNs or FCM tokens and Android no longer bundles the
-Firebase Messaging SDK. Local agent and device notifications remain. Analytics go to Autonomous's own
+Firebase Messaging SDK. The app posts no notifications of its own either (#6195). Analytics go to Autonomous's own
 `event_tracking` endpoint (`lib/analytics/`), and crash records are written to a local `errors.log`
 and never leave the device (`lib/core/crash_log.dart`).
 
@@ -254,8 +259,22 @@ and never leave the device (`lib/core/crash_log.dart`).
 | Contact Info ▸ Email Address | Yes | Yes | App Functionality, Analytics |
 | Identifiers ▸ User ID | Yes | Yes | App Functionality, Analytics |
 | Identifiers ▸ Device ID | Yes | Yes | App Functionality: the device public key identifies an authorized app in the account device log (`lib/viewer/device_log_sync.dart`) |
+| User Content ▸ Audio Data | Yes | Yes | App Functionality: what is said into the mic is turned into the message for the agent |
+| Usage Data ▸ Other Usage Data | Yes | Yes | App Functionality: seconds of voice used each day, by account, for the daily voice limit, kept 35 days |
 | Usage Data ▸ Product Interaction | Yes | Yes | Analytics |
 | Diagnostics | No | — | crash log stays on device |
+
+**Voice.** Only a take the person records with the mic is sent, as audio, over TLS with the account's sign-in, to
+Autonomous's backend, which passes it to a speech service and hands back the words. There are two: Deepgram, and
+ElevenLabs through OpenRouter when Deepgram gives no words or no answer (`backend/src/routes/voice.ts`,
+`backend/src/lib/fallbackStt.ts`). Both get the audio and its language, never the account. Each request asks them not to
+train on it and to keep it no longer than the request needs (`mip_opt_out` at Deepgram, `zdr` and `data_collection:
+deny` at OpenRouter). The backend holds the audio in memory while it is written down and stores neither it nor the
+words; its log has the account, the length and the language. Apple counts data as collected only when it can be read
+for longer than the request needs, so the Audio Data row is the careful answer, not a sign that recordings are kept. The
+words then go to the person's own computer as any message does. The phone sends voice to two routes only,
+`/api/voice-stream-ws` while it is spoken and `/api/voice/stt` for the whole take (`lib/phone/voice_stream.dart`,
+`lib/api/api_client.dart`).
 
 **Tracking: No.** Nothing here follows a person across other companies' apps or goes to a data
 broker, so the app needs no App Tracking Transparency prompt.
@@ -295,11 +314,94 @@ mic at the bottom right).
 
 ## Submitting
 
-1. **Build** section ▸ `+` ▸ pick the build you uploaded.
-2. Fill everything above, plus age rating and *Pricing and Availability*.
-3. **Add for Review** ▸ **Submit for Review**.
-4. Watch for **Pending Developer Release** after approval — approved is not released; that state
-   waits on a button of yours, forever if you let it.
+An upload is not a submission. Submit only a build that is meant to go live: an approved version that waits for its
+release blocks the next one, and only **Developer Reject** on the website frees its record.
+
+### Before
+
+- The build went through TestFlight and was used on a real iPhone, with the checks its issues ask for.
+- It was put over the build the store has now, not only over the last TestFlight one: people come from the store's.
+- What the review notes promise works, step by step, until Apple has answered: the demo account under **App Review
+  Information** signs in, and whatever the notes say a reviewer will find is there. A computer the notes promise holds
+  nothing of anybody's: a reviewer can type into what they open.
+- The review notes and the pictures still fit the app.
+- The standing review notes: `notes.txt` takes their place and no run saves them, so copy them on the website first if
+  you want them kept.
+- [App Privacy](#app-privacy) still fits. It can't be read by the API: a person signed in on the website compares it with
+  the table there whenever a build sends something new, or sends it to a new service.
+- The export answer needs no hand: `ITSAppUsesNonExemptEncryption` in `Info.plist` gives it (see
+  [the open risk](#open-risk--export-compliance)).
+
+### The steps
+
+`mobile/scripts/submit-ios.ts` does them in a fixed order, each read back from the store before the
+next: the countries checked against the file, the build, nothing else in flight, the store's state
+saved to `~/.appstoreconnect/saved/<version>-<UTC time>/`, the version record, its release choice, its
+build, the texts, the pictures, the review notes, everything read again and, with `--submit`, the
+submission. The first refusal stops the run and names its step; nothing is cancelled or released, and
+a run can be repeated. The demo sign-in is only read: set it in **App Review Information** first.
+`--key` takes the path to the key's `.p8` (mode 600); its two ids come as for the upload
+([where it lives](#where-the-credentials-live-and-why-not-here)). Age rating, prices and **App Privacy**
+stay on the website.
+
+```
+node mobile/scripts/submit-ios.ts --version 1.0.16 --build 106 --countries <file> --key <.p8> \
+  --texts <folder> --pictures <folder> --dry-run
+```
+
+What it takes:
+
+- **Countries file**: one row per territory, `<code> <true|false>` (on sale or not), with every territory the website
+  lists under **Pricing and Availability** (175 today), by the three-letter code the store gives it; blank and `#`
+  lines are skipped. A row that differs from the store stops the run and is named, so the first dry run shows what
+  to fix.
+- **Texts folder**, UTF-8: `description.txt`, `keywords.txt`, `promotional.txt`, `whats-new.txt`, `notes.txt`. A
+  file left out keeps its text; an empty file, another name or a text longer than Apple takes (description and What's
+  New 4,000 characters, promotional text 170, keywords 100 bytes, notes 4,000 bytes) is refused before the store is
+  asked. Every version after the first needs What's New.
+- **Pictures folder**: `APP_IPHONE_67/` (1290 x 2796) and `APP_IPHONE_61/` (1179 x 2556), PNGs with no transparency,
+  at most ten each, in name order (2 before 10). They take the place of every set on the version.
+
+1. **Dry run**: the command above reads the store only, saves its state on this computer and says what each
+   step would do. Read every line:
+   - `1 countries`: whether later countries stay on is as wanted.
+   - `2 build`: the number, and that the export answer is on the build.
+   - `live version's demo sign-in`: name and password set, yes or no, on the version on sale. Before the new
+     record exists this is the only sign of them: `password set no` here gives no `would stop`, but the run would
+     stop at `5 record` if the new record has none.
+   - `4 saved`: where the copy went. A dry run that stops at `4 save` saved nothing usable: run it again.
+   - `5 record`: which record is made, renamed or filled, and that its demo sign-in is set.
+   - `8 texts`: each new text beside the one that stands; `no file, stays` for one left as it is.
+   - `9 pictures`: each set's order, what is uploaded and removed, and any set that would go.
+   - Each `would stop` line: fix it first. A dry run that has one ends with `stopped`.
+2. **The run**: the same without `--dry-run`. It ends on one line (version, build, release choice,
+   countries and pictures by count) and stops there. Look at the version on the website, then run the same
+   again: it should write nothing.
+3. **Submit**: the same with `--submit`, once that line is right. The version reads **Waiting for
+   Review**.
+
+A run that stops at `11 submission` saying it may have been submitted: look at the version on the website before
+anything else. **Waiting for Review** or later means it went; otherwise run the same again.
+
+Going back: each run saves a new folder, so the oldest one for the version holds the store as it was before the
+first run. Put the texts, the release choice and the pictures back from it by hand on the website.
+
+The release choice is **Manual** unless `--release-when-approved` is in that run: add it only with the
+owners' word for that version. Approved is not released: a Manual version waits in **Pending Developer
+Release** on a button of yours, forever if you let it.
+
+`node mobile/scripts/submit-ios.ts --help` lists what each folder holds.
+
+### After
+
+- Taking it back, on the website: on the version's page, **remove this version from review** in the message at the
+  top, or under **App Review**, the submission, **Cancel Submission**. Apple allows it while the version is Waiting for
+  Export Compliance, Waiting for Review, In Review, Pending Developer Release or Pending Apple Release; it then reads
+  Developer Rejected.
+- Manual: an approved version reads **Pending Developer Release** and waits, forever if you let it, for
+  **Release This Version** on its page.
+- Write the submission, and later the day it went live, into the build's row under [Already uploaded](#already-uploaded).
+- The key, its two ids, the demo sign-in and Apple's answers with them in stay out of logs, issues and messages.
 
 ## Open risk — export compliance
 
@@ -312,7 +414,7 @@ until someone answers it.
 
 ## Android — Google Play
 
-The Play app is **OpenHarness**, package **`ai.autonomous.harness.android`**. ⚠️ That id is permanent
+The Play app is **TIM — Tmux IMproved**, package **`ai.autonomous.harness.android`**. ⚠️ That id is permanent
 from the first upload on: Play keys the app on it and there is no renaming it afterwards.
 
 ### Build
@@ -322,7 +424,7 @@ bash mobile/scripts/release-android.sh   # -> build/app/outputs/bundle/release/a
 ```
 
 It builds and checks the bundle is signed with the upload key; it does not upload. Play takes the
-`.aab` by hand: Play Console ▸ OpenHarness ▸ *Test and release* ▸ a track ▸ **Create new release**.
+`.aab` by hand: Play Console ▸ TIM — Tmux IMproved ▸ *Test and release* ▸ a track ▸ **Create new release**.
 
 The versionCode is the same `+N` as the iOS build number. Each store keeps its own count, so one `+N`
 can go to both — but Play refuses a versionCode it has seen, exactly as App Store Connect does, so the
@@ -346,7 +448,7 @@ team's password manager.**
 
 ### First release — once
 
-1. **Create app** (Play Console ▸ *Create app*): name `OpenHarness`, default language, *App*, *Free*.
+1. **Create app** (Play Console ▸ *Create app*): name `TIM — Tmux IMproved`, default language, *App*, *Free*.
 2. **App content** — Play will not publish anything to production while one of these is open:
    - *Privacy policy*: required (the app asks for the camera and microphone). Same URL as iOS:
      `https://www.autonomous.ai/privacy`.
@@ -358,13 +460,13 @@ team's password manager.**
      (app functionality, analytics), app interactions (analytics), device or other IDs (the device
      public key: app functionality); all encrypted in transit; no data shared with third parties;
      crash logs stay on the device.
-     ⚠️ **Plus Audio ▸ Voice or sound recordings (app functionality)**, which that table leaves out:
-     voice input uploads the recording to the backend's `/api/voice/stt` to be transcribed. Declare it
-     *processed ephemerally* only if the backend keeps nothing — TODO(BE): confirm. The same gap is on
-     the iOS side (App Privacy ▸ Audio Data). Pictures sent to an agent are not collected: they go end
-     to end to the user's own machine, where we cannot read them.
-3. **Store listing**: the iOS subtitle and description fit the short (80) and full (4000) fields;
-   plus a 512×512 icon, a 1024×500 feature graphic, and at least two phone screenshots.
+     Plus Audio ▸ Voice or sound recordings (app functionality), processed ephemerally: the backend
+     stores neither the audio nor its words (**Voice**, under the table). Pictures and files sent to an
+     agent are not collected: they go end to end to the user's own machine, where we cannot read them.
+3. **Store listing**: the same as the App Store's ([Metadata](#metadata--what-goes-in-each-field)): its name, its
+   subtitle as the short description (80 max), its description as the full one (4000 max). Plus the 512×512 icon and
+   the 1024×500 feature graphic in `store/google-play/`, which `scripts/build_play_graphics.py` draws, and at least
+   two phone screenshots.
 4. **Internal testing** first: *Create new release* ▸ upload the `.aab` ▸ add testers by email ▸ share
    the opt-in link. Live for testers within minutes, no review.
 5. **Production**: *Create new release* ▸ same `.aab` (or *Promote release*) ▸ **Send for review**.

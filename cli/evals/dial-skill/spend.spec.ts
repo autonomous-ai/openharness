@@ -25,9 +25,9 @@ describe('guardCost', () => {
 })
 
 describe('guardCost beside Codex', () => {
-  it("a Codex row costs its judge's calls alone", () => {
-    expect(costOf('gpt-6.2-sol', USAGE)).toBe(0)
-    expect(guardCost({ model: 'gpt-6.2-sol', usage: USAGE, judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE })).toBeCloseTo(0.003, 12)
+  it.each(['gpt-6.3-astra', 'gpt-6.2-sol'])("a Codex row of %s costs its judge's calls alone", (model) => {
+    expect(costOf(model, USAGE)).toBe(0)
+    expect(guardCost({ model, usage: USAGE, judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE })).toBeCloseTo(0.003, 12)
   })
 
   it('an unpriced Claude call is still priced at the highest known price', () => {

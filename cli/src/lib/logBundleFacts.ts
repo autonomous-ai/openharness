@@ -26,8 +26,10 @@ export const STATUS_COMMANDS: readonly (readonly string[])[] = [
   ['device', 'cursor', 'status', '--json'],
 ]
 
-/** Harness, Harness Device, Orca, Visual Studio Code, ChatGPT, Claude, Herdr. */
-export const APPS: readonly string[] = ['Harness', 'Harness Device', 'Orca', 'Visual Studio Code', 'ChatGPT', 'Claude', 'Herdr']
+/** Tim, Harness Device, Orca, Visual Studio Code, ChatGPT, Claude, Herdr. */
+export const APPS: readonly string[] = ['Tim', 'Harness Device', 'Orca', 'Visual Studio Code', 'ChatGPT', 'Claude', 'Herdr']
+/** Each app's bundle names, first found wins: the desktop app is Harness.app until its install moves to Tim.app (#5407). */
+const BUNDLES: Readonly<Record<string, readonly string[]>> = { Tim: ['Tim', 'Harness'] }
 
 /** Tauri's `app_log_dir` names the menu-bar app's folder by its bundle id. */
 const DEVICE_APP_ID = 'ai.autonomous.harness.device'
@@ -104,8 +106,9 @@ export async function versionLines(deps: FactsDeps): Promise<string[]> {
   if (deps.platform !== 'darwin') return [node, `os: ${deps.platform} ${deps.osRelease}`]
   const macOS = versionFrom(start(deps.run, '/usr/bin/sw_vers', ['-productVersion'], VERSION_TIMEOUT_MS))
   const apps = APPS.map((app) => {
-    const plist = ['/Applications', join(deps.home, 'Applications')]
-      .map((root) => join(root, `${app}.app`, 'Contents', 'Info.plist'))
+    const plist = (BUNDLES[app] ?? [app])
+      .flatMap((bundle) => ['/Applications', join(deps.home, 'Applications')]
+        .map((root) => join(root, `${bundle}.app`, 'Contents', 'Info.plist')))
       .find((path) => deps.exists(path))
     return plist === undefined ? Promise.resolve(undefined) : versionFrom(start(deps.run, '/usr/bin/plutil',
       ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', plist], VERSION_TIMEOUT_MS))

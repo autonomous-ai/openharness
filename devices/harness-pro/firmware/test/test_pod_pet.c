@@ -736,6 +736,7 @@ static void pet_test_black_rim_gone(void)
         CHECK(diff >= 500 && lb < la);
     }
 }
+
 int main(void)
 {
     pet_test_black_twin();

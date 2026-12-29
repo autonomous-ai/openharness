@@ -19,30 +19,6 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.6.2
-  espressif/esp_lcd_touch:
-    component_hash: 3f85a7d95af876f1a6ecca8eb90a81614890d0f03a038390804e5a77e2caf862
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=4.4.2'
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    version: 1.2.1
-  espressif/esp_lcd_touch_gt911:
-    component_hash: 737bdf29e0823eacf041381e81db2aaf5d378f3b5417df7f415f83319e3e790b
-    dependencies:
-    - name: espressif/esp_lcd_touch
-      registry_url: https://components.espressif.com
-      require: public
-      version: ^1.2.0
-    - name: idf
-      require: private
-      version: '>=5.2'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 1.2.1
   espressif/i2c_bus:
     component_hash: 483112c1619c54c38d0b734fb25f1678733267858a77b7af2f48cc7db6dbbd84
     dependencies:
@@ -83,9 +59,8 @@ dependencies:
     version: 2.0.0
 direct_dependencies:
 - espressif/esp_codec_dev
-- espressif/esp_lcd_touch_gt911
 - idf
 - waveshare/esp_lcd_ota7290b
-manifest_hash: ad869eea83216f3c09de555342489d69548f47cd03e3d78980d516beff8eb4e6
+manifest_hash: b78f605972fef9917fa25ac8efe1f85136b0b08a39e817a80417f38f87348acf
 target: esp32p4
 version: 2.0.0

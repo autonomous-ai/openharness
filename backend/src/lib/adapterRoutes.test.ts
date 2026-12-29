@@ -66,7 +66,7 @@ beforeEach(() => {
   m.resolve.mockResolvedValue({ machine: { machineId: 'routed-mac', userId: 'owner', name: 'Mac', billingStatus: 'not_required', sessionKind: null }, created: false })
   m.publishUp.mockResolvedValue(1)
   m.recordTurn.mockResolvedValue(undefined)
-  m.nodeRole.mockResolvedValue({ touch: vi.fn(), detach: vi.fn(async () => {}) })
+  m.nodeRole.mockResolvedValue({ touch: vi.fn(), release: vi.fn(), detach: vi.fn(async () => true) })
 })
 
 describe('a machine socket and its viewers\' frames', () => {
@@ -81,6 +81,25 @@ describe('a machine socket and its viewers\' frames', () => {
     expect(local.mock.invocationCallOrder[0]).toBeLessThan(routes.targeted.mock.invocationCallOrder[0]!)
     // The Redis copy carries this process's id, which this process's own subscription skips.
     expect(m.publishUp.mock.calls[0]![1]).toMatchObject({ frame: { type: 'agent_synced' }, originPid: expect.any(String) })
+  })
+
+  // What became of a message (#6057) needs nothing here: to every app of the machine, never to a device.
+  it('a message_outcome goes where an error goes', async () => {
+    const hub = await import('./hub.js')
+    const ws = await machineSocket()
+    const sentUp = async (type: string) => {
+      const frame = { type, agentId: 'a1', dbSessionId: 'a1', payload: sealed('g') }
+      ws.frame({ t: 'up', frame })
+      await flush()
+      const calls = [vi.mocked(hub.deliverUpLocal).mock.lastCall, m.publishUp.mock.lastCall]
+      const up = { webEligible: true, commanderEligible: false, frame }
+      expect(calls).toEqual([['routed-mac', up], ['routed-mac', { ...up, originPid: expect.any(String) }]])
+    }
+    await sentUp('error')
+    await sentUp('message_outcome')
+    expect(hub.deliverUpLocal).toHaveBeenCalledTimes(2)
+    expect(m.publishUp).toHaveBeenCalledTimes(2)
+    expect(routes.targeted).not.toHaveBeenCalled()
   })
 
   it('publishes a frame whose target is not a plausible connection id as before, without a route', async () => {

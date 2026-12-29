@@ -35,6 +35,38 @@ void main() {
     );
   });
 
+  test(
+    'reads each row to the computer\'s edge, where a narrower pane cut it',
+    () {
+      // A 28-column pane's rows on a wider screen: the name runs to its edge, and on past it.
+      final cut = _screen('  ┃  Build · Big Pickle Open\nCode');
+      expect(opencodeFooter(cut, cols: 28), isNull);
+      expect(
+        opencodeFooter(
+          _screen('  ┃  Build auto · Ox Alpha F\nree OpenCode Zen · high'),
+          cols: 28,
+        ),
+        isNull,
+      );
+      // An effort cut short is none; a padded path cut short leaves the name whole; a row short of the edge is read whole.
+      expect(
+        opencodeFooter(_screen('  ┃  Build · DeepSeek V4 · hig'), cols: 28),
+        (name: 'DeepSeek V4', effort: null),
+      );
+      expect(
+        opencodeFooter(
+          _screen('  ┃  Build · Big Pickle OpenCode     ~/code/we'),
+          cols: 45,
+        ),
+        (name: 'Big Pickle', effort: null),
+      );
+      expect(opencodeFooter(_screen('  ┃  Plan · Kimi OpenCode'), cols: 28), (
+        name: 'Kimi',
+        effort: null,
+      ));
+    },
+  );
+
   test('none where no footer is on screen', () {
     expect(opencodeFooter(_screen('loading…')), isNull);
     expect(opencodeFooter(_screen('  ┃  Build ·')), isNull);

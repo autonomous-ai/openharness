@@ -29,6 +29,21 @@ pub fn install_exits_app() -> bool {
     cfg!(windows)
 }
 
+/// Where the Windows installer moves harness-device.exe aside while an update writes the new one, beside it
+/// (`HARNESS_ASIDE` in windows/installer-hooks.nsh): one fixed name, so there is never more than one.
+pub const MOVED_ASIDE: &str = "harness-device.exe.old";
+
+/// Removes the harness-device.exe an update moved aside in `dir`, the folder the app runs from, which the installer
+/// deletes after the copy unless something still held it: so it stays no longer than the app's next start. None when
+/// it went or none was there; else the line to log, without the path.
+pub fn remove_moved_aside(dir: &Path) -> Option<String> {
+    match fs::remove_file(dir.join(MOVED_ASIDE)) {
+        Ok(()) => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => Some(format!("update: {MOVED_ASIDE} not removed ({})", error.kind())),
+    }
+}
+
 /// Whether this build updates itself: a release build that a release wrote its version into, on macOS, on Windows,
 /// and on Linux run as an AppImage, the one Linux form the updater replaces. A local `cargo tauri build` keeps the
 /// placeholder 0.0.0, which every published release outranks.
@@ -48,6 +63,17 @@ pub fn plain_version(version: &str) -> Option<String> {
     let plain = parts.len() == 3
         && parts.iter().all(|part| (1..=5).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit()));
     plain.then(|| version.to_string())
+}
+
+/// Whether `version` is newer than `than`, both plain X.Y.Z (`plain_version`), part by part as numbers. A version that
+/// is not plain is newer than nothing.
+pub fn newer(version: &str, than: &str) -> bool {
+    fn parts(version: &str) -> Option<[u32; 3]> {
+        let plain = plain_version(version)?;
+        let mut parts = plain.split('.').map(|part| part.parse().ok());
+        Some([parts.next()??, parts.next()??, parts.next()??])
+    }
+    matches!((parts(version), parts(than)), (Some(version), Some(than)) if version > than)
 }
 
 /// The bundle an executable runs from: <name>.app/Contents/MacOS/<exe>.
@@ -281,6 +307,43 @@ mod tests {
             &long,
         ] {
             assert_eq!(plain_version(version), None, "{version:?}");
+        }
+    }
+
+    #[test]
+    fn the_exe_an_update_moved_aside_is_removed_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let aside = dir.path().join("harness-device.exe.old");
+        std::fs::write(&aside, b"old").unwrap();
+        std::fs::write(dir.path().join("harness-device.exe"), b"new").unwrap();
+        assert_eq!(remove_moved_aside(dir.path()), None);
+        assert!(!aside.exists());
+        // Only that one file: the app beside it stays.
+        assert!(dir.path().join("harness-device.exe").exists());
+        // None there: nothing to do, nothing said.
+        assert_eq!(remove_moved_aside(dir.path()), None);
+    }
+
+    #[test]
+    fn an_exe_moved_aside_that_stays_is_said_once_in_fixed_words() {
+        // A folder where the file is cannot be removed as a file, as one still in use cannot.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("harness-device.exe.old")).unwrap();
+        let line = remove_moved_aside(dir.path()).unwrap();
+        assert!(line.starts_with("update: harness-device.exe.old not removed ("), "{line}");
+        assert!(!line.contains(&*dir.path().to_string_lossy()), "{line}");
+    }
+
+    #[test]
+    fn a_version_is_newer_part_by_part_as_numbers() {
+        for (version, than) in [("0.1.4", "0.1.3"), ("0.1.10", "0.1.9"), ("0.2.0", "0.1.99"), ("1.0.0", "0.99.99")] {
+            assert!(newer(version, than), "{version} {than}");
+            assert!(!newer(than, version), "{than} {version}");
+        }
+        assert!(!newer("0.1.3", "0.1.3"));
+        // Not plain: newer than nothing, and nothing is newer than it.
+        for (version, than) in [("0.1.4-rc", "0.1.3"), ("0.1.4", "0.1.3-rc"), ("v0.1.4", "0.1.3"), ("0.1.4", "")] {
+            assert!(!newer(version, than), "{version:?} {than:?}");
         }
     }
 

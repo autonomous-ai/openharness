@@ -92,9 +92,7 @@ realDescribe.sequential('real installed CLI process discovery', () => {
       if (created.state !== 'succeeded') return
       await expect(tmux(['display-message', '-p', '-t', created.runtime.paneId, '#{session_name}']))
         .resolves.toBe(session)
-      await expect(backend.notify(created.runtime, 'Harness test', 'Lifecycle message'))
-        .resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
-      await expect(backend.kill(created.runtime))
+      await expect(backend.kill(created.runtime, undefined, created.server))
         .resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
       await expect(tmux(['has-session', '-t', session])).rejects.toBeTruthy()
     } finally {

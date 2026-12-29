@@ -3,8 +3,9 @@
 // Node cannot do it alone: a read on a COM handle through `fs` blocks a libuv pool thread and cannot be cancelled,
 // and portStream cannot wrap a COM handle. So harness-serial.exe (serial/, a small Rust program) does the port and
 // this file runs it: one `watch` per daemon for the dials and whether this user is at the screen, one `open` per dial
-// whose stdin and stdout are the link, and `probe` for "is another program holding it". No native module, as
-// serial.ts's header says, and no shell: every spawn passes an argument array.
+// whose stdin and stdout are the link, `probe` for "is another program holding it", and `version` once a watch, for a
+// helper too old to list the Eye. No native module, as serial.ts's header says, and no shell: every spawn passes an
+// argument array.
 //
 // Each child ends at end of its stdin. That is how it ends with the daemon, however the daemon ends: a crash or a
 // TerminateProcess closes the pipe as surely as a clean exit does.
@@ -16,8 +17,10 @@ import { fileURLToPath } from 'node:url'
 import { env } from '../config/env.js'
 import { errorKind } from '../lib/log.js'
 import { currentPtyVersion } from '../lib/ptyHost/launch.js'
-// serial.ts imports this file too. The two ids are read inside functions only, never while the modules load.
-import { DIAL_PRODUCT_ID, DIAL_VENDOR_ID, type DialPort } from './serial.js'
+// serial.ts imports this file too. The ids are read inside functions only, never while the modules load.
+import {
+  DIAL_PRODUCT_ID, DIAL_VENDOR_ID, EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID, type DialPort,
+} from './serial.js'
 
 export const SERIAL_EXE = 'harness-serial.exe'
 /** How long a new watch has to print its first line before `ports()` answers with none. */
@@ -30,6 +33,8 @@ export const OPEN_WAIT_MS = 5_000
 export const CLOSE_WAIT_MS = 2_000
 /** As `lsof`'s 5 s in portInUse, a little shorter: a probe opens and closes a port and nothing else. */
 export const PROBE_TIMEOUT_MS = 3_000
+/** The first protocol whose `watch` lists the Eye (serial/src/model.rs `PROTOCOL`). */
+const EYE_PROTOCOL = 2
 
 const COM_NAME = /^COM[1-9]\d{0,2}$/
 /** harness-serial's exit when an open port fails under it (serial/src/model.rs `EXIT_CLOSED`). */
@@ -72,27 +77,46 @@ export const windowsSerialCommand: CommandFor = (args) => {
   return file ? { file, args } : null
 }
 
+/** The dials, then the Eyes (`iface` set), as serial.ts lists ports on macOS and Linux. */
 export interface WindowsSerialState { console: boolean; ports: DialPort[] }
 
-/** One `watch` line, or null when it is not one. Ports that are not `COMn` are dropped. */
+/**
+ * One `watch` line, or null when it is not one. Ports that are not `COMn` are dropped. Protocol 2 lists the Eye's
+ * MI_02 under `eyes`; a line from protocol 1 has none and parses as it did.
+ */
 export function parseSerialState(line: string): WindowsSerialState | null {
   let value: unknown
   try { value = JSON.parse(line) } catch { return null }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const { console: atConsole, ports } = value as { console?: unknown; ports?: unknown }
+  const { console: atConsole, ports, eyes } = value as { console?: unknown; ports?: unknown; eyes?: unknown }
   if (typeof atConsole !== 'boolean' || !Array.isArray(ports)) return null
-  const dials: DialPort[] = []
+  const found: DialPort[] = []
   for (const port of ports) {
-    if (!port || typeof port !== 'object') continue
-    const { path: name, serialNumber, session } = port as Record<string, unknown>
-    if (typeof name !== 'string' || !COM_NAME.test(name)) continue
-    dials.push({
-      path: name, vendorId: DIAL_VENDOR_ID, productId: DIAL_PRODUCT_ID,
+    const row = serialRow(port)
+    if (row) found.push({ path: row.path, vendorId: DIAL_VENDOR_ID, productId: DIAL_PRODUCT_ID, ...row.ids })
+  }
+  for (const port of Array.isArray(eyes) ? eyes : []) {
+    // The Eye's id is built from its serial number (eye:<serial>:2): a row whose serial is there but not a string
+    // is malformed, and dropped rather than taken as a port with no serial.
+    const serialNumber = (port as { serialNumber?: unknown } | null)?.serialNumber
+    if (serialNumber !== undefined && typeof serialNumber !== 'string') continue
+    const row = serialRow(port)
+    if (row) found.push({ path: row.path, vendorId: EYE_VENDOR_ID, productId: EYE_PRODUCT_ID, ...row.ids, iface: EYE_INTERFACE })
+  }
+  return { console: atConsole, ports: found }
+}
+
+function serialRow(port: unknown): { path: string; ids: Pick<DialPort, 'serialNumber' | 'session'> } | null {
+  if (!port || typeof port !== 'object') return null
+  const { path: name, serialNumber, session } = port as Record<string, unknown>
+  if (typeof name !== 'string' || !COM_NAME.test(name)) return null
+  return {
+    path: name,
+    ids: {
       ...(typeof serialNumber === 'string' && serialNumber ? { serialNumber } : {}),
       ...(typeof session === 'string' && session ? { session } : {}),
-    })
+    },
   }
-  return { console: atConsole, ports: dials }
 }
 
 function lastLine(text: string): string | null {
@@ -129,6 +153,7 @@ export function createWindowsDialWatch(deps: WatchDeps): WindowsDialWatch {
   let firstRead: Promise<void> | null = null
   let finishFirstRead: (() => void) | null = null
   let stopped = false
+  let versionAsked = false
   const listeners = new Set<() => void>()
   // The same trouble every scan is said once; a state in between lets it be said again.
   const say = (line: string): void => { if (line !== said) { said = line; log(line) } }
@@ -139,6 +164,7 @@ export function createWindowsDialWatch(deps: WatchDeps): WindowsDialWatch {
     startedAt = now()
     const command = deps.command(['watch'])
     if (!command) { say('cable: harness-serial is not installed — no USB dial can be found'); return }
+    if (!versionAsked) { versionAsked = true; sayIfNoEye(deps.command(['version']), log) }
     let proc: ChildProcessWithoutNullStreams
     try { proc = run(command.file, command.args, { stdio: 'pipe', windowsHide: true }) }
     catch (error) { say(`cable: harness-serial watch could not start: ${errorKind(error)}`); return }
@@ -208,6 +234,24 @@ export function createWindowsDialWatch(deps: WatchDeps): WindowsDialWatch {
       wake()
     },
   }
+}
+
+/**
+ * An older harness-serial (protocol 1) lists no Eye and says nothing about it, as its `watch` line has no `eyes`: say
+ * so once. A version that cannot be read says nothing, as cannot tell is not too old.
+ */
+function sayIfNoEye(command: SerialCommand | null, log: (line: string) => void): void {
+  if (!command) return
+  try {
+    execFile(command.file, command.args, { timeout: PROBE_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
+      if (error) return
+      let protocol: unknown
+      try { protocol = (JSON.parse(lastLine(String(stdout)) ?? '') as { protocol?: unknown } | null)?.protocol } catch { return }
+      if (typeof protocol === 'number' && protocol < EYE_PROTOCOL) {
+        log(`cable: this harness-serial (protocol ${protocol}) cannot list the Eye — update Harness`)
+      }
+    })
+  } catch { /* an executable that cannot be started: the watch says so */ }
 }
 
 let shared: WindowsDialWatch | null = null

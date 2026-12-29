@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
-import { caseId, loadScenarios } from './lib/scenarios.js'
+import { caseId, isClose, isLong, loadScenarios } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
-import { ALL_HOLDOUT_IDS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet } from './testing/holdout.js'
+import { ALL_HOLDOUT_IDS, CLOSE_FLOWS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, LONG_FLOW, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
 
 const evalDir = dirname(fileURLToPath(import.meta.url))
 // harness_paths are relative to cli/, the directory the runner is run from.
@@ -64,8 +64,9 @@ describe('flow/_state.json', () => {
     expect(all).toHaveLength(olderScenarios().length)
   })
 
-  it('holds the 38 older scenarios of the 158, 13 / 13 / 12', () => {
-    expect(loadScenarios()).toHaveLength(158)
+  // The close and the long family's are counted in close.spec.ts and long.spec.ts.
+  it('holds the 38 older scenarios of the 206 outside the close and the long family, 13 / 13 / 12', () => {
+    expect(loadScenarios().filter((s) => !isClose(s) && !isLong(s))).toHaveLength(206)
     expect(olderScenarios()).toHaveLength(38)
     expect(Object.values(splits).map((ids) => ids.length)).toEqual([13, 13, 12])
   })
@@ -189,6 +190,9 @@ function ownScenarioFiles(flow: string): string[] {
 // `--approve-harness` writes harness_sha into a flow's _state.json, so a flow's keys are read without it.
 const keysOf = (state: Record<string, unknown>): string[] => Object.keys(state).filter((key) => key !== 'harness_sha')
 const holdoutFlowNames = HOLDOUT_FLOWS.flatMap(({ claude, codex }) => [claude, codex])
+// The relayed set's pool flows, its train and val: listed, ignored and summarized as every other flow is.
+const poolFlowNames = [RELAYED_POOL_FLOWS.claude, RELAYED_POOL_FLOWS.codex]
+const closeFlowNames = Object.values(CLOSE_FLOWS)
 const libFiles = () => filesUnder(join(evalDir, 'lib')).map((path) => relative(cliDir, path))
 const codexFiles = () => libFiles().filter((path) => /^evals\/dial-skill\/lib\/codex[^/]*\.ts$/.test(path)).sort()
 // The needs set's newest text runs the Stop answer that reminds of open cards, which the fake prints in the CLI's words
@@ -219,7 +223,7 @@ describe('flow-codex/_state.json', () => {
     expect(stateOf('flow')).not.toHaveProperty('engine')
   })
 
-  it.each(['flow', 'flow-codex', ...holdoutFlowNames])('%s lists every file the runner imports, every Codex, scenario and crowd file, and only files that exist', (flow) => {
+  it.each(['flow', 'flow-codex', ...holdoutFlowNames, ...poolFlowNames])('%s lists every file the runner imports, every Codex, scenario and crowd file, and only files that exist', (flow) => {
     const listed: string[] = stateOf(flow).harness_paths ?? []
     const required = [
       ...ownScenarioFiles(flow), ...filesUnder(join(evalDir, 'crowd')), ...runnerImports(join(evalDir, 'run-eval.mjs')),
@@ -268,7 +272,7 @@ describe('flow-codex/_state.json', () => {
     }
   })
 
-  it.each(['flow-codex', ...holdoutFlowNames])('git keeps what is no measurement out of %s, and takes the rows', (flow) => {
+  it.each(['flow-codex', ...holdoutFlowNames, ...poolFlowNames, ...closeFlowNames, LONG_FLOW])('git keeps what is no measurement out of %s, and takes the rows', (flow) => {
     const ignored = (path: string): boolean => spawnSync('/usr/bin/git', ['check-ignore', '-q', '--no-index', path], { cwd: evalDir }).status === 0
     for (const path of ['report.html', 'state.json', 'trajectory/x.json', 'baseline/progress.txt', 'v1/private.jsonl', 'baseline/traces/x.json']) {
       expect(ignored(`${flow}/${path}`), path).toBe(true)
@@ -300,11 +304,25 @@ const INPUTS =['SKILL.md', 'hooks.json', 'harness-answers.json']
 const claudeFlows = HOLDOUT_FLOWS.map(({ claude }) => claude)
 /** The shipped Claude Code texts each set's flow holds, as flow/ has them: holdout3 to holdout5 were made after v10 shipped. */
 // The lead set's reads v11 alone, with the Stop answer CLI 0.7.21 ships, which every Claude arm of it runs. The needs
-// set's reads v11 against v14, the text that rings every need.
-const SHIPPED: Record<HoldoutSet, string[]> = { holdout: ['v9', 'v10'], holdout2: ['v9', 'v10'], holdout3: ['v10'], holdout4: ['v10'], holdout5: ['v10'], 'climb-test': ['v11'], lead: ['v11'], needs: ['v11', 'v14'] }
+// set's reads v11 against v14, the text that rings every need. The relayed set's flows hold no shipped text yet: their
+// texts are the passes' own, below. The close set's flows and the long set's are not HOLDOUT_FLOWS'.
+const SHIPPED: Record<HoldoutSet, string[]> = {
+  holdout: ['v9', 'v10'], holdout2: ['v9', 'v10'], holdout3: ['v10'], holdout4: ['v10'], holdout5: ['v10'], 'climb-test': ['v11'], lead: ['v11'],
+  needs: ['v11', 'v14'], relayed: [], close: [], long: [],
+}
 const shippedOf = (claude: string): string[] => SHIPPED[HOLDOUT_FLOWS.find((flows) => flows.claude === claude)!.set]
-const shippedHooks = (claude: string): string[] => shippedOf(claude).flatMap((variant) =>
-  ['hooks.json', 'harness-answers.json'].map((name) => `evals/dial-skill/${claude}/${variant}/${name}`))
+/** The hooks.json and harness-answers.json of a flow's variants, in their order, as harness_paths lists them. */
+const hooksOf = (flow: string, variants: string[]): string[] => variants.flatMap((variant) =>
+  ['hooks.json', 'harness-answers.json'].map((name) => `evals/dial-skill/${flow}/${variant}/${name}`))
+const shippedHooks = (claude: string): string[] => hooksOf(claude, shippedOf(claude))
+// The relayed family's val pass ran v3, the shipped text, against the hand text, v1 (design 5.4), in its pool flow. v1
+// did not ship (design 5.8), so the held-out flow runs v3 alone. v3's SKILL.md is flow-climb/v3's, v1's is v3's plus one
+// paragraph, and both run the shipped hooks and harness answers, flow-climb/hooks'. Neither is in SHIPPED: that holds a
+// text's committed table too, which only a pass writes.
+const RELAYED_HELD_OUT = HOLDOUT_FLOWS.find(({ set }) => set === 'relayed')!.claude
+const RELAYED_TEXTS: Record<string, string[]> = { [RELAYED_POOL_FLOWS.claude]: ['v1', 'v3'], [RELAYED_HELD_OUT]: ['v3'] }
+const relayedClaudeFlows = [RELAYED_POOL_FLOWS.claude, RELAYED_HELD_OUT]
+const relayedHooks = (flow: string): string[] => hooksOf(flow, RELAYED_TEXTS[flow] ?? [])
 // Each set after the first is built as holdout2 was: the holdout's settings, its own scenarios' files alone.
 const laterFlows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'holdout')
 // The climb-test set's flows are climb flows besides (design 5.4), so the stager may stage the climb's best into them:
@@ -326,8 +344,10 @@ describe('the holdout flows', () => {
     expect(holdout.val_ids).toEqual([])
   })
 
-  // The needs set's cases are its helping, stale-card and wakes ones, all no-need: it is read by its own counts.
-  it.each(claudeFlows.filter((claude) => claude !== 'flow-needs'))("%s's cases are two need to one no-need", (claude) => {
+  // The needs set's cases are its helping, stale-card and wakes ones, all no-need: it is read by its own counts. The
+  // relayed family's are three need to one no-need, below.
+  const twoToOne = HOLDOUT_FLOWS.filter(({ set }) => set !== 'needs' && set !== 'relayed').map(({ claude }) => claude)
+  it.each(twoToOne)("%s's cases are two need to one no-need", (claude) => {
     const need = new Map(loadScenarios().map((s) => [caseId(s.id, 'claude'), s.need]))
     const ids: string[] = stateOf(claude).test_ids
     const count = (kind: string) => ids.filter((id) => need.get(id) === kind).length
@@ -379,7 +399,7 @@ describe('the holdout flows', () => {
 
   // The later sets' flows read the holdout's settings by isDeepStrictEqual: a failure names the key, never a value.
   it.each(laterFlows.map(({ claude, codex, set }): [string, string, HoldoutSet] => [claude, codex, set]))(
-    "%s has flow-holdout's keys but its sha and its settings, and lists %s's files, then its shipped texts' hooks, then a climb's", (claude, codex, set) => {
+    "%s has flow-holdout's keys but its sha and its settings, and lists %s's files, then its texts' hooks, then a climb's", (claude, codex, set) => {
       const holdout = stateOf('flow-holdout')
       const later = stateOf(claude)
       expect(isDeepStrictEqual(keysButClimb(later), keysOf(holdout)), 'keys').toBe(true)
@@ -388,7 +408,8 @@ describe('the holdout flows', () => {
         expect(isDeepStrictEqual(later[key], holdout[key]), key).toBe(true)
       }
       const listed: string[] = stateOf(codex).harness_paths ?? []
-      expect(isDeepStrictEqual(later.harness_paths, [...listed, ...shippedHooks(claude), ...climbHooks(claude)]), 'harness_paths').toBe(true)
+      const texts = [...shippedHooks(claude), ...relayedHooks(claude)]
+      expect(isDeepStrictEqual(later.harness_paths, [...listed, ...texts, ...climbHooks(claude)]), 'harness_paths').toBe(true)
     })
 
   it.each(laterFlows.map(({ codex, set }): [string, HoldoutSet] => [codex, set]))(
@@ -467,7 +488,7 @@ describe('the holdout flows', () => {
     })
   })
 
-  it.each(holdoutFlowNames)('summarize runs on %s, and what it writes is what is committed', (name) => {
+  it.each([...holdoutFlowNames, ...poolFlowNames, ...closeFlowNames])('summarize runs on %s, and what it writes is what is committed', (name) => {
     const variants = variantsOf(name)
     const dir = mkdtempSync(join(tmpdir(), `${name}-`))
     try {
@@ -487,6 +508,197 @@ describe('the holdout flows', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+// The relayed family's pool is its train and val, in a Claude flow and a Codex flow of their own, built as the later
+// holdout flows are: the holdout's settings and its own scenarios' files alone. Its Claude flows hold the passes' two texts
+// with their hooks, which they list; its Codex flows no variant folder.
+// Its held-out cases are its holdout flows' test split, tested with every holdout flow's above. Ids are read by code, and
+// a failure names a flow and a key, never a case's text.
+describe("the relayed family's flows", () => {
+  const relayedFlows = HOLDOUT_FLOWS.find(({ set }) => set === 'relayed')!
+  const poolOf = (split: 'train' | 'val', engine: 'claude' | 'codex'): string[] => poolIds('relayed', split).map((id) => caseId(id, engine)).sort()
+
+  it.each<[string, string[]]>([
+    [RELAYED_POOL_FLOWS.claude, ['train_ids', 'val_ids']], [RELAYED_POOL_FLOWS.codex, ['train_ids', 'val_ids']],
+    [relayedFlows.claude, ['test_ids']], [relayedFlows.codex, ['test_ids']],
+  ])("the relayed family's flows are three need to one no-need, in each split: %s", (flow, splits) => {
+    const need = new Map(loadScenarios().map((s) => [s.id, s.need]))
+    for (const split of splits) {
+      const ids: string[] = (stateOf(flow)[split] ?? []).map((id: string) => id.replace(/\.(claude|codex)$/, ''))
+      const count = (kind: string) => ids.filter((id) => need.get(id) === kind).length
+      expect(ids.length, split).toBeGreaterThan(0)
+      expect(count('need'), split).toBe(3 * count('no-need'))
+      expect(count('need') + count('no-need'), split).toBe(ids.length)
+    }
+  })
+
+  it.each([['claude', RELAYED_POOL_FLOWS.claude], ['codex', RELAYED_POOL_FLOWS.codex]] as const)('%s: %s holds the pool, train and val, and no test', (engine, flow) => {
+    const pool = stateOf(flow)
+    expect(pool.train_ids).toEqual(poolOf('train', engine))
+    expect(pool.val_ids).toEqual(poolOf('val', engine))
+    expect(pool.test_ids).toEqual([])
+    expect(scenarioIdsOf(flow).filter((id) => holdoutIds('relayed').includes(id))).toEqual([])
+  })
+
+  it("flow-relayed has flow-holdout's keys but its sha and its settings, lists flow-codex-relayed's files, then its texts' hooks, and holds the two texts", () => {
+    const holdout = stateOf('flow-holdout')
+    const pool = stateOf(RELAYED_POOL_FLOWS.claude)
+    expect(isDeepStrictEqual(keysOf(pool), keysOf(holdout)), 'keys').toBe(true)
+    for (const key of ['metrics', 'perf_fields', 'goal', 'reps', 'approve_each_round', 'current_round', 'best', 'bases']) {
+      expect(isDeepStrictEqual(pool[key], holdout[key]), key).toBe(true)
+    }
+    const listed: string[] = stateOf(RELAYED_POOL_FLOWS.codex).harness_paths ?? []
+    expect(isDeepStrictEqual(pool.harness_paths, [...listed, ...relayedHooks(RELAYED_POOL_FLOWS.claude)]), 'harness_paths').toBe(true)
+    expect(variantsOf(RELAYED_POOL_FLOWS.claude)).toEqual(['v1', 'v3'])
+  })
+
+  it('the relayed held-out flow holds v3 alone: v1 did not ship (design 5.8)', () => {
+    expect(variantsOf(RELAYED_HELD_OUT)).toEqual(['v3'])
+  })
+
+  // Buffer.equals, never a string compare: a failure names the file and shows none of its text.
+  it.each(relayedClaudeFlows.flatMap((flow) => RELAYED_TEXTS[flow].flatMap((variant) =>
+    ['hooks.json', 'harness-answers.json'].map((name): [string, string, string] => [flow, variant, name]))))(
+    "%s/%s/%s is flow-climb/hooks', byte for byte, and listed", (flow, variant, name) => {
+      const copy = join(evalDir, flow, variant, name)
+      expect(existsSync(copy), name).toBe(true)
+      expect(readFileSync(copy).equals(readFileSync(join(evalDir, 'flow-climb', 'hooks', name))), name).toBe(true)
+      expect(stateOf(flow).harness_paths ?? [], name).toContain(relative(cliDir, copy))
+    })
+
+  const skill = (dir: string, variant: string) => join(evalDir, dir, variant, 'SKILL.md')
+  it.each(relayedClaudeFlows)("%s's v3 text is flow-climb/v3's, byte for byte", (flow) => {
+    expect(readFileSync(skill(flow, 'v3')).equals(readFileSync(skill('flow-climb', 'v3'))), 'v3').toBe(true)
+  })
+
+  it("flow-relayed's v1 text is its v3's plus one paragraph", () => {
+    const v3 = readFileSync(skill(RELAYED_POOL_FLOWS.claude, 'v3'))
+    const v1 = readFileSync(skill(RELAYED_POOL_FLOWS.claude, 'v1'))
+    // Paragraphs are blank-line apart: v1 is v3's with one more, and no other changed.
+    const base = v3.toString('utf8').split('\n\n')
+    const hand = v1.toString('utf8').split('\n\n')
+    expect(hand.length, 'paragraphs').toBe(base.length + 1)
+    const added = hand.findIndex((paragraph, i) => paragraph !== base[i])
+    expect(isDeepStrictEqual(hand.toSpliced(added, 1), base), 'v1 but its paragraph').toBe(true)
+  })
+
+  it("flow-codex-relayed has flow-codex-holdout's keys and settings, lists flow-codex-holdout's files but the scenarios', then its own scenarios' files, sorted, and has no variant folder", () => {
+    const holdout = stateOf('flow-codex-holdout')
+    const pool = stateOf(RELAYED_POOL_FLOWS.codex)
+    expect(isDeepStrictEqual(keysOf(pool), keysOf(holdout)), 'keys').toBe(true)
+    for (const key of ['engine', 'reps', 'metrics', 'perf_fields']) expect(isDeepStrictEqual(pool[key], holdout[key]), key).toBe(true)
+    const listed = (holdout.harness_paths as string[]).filter((path) => !path.startsWith('evals/dial-skill/scenarios/'))
+    const own = ownScenarioFiles(RELAYED_POOL_FLOWS.codex).map((path) => relative(cliDir, path)).sort()
+    expect(isDeepStrictEqual(pool.harness_paths, [...listed, ...own]), 'harness_paths').toBe(true)
+    expect(variantsOf(RELAYED_POOL_FLOWS.codex)).toEqual([])
+  })
+})
+
+// The close family's flows (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 8) are climb flows, so a candidate's
+// folder needs no new approval. Each lists hooks of its own, since the runner opens no file outside a flow's folder. A
+// failure names a flow and a key alone, never a held-out case's file.
+describe("the close family's flows", () => {
+  const hooksIn = (flow: string): string[] => ['hooks.json', 'harness-answers.json'].map((name) => `evals/dial-skill/${flow}/hooks/${name}`)
+
+  it.each(closeFlowNames)("%s has flow-holdout's keys and settings, and a climb of its own hooks", (flow) => {
+    const holdout = stateOf('flow-holdout')
+    const state = stateOf(flow)
+    expect(keysButClimb(state)).toEqual(keysOf(holdout))
+    expect(state.climb).toEqual({ hooks: `evals/dial-skill/${flow}/hooks` })
+    for (const key of ['metrics', 'perf_fields', 'goal', 'reps', 'approve_each_round', 'current_round', 'best', 'bases']) {
+      expect(isDeepStrictEqual(state[key], holdout[key]), key).toBe(true)
+    }
+  })
+
+  it.each(closeFlowNames.flatMap((flow) => ['hooks.json', 'harness-answers.json'].map((name): [string, string] => [flow, name])))(
+    "%s/hooks/%s is flow-climb's, byte for byte", (flow, name) => {
+      const copy = join(evalDir, flow, 'hooks', name)
+      expect(existsSync(copy), name).toBe(true)
+      expect(readFileSync(copy).equals(readFileSync(join(evalDir, 'flow-climb', 'hooks', name))), name).toBe(true)
+    })
+
+  it("hold the pool, the held-out cases, and flow-climb's val cases for the ringing guard", () => {
+    const splitsOf = (flow: string) => { const { train_ids, val_ids, test_ids } = stateOf(flow); return [train_ids, val_ids, test_ids] }
+    const ids = (bare: string[]): string[] => bare.map((id) => caseId(id, 'claude')).sort()
+    expect(splitsOf(CLOSE_FLOWS.pool)).toEqual([ids(poolIds('close', 'train')), ids(poolIds('close', 'val')), []])
+    expect(splitsOf(CLOSE_FLOWS.held)).toEqual([[], [], ids(holdoutIds('close'))])
+    expect(splitsOf(CLOSE_FLOWS.ring)).toEqual([[], stateOf('flow-climb').val_ids, []])
+  })
+
+  it.each(closeFlowNames)("%s lists flow-relayed's files but its cases' and texts', the reminder's, its own cases', sorted, then its hooks, each there and once", (flow) => {
+    const shared = (stateOf(RELAYED_POOL_FLOWS.claude).harness_paths as string[])
+      .filter((path) => !/^evals\/dial-skill\/(scenarios|flow-relayed)\//.test(path))
+    const own = ownScenarioFiles(flow).map((path) => relative(cliDir, path)).sort()
+    const listed: string[] = stateOf(flow).harness_paths ?? []
+    expect(isDeepStrictEqual(listed, [...withReminder(shared), ...own, ...hooksIn(flow)]), 'harness_paths').toBe(true)
+    expect(listed.every((path) => existsSync(join(cliDir, path))), 'every file is there').toBe(true)
+    expect(new Set(listed).size, 'each once').toBe(listed.length)
+    expect(listed.includes('src/devices/dialSkill.ts'), 'the skill').toBe(false)
+  })
+})
+
+// The long sessions' flow (docs/plans/2026-12-19-dial-long-sessions-plan.md, Task 11) is a climb flow as the close family's
+// are. The runner loads the long modules in a long pass alone (Decision 17), so this flow's list follows them itself.
+describe(LONG_FLOW, () => {
+  const HOOKS = ['hooks.json', 'harness-answers.json']
+  const MODULES = ['longGrade', 'longKeep', 'longRun'].map((name) => `evals/dial-skill/lib/${name}.ts`)
+
+  it("has flow-holdout's keys and settings, and a climb of its own hooks", () => {
+    const holdout = stateOf('flow-holdout')
+    const state = stateOf(LONG_FLOW)
+    expect(keysButClimb(state)).toEqual(keysOf(holdout))
+    expect(state.climb).toEqual({ hooks: 'evals/dial-skill/flow-long/hooks' })
+    for (const key of ['metrics', 'perf_fields', 'goal', 'reps', 'approve_each_round', 'current_round', 'best', 'bases']) {
+      expect(isDeepStrictEqual(state[key], holdout[key]), key).toBe(true)
+    }
+  })
+
+  it.each(HOOKS)("hooks/%s is flow-climb's, byte for byte", (name) => {
+    const copy = join(evalDir, LONG_FLOW, 'hooks', name)
+    expect(existsSync(copy), name).toBe(true)
+    expect(readFileSync(copy).equals(readFileSync(join(evalDir, 'flow-climb', 'hooks', name))), name).toBe(true)
+  })
+
+  it('trains on the 8 cases, and has no val or test', () => {
+    const { train_ids, val_ids, test_ids } = stateOf(LONG_FLOW)
+    expect([train_ids, val_ids, test_ids]).toEqual([poolIds('long', 'train').map((id) => caseId(id, 'claude')).sort(), [], []])
+    expect(train_ids).toHaveLength(8)
+  })
+
+  it("lists flow-close's files but its cases' and hooks', the long modules, its own cases', sorted, then its hooks, each there and once", () => {
+    const shared = (stateOf(CLOSE_FLOWS.pool).harness_paths as string[]).filter((path) => !/^evals\/dial-skill\/(scenarios|flow-close)\//.test(path))
+    const own = ownScenarioFiles(LONG_FLOW).map((path) => relative(cliDir, path)).sort()
+    const listed: string[] = stateOf(LONG_FLOW).harness_paths ?? []
+    expect(listed).toEqual([...shared, ...MODULES, ...own, ...HOOKS.map((name) => `evals/dial-skill/flow-long/hooks/${name}`)])
+    expect(listed.filter((path) => !existsSync(join(cliDir, path)))).toEqual([])
+    expect(new Set(listed).size, 'each once').toBe(listed.length)
+    expect(listed).not.toContain('src/devices/dialSkill.ts')
+  })
+
+  it('lists every file the long modules import', () => {
+    const listed: string[] = stateOf(LONG_FLOW).harness_paths ?? []
+    const loaded = MODULES.flatMap((path) => [...runnerImports(join(cliDir, path))]).map((path) => relative(cliDir, path))
+    expect(loaded).toContain('evals/dial-skill/lib/longKeep.ts')
+    expect([...new Set(loaded)].filter((path) => !listed.includes(path))).toEqual([])
+  })
+
+  it('no other flow lists a long file', () => {
+    const others = readdirSync(evalDir).filter((name) => name.startsWith('flow') && name !== LONG_FLOW && existsSync(join(evalDir, name, '_state.json')))
+    expect(others).toContain(CLOSE_FLOWS.pool)
+    for (const flow of others) {
+      const long = (stateOf(flow).harness_paths as string[]).filter((path) => /\/(lib\/long[A-Z]|scenarios\/long-(train|val)-|flow-long\/)/.test(path))
+      expect(long, flow).toEqual([])
+    }
+  })
+
+  // A copy holds raw paths and whole transcripts (Decision 6).
+  it("git ignores a case's copies, and takes its history's rows", () => {
+    const ignored = (path: string): boolean => spawnSync('/usr/bin/git', ['check-ignore', '-q', '--no-index', `${LONG_FLOW}/baseline/${path}`], { cwd: evalDir }).status === 0
+    expect(ignored('.kept/x')).toBe(true)
+    expect(ignored('.kept/long-train-1.claude.crowd/10/kept.json')).toBe(true)
+    expect(ignored('history.jsonl')).toBe(false)
   })
 })
 

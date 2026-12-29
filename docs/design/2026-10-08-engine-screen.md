@@ -35,9 +35,10 @@ connection. They are absent from the public client router. Version 1 allows:
 | Bound | Value |
 | --- | --- |
 | Capture | 256 KiB of UTF-8 |
+| Pane's width, a question's read alone | optional; a whole number of columns, 1 to 262,144 |
 | Reply | 1 MiB including the envelope |
 | Concurrent reads | 8 per engine, with at most 64 waiting in FIFO order |
-| Core deadline | 1 second including queueing, capability negotiation and worker startup |
+| Core deadline | 1 second including queueing, capability negotiation and worker startup; once more, with no width, for a worker from before the pane's width |
 
 Core validates reply fields, pane flags, question rows and hold values. Each
 result is fenced to the connection generation and the session/process/terminal

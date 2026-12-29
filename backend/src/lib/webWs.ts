@@ -18,6 +18,7 @@
  */
 import type { IncomingMessage } from 'http'
 import { frameKind, markCpuKind } from './selfProfile.js'
+import { parseFrame } from './wsFrame.js'
 import type { Duplex } from 'stream'
 import { WebSocket, type RawData } from 'ws'
 import { createWss, WS_LIMITS } from './wsServer.js'
@@ -74,7 +75,7 @@ const wss = createWss(WS_LIMITS.web, { echoFirstProtocol: true })
 
 /** Frame types the CPU self-profile may log by name; any other type a client sends is logged as `other`. */
 const WEB_FRAME_TYPES: ReadonlySet<string> = new Set([...TERMINAL_DOWN_TYPES, ...AGENT_BROWSER_DOWN_TYPES, ...P2P_DOWN_TYPES,
-  'p2p_result', 'e2e_hello', 'machine_select', 'machine_deselect', 'machines_watch', 'devices_watch', 'message'])
+  'p2p_result', 'p2p_policy', 'e2e_hello', 'machine_select', 'machine_deselect', 'machines_watch', 'devices_watch', 'message'])
 
 // Device-status re-seed: covers the silent-offline case (worker crash → presence TTL 45s ages out
 // with no transition published) — the watcher re-reads presence keys on this cadence.
@@ -574,6 +575,18 @@ function attachUserClient(ws: WebSocket, user: AuthUser, surface: 'mobile' | 'we
       }
       return
     }
+    if (type === 'p2p_policy') {
+      // The policy again, on the socket the client has: the TURN credential in `connected` ends, and a retry or a
+      // renewal needs the one of this moment. The warm copy `connected` reads, so no database read and no wait; a
+      // second machine_select would check the machine again and could wake it. Counted as signaling.
+      if (!client || !currentBinding || !p2pSignalRate.allow(p2pFrameBytes(frame))) {
+        send({ type: 'p2p_transport_error', payload: { code: 'P2P_SIGNAL_REJECTED' } })
+        return
+      }
+      const machineId = currentBinding.machineId
+      send({ type: 'p2p_policy', payload: { machineId, p2p: terminalP2pPolicy(user.sub, machineId) } })
+      return
+    }
     if (p2pNamespace && !isP2pSignal) {
       send({ type: 'p2p_transport_error', payload: { code: 'P2P_TYPE_REJECTED' } })
       return
@@ -682,7 +695,8 @@ function attachUserClient(ws: WebSocket, user: AuthUser, surface: 'mobile' | 'we
         else browserRefused()
         return
       }
-      const rateKey = parsed?.kind === TerminalBinaryKind.input ? 'terminal_input' : 'terminal_paste'
+      // An app's own keys (#6217) are keys: the input budget, not the paste one.
+      const rateKey = parsed?.kind === TerminalBinaryKind.input || parsed?.kind === TerminalBinaryKind.appInput ? 'terminal_input' : 'terminal_paste'
       if (!client || !currentBinding || !parsed || !TERMINAL_BINARY_CLIENT_UP_KINDS.has(parsed.kind)
         || !terminalRate.allow(rateKey, parsed.bytes.length)) {
         send({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } })
@@ -691,8 +705,8 @@ function attachUserClient(ws: WebSocket, user: AuthUser, surface: 'mobile' | 'we
       client.sendTerminalDown(parsed.bytes)
       return
     }
-    let frame: Frame
-    try { frame = JSON.parse(raw.toString()) as Frame } catch { return }
+    const frame = parseFrame<Frame>(raw, 'web')
+    if (!frame) return
     markCpuKind(frameKind('web-ws', frame.type, WEB_FRAME_TYPES))
     inbox.enqueue(frame)
   })
@@ -764,14 +778,15 @@ function attachWebClient(ws: WebSocket, machineId: string, declared: ReturnType<
         else browserRefused()
         return
       }
-      const rateKey = parsed?.kind === TerminalBinaryKind.input ? 'terminal_input' : 'terminal_paste'
+      // An app's own keys (#6217) are keys: the input budget, not the paste one.
+      const rateKey = parsed?.kind === TerminalBinaryKind.input || parsed?.kind === TerminalBinaryKind.appInput ? 'terminal_input' : 'terminal_paste'
       if (parsed && TERMINAL_BINARY_CLIENT_UP_KINDS.has(parsed.kind) && terminalRate.allow(rateKey, parsed.bytes.length)) {
         client.sendTerminalDown(parsed.bytes)
       }
       return
     }
-    let frame: Frame
-    try { frame = JSON.parse(raw.toString()) as Frame } catch { return }
+    const frame = parseFrame<Frame>(raw, 'web')
+    if (!frame) return
     const type = frame.type as string | undefined
     markCpuKind(frameKind('web-ws', type, WEB_FRAME_TYPES))
     // The same backend-only refusal as the per-user path: a key holder is a client, not the backend.

@@ -14,10 +14,14 @@
 // A hit names what it opens: arg is the index at draw time, id the agent or tab (empty for the buttons). The list can reorder
 // before the tap lands, so the glue resolves the id, not the index.
 typedef struct { int16_t x, y, w, h; pod_action_t action; int16_t arg; char id[ID_MAX]; } pod_hit_t;
+// The two asks on the agent's own screens (#5643), as the glue holds them: off (today's frame), on (the pet's POD_A_PET
+// hit: its hold opens them), open, or open with Status or Needs me under the finger.
+typedef enum { POD_ASKS_OFF, POD_ASKS_ON, POD_ASKS_OPEN, POD_ASKS_STATUS, POD_ASKS_NEEDS } pod_asks_t;
 // banner: set by the glue before pod_render when it will add the notice toast after it (the Update screen clears it).
 typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                  bool banner;
                  int mic_level;   // 0..4, pro_rec_level(): set by the app layer before rendering; the Pets voice wave reads it
+                 pod_asks_t asks;   // set by the glue before pod_render; the Agent and Recap screens draw it
                } pod_out_frame_t;
 
 // Layout, in px on the 720 x 720 glass. POD_TRANSPORT_Y: the notice pill sits above it.
@@ -45,7 +49,6 @@ enum { POD_HOME_NOTICES = -2, POD_HOME_WORKING = -1, POD_HOME_APP0 = 32, POD_HOM
        POD_HOME_PAGES_MAX = POD_TABS_MAX + 2 };
 _Static_assert(POD_HOME_HARNESS >= POD_TABS_MAX, "the Harness card and the app pages are never a tab index");
 _Static_assert(POD_HOME_PAGES_MAX >= POD_APPS_MAX + 3, "Notices, Working, the Harness card and every app card fit the page list");
-int pod_home_working(const pod_model_t *);                           // agents working now (pod_model_eff)
 // Home lists the app cards: with no window, whenever there is one; with the pill condition, on level 1 (!nav->home_tabs).
 bool pod_home_apps(const pod_nav_t *, const pod_model_t *);
 int pod_home_pages(const pod_nav_t *, const pod_model_t *, int16_t *out, int cap);   // the pages in order (out may be NULL); returns how many; none while unlinked
@@ -55,8 +58,6 @@ uint32_t pod_agent_secs(const pod_agent_t *, uint32_t now_ms);              // e
 // Milliseconds until the agent's shown elapsed text next changes (pod_elapsed_next_ms, from where it is in its second);
 // UINT32_MAX when it is not working: its clock does not run, nothing to redraw.
 uint32_t pod_agent_timer_ms(const pod_agent_t *, uint32_t now_ms);
-// "now", "3m", "1h", "2d" for an age in seconds.
-void pod_fmt_age(char *out, size_t n, uint32_t secs);
 
 // Pets: the notice toast (ph_toast) shows this long and slides in over POD_TOAST_SLIDE_MS; the glue's banner plumbing times it.
 enum { POD_TOAST_MS = 5000, POD_TOAST_SLIDE_MS = 450 };

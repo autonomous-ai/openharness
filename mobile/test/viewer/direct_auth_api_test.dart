@@ -118,6 +118,19 @@ void main() {
       );
     });
 
+    test('with no connection says nothing was reached', () async {
+      await expectLater(
+        api(FakeHttp({})).refresh('r', autonomousEnv: 'prod'),
+        throwsA(
+          isA<DirectAuthException>().having(
+            (e) => e.unreachable,
+            'unreachable',
+            isTrue,
+          ),
+        ),
+      );
+    });
+
     // authSession.ts's one subtle rule: an unusable refresh token and a real outage both come
     // back as the same 503, and only the explicit code above may be read as dead.
     test('anything else is an outage, and keeps the refresh token', () async {

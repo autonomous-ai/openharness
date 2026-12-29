@@ -301,11 +301,11 @@ function installedNode(version: string, key: string): string {
   return bin
 }
 
-describe('ensureNodeMeetsMinimum', () => {
+describe('ensureNodeFollowsPin', () => {
   const key = currentPlatformKey()
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'harness-node-minimum-'))
+    root = mkdtempSync(join(tmpdir(), 'harness-node-pin-'))
     runtimeDir = join(root, '.harness', 'runtime')
     binDir = join(root, '.local', 'bin')
     cliDir = join(root, '.harness', 'cli')
@@ -321,17 +321,28 @@ describe('ensureNodeMeetsMinimum', () => {
   })
 
   const currentNode = () => readFileSync(join(runtimeDir, 'current-node'), 'utf8').trim()
+  /** The manifest and the archive, counted by what was asked for. */
+  const served = (manifest: unknown, archive: Buffer): string[] => {
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (input: string | URL) => {
+      const url = String(input)
+      asked.push(url.endsWith('metadata.json') ? 'manifest' : 'archive')
+      if (url.endsWith('metadata.json')) return { ok: true, json: async () => manifest } as unknown as Response
+      return { ok: true, arrayBuffer: async () => archive.buffer.slice(archive.byteOffset, archive.byteOffset + archive.byteLength) } as unknown as Response
+    })
+    return asked
+  }
 
   it('installs the manifest Node when the managed one is 22, and leaves current-node to the update that moves to it', async () => {
     const old = installedNode('v22.23.2', key)
     const { bytes, root: archiveRoot } = buildArchive('v24.22.2', key)
     stubFetch(manifestFor('node', key, 'v24.22.2', bytes, archiveRoot), bytes)
-    const { ensureNodeMeetsMinimum } = await load()
+    const { ensureNodeFollowsPin } = await load()
 
-    const result = await ensureNodeMeetsMinimum(() => {})
+    const result = await ensureNodeFollowsPin(() => {})
 
     const node = join(runtimeDir, `node-v24.22.2-${key}`, 'bin', 'node')
-    expect(result).toEqual({ node, reason: null })
+    expect(result).toEqual({ node, reason: null, pin: 'v24.22.2' })
     // Named only together with a stage, on its probation (lib/selfUpdate.ts `startSelfUpdater`): a build that is not
     // staged must leave the next start on the Node the daemon runs on.
     expect(currentNode()).toBe(old)
@@ -339,23 +350,61 @@ describe('ensureNodeMeetsMinimum', () => {
     expect(existsSync(old)).toBe(true)
   })
 
-  it('makes no request when the managed Node is 24', async () => {
-    const node = installedNode('v24.22.2', key)
-    const fetchSpy = vi.fn()
-    vi.stubGlobal('fetch', fetchSpy)
-    const { ensureNodeMeetsMinimum } = await load()
+  it('moves a managed 24.22.2 to the 24.22.3 the manifest pins, beside it', async () => {
+    const old = installedNode('v24.22.2', key)
+    const { bytes, root: archiveRoot } = buildArchive('v24.22.3', key)
+    const asked = served(manifestFor('node', key, 'v24.22.3', bytes, archiveRoot), bytes)
+    const { ensureNodeFollowsPin } = await load()
 
-    expect(await ensureNodeMeetsMinimum(() => {})).toEqual({ node, reason: null })
-    expect(fetchSpy).toHaveBeenCalledTimes(0)
+    const result = await ensureNodeFollowsPin(() => {})
+
+    expect(result).toEqual({ node: join(runtimeDir, `node-v24.22.3-${key}`, 'bin', 'node'), reason: null, pin: 'v24.22.3' })
+    expect(asked).toEqual(['manifest', 'archive'])
+    expect(currentNode()).toBe(old)
+    expect(existsSync(old)).toBe(true)
+  })
+
+  it('moves 24.9.9 to 24.10.0: the parts are numbers', async () => {
+    installedNode('v24.9.9', key)
+    const { bytes, root: archiveRoot } = buildArchive('v24.10.0', key)
+    served(manifestFor('node', key, 'v24.10.0', bytes, archiveRoot), bytes)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: join(runtimeDir, `node-v24.10.0-${key}`, 'bin', 'node'), reason: null, pin: 'v24.10.0' })
+  })
+
+  it('keeps 24.22.2 when the 24.22.3 archive does not match its sha256', async () => {
+    const old = installedNode('v24.22.2', key)
+    const { bytes, root: archiveRoot } = buildArchive('v24.22.3', key)
+    served(manifestFor('node', key, 'v24.22.3', bytes, archiveRoot, { sha256: 'a'.repeat(64) }), bytes)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: old, reason: 'download-failed', pin: 'v24.22.3' })
+    expect(existsSync(join(runtimeDir, `node-v24.22.3-${key}`))).toBe(false)
+    expect(currentNode()).toBe(old)
+  })
+
+  it('never moves down, nor to the Node it has: only the manifest is read', async () => {
+    const installed = installedNode('v24.10.0', key)
+    for (const pinned of ['v24.9.9', 'v24.10.0']) {
+      const { bytes, root: archiveRoot } = buildArchive(pinned, key)
+      const asked = served(manifestFor('node', key, pinned, bytes, archiveRoot), bytes)
+      const { ensureNodeFollowsPin } = await load()
+
+      expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: installed, reason: null, pin: pinned })
+      expect(asked).toEqual(['manifest'])
+    }
+    expect(existsSync(join(runtimeDir, `node-v24.9.9-${key}`))).toBe(false)
+    expect(currentNode()).toBe(installed)
   })
 
   it('keeps 22 when the manifest only has 22', async () => {
     const old = installedNode('v22.23.2', key)
     const { bytes, root: archiveRoot } = buildArchive('v22.23.3', key)
     stubFetch(manifestFor('node', key, 'v22.23.3', bytes, archiveRoot), bytes)
-    const { ensureNodeMeetsMinimum } = await load()
+    const { ensureNodeFollowsPin } = await load()
 
-    expect(await ensureNodeMeetsMinimum(() => {})).toEqual({ node: old, reason: 'no-manifest-entry' })
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: old, reason: 'no-manifest-entry', pin: null })
     expect(currentNode()).toBe(old)
   })
 
@@ -363,9 +412,9 @@ describe('ensureNodeMeetsMinimum', () => {
     const old = installedNode('v22.23.2', key)
     const { bytes, root: archiveRoot } = buildArchive('v24.22.2', key, 'node', '#!/bin/sh\nexit 1\n')
     stubFetch(manifestFor('node', key, 'v24.22.2', bytes, archiveRoot), bytes)
-    const { ensureNodeMeetsMinimum } = await load()
+    const { ensureNodeFollowsPin } = await load()
 
-    expect(await ensureNodeMeetsMinimum(() => {})).toEqual({ node: old, reason: 'does-not-run' })
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: old, reason: 'does-not-run', pin: 'v24.22.2' })
     expect(currentNode()).toBe(old)
   })
 
@@ -373,9 +422,9 @@ describe('ensureNodeMeetsMinimum', () => {
     const old = installedNode('v22.23.2', key)
     const { bytes, root: archiveRoot } = buildArchive('v24.22.2', key)
     stubFetch(manifestFor('node', key, 'v24.22.2', bytes, archiveRoot, { sha256: 'a'.repeat(64) }), bytes)
-    const { ensureNodeMeetsMinimum } = await load()
+    const { ensureNodeFollowsPin } = await load()
 
-    expect(await ensureNodeMeetsMinimum(() => {})).toEqual({ node: old, reason: 'download-failed' })
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: old, reason: 'download-failed', pin: 'v24.22.2' })
     expect(currentNode()).toBe(old)
   })
 
@@ -385,10 +434,10 @@ describe('ensureNodeMeetsMinimum', () => {
     vi.stubGlobal('fetch', (_input: string | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
       init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
     }))
-    const { ensureNodeMeetsMinimum } = await load()
+    const { ensureNodeFollowsPin } = await load()
 
     const started = performance.now()
-    expect(await ensureNodeMeetsMinimum(() => {}, { timeoutMs: 50 })).toEqual({ node: old, reason: 'manifest-unreachable' })
+    expect(await ensureNodeFollowsPin(() => {}, { timeoutMs: 50 })).toEqual({ node: old, reason: 'manifest-unreachable', pin: null })
     expect(performance.now() - started).toBeLessThan(1_000)
   })
 
@@ -405,10 +454,10 @@ describe('ensureNodeMeetsMinimum', () => {
     const log = (line: string): void => { lines.push(line) }
     const broken = buildArchive('v24.22.2', key, 'node', '#!/bin/sh\nexit 1\n')
     stubFetch(manifestFor('node', key, 'v24.22.2', broken.bytes, broken.root), broken.bytes)
-    expect(await (await load()).ensureNodeMeetsMinimum(log)).toMatchObject({ reason: 'does-not-run' })
+    expect(await (await load()).ensureNodeFollowsPin(log)).toMatchObject({ reason: 'does-not-run' })
     const good = buildArchive('v24.22.3', key)
     stubFetch(manifestFor('node', key, 'v24.22.3', good.bytes, good.root), good.bytes)
-    expect(await (await load()).ensureNodeMeetsMinimum(log)).toMatchObject({ reason: null })
+    expect(await (await load()).ensureNodeFollowsPin(log)).toMatchObject({ reason: null })
 
     const said = lines.join('\n')
     expect(said).not.toContain('sentinel')
@@ -419,11 +468,26 @@ describe('ensureNodeMeetsMinimum', () => {
   it('touches nothing on a computer with no managed Node, and says so when the Node it runs on is too old', async () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
-    const { ensureNodeMeetsMinimum } = await load()
+    const { ensureNodeFollowsPin } = await load()
 
-    expect(await ensureNodeMeetsMinimum(() => {}, { running: '22.23.2' })).toEqual({ node: null, reason: 'unmanaged' })
-    expect(await ensureNodeMeetsMinimum(() => {}, { running: '24.22.2' })).toEqual({ node: null, reason: null })
+    expect(await ensureNodeFollowsPin(() => {}, { running: '22.23.2' })).toEqual({ node: null, reason: 'unmanaged', pin: null })
+    expect(await ensureNodeFollowsPin(() => {}, { running: '24.22.2' })).toEqual({ node: null, reason: null, pin: null })
     expect(fetchSpy).toHaveBeenCalledTimes(0)
+  })
+
+  it('never touches a Node outside the runtime folder that current-node names, such as one on PATH', async () => {
+    const own = join(root, 'usr', 'local', 'bin', 'node')
+    mkdirSync(dirname(own), { recursive: true })
+    writeFileSync(own, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    writeFileSync(join(runtimeDir, 'current-node'), `${own}\n`)
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {}, { running: '24.22.2' })).toEqual({ node: null, reason: null, pin: null })
+    expect(fetchSpy).toHaveBeenCalledTimes(0)
+    expect(currentNode()).toBe(own)
+    expect(readdirSync(runtimeDir)).toEqual(['current-node'])
   })
 })
 

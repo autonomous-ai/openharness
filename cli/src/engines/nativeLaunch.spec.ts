@@ -302,6 +302,13 @@ it('asks an install again after a minute, so an engine broken around its unchang
     expect(fixture.calls).toHaveLength(2)
   } finally { now.mockRestore() }
 })
+it('refuses a new agent on a Codex an update left half-replaced, by the reason Codex gave (#6109)', async () => {
+  // npm ended halfway: the package's launcher is there, the module it loads is not.
+  fixture.exit = 1; fixture.version = ''
+  fixture.stderr = 'node:internal/modules/cjs/loader:1228\n  throw err;\n\nError: Cannot find module \'/u/lib/node_modules/@openai/codex/bin/codex.js\'\n\nNode.js v24.12.0\n'
+  expect(await inspectNativeLaunch('codex')).toMatchObject({ ok: false, refusal: 'ENGINE_CANNOT_RUN',
+    detail: 'Codex is installed but cannot run: Error: Cannot find module \'/u/lib/node_modules/@openai/codex/bin/codex.js\'' })
+})
 it('keeps no help from an executable that changed while it answered', async () => {
   fixture.stalled = true
   const changing = inspectNativeLaunch('codex')

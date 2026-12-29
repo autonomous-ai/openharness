@@ -472,8 +472,9 @@ describe('CommanderMirror recap events', () => {
     // Generated + persisted → a programmatic client (agent.recent) sees it.
     expect(summarizeCalls).toBe(1)
     expect(mirror.recent('session-headless', 1)[0].recap).toBe('Scanned the LAN')
-    // But emit() stays device-gated: nothing rode the wire to a device that is not there.
-    expect(deviceFrames).toHaveLength(0)
+    // But emit() stays device-gated: no card for a device that is not there, only the turn's start, which stays on
+    // this computer for its devices' rows (#5681).
+    expect(deviceFrames.map((frame) => frame.payload)).toEqual([{ kind: 'turn_started', unstreamed: true }])
   })
 
   it('without alwaysGenerate and no device, generates nothing (the original gate)', async () => {
@@ -995,6 +996,60 @@ it('CommanderMirror tells the devices, locally, that a turn started', () => {
   mirror.ingest([{ type: 'turn_started', payload: {} }, { type: 'turn_started', payload: {} }] as LiveEvent[], 's')
   expect(frames.filter((f) => f.payload.kind === 'turn_started')).toHaveLength(2)
   expect(isLocalOnly(frames.find((f) => f.payload.kind === 'turn_started')!)).toBe(true)
+})
+
+// #5681: a dial's Needs you rows (a quota stop's) close at their agent's next turn start, which the devices on this
+// computer hear only from this card. With no device attached, or this computer not the one a device streams, the start
+// still reaches them, marked `unstreamed` so they count no start a device was never shown; every other live card stays
+// with the device that streams it.
+describe('a turn start reaches this computer\'s devices whoever streams it (#5681)', () => {
+  const turn = [
+    { type: 'turn_started', payload: { userMessage: 'go on' } },
+    { type: 'text_delta', payload: { content: 'Going on.' } },
+    { type: 'tool_start', payload: { id: 't1', tool: 'Bash', input: { command: 'ls' } } },
+    { type: 'tool_end', payload: { id: 't1', tool: 'Bash', output: 'x', isError: false, summary: '' } },
+  ] as LiveEvent[]
+  const sent = (opts: Pick<CommanderMirrorOpts, 'hasDevice' | 'active'>): CommanderFrame[] => {
+    const frames: CommanderFrame[] = []
+    const mirror = new CommanderMirror({ send: (f) => frames.push(f), sendWeb: () => {}, summarize: async () => null,
+      dataDir: mkdtempSync(join(tmpdir(), 'adapter-commander-')), ...opts })
+    mirror.ingest(turn, 's')
+    mirror.heartbeat('s')
+    return frames
+  }
+
+  it.each<[string, Pick<CommanderMirrorOpts, 'hasDevice' | 'active'>]>([
+    ['no device attached', { hasDevice: () => false }],
+    ['a device attached that streams another computer', { hasDevice: () => true, active: () => false }],
+  ])('with %s, only the start is sent, marked unstreamed, and it stays on this computer', (_, opts) => {
+    const frames = sent(opts)
+    expect(frames.map((f) => f.payload)).toEqual([{ kind: 'turn_started', unstreamed: true }])
+    expect(isLocalOnly(frames[0])).toBe(true)
+  })
+
+  it('with a device that streams this computer, the start and the live cards are sent as before, unmarked', () => {
+    const frames = sent({ hasDevice: () => true, active: () => true })
+    expect(frames[0].payload).toEqual({ kind: 'turn_started' })
+    expect(frames.map((f) => f.payload.kind)).toEqual(expect.arrayContaining(['turn_started', 'tool', 'tool_end', 'processing']))
+  })
+
+  // A replay is history read at an attach (a core restart, an update, a re-attach): its start is no turn starting now,
+  // and must not close a row its agent left open. Sent only to a device that streams this computer, as before.
+  it.each<[string, Pick<CommanderMirrorOpts, 'hasDevice' | 'active'>, CommanderFrame['payload'][]]>([
+    ['no device attached', { hasDevice: () => false }, []],
+    ['a device attached that streams another computer', { hasDevice: () => true, active: () => false }, []],
+    ['a device that streams this computer', { hasDevice: () => true, active: () => true }, [{ kind: 'turn_started' }]],
+  ])('a replayed start with %s is sent as before', (_, opts, expected) => {
+    const frames: CommanderFrame[] = []
+    const mirror = new CommanderMirror({ send: (f) => frames.push(f), sendWeb: () => {}, summarize: async () => null,
+      dataDir: mkdtempSync(join(tmpdir(), 'adapter-commander-')), ...opts })
+    const starts = () => frames.filter((f) => f.payload.kind === 'turn_started').map((f) => f.payload)
+    mirror.ingest([turn[0]], 's', { replay: true })
+    expect(starts()).toEqual(expected)
+    // The live start after it is sent, marked as its device sees it.
+    mirror.ingest([turn[0]], 's')
+    expect(starts()).toHaveLength(expected.length + 1)
+  })
 })
 
 it('isLocalOnly marks only the shell result card', () => {

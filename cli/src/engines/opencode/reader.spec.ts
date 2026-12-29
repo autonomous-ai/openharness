@@ -105,6 +105,24 @@ d('OpencodeReader (sqlite3 CLI)', () => {
     expect(idle).toEqual([])
   })
 
+  // Esc pressed in its terminal ends a turn with no `step-finish`: the row's error alone says so (1.19.6, #6216).
+  it('ends a turn the person stopped in the terminal, once, and opens none for it at a later attach', async () => {
+    insertMessage(db, 'm1', 1, { role: 'user' }, [{ id: 'p1', tc: 1, data: { type: 'text', text: 'hi' } }])
+    insertMessage(db, 'm2', 2, { role: 'assistant', time: { created: 2 } }, [{ id: 'p2', tc: 2, data: { type: 'text', text: 'w' } }])
+    const events: LiveEvent[] = []
+    const reader = new OpencodeReader({ dbPath: db, sessionId: SID, onEvents: (e) => events.push(...e), pollMs: 600_000 })
+    await reader.start()
+    run(db, `UPDATE message SET data = '${esc({ role: 'assistant', time: { created: 2, completed: 5 }, error: { name: 'MessageAbortedError' } })}' WHERE id = 'm2';`)
+    await reader.poll()
+    await reader.poll()
+    reader.stop()
+    expect(events).toEqual([{ type: 'turn_started', payload: { userMessage: 'hi' } }, { type: 'turn_ended', payload: { aborted: true } }])
+    const later: LiveEvent[] = []
+    const again = new OpencodeReader({ dbPath: db, sessionId: SID, onEvents: (e) => later.push(...e), pollMs: 600_000 })
+    await again.start(); again.stop()
+    expect(later).toEqual([])
+  })
+
   /** The backstop must not double-fire once the poll re-reads the same rows. */
   it('does not open the same turn twice when the poll re-reads it', async () => {
     insertMessage(db, 'm1', 1, { role: 'user' }, [{ id: 'p1', tc: 1, data: { type: 'text', text: 'once' } }])

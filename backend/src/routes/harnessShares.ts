@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify'
-import { Prisma, type PrismaClient } from '@prisma/client'
+import { Prisma, type HarnessShare, type PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { prisma, machineAlive } from '../lib/prisma.js'
+import { saveChoice, takenBack } from '../lib/saveChoice.js'
 import { getAgentPresenceMany, publishDeviceMachineListChanged, publishShareChanged } from '../lib/bus.js'
 import { machineBillingAllowsDataPlane } from '../lib/billingState.js'
 import { validateBody, validateParams } from '../middlewares/validation.js'
@@ -132,17 +133,22 @@ export async function harnessShareRoutes(app: FastifyInstance): Promise<void> {
       if (input.recipientEmail === req.user!.email.trim().toLowerCase()) {
         return sendError(reply, 'You already own this harness.', 'SELF_INVITE', 400)
       }
-      const existing = await prisma.harnessShare.findUnique({ where: { id: req.params.id } })
-      if (existing && (existing.ownerId !== req.user!.sub || existing.machineId !== input.machineId
-        || existing.agentId !== input.agentId || existing.recipientEmail !== input.recipientEmail)) {
-        return sendError(reply, 'This invitation cannot be changed.', 'FORBIDDEN', 403)
-      }
       // Stored as 'write' or null only, so the row and the "told" check below read one value for read.
       const data = { ...input, permission: input.permission === 'write' ? 'write' : null, expiresAt: new Date(input.expiresAt),
         revokedAt: null, ownerId: req.user!.sub, autonomousEnv: req.user!.autonomousEnv }
+      let existing: HarnessShare | null
       try {
-        await prisma.harnessShare.upsert({ where: { id: req.params.id },
-          create: { id: req.params.id, ...data }, update: data })
+        const revoked = takenBack()
+        const saved = await saveChoice(async tx => {
+          const before = await tx.harnessShare.findUnique({ where: { id: req.params.id } })
+          if (revoked(before)) return null
+          if (before && (before.ownerId !== req.user!.sub || before.machineId !== input.machineId
+            || before.agentId !== input.agentId || before.recipientEmail !== input.recipientEmail)) return null
+          await tx.harnessShare.upsert({ where: { id: req.params.id }, create: { id: req.params.id, ...data }, update: data })
+          return { before }
+        })
+        if (!saved) return sendError(reply, 'This invitation cannot be changed.', 'FORBIDDEN', 403)
+        existing = saved.before
       } catch (error) {
         if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
         // This machine, agent and recipient already have an invitation under another id: a daemon that lost its grants

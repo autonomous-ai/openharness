@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the two Google Play listing graphics from `assets/app_icon.svg`.
+"""Build the two Google Play listing graphics from Tim's icon (`docs/branding/tim/`, #5407).
 
     python3 scripts/build_play_graphics.py
 
@@ -12,28 +12,27 @@ Writes, into `store/google-play/`:
     no alpha (Play refuses one). The logo and the name, nothing near the edges:
     Play crops and overlays that banner differently on every surface.
 
-Needs Pillow and a macOS `swift`, like `build_app_icons.py`, whose square master
-this reuses — so the Play icon is the same drawing the launcher slots are, not
-a second rendering of the art that could drift from them.
+Needs Pillow. The icon is `docs/branding/tim/build_icons.py`'s iOS square, the drawing the launcher slots are,
+not a second rendering of the art that could drift from them. Run this when the icon, the name or the line changes, and
+put what it writes on the listing.
 """
 
 from __future__ import annotations
 
-import subprocess
-import tempfile
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from build_app_icons import RENDERER, master_svg
-
 MOBILE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(MOBILE.parent / "docs" / "branding" / "tim"))
+from build_icons import draw, master  # noqa: E402  Tim's icon, as every launcher slot draws it
 REPO = MOBILE.parent
 OUT = MOBILE / "store" / "google-play"
 
-APP_NAME = "Harness"
-# The App Store subtitle (`RELEASE.md`), so both stores say the same thing.
-TAGLINE = "Your coding agents, anywhere"
+APP_NAME = "Tim"
+# Diego's line for the banner (2026-12-23, #5407): the rest of the stores' name, `TIM — Tmux IMproved`.
+TAGLINE = "Tmux IMproved"
 
 # Geist — the brand face the dial draws its whole UI in.
 FONTS = REPO / "devices" / "harness-device" / "firmware" / "fonts"
@@ -43,23 +42,17 @@ FONT_TAGLINE = FONTS / "Geist-Regular.ttf"
 BACKGROUND = (10, 10, 10)
 INK = (250, 250, 250)
 INK_MUTED = (163, 163, 163)
-GLOW = (86, 255, 64)  # the tile's top stop
+GLOW = master().green  # the T's green
 
-MASTER = 2048
+MASTER = 1024
 # Everything is drawn at this multiple and resampled down once, so edges and
 # glyphs come out antialiased rather than stair-stepped.
 SUPERSAMPLE = 2
 
 
-def render_master(workdir: Path) -> Image.Image:
-    """The icon as a full-bleed square, as the launcher slots start from."""
-    svg = workdir / "master.svg"
-    png = workdir / "master.png"
-    svg.write_text(master_svg(MASTER))
-    subprocess.run(
-        ["swift", str(RENDERER), str(svg), str(png), str(MASTER)], check=True
-    )
-    return Image.open(png).convert("RGB")
+def render_master() -> Image.Image:
+    """The icon as a full-bleed square, as the iOS slots are drawn."""
+    return draw(MASTER, square=True)
 
 
 def build_icon(master: Image.Image) -> Image.Image:
@@ -134,8 +127,7 @@ def build_feature_graphic(master: Image.Image) -> Image.Image:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        master = render_master(Path(tmp))
+    master = render_master()
     icon = OUT / "icon-512.png"
     feature = OUT / "feature-graphic-1024x500.png"
     build_icon(master).save(icon, optimize=True)

@@ -362,7 +362,6 @@
   "test/orchestrator_review_render_test.dart": 3.5,
   "test/orchestrator_test.dart": 5.8,
   "test/own_binding/connected_semantics_test.dart": 7.4,
-  "test/p2p/mobile_parity_test.dart": 1.6,
   "test/p2p/p2p_sdp_test.dart": 1.9,
   "test/p2p/terminal_p2p_plugin_edges_test.dart": 2.7,
   "test/p2p/terminal_p2p_plugin_test.dart": 2.6,

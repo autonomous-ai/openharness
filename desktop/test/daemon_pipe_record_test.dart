@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/harness_home.dart';
 import 'package:harness/ws/daemon_pipe_record.dart';
 
+import 'support/test_home.dart';
+
 const _id = '0123456789abcdef0123456789abcdef';
 const _pipe = r'\\.\pipe\harness-' + _id;
 final _token = Uint8List.fromList(List.generate(32, (i) => i));
@@ -27,6 +29,21 @@ void main() {
       readDaemonPipeRecord(dataDir: dir.path, port: port, isWindows: isWindows);
 
   group('defaultDaemonDataDir', () {
+    test('with no environment handed in, it is in the test home (#5923)', () {
+      useEnvironment({'HOME': '/h', 'USERPROFILE': '/h'});
+      expect(
+        defaultDaemonDataDir(
+          isWindows: false,
+          look: HomeLook(
+            linux: false,
+            environment: const {},
+            exists: (path) => throw StateError('looked at $path off Linux'),
+          ),
+        ),
+        '/h/.harness/cli/data',
+      );
+    });
+
     test(
       'is the CLI data folder in the profile on Windows, and in HOME elsewhere',
       () {

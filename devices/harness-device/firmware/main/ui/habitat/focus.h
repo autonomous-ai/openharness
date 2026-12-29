@@ -16,6 +16,11 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
 void ht_focus_set_voice(bool can_talk);
 // Whether a hold on the next face opens APPS rather than TABS: the relaxing face's hint then says "Hold for apps".
 void ht_focus_set_hold_apps(bool apps);
+// Whether the dial can be touched (board.h: a touch chip answered at boot). Without touch the lines never ask for a
+// tap or a hold (#5669). Set once, before the first face.
+void ht_focus_set_touch(bool can_touch);
+// Whether the agent list is empty (not just none focused): the resting line then says where to start one (#5669).
+void ht_focus_set_no_agents(bool none);
 
 /* One frame, no motion. The home face's only motion is the engine's pet, which runs on clock_ms, not on
  * these frames; the other thing that animates is the compositor's own shimmer. */

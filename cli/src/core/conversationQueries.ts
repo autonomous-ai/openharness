@@ -4,6 +4,7 @@ import type { ServiceQueryAuthority } from './serviceLinks.js'
  * in the edge host (quiet-machine QA, handoff extraction). No service receives the registry itself. */
 import { ENGINES, type AgentEngine } from '../engines/types.js'
 import type { HandoffDeps } from '../lib/agentHandoff.js'
+import type { TranscriptHome } from '../lib/sessionRepair.js'
 import { agentView, CONVERSATIONS_OFF, type ConversationReads, type CoreApi } from './api.js'
 
 export function conversationReads(deps: HandoffDeps): ConversationReads {
@@ -56,8 +57,9 @@ export async function answerConversationQuery(core: Pick<CoreApi, 'conversations
       || (payload.codexHome !== undefined && payload.codexHome !== null && !text(payload.codexHome))) return { error: 'BAD_QUERY' }
     const engine = payload.engine as AgentEngine
     if (query === 'findTranscript') {
-      if (!text(id)) return { error: 'BAD_QUERY' }
-      return { value: await reads.findTranscript(engine, id, { codexHome: typeof payload.codexHome === 'string' ? payload.codexHome : undefined }) }
+      const { codexHome, claudeHome, transcriptPath } = payload
+      if (!text(id) || ![claudeHome, transcriptPath].every(value => value === undefined || value === null || text(value))) return { error: 'BAD_QUERY' }
+      return { value: await reads.findTranscript(engine, id, { codexHome: codexHome ?? undefined, claudeHome, transcriptPath } as TranscriptHome) }
     }
     if (!text(payload.path)) return { error: 'BAD_QUERY' }
     return { value: await reads.transcriptOk(engine, payload.path, typeof payload.codexHome === 'string' ? payload.codexHome : null) }

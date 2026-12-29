@@ -46,6 +46,7 @@ After editing the device code, one command does the rest (bump version → build
 the **repo root**:
 
 ```bash
+make upload-circle ARGS="--dry-run"   # first: build into a fresh build-dryrun/, print the version and sha256, record them
 make upload-circle                    # auto-bump the patch (0.1.2 -> 0.1.3), build, upload
 make upload-circle ARGS="0.2.0"       # release an explicit version; stops unless it is higher than the published one
 make upload-circle ARGS="--no-build"  # upload the existing build-prod/ image; stops unless its app version is the one being published
@@ -54,15 +55,20 @@ make upload-circle ARGS="--no-commit" # deprecated no-op: a release never commit
 
 `make upload-circle` just runs `devices/harness-device/firmware/scripts/upload-firmware.sh` (a full pipeline: write the
 next version to `version.txt` → `idf.py -C devices/harness-device/firmware build` → upload `.bin` + merge
-`metadata.json` to GCS). The published version lives in `metadata.json`; the script never commits or pushes
-`version.txt`, which stays modified locally. When `metadata.json` cannot be read (a network or HTTP error, invalid
+`metadata.json` to GCS). The upload sends only what its build dry run built (#5524): builds are reproducible
+(`CONFIG_APP_REPRODUCIBLE_BUILD`), the dry run, from a tree clean before and after its build (`version.txt` aside),
+records the version, sha256 and the commit from before its build in `~/.local/state/harness/firmware-dryrun/circle.json`, and the upload, from a clean tree, rebuilds
+and refuses unless that record is of the same version and commit, made since HEAD last moved, with the same sha256 (a
+build that changed names both sha256s: dry-run again). No flag skips it; `--dry-run --no-build` records nothing. The published version
+lives in `metadata.json`; the script never commits or pushes `version.txt`, and puts it back after every run. When
+`metadata.json` cannot be read (a network or HTTP error, invalid
 JSON, JSON that is not an object, or a `commander` version that is not X.Y.Z), the upload stops before the build,
 whatever the arguments: a stale `version.txt` could otherwise publish below the version already out. Only a readable
 `metadata.json` with no `commander` entry yet starts from `version.txt`. A version that is not higher than the
 published one (compared as numbers: 1.2.10 is higher than 1.2.9) stops the upload before the build, and no flag
 skips that check: to roll back, publish the older code under a higher version. You can call the script directly
-too. It auto-sources the ESP-IDF env from `IDF_PATH` or `~/esp/esp-idf`; if a step fails before publishing, it
-reverts the `version.txt` bump so a failed run leaves no dangling version.
+too. It builds only with ESP-IDF 5.5.4 from `~/esp/esp-idf-5.5.4` (`IDF_DIR`), as the Pro's script does: with no
+`export.sh` there, or another version in its `tools/cmake/version.cmake`, it refuses.
 
 **Publish prerequisites:** `gcloud storage` must be installed and authenticated (`gcloud auth login` /
 service account) with write access to the bucket, and the bucket/objects must be **public-read** so
@@ -101,12 +107,22 @@ The only requirements for a field device to update are:
 
 ## 4. Halting or rolling back a bad release
 
+- **First: stop more dials from taking it (#5361).** Point the manifest's `commander` entry back at the last good
+  image this dial published: `make upload-circle ARGS="--repoint 0.1.2"`, after a preview with
+  `ARGS="--repoint 0.1.2 --dry-run"`. It refuses unless `harness/esp32/bin/0.1.2.bin` exists, its size matches the
+  bucket's, and its app says `interns_commander` 0.1.2. `--sha256 HEX` also pins the sha256 that release printed. It
+  writes only that key, through the same generation-checked write as a release, reads the manifest back, and prints the
+  change: version, sha256 and size, old and new. A run that finds the entry already there changes nothing.
+  Dials already on the bad version stay on it: the repoint only stops more from taking it. The entry adds the bad
+  version to its `withdrawn` list (the daemon and the flashers read only version, url, sha256 and size), which every
+  release keeps, so nothing takes it again: not a `--no-build` run with the bad image still in `build-prod/`, not an
+  explicit version, not a later repoint. Then:
 - **Automatic:** if a shipped build boots but can't confirm itself healthy, the bootloader rolls back
   to the previous slot on the next reboot (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). No action needed
   for a build that fails to run.
 - **Manual (a bad-but-runnable build):** publish the known-good code under a **higher** version — check
   out the good source and run `make upload-circle`, which bumps past the bad version (bad `0.1.3`: the
-  good code goes out as `0.1.4`). Devices that took the bad build pick up the good code on their next
+  good code goes out as `0.1.4`), even after a repoint: it bumps from the highest image in `harness/esp32/bin/`. Devices that took the bad build pick up the good code on their next
   check; devices that haven't updated yet take the same good code.
 - Never publish the good code under its old version: the daemon offers a dial only a version strictly
   higher than the one it runs (`cli/src/cable/fwPush.ts`), and the upload stops on any version that is not
@@ -127,7 +143,8 @@ bash flash-circle.sh --version 0.0.21
 Requires only `curl`, `tar` and `bash`. If esptool is missing it **installs it itself** — a
 standalone binary, checked against a sha256 the script carries, from our mirror when reachable and
 otherwise straight from the vendor's release. So an operations laptop needs **no Python, no pip, no
-ESP-IDF and no repo**. Developers can use `make flash-circle` from the repo instead — same script.
+ESP-IDF and no repo**. Developers can run the same script from the repo:
+`bash website/src/app/flash-circle.sh/flash-circle.sh`.
 
 What it does, and why each step is there:
 
@@ -150,16 +167,12 @@ no partition table), so a virgin board still needs one `idf.py flash` from the r
 
 ### Shipping the flasher
 
-⚠️ **THE FLASHER DID NOT MOVE WITH THE FIRMWARE.** It lives at
-`apps/web/src/app/flash-circle.sh/flash-circle.sh` in **`autonomous-code`**, because the web app serves
-it at `/flash-circle.sh` — exactly like `/cli/install.sh` — and the web app stayed there. It therefore
-still goes live with a **web deploy**, with no separate publish step to forget, and `no-cache` so an
-operator can never be handed a stale flasher.
+The flasher is `website/src/app/flash-circle.sh/flash-circle.sh` in this repository, not under the
+firmware: the website serves it at `/flash-circle.sh`, exactly like `/cli/install.sh`. It goes live
+with a **website deploy**, with no separate publish step to forget, and `no-cache` so an operator can
+never be handed a stale flasher. There is no `make flash-circle` target; run the script directly.
 
-That split is worth knowing before you go looking: the thing that PUTS firmware on a virgin board is
-in a different repo from the firmware itself, and `make flash-circle` only exists over there.
-
-`make mirror-esptool` (also in `autonomous-code`) is optional: the flasher already installs a **pinned** esptool from the vendor
+`scripts/upload-flasher.sh` (run from this directory, no make target) is optional: the flasher already installs a **pinned** esptool from the vendor
 by itself. Mirroring only helps laptops on networks that block that download, and it prints the
 sha256 block to paste back into `esptool_pinned_sha()` when `ESPTOOL_VERSION` is bumped. It does not
 touch `metadata.json`.

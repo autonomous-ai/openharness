@@ -7,9 +7,9 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-// A window is 8 (7) lines and 4 px. A line is drawn once SHOW px of it are in the window, so at most 9 (8) are, and the
-// 1..3 px of one left out lie under the fade's solid edge (a fade is on whenever a line is cut). A drawn line's 50 px run
-// then reaches at most 44 px past the window, 16 past the letter: BEYOND covers it.
+// A window is 8 (7) lines and 4 px (a menu's, 2 lines). A line is drawn once SHOW px of it are in the window, so at most 9
+// (8) are, and the 1..3 px of one left out lie under the fade's solid edge (a fade is on whenever a line is cut). A drawn
+// line's 50 px run then reaches at most 44 px past the window, 16 past the letter: BEYOND covers it.
 enum { X = 40, W = 640, RAD = 34, PAD_Y = 28, TEXT_X = 74, TEXT_W = 572, FADE = 28, PITCH = HT_NEEDS_PITCH, SHOW = 4,
        BEYOND = PITCH - PAD_Y };
 static const ht_pro_font_t *const FONT = &ph_rg_36;
@@ -62,10 +62,10 @@ int ph_need_layout(const char *t, ht_need_line_t *out, int max)
 }
 
 int ph_need_letter(ht_scene_t *s, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll,
-                   bool offline, bool full)
+                   bool offline)
 {
     const uint16_t paper = C(offline ? PH_LETTER_OFF : PH_LETTER), ink = C(offline ? PH_LETTER_OFF_INK : PH_LETTER_INK);
-    const int wh = full || n * PITCH >= window ? window : n * PITCH, wtop = top + PAD_Y, wbot = wtop + wh;
+    const int wh = n * PITCH < window ? n * PITCH : window, wtop = top + PAD_Y, wbot = wtop + wh;
     const int end = ht_needs_scroll_end(n, window);
     if (scroll > end) scroll = end;
     if (scroll < 0) scroll = 0;

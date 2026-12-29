@@ -131,14 +131,39 @@ describe('a service in its own process', () => {
     expect(exit.mock.calls).toEqual([[1], [1]])
   })
 
+  it('runs the services this build knows and skips those it does not, in one line that names only them: a master from another build still asks for its own', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const exit = vi.fn((code: number): never => { throw new Error(`exit ${code}`) })
+    const started: string[] = []
+    const runners = new Map(['workspaces', 'usage'].map((name) => [name, async () => () => { started.push(name); return { stop: () => {} } }]))
+    const { host, hosted } = fakeHost()
+    process.env.HARNESSD_SERVICE = 'edge'
+    try {
+      await startServiceProcess('workspaces,retired,usage,gone', { runners, host, exit })
+    } finally { delete process.env.HARNESSD_SERVICE }
+    // A process started by hand is named for what it runs, never for what it skipped.
+    harnessd.held = {}
+    await startServiceProcess('gone,usage', { runners, host, exit })
+    expect(exit).not.toHaveBeenCalled()
+    expect(started).toEqual(['workspaces', 'usage', 'usage'])
+    expect(hosted.map((entry) => entry.options)).toEqual([
+      { name: 'edge', services: ['workspaces', 'usage'] },
+      { name: 'usage', services: ['usage'] },
+    ])
+    expect(error.mock.calls).toEqual([
+      ['[service] skipped, not in this build: retired,gone'],
+      ['[service] skipped, not in this build: gone'],
+    ])
+  })
+
   it('refuses, with exit 2 and why, a service this build does not know or a core with no socket', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const exit = vi.fn((code: number): never => { throw new Error(`exit ${code}`) })
     await expect(startServiceProcess('nope', { runners: new Map(), exit })).rejects.toThrow('exit 2')
     await expect(startServiceProcess(undefined, { runners: new Map(), exit })).rejects.toThrow('exit 2')
     await expect(startServiceProcess(' , ', { runners: new Map(), exit })).rejects.toThrow('exit 2')
-    // One name it does not know refuses the process: its master is from another build.
-    await expect(startServiceProcess('search,nope', { exit })).rejects.toThrow('exit 2')
+    // Only names it does not know: nothing to run.
+    await expect(startServiceProcess('nope,gone', { exit })).rejects.toThrow('exit 2')
     local.socket = null
     await expect(startServiceProcess('search', { exit })).rejects.toThrow('exit 2')
     expect(error.mock.calls.map((call) => call[0])).toEqual([
@@ -168,5 +193,8 @@ describe('a service in its own process', () => {
     expect(hosted[0].options).toEqual({ name: 'updater', services: ['updater'] })
     await expect(startServiceProcess('updater,search', { runners, host, exit })).rejects.toThrow('exit 2')
     expect(error).toHaveBeenCalledWith('[service] updater,search: the core has no local socket to reach')
+    // A name it skips needs no socket: the updater beside it runs.
+    await startServiceProcess('updater,gone', { runners, host, exit })
+    expect(hosted[1].options).toEqual({ name: 'updater', services: ['updater'] })
   })
 })

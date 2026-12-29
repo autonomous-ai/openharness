@@ -23,7 +23,8 @@ describe('the agent cleanup in its own process', () => {
     const port = { typed: vi.fn(), forgetTold: vi.fn(async () => true), stop: vi.fn() }
     /** The stops the cleanup heard, as it follows agents (services/followLink.ts). */
     const stops: string[] = []
-    let refresh: (() => Promise<void>) | undefined
+    let refresh: (() => Promise<boolean>) | undefined
+    const onCoreReady = vi.fn(async () => {})
     const stop = vi.fn()
     const service = runAgentCleanupService({
       dataDir: dir, socketPath: '/data/daemon-1.sock', machineId: 'm', token: 't',
@@ -32,10 +33,10 @@ describe('the agent cleanup in its own process', () => {
         api = core
         refresh = deps?.refresh
         core.agents.follow!((event) => { if (event.kind === 'stopped') stops.push(event.agentId) }, { running: false })
-        return { port, look: vi.fn(), closeStartedBy: vi.fn() }
+        return { port, look: vi.fn(), closeStartedBy: vi.fn(), onCoreReady }
       },
     })
-    return { options: options!, api: api!, port, refresh: refresh!, service, stop, stops }
+    return { options: options!, api: api!, port, refresh: refresh!, onCoreReady, service, stop, stops }
   }
 
   it('hears from the core which harness was closed and which the person typed into, and nothing else', () => {
@@ -87,23 +88,37 @@ describe('the agent cleanup in its own process', () => {
     expect(api.agents.live()).toEqual([])
   })
 
-  it('learns from the core how its daemon is reached, once, for what it asks of other machines', async () => {
-    const { options, api, refresh } = setup()
-    const query = vi.fn(async (name: string): Promise<Record<string, unknown>> => name === 'daemon'
-      ? { command: 'harness', port: 18473, machineId: 'machine-1', autonomousEnv: 'prod' } : { agents: [] })
-    options.onConnected!({ query } satisfies CoreConnection)
-    await refresh()
-    await refresh()
-    expect(api.daemon.port).toBe(18473)
-    expect(api.daemon.machineId()).toBe('machine-1')
-    expect(query.mock.calls.filter(([name]) => name === 'daemon')).toHaveLength(1)
+  // A stop is told to the starter's other computers only once the core has said it is not live again (#5693).
+  it('says whether the core answered which agents live', async () => {
+    const { options, refresh } = setup()
+    expect(await refresh()).toBe(false)
+    const query = vi.fn(async (_query: string, _payload?: Record<string, unknown>): Promise<Record<string, unknown>> => ({ agents: [] }))
+    options.onConnected!({ query })
+    expect(await refresh()).toBe(true)
+    query.mockRejectedValueOnce(new Error('the core went away'))
+    expect(await refresh()).toBe(false)
+    query.mockResolvedValueOnce({ error: 'UNKNOWN_QUERY' })
+    expect(await refresh()).toBe(false)
+  })
+
+  // What another computer said stopped while this process was down is in the starters file: read once the core can say
+  // which harnesses live (#5693). The cleanup reads it at its first connection alone.
+  it('calls onCoreReady as it connects to the core', () => {
+    const { options, onCoreReady } = setup()
+    expect(onCoreReady).not.toHaveBeenCalled()
+    const query = vi.fn(async (_query: string, _payload?: Record<string, unknown>): Promise<Record<string, unknown>> => ({ agents: [] }))
+    options.onConnected!({ query })
+    expect(onCoreReady).toHaveBeenCalledTimes(1)
+    options.onDisconnected!()
+    options.onConnected!({ query })
+    expect(onCoreReady).toHaveBeenCalledTimes(2)
   })
 
   it('asks the core when a harness last moved and to close it, and takes no answer as none and not closed', async () => {
     const query = vi.fn(async (name: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> =>
       (name === 'lastActivity' ? { at: payload.agentId === 'k1' ? 1_000 : null } : { closed: true }))
     const ask = (name: string, payload: Record<string, unknown>) => query(name, payload)
-    const api = agentCleanupCoreApi(dir, () => [kid('k1')], ask, () => null)
+    const api = agentCleanupCoreApi(dir, () => [kid('k1')], ask)
     expect(await api.agents.lastActivity!('k1')).toBe(1_000)
     expect(await api.agents.lastActivity!('k2')).toBeNull()
     expect(await api.agents.closeStarted!('k1', 'now')).toEqual({ closed: true })
@@ -114,10 +129,7 @@ describe('the agent cleanup in its own process', () => {
     await api.agents.closeStarted!('k1', 'idle')
     expect(query).toHaveBeenLastCalledWith('closeStarted', { agentId: 'k1', mode: 'idle' })
     expect(api.agents.byAgent('k1')?.agentId).toBe('k1')
-    // What Hachi started handed to the person is counted by the core (core/agentQueries.ts `count`).
-    api.count!('hachi_handed_to_person')
-    expect(query).toHaveBeenLastCalledWith('count', { metric: 'hachi_handed_to_person' })
-    const gone = agentCleanupCoreApi(dir, () => [], async () => { throw new Error('the core went away') }, () => null)
+    const gone = agentCleanupCoreApi(dir, () => [], async () => { throw new Error('the core went away') })
     expect(await gone.agents.lastActivity!('k1')).toBeNull()
     expect(await gone.agents.closeStarted!('k1', 'idle')).toEqual({ error: 'SERVICE_UNAVAILABLE' })
   })
@@ -154,7 +166,8 @@ describe('the agent cleanup in its own process', () => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {})
       options.onEvent!({ kind: 'agent', event: { kind: 'stopped', agentId: 'lead' } })
       await vi.advanceTimersByTimeAsync(0)
-      expect(query.mock.calls).toEqual([['live', {}], ['daemon', {}], ['closeStarted', { agentId: 'k1', mode: 'now' }]])
+      // It asks nothing of the owner's other machines, so never how this daemon is reached (#5466).
+      expect(query.mock.calls).toEqual([['live', {}], ['closeStarted', { agentId: 'k1', mode: 'now' }]])
       expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[agent-cleanup\] closed k1: the harness that started it was closed/))
       service.stop()
     } finally { vi.useRealTimers() }

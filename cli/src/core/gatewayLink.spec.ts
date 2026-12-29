@@ -743,8 +743,25 @@ describe('a window here working on another machine, through the gateway', () => 
     link.notice({ kind: 'windowFrame', id: 'window-1', frame: { type: 'connected', payload: { readOnly: true } } })
     expect(window.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { readOnly: true } })
     const ended = link.windowRelay.acquireShare!('owner', 'share-2', sink(), vi.fn())
-    link.notice({ kind: 'windowFailed', id: 'window-2', code: 4403, reason: 'Sharing ended or invitation expired' })
-    await expect(ended).rejects.toEqual(new RelayConnectError('Sharing ended or invitation expired', 4403))
+    link.notice({ kind: 'windowFailed', id: 'window-2', code: 4403, reason: 'SHARING_ENDED' })
+    await expect(ended).rejects.toEqual(new RelayConnectError('SHARING_ENDED', 4403))
+  })
+
+  it('tells a window the gateway closed or failed its code, never the words it gave', async () => {
+    const { link } = setup()
+    link.connected()
+    const failing = link.windowRelay.acquire('m2', 'prod', select, sink(), vi.fn())
+    link.notice({ kind: 'windowFailed', id: 'window-1', code: 4000, reason: 'relay closed before session ready: ann@example.com left' })
+    await expect(failing).rejects.toEqual(new RelayConnectError('relay failed', 4000))
+    const ended = link.windowRelay.acquireShare!('owner', 'share-1', sink(), vi.fn())
+    link.notice({ kind: 'windowFailed', id: 'window-2', code: 4403, reason: 'Sharing ended for ann@example.com' })
+    await expect(ended).rejects.toEqual(new RelayConnectError('relay failed', 4403))
+    const onClosed = vi.fn()
+    const open = link.windowRelay.acquire('m2', 'prod', select, sink(), onClosed)
+    link.notice({ kind: 'windowOpened', id: 'window-3' })
+    await open
+    link.notice({ kind: 'windowClosed', id: 'window-3', code: 4404, reason: 'peer ann@example.com revoked trust' })
+    expect(onClosed).toHaveBeenCalledWith(4404, 'relay failed')
   })
 
   it('the gateway gone: a window waiting to open and one open are both told to try again', async () => {

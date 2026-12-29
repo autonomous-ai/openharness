@@ -10,8 +10,8 @@ function others(entries: Record<string, OtherStream> = {}) {
   return { get: (id: string) => entries[id], has: (id: string) => id in entries, forget: vi.fn(), stop: vi.fn() }
 }
 
-/** Turn hooks that hold no end. */
-const noTurns = { held: () => false, closed: vi.fn(), forget: vi.fn() }
+/** Turn hooks that hold no turn open. */
+const noTurns = { open: () => false, closed: vi.fn(), forget: vi.fn() }
 
 describe('the session normalizer table', () => {
   it('has state for a session with a live parser or another engine\'s stream, and none for one with neither', () => {
@@ -53,8 +53,8 @@ describe('the session normalizer table', () => {
     expect(() => table.closeTurns('never-seen')).not.toThrow()
   })
 
-  it('reads a turn as open while its end is held, whatever the parser says', () => {
-    const turns = { held: (id: string) => id === 'held', closed: vi.fn(), forget: vi.fn() }
+  it('reads a turn as open while the turn hooks hold it open, whatever the parser says', () => {
+    const turns = { open: (id: string) => id === 'held', closed: vi.fn(), forget: vi.fn() }
     const table = createSessionNormalizers(others({ other: stream(false) }), turns)
     table.liveParsers.set('held', parser(false))
     table.liveParsers.set('closed', parser(false))
@@ -62,7 +62,7 @@ describe('the session normalizer table', () => {
   })
 
   it('a cancel tells the turn hooks it closed; forgetting a session forgets its record', () => {
-    const turns = { held: () => false, closed: vi.fn(), forget: vi.fn() }
+    const turns = { open: () => false, closed: vi.fn(), forget: vi.fn() }
     const table = createSessionNormalizers(others(), turns)
     table.closeTurns('s')
     expect(turns.closed).toHaveBeenCalledWith('s')

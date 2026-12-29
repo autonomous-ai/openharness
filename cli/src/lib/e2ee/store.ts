@@ -7,7 +7,8 @@
 import { mkdirSync, readdirSync } from 'fs'
 import { basename, join } from 'path'
 import { env } from '../../config/env.js'
-import { deleteSecretFile, type Wait } from '../deleteSecretFile.js'
+import { deleteHeld, deleteSecretFile, type Wait } from '../deleteSecretFile.js'
+import { errorKind } from '../log.js'
 import { atomicWriteJson, jsonArray, jsonObject, probeState, readState, requireState, StateFileUnreadable, type AtomicWriteOptions, type TrustFile } from '../secureState.js'
 import { newIdentity, newPairId, b64e, b64d, fingerprint, type Identity, type PairRole } from './core.js'
 import { stretchPassword } from './passwordPake.js'
@@ -94,6 +95,10 @@ export interface PairedClient {
   /** With `shared`: the account (email) the machine is shared with. Its sessions are that account's guest
    *  (docs/plans/2026-10-19-guest-machine-sharing-plan.md). */
   sharedWith?: string
+  /** The person linked it with this machine: no other device brought it. */
+  byPerson?: true
+  /** The stamp of its newest entry in the trust group: its last link, wherever that was made. */
+  linkedAt?: number
 }
 
 /** What a password-linked peer is: another harness machine (which also serves, so it can be dialed back)
@@ -123,6 +128,19 @@ function identityOnDisk(): Identity {
   }
 }
 
+/** Take this computer's key away: the next start takes a new one. Only its public half stays, beside, to say so
+ *  ([identitySpent]). Only `pub` itself goes, never one taken since; false when it is there still. */
+export function putIdentityAside(pub: string): boolean {
+  const held = readState(IDENTITY_FILE, 'trust', parseIdentity)
+  if (held.state !== 'ok' || b64e(held.value.pub) !== pub) return held.state !== 'unreadable'
+  try { deleteHeld(IDENTITY_FILE, false) } catch (err) {
+    console.warn(`[e2ee] this computer's key could not be taken away: ${errorKind(err)}`)
+    return false
+  }
+  try { writeTrustFile(`${IDENTITY_FILE}.removed-${Date.now()}`, { pub }) } catch { /* it is gone all the same */ }
+  return true
+}
+
 function pairedSet(entries: unknown[]): Map<string, PairedClient> {
   const paired = new Map<string, PairedClient>()
   for (const p of entries as Array<(PairedClient & { role?: PairRole }) | null>) {
@@ -144,9 +162,16 @@ function passwordRecord(raw: Record<string, unknown> | null): RemotePasswordReco
   }
 }
 
+/** The keys of `paired` that the person linked, but for another account's. */
+export function linkedByPerson(paired: readonly PairedClient[]): string[] {
+  return paired.filter((p) => p.byPerson && !p.shared).map((p) => p.identityPub)
+}
+
 export class E2eeStore {
   private identity: Identity | null = null
   private paired = new Map<string, PairedClient>() // key = identityPub (base64)
+  /** Taken out, while paired.json could not be written and names them still. */
+  private leaving = new Map<string, PairedClient>()
   private remotePassword: RemotePasswordRecord | null = null
   // The file could not be read at the last load: what is held above is the fail-closed empty value, not the
   // file's, so a change reads it again first and is refused while it still cannot be read.
@@ -169,12 +194,22 @@ export class E2eeStore {
   reloadPaired(): void {
     const read = readState(PAIRED_FILE, 'trust', jsonArray)
     this.pairedUnreadable = read.state === 'unreadable'
-    this.paired = pairedSet(read.state === 'ok' ? read.value : [])
+    this.readPaired(read.state === 'ok' ? read.value : [])
+  }
+
+  private readPaired(entries: unknown[]): void {
+    this.paired = pairedSet(entries)
+    for (const pub of this.leaving.keys()) this.paired.delete(pub)
+  }
+
+  private writePaired(): void {
+    writeTrustFile(PAIRED_FILE, [...this.paired.values()])
+    this.leaving.clear()
   }
 
   private requirePaired(): void {
     if (!this.pairedUnreadable) return
-    this.paired = pairedSet(requireState(PAIRED_FILE, jsonArray) ?? [])
+    this.readPaired(requireState(PAIRED_FILE, jsonArray) ?? [])
     this.pairedUnreadable = false
   }
 
@@ -209,7 +244,7 @@ export class E2eeStore {
     return this.paired.get(identityPubB64) ?? null
   }
 
-  addPaired(identityPubB64: string, label: string, at: number, role: PairRole = 'web', peer?: { machineId?: string; kind?: PeerKind; shared?: boolean; sharedWith?: string }): void {
+  addPaired(identityPubB64: string, label: string, at: number, role: PairRole = 'web', peer?: { machineId?: string; kind?: PeerKind; shared?: boolean; sharedWith?: string; byPerson?: boolean; linkedAt?: number }): void {
     this.requirePaired()
     this.paired.set(identityPubB64, {
       identityPub: identityPubB64, label, pairedAt: at, role,
@@ -217,21 +252,52 @@ export class E2eeStore {
       ...(peer?.kind ? { kind: peer.kind } : {}),
       ...(peer?.shared ? { shared: true as const } : {}),
       ...(peer?.shared && peer.sharedWith ? { sharedWith: peer.sharedWith } : {}),
+      ...(peer?.byPerson ? { byPerson: true as const } : {}),
+      ...(peer?.linkedAt ? { linkedAt: peer.linkedAt } : {}),
     })
-    writeTrustFile(PAIRED_FILE, [...this.paired.values()])
+    try {
+      this.writePaired()
+    } catch (err) {
+      if (this.leaving.has(identityPubB64)) this.paired.delete(identityPubB64) // taken out, and is until this can be saved
+      throw err
+    }
   }
 
+  /** Out at once, whether or not the file can be written; asked again, one it still names goes from it. */
   removePaired(identityPubB64: string): void {
     this.requirePaired()
-    if (this.paired.delete(identityPubB64)) writeTrustFile(PAIRED_FILE, [...this.paired.values()])
+    this.takeOut([identityPubB64])
   }
 
   /** Revoke ALL paired browsers. Returns the number removed. */
   clear(): number {
     this.requirePaired()
     const n = this.paired.size
-    if (n) { this.paired.clear(); writeTrustFile(PAIRED_FILE, []) }
+    this.takeOut([...this.paired.keys()])
     return n
+  }
+
+  private takeOut(pubs: string[]): void {
+    for (const pub of pubs) {
+      const held = this.paired.get(pub)
+      if (held) this.leaving.set(pub, held)
+      this.paired.delete(pub)
+    }
+    this.finishLeaving()
+  }
+
+  /** Those taken out go from paired.json, if it names any still. */
+  finishLeaving(): void {
+    if (!this.leaving.size) return
+    this.requirePaired() // read again meanwhile, it may not have been readable: never written over then
+    this.writePaired()
+  }
+
+  isLeaving(): boolean { return this.leaving.size > 0 }
+
+  /** The paired ones, and those taken out that paired.json still names. */
+  named(): PairedClient[] {
+    return [...this.paired.values(), ...this.leaving.values()]
   }
 
   list(): PairedClient[] {

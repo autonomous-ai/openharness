@@ -229,9 +229,9 @@ void main() {
       );
       expect(midnight.paletteFor(Brightness.light), HarnessPalette.midnight);
       expect(
-        midnight.copyWith(themeMode: AppThemeMode.light).paletteFor(
-          Brightness.dark,
-        ),
+        midnight
+            .copyWith(themeMode: AppThemeMode.light)
+            .paletteFor(Brightness.dark),
         HarnessPalette.paper,
       );
       const mist = AppearancePrefs(
@@ -240,7 +240,9 @@ void main() {
       );
       expect(mist.paletteFor(Brightness.dark), HarnessPalette.mist);
       expect(
-        mist.copyWith(themeMode: AppThemeMode.dark).paletteFor(Brightness.light),
+        mist
+            .copyWith(themeMode: AppThemeMode.dark)
+            .paletteFor(Brightness.light),
         HarnessPalette.graphite,
       );
     });

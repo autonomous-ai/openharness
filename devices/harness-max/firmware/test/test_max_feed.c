@@ -226,12 +226,12 @@ static void test_question(void)
 static void test_needs_row(void)
 {
     fresh();
-    max_feed_needs_on(&s_feed, true, false);
+    max_feed_needs_on(&s_feed, true, false, false);
     ht_need_t row = {.kind = HT_NEED_WAIT};
     strcpy(row.id, "n1");
     strcpy(row.agent, "b");
     strcpy(row.text, "Allow\n  this?");
-    max_feed_needs(&s_feed, &row, 1, 1, 2000);
+    max_feed_needs(&s_feed, &row, 1, 2000);
     CHECK(state("b") == MAX_STATE_NEEDS);
     CHECK(!strcmp(pod_model_asks(&s_model, agent("b")), "Allow this?"));
     CHECK(state("a") == MAX_STATE_RESTING);
@@ -241,7 +241,7 @@ static void test_needs_row(void)
     strcpy(card.agent, "a");
     strcpy(card.text, "Merge the branch?");
     const ht_need_t both[] = {card, row};
-    max_feed_needs(&s_feed, both, 2, 2, 2100);
+    max_feed_needs(&s_feed, both, 2, 2100);
     CHECK(state("a") == MAX_STATE_RESTING && !pod_model_asks(&s_model, agent("a")));
     CHECK(state("b") == MAX_STATE_NEEDS);
 }
@@ -335,14 +335,14 @@ static void test_page_kept_and_clamped(void)
     CHECK(max_feed_turn_page(&s_feed, +1));
     max_feed_turn(&s_feed, "r1", "started", "", 0, 3000);   // r1 moves up from page 1 to page 0
     max_feed_screen(&s_feed, &sc);
-    CHECK(sc.page == 1);
+    CHECK(s_feed.page == 1);
     CHECK(sc.cells == 3 && !strcmp(sc.cell[0]->id, "w1"));
 
     CHECK(max_feed_turn_page(&s_feed, +1) && s_feed.page == 2);
     static const char *const four[] = {"r1", "d1", "w1", "q1"};
     listed(four, 4, 4000);
     max_feed_screen(&s_feed, &sc);
-    CHECK(sc.pages == 2 && sc.page == 1 && s_feed.page == 1);
+    CHECK(max_feed_pages(&s_feed) == 2 && s_feed.page == 1);
     CHECK(sc.cells == 1 && !strcmp(sc.cell[0]->id, "d1"));
 }
 
@@ -377,27 +377,77 @@ static void test_screen(void)
     CHECK(sc.model == &s_model);
     CHECK(!strcmp(sc.app_id, "orca") && !strcmp(sc.app_name, "Orca"));
     CHECK(sc.agents == 7);   // PM decision 5: the agents listed, never the row's count
-    CHECK(sc.pages == 3 && sc.page == 0);
+    CHECK(max_feed_pages(&s_feed) == 3 && s_feed.page == 0);
     CHECK(sc.cells == 3 && !strcmp(sc.cell[0]->id, "q1") && !strcmp(sc.cell[2]->id, "w1"));
-    CHECK(sc.cell_state[0] == MAX_STATE_NEEDS && sc.cell_state[2] == MAX_STATE_WORKING);
-    static const max_state_t dots[] = {MAX_STATE_NEEDS, MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_FAILED,
-                                       MAX_STATE_DONE, MAX_STATE_RESTING, MAX_STATE_OFFLINE};
-    CHECK(sc.dots == 7);
-    for (int i = 0; i < sc.dots; i++) CHECK(sc.dot[i] == dots[i]);
-    CHECK(sc.asking_pages == 0x1);
+    CHECK(sc.cell_state[0] == MAX_STATE_NEEDS && sc.cell_state[1] == MAX_STATE_NEEDS &&
+          sc.cell_state[2] == MAX_STATE_WORKING);
 
+    // Harness's own app id, so the view draws its real icon as any other app's, named Tim (the Desktop app).
     max_feed_agents(&s_feed, rows, 7, false, true, 5100);   // the window's tab
     max_feed_screen(&s_feed, &sc);
-    CHECK(!strcmp(sc.app_id, "") && !strcmp(sc.app_name, "Harness"));
+    CHECK(!strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Tim"));
 
     max_feed_agents(&s_feed, rows, 7, true, true, 5200);
     orca_row("zed");   // a shown app the rows do not hold
     max_feed_screen(&s_feed, &sc);
-    CHECK(!strcmp(sc.app_id, "") && !strcmp(sc.app_name, "Harness"));
+    CHECK(!strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Tim"));
 }
 
-// Nine agents, four asking: the dots stop at eight, and the asking agents ring pages 0 and 1.
-static void test_screen_dots_cap(void)
+// The column's "N working" (#5922): the firmware's own count over the list "N agents" counts, its agents whose state is
+// Working (pod_model_eff); nothing new from the daemon.
+static void test_screen_working(void)
+{
+    max_screen_t sc;
+    fresh();
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.agents == 3 && sc.working == 0);
+    max_feed_turn(&s_feed, "b", "started", "", 0, 2000);
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.working == 1);
+    max_feed_turn(&s_feed, "a", "started", "", 0, 2100);
+    max_feed_turn(&s_feed, "c", "started", "", 0, 2200);
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.agents == 3 && sc.working == 3);
+    // An asking agent needs you: it is not working.
+    max_feed_question(&s_feed, "c", "q1", "Which one?");
+    max_feed_screen(&s_feed, &sc);
+    CHECK(state("c") == MAX_STATE_NEEDS && sc.working == 2);
+    // Every page of the list counts, not only the cells drawn: seven's one working agent is on page 1.
+    seven();
+    CHECK(max_feed_turn_page(&s_feed, +1));
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.agents == 7 && sc.working == 1 && s_feed.page == 1);
+    for (int i = 0; i < sc.cells; i++) CHECK(sc.cell_state[i] != MAX_STATE_WORKING);
+    // A list that drops the working agent drops it from the count.
+    static const char *const ids[] = {"r1", "d1"};
+    listed(ids, 2, 9000);
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.agents == 2 && sc.working == 0);
+}
+
+// The screen's name on the alive line (#5906): fixed words, never content; the Pro's where it has the same screen.
+static void test_screen_name(void)
+{
+    max_screen_t sc = {0};
+    const struct { max_screen_kind_t kind; const char *name; } names[] = {
+        {MAX_SCREEN_UNLINKED, "unlinked"}, {MAX_SCREEN_EMPTY, "empty"}, {MAX_SCREEN_OVERVIEW, "home"},
+        {MAX_SCREEN_TALK, "talk"}, {MAX_SCREEN_CARD, "need"}, {MAX_SCREEN_UPDATE, "update"}, {MAX_SCREEN_APPS, "apps"},
+    };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        sc.kind = names[i].kind;
+        CHECK(!strcmp(max_screen_name(&sc), names[i].name));
+    }
+    // The agent page: "recap" for a done agent's alone, "agent" for every other.
+    sc.kind = MAX_SCREEN_AGENT;
+    sc.cells = 1;
+    for (max_state_t st = MAX_STATE_NEEDS; st <= MAX_STATE_OFFLINE; st++) {
+        sc.cell_state[0] = st;
+        CHECK(!strcmp(max_screen_name(&sc), st == MAX_STATE_DONE ? "recap" : "agent"));
+    }
+}
+
+// Nine agents, four asking: three pages, the asking ones first on page 0.
+static void test_screen_pages_of_nine(void)
 {
     max_feed_init(&s_feed, &s_model);
     max_feed_link(&s_feed, true);
@@ -411,10 +461,8 @@ static void test_screen_dots_cap(void)
     max_feed_question(&s_feed, "a9", "r4", "Four?");
     max_screen_t sc;
     max_feed_screen(&s_feed, &sc);
-    CHECK(sc.agents == 9 && sc.pages == 3);
-    CHECK(sc.dots == MAX_DOTS_MAX);
-    CHECK(sc.dot[3] == MAX_STATE_NEEDS && sc.dot[4] == MAX_STATE_RESTING && sc.dot[7] == MAX_STATE_RESTING);
-    CHECK(sc.asking_pages == 0x3);
+    CHECK(sc.agents == 9 && max_feed_pages(&s_feed) == 3 && s_feed.page == 0 && sc.cells == 3);
+    for (int i = 0; i < 3; i++) CHECK(sc.cell_state[i] == MAX_STATE_NEEDS);
 }
 
 // ---- M5: the library sweep ------------------------------------------------------------------------------
@@ -717,8 +765,8 @@ static void test_page_open(void)
     CHECK(max_feed_open(&s_feed, "b"));
     max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_AGENT && s_feed.page_open && !strcmp(s_feed.page_agent, "b"));
-    CHECK(sc.cells == 2 && sc.cell[0] == agent("b") && sc.cell[1] == agent("c"));
-    CHECK(sc.cell_state[0] == MAX_STATE_WORKING && sc.cell_state[1] == MAX_STATE_DONE);
+    // The agent shown alone: no next column (#5442).
+    CHECK(sc.cells == 1 && sc.cell[0] == agent("b") && sc.cell_state[0] == MAX_STATE_WORKING);
 
     abc();
     CHECK(!max_feed_open(&s_feed, "zz"));
@@ -738,8 +786,7 @@ static void test_page_frozen_order(void)
     const pod_agent_t *list[POD_AGENTS_MAX];
     CHECK(max_feed_list(&s_feed, list, POD_AGENTS_MAX) == 3 && list[0] == agent("b") && list[1] == agent("a"));
     CHECK(!strcmp(step(+1), "c"));
-    const max_screen_t sc = screen();
-    CHECK(sc.cell[0] == agent("c") && sc.cell[1] == agent("a"));
+    CHECK(screen().cell[0] == agent("c"));
     CHECK(!strcmp(step(+1), "a"));
     CHECK(!strcmp(step(+1), "b"));
     CHECK(!strcmp(step(-1), "a"));
@@ -755,8 +802,7 @@ static void test_page_arriving(void)
     static const char *const dabc[] = {"d", "a", "b", "c"};
     listed(dabc, 4, 3000);
     max_feed_question(&s_feed, "d", "r2", "Go?");
-    const max_screen_t sc = screen();
-    CHECK(sc.cell[0] == agent("c") && sc.cell[1] == agent("d"));
+    CHECK(screen().cell[0] == agent("c"));
     CHECK(!strcmp(step(+1), "d"));
     CHECK(!strcmp(step(+1), "a"));
 }
@@ -767,7 +813,6 @@ static void test_page_leaving(void)
     abc();
     CHECK(max_feed_open(&s_feed, "b"));
     listed(s_ab, 2, 3000);
-    CHECK(screen().cell[1] == agent("a"));
     CHECK(!strcmp(step(+1), "a"));
     CHECK(!strcmp(step(+1), "b"));
 
@@ -795,23 +840,6 @@ static void test_page_leaving(void)
     CHECK(max_feed_talk_tap(&s_feed, true, false, 3200) == MAX_TALK_DO_CANCEL);
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
     CHECK(!s_feed.page_open);
-}
-
-// The next column's tap acts on the agent it drew: still on the walk, the page moves; gone, nothing changes.
-static void test_page_goto(void)
-{
-    abc();
-    CHECK(max_feed_open(&s_feed, "a"));
-    char drawn[ID_MAX];
-    strcpy(drawn, screen().cell[1]->id);
-    CHECK(max_feed_goto(&s_feed, drawn));
-    CHECK(!strcmp(s_feed.page_agent, "b"));
-
-    strcpy(drawn, screen().cell[1]->id);
-    CHECK(!strcmp(drawn, "c"));
-    listed(s_ab, 2, 3000);   // c leaves before the lift
-    CHECK(!max_feed_goto(&s_feed, drawn));
-    CHECK(s_feed.page_open && !strcmp(s_feed.page_agent, "b") && s_feed.frozen_n == 3);
 }
 
 // A swipe acts on the frame drawn at its touch-down (spec section 6): a page's swipe steps, and once its agent has left
@@ -851,7 +879,7 @@ static void test_page_back(void)
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW);
     CHECK(!s_feed.page_open && s_feed.frozen_n == 0);
-    CHECK(sc.page == 1 && sc.cells == 3);
+    CHECK(s_feed.page == 1 && sc.cells == 3);
     CHECK(sc.cell[0] == agent("w1") && sc.cell[1] == agent("f1") && sc.cell[2] == agent("d1"));
 }
 
@@ -901,12 +929,12 @@ static void test_why_not_talk(void)
 
     // Needs on: who asks is the model's. A wait row asks; a question with no words, open but asking nothing, does not.
     max_feed_question(&s_feed, "blank", "r3", "");
-    max_feed_needs_on(&s_feed, true, false);
+    max_feed_needs_on(&s_feed, true, false, false);
     ht_need_t row = {.kind = HT_NEED_WAIT};
     strcpy(row.id, "n1");
     strcpy(row.agent, "plain");
     strcpy(row.text, "Allow this?");
-    max_feed_needs(&s_feed, &row, 1, 1, 2000);
+    max_feed_needs(&s_feed, &row, 1, 2000);
     CHECK(!strcmp(why("plain"), "Answer its question first."));
     CHECK(why("blank") == NULL);
 
@@ -922,13 +950,12 @@ static void test_page_talk(void)
     CHECK(max_talk_start(&s_feed.talk, agent("b"), false, 3000) == MAX_TALK_DO_BEGIN);
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_TALK && sc.talk == &s_feed.talk);
-    // Talk takes no page, step or next tap.
+    // Talk takes no page or step.
     CHECK(!max_feed_open(&s_feed, "a") && !strcmp(s_feed.page_agent, "b"));
-    CHECK(!max_feed_step(&s_feed, +1));
-    CHECK(!max_feed_goto(&s_feed, "c") && !strcmp(s_feed.page_agent, "b"));
+    CHECK(!max_feed_step(&s_feed, +1) && !strcmp(s_feed.page_agent, "b"));
 }
 
-// ---- M4: the Done recap's scroll (frame 07) ---------------------------------------------------------------
+// ---- M4: the recap's scroll (frame 07) --------------------------------------------------------------------
 
 // a, b and c listed, a's turn done with a recap, and a's page open.
 static void recap_open(void)
@@ -940,31 +967,58 @@ static void recap_open(void)
     CHECK(screen().kind == MAX_SCREEN_AGENT && screen().recap_scroll == 0);
 }
 
-// The scroll moves in whole rows of 48 px from where the drag began, held to 0..rows - 4, on the page's own agent.
+// The scroll moves in whole rows of 54 px from where the drag began, held to 0..rows - 5 (five in the box, #5975), on
+// the page's own agent.
 static void test_recap_drag(void)
 {
     recap_open();
-    CHECK(!max_feed_recap_drag(&s_feed, "b", true, 96, 10));
+    CHECK(!max_feed_recap_drag(&s_feed, "b", true, 108, 10));
     CHECK(screen().recap_scroll == 0);
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, 96, 10));
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 108, 10));
     CHECK(screen().recap_scroll == 2);
-    CHECK(!max_feed_recap_drag(&s_feed, "a", false, 100, 10));   // still two rows from the start
-    CHECK(max_feed_recap_drag(&s_feed, "a", false, 48 * 20, 10));
-    CHECK(screen().recap_scroll == 6);
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, -144, 10));   // a new drag starts from 6
+    CHECK(!max_feed_recap_drag(&s_feed, "a", false, 161, 10));   // still two rows from the start
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, 162, 10));
     CHECK(screen().recap_scroll == 3);
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, 54 * 20, 10));
+    CHECK(screen().recap_scroll == 5);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, -162, 10));   // a new drag starts from 5
+    CHECK(screen().recap_scroll == 2);
     CHECK(max_feed_recap_drag(&s_feed, "a", false, -999, 10));
     CHECK(screen().recap_scroll == 0);
-    CHECK(!max_feed_recap_drag(&s_feed, "a", true, 96, 4));   // four rows fit: nothing to scroll
+    CHECK(!max_feed_recap_drag(&s_feed, "a", true, 108, 5));   // five rows fit: nothing to scroll
     CHECK(screen().recap_scroll == 0);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 108, 6));    // a sixth scrolls one
+    CHECK(screen().recap_scroll == 1);
 }
 
 // a's page scrolled two rows down.
 static void recap_scrolled(void)
 {
     recap_open();
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, 96, 10));
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 108, 10));
     CHECK(screen().recap_scroll == 2);
+}
+
+// The page turns to Failed, or to Resting, with the same recap: the box stays where it was, a drag under way goes on
+// from there, and the next one starts there (#5975).
+static void test_recap_scroll_survives_a_settled_turn(void)
+{
+    recap_scrolled();
+    max_feed_turn(&s_feed, "a", "error", "", 0, 4000);
+    CHECK(screen().cell_state[0] == MAX_STATE_FAILED && screen().recap_scroll == 2);
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, 162, 10));
+    CHECK(screen().recap_scroll == 3);
+
+    // Done to Resting: a question asked and answered since, then the library's idle row.
+    recap_scrolled();
+    max_feed_question(&s_feed, "a", "q1", "Ship it?");
+    CHECK(screen().cell_state[0] == MAX_STATE_NEEDS);
+    max_feed_question_close(&s_feed, "a", "q1");
+    const pro_library_row_t idle = {.id = "a", .name = "a", .engine = "claude", .machine = "", .status = "idle"};
+    max_feed_library(&s_feed, &idle, 1, 0, 1, 5000);
+    CHECK(screen().cell_state[0] == MAX_STATE_RESTING && screen().recap_scroll == 2);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 54, 10));
+    CHECK(screen().recap_scroll == 3);
 }
 
 // A new recap, a new turn or another page starts the box at its top.
@@ -980,10 +1034,6 @@ static void test_recap_scroll_resets(void)
 
     recap_scrolled();
     CHECK(!strcmp(step(+1), "b"));
-    CHECK(screen().recap_scroll == 0);
-
-    recap_scrolled();
-    CHECK(max_feed_goto(&s_feed, "c"));
     CHECK(screen().recap_scroll == 0);
 
     recap_scrolled();
@@ -1019,13 +1069,13 @@ static void needs_fresh(void)
     max_feed_init(&s_feed, &s_model);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, 1000);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     C2 = need_("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false);
     C3 = need_("c3", "a4", HT_NEED_CARD, HT_NEED_VOICE, true);
 }
 
-static bool feed(int n, const ht_need_t *rows, uint32_t t) { return max_feed_needs(&s_feed, rows, n, n, t); }
+static bool feed(int n, const ht_need_t *rows, uint32_t t) { return max_feed_needs(&s_feed, rows, n, t); }
 static bool tick(uint32_t t) { return max_feed_card_tick(&s_feed, t); }
 static bool card_up(void) { return screen().kind == MAX_SCREEN_CARD; }
 static const char *page_id(void)
@@ -1049,11 +1099,12 @@ static const char *held_text(const char *id)
     return NULL;
 }
 
-// The Pro's card and the view lay the letter out alike: the Max's 48 px lines in a 5-line window, 4 under a line.
+// The Pro's card and the view lay the letter out alike: the Max's 48 px lines in a 7-line window, 6 under a line
+// (#5480: one more than #5458's six, in the column the smaller buttons leave).
 static void test_card_letter_geometry(void)
 {
-    CHECK(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 240 && HT_NEEDS_WINDOW_LINE == 192);
-    CHECK(ht_needs_scroll_end(10, HT_NEEDS_WINDOW) == 240);
+    CHECK(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 336 && HT_NEEDS_WINDOW_LINE == 288);
+    CHECK(ht_needs_scroll_end(10, HT_NEEDS_WINDOW) == 144);
 }
 
 // take_and_guards: a row takes the glass at the tick once the quiet after the last touch ends; a finger and Talk hold it.
@@ -1094,8 +1145,8 @@ static void test_card_take_and_guards(void)
         CHECK(tick(1000) && card_up());
         CHECK(max_feed_reply(&s_feed, "c3", false, 1700) == MAX_TALK_DO_BEGIN);
         if (g == 0) {
-            max_feed_needs_on(&s_feed, false, false);
-            max_feed_needs_on(&s_feed, true, true);
+            max_feed_needs_on(&s_feed, false, false, false);
+            max_feed_needs_on(&s_feed, true, true, false);
             CHECK(s_feed.talk.phase == MAX_TALK_IDLE && s_feed.talk.begin_pending && !s_feed.card.replying);
         } else {
             max_feed_talk_begun(&s_feed, true, 1710);
@@ -1117,8 +1168,8 @@ static void test_card_ring_returns_true(void)
     needs_fresh();
     ht_need_t r = C1;
     r.ring = true;
-    CHECK(max_feed_needs(&s_feed, &r, 1, 1, 1000));
-    CHECK(!max_feed_needs(&s_feed, &C1, 1, 1, 2000));
+    CHECK(max_feed_needs(&s_feed, &r, 1, 1000));
+    CHECK(!max_feed_needs(&s_feed, &C1, 1, 2000));
 }
 
 // row_gone_closes: a row that may take the screen stands in the place of the page's; with none, the card closes to the
@@ -1136,6 +1187,34 @@ static void test_card_row_gone_closes(void)
     CHECK(sc.kind == MAX_SCREEN_AGENT && sc.cell[0] == agent("a2"));
 }
 
+// #5508: a needs row and a whole text keep the daemon's cut "…", as the Pro's card does (#5498), not the recap line's
+// " +", a whole text at its full 959 B too. (A cut inside a letter: test_card_text_959_bytes.)
+static bool ends_with(const char *s, const char *tail)
+{
+    const size_t n = strlen(s), m = strlen(tail);
+    return n >= m && !strcmp(s + n - m, tail);
+}
+static void test_card_keeps_the_cut_ellipsis(void)
+{
+    needs_fresh();
+    ht_need_t row = C1;
+    // "Chọn cách nào · Gợi ý: giữ…", the daemon's line cut at a whole letter
+    snprintf(row.text, sizeof row.text, "%s", "Ch\xe1\xbb\x8dn c\xc3\xa1" "ch n\xc3\xa0o \xc2\xb7 G\xe1\xbb\xa3i \xc3\xbd: gi\xe1\xbb\xaf\xe2\x80\xa6");
+    feed(1, &row, 1000);
+    CHECK(ends_with(s_model.needs.row[0].text, "gi\xe1\xbb\xaf\xe2\x80\xa6") && !strstr(s_model.needs.row[0].text, " +"));
+    CHECK(tick(3000) && asks(3000) >= 1);
+    static char whole[HT_NEEDS_TEXT_BYTES];
+    memcpy(whole, "\xc3\xa1", 2);   // "á", then "ữ" to the cap: 2 + 318 x 3 + the "…" = 959 B
+    size_t len = 2;
+    for (int i = 0; i < 318; i++, len += 3) memcpy(whole + len, "\xe1\xbb\xaf", 3);
+    memcpy(whole + len, "\xe2\x80\xa6", 3);
+    whole[len + 3] = 0;
+    CHECK(strlen(whole) == 959);
+    max_feed_needs_text(&s_feed, "c1", whole);
+    const char *held = held_text("c1");
+    CHECK(held && !strcmp(held, whole));   // every byte kept, and its "…"
+}
+
 // needs_off, welcome_without_needs: the card, the rows and the texts go, and a late frame brings none back.
 static void test_card_needs_off(void)
 {
@@ -1145,7 +1224,7 @@ static void test_card_needs_off(void)
     max_feed_needs_text(&s_feed, "c1", "The whole text.");
     CHECK(held_text("c1"));
     const uint32_t rev = s_model.revision;
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 0 && s_model.needs.count == 0 && no_slots());
     CHECK(s_model.revision != rev && !s_feed.card.up);
@@ -1173,7 +1252,7 @@ static void test_card_link_down_forgets_rows(void)
     CHECK(s_feed.dropped && s_model.revision != rev);
     CHECK(asks(1900) == 0 && asks(5000) == 0);
     max_feed_touch(&s_feed, false, 1900);
-    max_feed_needs_on(&s_feed, true, true);   // the next welcome, before the link
+    max_feed_needs_on(&s_feed, true, true, false);   // the next welcome, before the link
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, 6000);
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !tick(9000) && !card_up());
@@ -1188,7 +1267,7 @@ static void test_card_relink_rows_quiet(void)
     r.ring = true;
     CHECK(feed(1, &r, 1000) && tick(1000));
     max_feed_link(&s_feed, false);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, 2000);
     r.ring = r.take = false;
@@ -1363,7 +1442,7 @@ static void test_card_waiting_count(void)
     CHECK(sc.kind == MAX_SCREEN_AGENT && sc.waiting == 0);
     // Rows held while Not connected shows: no bell there.
     max_feed_init(&s_feed, &s_model);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){C1}, 1000);
     sc = screen();
     CHECK(sc.kind == MAX_SCREEN_UNLINKED && s_model.needs.count == 1 && sc.waiting == 0);
@@ -1558,12 +1637,12 @@ static void test_needs_off_no_toast_no_bell_no_chime(void)
     needs_fresh();
     max_feed_touch(&s_feed, true, 1000);
     CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1"));
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     max_screen_t sc = screen();
     CHECK(!sc.toast && sc.waiting == 0);
     const bool rang = feed(1, (ht_need_t[]){rung(C1)}, 1200);
     CHECK(!rang && !max_feed_chime(&s_feed, rang, false, false, 1200));
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){C1}, 1300);   // the rows again, with no ring
     CHECK(!screen().toast);
     // The link drops under the toast; the resync's rows come back with none.
@@ -1571,7 +1650,7 @@ static void test_needs_off_no_toast_no_bell_no_chime(void)
     max_feed_touch(&s_feed, true, 1000);
     CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1"));
     max_feed_link(&s_feed, false);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, 1200);
     feed(1, (ht_need_t[]){C1}, 1300);
@@ -1628,7 +1707,7 @@ static void test_cell_need_row(void)
     for (int k = 0; k < MAX_PER_PAGE; k++) CHECK(!sc.cell_need[k]);
     max_feed_back(&s_feed);
     // Needs off: every cell is M2's.
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.cell_state[0] == MAX_STATE_NEEDS);
     for (int k = 0; k < MAX_PER_PAGE; k++) CHECK(!sc.cell_need[k]);
@@ -1714,6 +1793,40 @@ static void test_card_x_aside(void)
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 1);
 }
 
+// Dismiss (#5921) drops the question, as the Pro's ✕ (POD_A_NEED_IGNORE): the row leaves the list and needs.ignore goes
+// with its id. An older daemon, whose welcome does not name needsIgnore, keeps the row: the card only sets it aside.
+static void test_card_dismiss(void)
+{
+    needs_fresh();
+    max_feed_needs_on(&s_feed, true, true, true);   // the welcome names needsIgnore
+    feed(2, (ht_need_t[]){C1, C3}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && !strcmp(page_id(), "c1"));
+    CHECK(!act(POD_A_NEED_IGNORE, "c1", T_TAKE + 699) && card_up());   // the dead time
+    CHECK(act(POD_A_NEED_IGNORE, "c1", T_TAKE + 700) && out_is(POD_FX_NEEDS_IGNORE, "", "c1"));
+    CHECK(s_model.needs.count == 1 && !strcmp(s_model.needs.row[0].id, "c3"));
+
+    card_two();   // needs_fresh's welcome names no needsIgnore
+    CHECK(act(POD_A_NEED_IGNORE, "c1", T_TAKE + 700) && s_out.fx == POD_FX_NONE && !s_feed.card.up);
+    CHECK(s_model.needs.count == 2 && s_model.needs.row[0].state == HT_NEED_ASIDE);
+}
+
+// < (#5921) leaves the card for the Apps page: the question waits again, as ✕ left it, and Apps opens over what was
+// under the card, an agent's page too.
+static void test_card_back_to_apps(void)
+{
+    needs_fresh();
+    CHECK(max_feed_open(&s_feed, "a3"));
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up());
+    CHECK(!max_feed_card_back(&s_feed, "c1", T_TAKE + 699) && card_up());   // the dead time
+    CHECK(max_feed_card_back(&s_feed, "c1", T_TAKE + 700) && !s_feed.card.up);
+    CHECK(s_model.needs.row[0].state == HT_NEED_ASIDE && screen().kind == MAX_SCREEN_APPS);
+    CHECK(!max_feed_card_back(&s_feed, "c1", T_TAKE + 710));   // the frame drawn before: nothing more
+    max_feed_back(&s_feed);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 1);
+}
+
 // A tap on the frame drawn before the card closed: the next frame no longer shows the card, so its ✕, letter and
 // Clarify (and the Clarify's mark, done under a second lock) do nothing, as a Reply does nothing (max_feed_reply).
 static void test_card_stale_tap_after_close(void)
@@ -1767,7 +1880,7 @@ static void test_card_turn(void)
 {
     card_two();
     CHECK(max_feed_card_turn(&s_feed, +1, T_TAKE + 1000));
-    CHECK(card_up() && !strcmp(page_id(), "c3") && s_model.needs.index == 1 && s_model.needs.total == 2);
+    CHECK(card_up() && !strcmp(page_id(), "c3") && s_model.needs.index == 1);
     const uint32_t rev = s_model.revision;
     CHECK(!max_feed_card_turn(&s_feed, +1, T_TAKE + 1100) && !strcmp(page_id(), "c3") && s_model.revision == rev);
     CHECK(max_feed_card_turn(&s_feed, -1, T_TAKE + 1200) && !strcmp(page_id(), "c1"));
@@ -1775,23 +1888,23 @@ static void test_card_turn(void)
     CHECK(!max_feed_card_turn(&s_feed, +1, T_TAKE + 1400) && screen().kind == MAX_SCREEN_OVERVIEW);
 }
 
-// drag_scrolls: the letter follows the finger from where the drag began, held to its end: 10 lines of 48 px in the
-// 240 px window, or the 192 px one under the card's line.
+// drag_scrolls: the letter follows the finger from where the drag began, held to its end: 20 lines of 48 px in the
+// 336 px window, or the 288 px one under the card's line (#5480).
 static void test_card_drag_scrolls(void)
 {
     const uint32_t t = T_TAKE + 1000;
     card_short();
     const ht_need_t *p = ht_needs_page(&s_model.needs);
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 100, 10, t) && p->scroll == 100);
-    CHECK(max_feed_card_drag(&s_feed, "c1", false, 1000, 10, t) && p->scroll == 240);
-    CHECK(max_feed_card_drag(&s_feed, "c1", false, -1000, 10, t) && p->scroll == 0);
-    CHECK(max_feed_card_drag(&s_feed, "c1", false, 60, 10, t) && p->scroll == 60);   // from the drag's start, not the last move
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, -10, 10, t) && p->scroll == 50);   // a new drag starts where it stopped
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 100, 20, t) && p->scroll == 100);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, 1000, 20, t) && p->scroll == 624);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, -1000, 20, t) && p->scroll == 0);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, 60, 20, t) && p->scroll == 60);   // from the drag's start, not the last move
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, -10, 20, t) && p->scroll == 50);   // a new drag starts where it stopped
     strcpy(s_model.needs.line_id, "c1");
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, t) && p->scroll == 288);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 20, t) && p->scroll == 672);
     // A row that is not the page any more scrolls nothing.
     card_two();
-    CHECK(!max_feed_card_drag(&s_feed, "c3", true, 100, 10, t));
+    CHECK(!max_feed_card_drag(&s_feed, "c3", true, 100, 20, t));
     CHECK(s_model.needs.row[0].scroll == 0 && s_model.needs.row[1].scroll == 0);
 }
 
@@ -1879,6 +1992,79 @@ static void test_clarify_fast_answer(void)
     CHECK(agent_page("a2") && s_model.revision == rev && !s_model.needs.line_id[0]);
 }
 
+// Claude Code's usage-limit menu (#5326) on its own card, linked, past the dead time.
+static ht_need_t menu_row(void)
+{
+    ht_need_t u = need_("u1", "a2", HT_NEED_PANE, HT_NEED_PICK, true);
+    static const char *const labels[] = {"Stop and wait", "Wait, then continue", "Upgrade"};
+    for (int i = 0; i < 3; i++) {
+        u.opt[i].key = (uint8_t)i;
+        strcpy(u.opt[i].label, labels[i]);
+    }
+    u.opts = 3;
+    return u;
+}
+static void menu_card(void)
+{
+    needs_fresh();
+    feed(1, (ht_need_t[]){menu_row()}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && !strcmp(page_id(), "u1"));
+}
+
+// menu_pick_then_send: a choice's tap is picked on the glass and sends nothing; Send gives needs.pick's effect for the
+// row and the key picked, marked on its way, and a second Send while it is does nothing. The list that answers frees
+// Send and words the row; its pick is gone.
+static void test_menu_pick_then_send(void)
+{
+    menu_card();
+    CHECK(!act(POD_A_NEED_SEND, "u1", T_TAKE + 699) && s_out.fx == POD_FX_NONE);   // the dead time
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 1, T_TAKE + 699));
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 700) && s_out.fx == POD_FX_NONE);    // nothing picked: nothing sent
+    uint32_t rev = s_model.revision;
+    CHECK(max_feed_card_pick(&s_feed, "u1", 1, T_TAKE + 700));
+    CHECK(s_model.needs.row[0].pick == 2 && !s_model.needs.sending[0] && s_model.revision != rev && card_up());
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 3, T_TAKE + 710) && s_model.needs.row[0].pick == 2);   // no 4th choice
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 720) && out_is(POD_FX_NEEDS_PICK, "wait", "u1"));
+    CHECK(!strcmp(s_model.needs.sending, "u1") && s_model.needs.sending_kind == HT_NEED_PICK);
+    rev = s_model.revision;
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 800) && s_out.fx == POD_FX_NONE);   // on its way: nothing
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 0, T_TAKE + 800) && s_model.needs.row[0].pick == 2);
+    CHECK(s_model.revision == rev);
+    max_feed_pick_sent(&s_feed, "u1", true);   // its frame went: the next list answers it
+    ht_need_t answered = menu_row();
+    strcpy(answered.text, "Upgrade on your computer.");
+    feed(1, (ht_need_t[]){answered}, T_TAKE + 900);
+    CHECK(!s_model.needs.sending[0] && s_model.needs.row[0].pick == 0 && card_up());
+    CHECK(!strcmp(s_model.needs.row[0].text, "Upgrade on your computer."));
+}
+
+// menu_unsent: a Send that did not go out leaves nothing on its way and keeps the pick, Send on again for it, though a
+// list came while it waited on the link (review L1: marked, a list, then the send fails).
+static void test_menu_unsent(void)
+{
+    menu_card();
+    CHECK(max_feed_card_pick(&s_feed, "u1", 2, T_TAKE + 700));
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 720) && out_is(POD_FX_NEEDS_PICK, "upgrade", "u1"));
+    feed(1, (ht_need_t[]){menu_row()}, T_TAKE + 740);
+    CHECK(!strcmp(s_model.needs.sending, "u1") && s_model.needs.row[0].pick == 3);
+    const uint32_t rev = s_model.revision;
+    max_feed_pick_sent(&s_feed, "u1", false);
+    CHECK(!s_model.needs.sending[0] && s_model.needs.row[0].pick == 3 && s_model.revision != rev && card_up());
+    CHECK(act(POD_A_NEED_SEND, "u1", T_TAKE + 800) && out_is(POD_FX_NEEDS_PICK, "upgrade", "u1"));
+}
+
+// A choice drawn for a page that is not the page any more, or under a closed card, picks nothing.
+static void test_menu_stale_pick(void)
+{
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, menu_row()}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && !strcmp(page_id(), "c1"));
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 0, T_TAKE + 700) && s_model.needs.row[1].pick == 0);
+    menu_card();
+    CHECK(act(POD_A_NEED_ASIDE, "u1", T_TAKE + 700) && !s_feed.card.up);
+    CHECK(!max_feed_card_pick(&s_feed, "u1", 0, T_TAKE + 710) && s_model.needs.row[0].pick == 0);
+}
+
 // clarify_focus_moves_nothing: the row goes and the card closes with it; the answer still shows the agent, unless the
 // person touched the glass since.
 static void test_clarify_after_glass_moved(void)
@@ -1906,7 +2092,7 @@ static void test_link_down_ends_the_clarify(void)
     max_feed_link(&s_feed, false);
     CHECK(screen().kind == MAX_SCREEN_UNLINKED && !s_feed.card.up && !s_feed.card.clarify_request[0]);
     CHECK(!s_model.needs.sending[0]);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, T_TAKE + 1000);
     feed(1, (ht_need_t[]){C2}, T_TAKE + 1000);
@@ -1969,7 +2155,7 @@ static void late_result_moves_nothing(uint32_t t)
     CHECK(s_model.needs.index == index && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
 }
 
-// reply_tap: Reply opens Talk with the card quoted, for the agent the card names; the card stays up under it, replying.
+// reply_tap: Reply opens Talk for the agent the card names, with its app for the header (#5921); the card stays up under it, replying.
 // Not in the dead time of a card that came by itself, not for a row that is no longer the page, not from a closed card.
 static void test_reply_up(void)
 {
@@ -1979,7 +2165,7 @@ static void test_reply_up(void)
     CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_TALK && sc.talk == &s_feed.talk);
-    CHECK(!strcmp(s_feed.talk.reply, "c1") && !strcmp(s_feed.talk.quote, "Ship it?"));
+    CHECK(!strcmp(s_feed.talk.reply, "c1") && !strcmp(s_feed.talk.host, agent("a2")->host));
     const max_talk_t *t = &s_feed.talk;
     CHECK(!strcmp(t->agent, "a2") && !strcmp(t->name, "Beta") && !strcmp(t->engine, "codex"));
     CHECK(s_feed.talk.phase == MAX_TALK_STARTING && s_feed.talk.begin_pending);
@@ -2117,11 +2303,11 @@ static void test_reply_notice_drag(void)
     const ht_need_t *p = ht_needs_page(&s_model.needs);
     const char *line = max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_REPLY + 100);
     CHECK(line && !strcmp(line, "Can't talk right now"));
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, T_REPLY + 100) && p->scroll == 288);
-    // Its 3 s over: no line, the 240 px window.
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 20, T_REPLY + 100) && p->scroll == 672);
+    // Its 3 s over: no line, the 336 px window.
     const uint32_t over = T_REPLY + 10 + MAX_TALK_NOTICE_MS;
     CHECK(!max_feed_card_line(&s_model.needs, p, &s_feed.talk, over));
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 0, 10, over) && p->scroll == 240);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 0, 20, over) && p->scroll == 624);
     // The daemon's line wins over the notice.
     strcpy(s_model.needs.line_id, "c1");
     strcpy(s_model.needs.line, "Not sent. Try again.");
@@ -2134,7 +2320,7 @@ static void test_reply_notice_drag(void)
     p = ht_needs_page(&s_model.needs);
     line = max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_REPLY);
     CHECK(line && !strcmp(line, "Still sending the last message"));
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, T_REPLY) && p->scroll == 288);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 20, T_REPLY) && p->scroll == 672);
 
     // A page Talk whose voice ended with a notice, then the card takes the glass within its 3 s: not the card's line.
     needs_fresh();
@@ -2148,7 +2334,7 @@ static void test_reply_notice_drag(void)
     CHECK(tick(T_TAKE) && card_up());
     p = ht_needs_page(&s_model.needs);
     CHECK(!max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_TAKE + 100));
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, T_TAKE + 100) && p->scroll == 240);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 20, T_TAKE + 100) && p->scroll == 624);
 }
 
 // reached_follows: the words reached the agent: its page, Talk down first. An agent the list does not hold has no page:
@@ -2198,7 +2384,7 @@ static void test_link_down_ends_the_reply(void)
     max_feed_link(&s_feed, false);
     CHECK(screen().kind == MAX_SCREEN_UNLINKED && !s_feed.card.up && !s_feed.card.replying);
     CHECK(!s_feed.card.reply_sending && s_feed.talk.phase == MAX_TALK_IDLE && !s_model.needs.sending[0]);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, T_REPLY + 1500);
     feed(1, (ht_need_t[]){C2}, T_REPLY + 1500);
@@ -2213,7 +2399,7 @@ static void test_link_down_ends_the_reply(void)
 static void test_needs_off_ends_the_reply(void)
 {
     reply_listening();
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !s_feed.card.up && !s_feed.card.replying);
     CHECK(s_feed.talk.phase == MAX_TALK_IDLE && !s_model.needs.sending[0]);
     CHECK(max_feed_talk_tap(&s_feed, false, false, T_REPLY + 600) == MAX_TALK_DO_NOTHING);
@@ -2224,7 +2410,7 @@ static void test_needs_off_ends_the_reply(void)
     // Its begin still on the way: the begin opens the voice, and the step after it ends it.
     card_short();
     CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
     CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 5) == MAX_TALK_DO_NOTHING);   // the begin owns it
     max_feed_talk_begun(&s_feed, true, T_REPLY + 10);
@@ -2234,7 +2420,7 @@ static void test_needs_off_ends_the_reply(void)
 
     // Sent: the words are on their way; the reached result shows the agent's page.
     reply_sent();
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     CHECK(screen().kind == MAX_SCREEN_TALK && s_feed.talk.phase == MAX_TALK_SENDING && s_feed.card.replying);
     const max_voice_t sending = {.open = true, .waiting = true};
     CHECK(max_feed_talk_tick(&s_feed, &sending, T_REPLY + 1500) == MAX_TALK_DO_NOTHING);
@@ -2270,8 +2456,8 @@ static void test_openers_refuse_under_talk(void)
     // A Reply's begin still on its way after needs off took its Talk down: Talk is idle, the begin is not.
     card_short();
     CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
-    max_feed_needs_on(&s_feed, false, false);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, false, false, false);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){C2}, T_REPLY + 5);
     CHECK(s_feed.talk.phase == MAX_TALK_IDLE && s_feed.talk.begin_pending && screen().waiting == 1);
     CHECK(!max_feed_toast_open(&s_feed, "c2", T_REPLY + 6));
@@ -2429,7 +2615,7 @@ static void test_update_failed_brings_back(void)
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_AGENT && sc.cell[0] == agent("a1") && !sc.update);
     CHECK(notice_shows(MAX_UPDATE_FAILED) && sc.notice_bad && !s_feed.update.held && !s_feed.update.on);
-    CHECK(max_feed_edge(&s_feed, t) <= MAX_UPDATE_NOTICE_MS && max_feed_edge(&s_feed, t + 2000) <= 1000);
+    CHECK(max_feed_edge(&s_feed, t) <= MAX_NOTICE_MS && max_feed_edge(&s_feed, t + 2000) <= 1000);
     tick(t + 2999);
     CHECK(notice_shows(MAX_UPDATE_FAILED));
     const uint32_t rev = s_model.revision;
@@ -2469,7 +2655,7 @@ static void test_updated_notice_once(void)
     max_feed_link(&s_feed, false);
     max_feed_update_confirmed(&s_feed, "0.1.0");
     tick(30000);
-    CHECK(notice_shows(NULL) && !s_feed.update.notice[0]);
+    CHECK(notice_shows(NULL) && !s_feed.notice.text[0]);
     max_feed_link(&s_feed, true);
     CHECK(tick(40000));
     CHECK(notice_shows("Updated to 0.1.0") && !screen().notice_bad);
@@ -2523,6 +2709,160 @@ static void test_talk_backed_out(void)
     CHECK(line && !strcmp(line, "Updating"));
 }
 
+// ---- the daemon's toast (cable `toast`, #5364): the notice's pill over any linked screen, never over the card or Talk --
+
+// It takes the pill for its 3 s on the Overview and an agent's page, and is never Talk's notice nor a voice failure.
+static void test_daemon_toast_shows_in_the_notice(void)
+{
+    fresh();
+    uint32_t rev = s_model.revision;
+    max_feed_toast(&s_feed, "Queued for a.", 2000);
+    CHECK(s_model.revision != rev && notice_shows("Queued for a.") && !screen().notice_bad);
+    CHECK(s_feed.talk.vfail == 0 && !s_feed.talk.notice_on);
+    CHECK(max_feed_edge(&s_feed, 2000) <= MAX_NOTICE_MS);
+    CHECK(max_feed_open(&s_feed, "a") && screen().kind == MAX_SCREEN_AGENT && notice_shows("Queued for a."));
+    tick(4999);
+    CHECK(notice_shows("Queued for a."));
+    rev = s_model.revision;
+    CHECK(tick(5000) && notice_shows(NULL) && s_model.revision != rev);
+    CHECK(s_feed.talk.vfail == 0);
+}
+
+// #5475: a person's action that did not go says "Not sent" in the pill at once, over the card too (the tap was on it),
+// for its 3 s: a daemon toast that comes meanwhile waits behind the card and does not take its place; a link drop ends it.
+static void test_action_not_sent_shows_at_once(void)
+{
+    card_short();
+    uint32_t rev = s_model.revision;
+    max_feed_notice(&s_feed, "Not sent", T_TAKE + 100);
+    CHECK(s_model.revision != rev && card_up() && notice_shows("Not sent") && !screen().notice_bad);
+    CHECK(s_feed.talk.vfail == 0 && !s_feed.talk.notice_on);
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE + 150);
+    tick(T_TAKE + 200);
+    CHECK(card_up() && notice_shows("Not sent"));
+    tick(T_TAKE + 3099);
+    CHECK(notice_shows("Not sent"));
+    tick(T_TAKE + 3100);
+    CHECK(notice_shows(NULL));
+    // With no card, a daemon toast meanwhile waits out the 3 s, then takes the pill.
+    fresh();
+    max_feed_notice(&s_feed, "Not sent", 2000);
+    max_feed_toast(&s_feed, "Queued for a.", 2100);
+    CHECK(notice_shows("Not sent"));
+    tick(4999);
+    CHECK(notice_shows("Not sent"));
+    tick(5000);
+    CHECK(notice_shows("Queued for a."));
+    fresh();
+    max_feed_notice(&s_feed, "Not sent", 2000);
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    CHECK(notice_shows(NULL));
+}
+
+// A card up holds it, in no pill; the tick after the card closes shows it for its 3 s.
+static void test_daemon_toast_waits_behind_the_card(void)
+{
+    card_short();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE + 100);
+    tick(T_TAKE + 200);
+    CHECK(card_up() && notice_shows(NULL));
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 700) && !s_feed.card.up);
+    const uint32_t rev = s_model.revision;
+    CHECK(tick(T_TAKE + 800) && notice_shows("Sent to a2.") && s_model.revision != rev);
+    tick(T_TAKE + 3799);
+    CHECK(notice_shows("Sent to a2."));
+    tick(T_TAKE + 3800);
+    CHECK(notice_shows(NULL));
+}
+
+// Talk holds it the same way, until Talk is over; a cancel moves no voice failure.
+static void test_daemon_toast_waits_behind_talk(void)
+{
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    listening("a", 3000);
+    max_feed_toast(&s_feed, "Queued for a.", 3100);
+    tick(3200);
+    CHECK(screen().kind == MAX_SCREEN_TALK && notice_shows(NULL));
+    const uint32_t vfail = s_feed.talk.vfail;
+    CHECK(max_feed_talk_tap(&s_feed, true, false, 3300) == MAX_TALK_DO_CANCEL);
+    CHECK(tick(3400) && notice_shows("Queued for a.") && s_feed.talk.vfail == vfail);
+}
+
+// One slot: a newer toast replaces the one waiting, which never shows. One that waited past 10 s is dropped.
+static void test_daemon_toast_newest_waits_stale_goes(void)
+{
+    card_short();
+    max_feed_toast(&s_feed, "Queued for a2.", T_TAKE + 100);
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE + 200);
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 700));
+    tick(T_TAKE + 700);
+    CHECK(notice_shows("Sent to a2."));
+    tick(T_TAKE + 3700);
+    CHECK(notice_shows(NULL));
+    tick(T_TAKE + 3800);
+    CHECK(notice_shows(NULL));
+    card_short();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE);
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 10000));   // ten seconds waiting: still shown
+    tick(T_TAKE + 10000);
+    CHECK(notice_shows("Sent to a2."));
+    card_short();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE);
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 10001));   // past it: dropped
+    tick(T_TAKE + 10001);
+    CHECK(notice_shows(NULL));
+    tick(T_TAKE + 11000);
+    CHECK(notice_shows(NULL));
+}
+
+// A toast already in the pill ends when the card or Talk takes the glass after it; an update's notice stays over them.
+static void test_daemon_toast_in_the_pill_ends_under_a_card_or_talk(void)
+{
+    needs_fresh();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE - 100);
+    CHECK(notice_shows("Sent to a2."));
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && notice_shows(NULL));
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    max_feed_toast(&s_feed, "Queued for a.", 3000);
+    CHECK(notice_shows("Queued for a."));
+    listening("a", 3100);
+    tick(3200);
+    CHECK(screen().kind == MAX_SCREEN_TALK && notice_shows(NULL));
+    needs_fresh();
+    max_feed_update_failed(&s_feed, T_TAKE - 100);
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && notice_shows(MAX_UPDATE_FAILED));
+}
+
+// The update screen owns the glass: no pill over it. A drop forgets a toast, waiting or in the pill (the update's
+// notices stay for the relink, test_failed_while_unlinked).
+static void test_daemon_toast_not_over_the_update_nor_after_a_drop(void)
+{
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    max_feed_toast(&s_feed, "Queued for a.", 2000);
+    tick(2100);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_UPDATE && !sc.notice);
+    card_short();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE + 100);
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    tick(T_TAKE + 200);
+    CHECK(screen().kind == MAX_SCREEN_EMPTY && notice_shows(NULL));
+    fresh();
+    max_feed_toast(&s_feed, "Queued for a.", 2000);
+    CHECK(notice_shows("Queued for a."));
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    tick(2100);
+    CHECK(notice_shows(NULL));
+}
+
 // ---- M4: the bell's done entries (decisions 7 and 8) ------------------------------------------------------
 
 static void done_entry(const char *id, uint32_t at) { pod_model_unread_add(&s_model, id, id, "Fixed it.", 12, at); }
@@ -2535,11 +2875,11 @@ static void test_bell_counts_done_entries(void)
     CHECK(screen().waiting == 1);
     done_entry("zz", 2100);   // not listed
     CHECK(screen().waiting == 1);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){need_("w1", "b", HT_NEED_CARD, HT_NEED_VOICE, false)}, 2200);
     done_entry("b", 2300);   // its row lists it
     CHECK(screen().waiting == 2);
-    max_feed_needs_on(&s_feed, false, false);   // the row went: b's entry counts
+    max_feed_needs_on(&s_feed, false, false, false);   // the row went: b's entry counts
     CHECK(screen().waiting == 2);
     max_feed_question(&s_feed, "c", "r1", "Which?");
     done_entry("c", 2400);   // c needs you: its cell opens what it asks
@@ -2611,7 +2951,7 @@ static void test_page_reads_its_entry(void)
     CHECK(s_model.revision != rev);   // the read's own (pod_model_unread_read drops the entry)
     const uint32_t read = s_model.revision;
     CHECK(agent_page("a") && s_model.revision == read);   // once: nothing is left to read
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){need_("c1", "b", HT_NEED_CARD, HT_NEED_VOICE, true)}, T_TAKE);
     CHECK(tick(T_TAKE) && card_up());
     done_entry("a", T_TAKE + 100);
@@ -2871,9 +3211,9 @@ static void test_apps_pick(void)
     CHECK(max_feed_turn_page(&s_feed, +1) && s_feed.page == 1);
     apps_of_one(9, "");
     CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_turn(&s_feed, +1));
-    CHECK(max_feed_apps_pick(&s_feed));
+    CHECK(max_feed_apps_pick(&s_feed, "a7"));
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW && s_feed.page == 0 && !s_feed.apps_open);
-    CHECK(!max_feed_apps_pick(&s_feed));
+    CHECK(!max_feed_apps_pick(&s_feed, "a7"));
 }
 
 // Review Focus 2: a list that shrinks under the page moves it to its last page, and Shown follows the new list.
@@ -2915,6 +3255,380 @@ static void test_apps_back_after_a_failed_update(void)
     CHECK(notice_shows(MAX_UPDATE_FAILED) && sc.notice_bad);
 }
 
+// ---- Choose a tab (#5922) -------------------------------------------------------------------------------------------
+
+// A tab of the swarms frame: its id, its name and its members (agentIds), or, with none, the agent count alone, as a
+// frame past the cable's 8 KB that dropped the other tabs' agentIds.
+typedef struct { const char *id, *name; const char *ids[8]; int agents; } tab_row_t;
+
+static void swarms_of(const tab_row_t *tabs, int n, const char *selected)
+{
+    static cable_swarm_t items[SWARMS_MAX];
+    static cable_swarm_members_t members;
+    memset(&members, 0, sizeof members);
+    for (int i = 0; i < n; i++) {
+        memset(&items[i], 0, sizeof items[i]);
+        snprintf(items[i].id, sizeof items[i].id, "%s", tabs[i].id);
+        snprintf(items[i].name, sizeof items[i].name, "%s", tabs[i].name);
+        int k = 0;
+        for (; k < 8 && tabs[i].ids[k]; k++) snprintf(members.id[i][k], ID_MAX, "%s", tabs[i].ids[k]);
+        members.count[i] = (uint8_t)k;
+        items[i].agents = items[i].panes = k ? k : tabs[i].agents;
+    }
+    max_feed_swarms(&s_feed, items, n, &members, selected, NULL, 0);
+}
+
+// The window's tab (Leader: a, b, c, the daemon's list) and Mobile (d, e): the library's rows bring d and e, members
+// of a tab, into the model; d works.
+static const tab_row_t LEADER = {"t1", "Leader", {"a", "b", "c"}, 0}, MOBILE = {"t2", "Mobile", {"d", "e"}, 0},
+                       RESEARCH = {"t3", "Research", {"a"}, 0};
+
+static void two_tabs(void)
+{
+    fresh();   // a, b, c: the window's tab
+    swarms_of((const tab_row_t[]){LEADER, MOBILE}, 2, "t1");
+    const pro_library_row_t rows[] = {
+        {.id = "d", .name = "Dee", .engine = "claude", .machine = "", .status = "working", .age_s = 5},
+        {.id = "e", .name = "Eve", .engine = "codex", .machine = "", .status = "idle", .age_s = 50},
+        {.id = "z", .name = "Zed", .engine = "claude", .machine = "", .status = "working", .age_s = 5},
+    };
+    max_feed_library(&s_feed, rows, 3, 0, 3, 1500);
+    max_feed_turn(&s_feed, "b", "started", "", 0, 1600);
+}
+
+static bool tabs_on_glass(void) { return screen().kind == MAX_SCREEN_TABS; }
+
+// Tim on Apps: what an app pick does, then the picker with 2+ tabs; Shown on the frame's selected tab before any pick.
+// Each card: the tab's name, its count and its working agents.
+static void test_tabs_picker_with_two(void)
+{
+    two_tabs();
+    // A library row adds a tab's member, never another agent (the Overview's list stays the daemon's).
+    CHECK(agent("d") && agent("e") && !agent("z") && s_feed.order_n == 3);
+    CHECK(s_model.tab_count == 2);
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS));
+    CHECK(!s_feed.apps_open && tabs_on_glass());
+    const max_screen_t sc = screen();
+    CHECK(sc.tab_cards == 2 && sc.tab_shown_card == 0);
+    CHECK(!strcmp(sc.tab_card[0]->name, "Leader") && !strcmp(sc.tab_card[1]->name, "Mobile"));
+    CHECK(sc.tab_agents[0] == 3 && sc.tab_working[0] == 1 && sc.tab_agents[1] == 2 && sc.tab_working[1] == 1);
+    CHECK(!strcmp(max_screen_name(&sc), "tabs"));
+}
+
+// A pick lists that tab's agents, by need, under its name in the column (Tim's icon), counted over them; the computer
+// is told nothing (the feed has no send: max_app.c's tab_pick sends nothing).
+static void test_tabs_pick_lists_the_tab(void)
+{
+    two_tabs();
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS));
+    const uint32_t request = s_feed.sweep.request;
+    CHECK(!max_feed_tabs_pick(&s_feed, "nope") && tabs_on_glass());   // a tab that went: nothing changes
+    CHECK(max_feed_tabs_pick(&s_feed, "t2"));
+    CHECK(!s_feed.tabs_open && !strcmp(s_feed.tab, "t2") && s_feed.sweep.request == request);
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Mobile"));
+    CHECK(sc.agents == 2 && sc.working == 1 && sc.cells == 2);
+    CHECK(!strcmp(sc.cell[0]->id, "d") && !strcmp(sc.cell[1]->id, "e"));
+    CHECK(sc.column_tabs);
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    CHECK(max_feed_list(&s_feed, list, POD_AGENTS_MAX) == 2 && max_feed_pages(&s_feed) == 1);
+    // The window's own tab picked: its agents in the frame's order, by need.
+    CHECK(max_feed_tabs_open(&s_feed) && max_feed_tabs_pick(&s_feed, "t1"));
+    sc = screen();
+    CHECK(!strcmp(sc.app_name, "Leader") && sc.agents == 3 && sc.working == 1 && !strcmp(sc.cell[0]->id, "b"));
+    // Another app shown on the computer: its ring and its column; the pick stays for when Tim is shown again.
+    const pro_agent_row_t rows[] = {{.id = "a"}, {.id = "b"}, {.id = "c"}};
+    max_feed_agents(&s_feed, rows, 3, true, true, 2000);
+    orca_row("orca");
+    sc = screen();
+    CHECK(!strcmp(sc.app_name, "Orca") && !sc.column_tabs && !strcmp(s_feed.tab, "t1"));
+}
+
+// One tab: no picker, straight to its Overview; its column opens Apps. No window: the Overview as today.
+static void test_tabs_one_and_none(void)
+{
+    fresh();
+    swarms_of((const tab_row_t[]){LEADER}, 1, "t1");
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS));
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !strcmp(sc.app_name, "Leader") && !strcmp(s_feed.tab, "t1"));
+    CHECK(!sc.column_tabs && !max_feed_tabs_open(&s_feed) && max_feed_apps_open(&s_feed));
+    max_feed_back(&s_feed);
+    fresh();
+    CHECK(s_model.tab_count == 0);
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS));
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !strcmp(sc.app_name, "Tim") && !s_feed.tab[0] && !sc.column_tabs);
+}
+
+// Back: < on the picker goes to Apps; the column of a picked tab opens the picker, Shown on that tab.
+static void test_tabs_back_paths(void)
+{
+    two_tabs();
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS));
+    max_feed_back(&s_feed);
+    CHECK(!s_feed.tabs_open && s_feed.apps_open && screen().kind == MAX_SCREEN_APPS && s_feed.apps_page == 0);
+    max_feed_back(&s_feed);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !strcmp(screen().app_name, "Tim"));
+    CHECK(!max_feed_tabs_open(&s_feed));   // no tab picked: the column opens Apps
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    CHECK(max_feed_tabs_open(&s_feed) && tabs_on_glass() && screen().tab_shown_card == 1);
+    CHECK(!max_feed_tabs_open(&s_feed) && !max_feed_apps_open(&s_feed));   // already up
+    max_feed_back(&s_feed);
+    CHECK(screen().kind == MAX_SCREEN_APPS);
+    // Picking Tim again shows the picker, Shown on the picked tab.
+    CHECK(max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && tabs_on_glass() && screen().tab_shown_card == 1);
+}
+
+// The pick follows its tab by id: renamed, it shows the new name; gone from a later frame, the pick drops and the
+// Overview is the daemon's list again. Another app's pick drops it; so does a link drop.
+static void test_tabs_follow_by_id(void)
+{
+    two_tabs();
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    const tab_row_t phone = {"t2", "Phone", {"d", "e"}, 0};
+    swarms_of((const tab_row_t[]){phone, LEADER}, 2, "t1");
+    max_screen_t sc = screen();
+    CHECK(!strcmp(sc.app_name, "Phone") && sc.agents == 2 && !strcmp(s_feed.tab, "t2"));
+    swarms_of((const tab_row_t[]){LEADER, RESEARCH}, 2, "t1");
+    sc = screen();
+    CHECK(!s_feed.tab[0] && !strcmp(sc.app_name, "Tim") && sc.agents == 3 && !sc.column_tabs);
+    // Another app picked on Apps.
+    swarms_of((const tab_row_t[]){LEADER, MOBILE}, 2, "t1");
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, "orca") && !s_feed.tab[0] && !s_feed.tabs_open);
+    // A link drop, the picker up: both go, and the relink shows the Overview.
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    CHECK(max_feed_tabs_open(&s_feed));
+    max_feed_link(&s_feed, false);
+    CHECK(!s_feed.tab[0] && !s_feed.tabs_open && screen().kind == MAX_SCREEN_UNLINKED && s_model.tab_count == 0);
+    max_feed_link(&s_feed, true);
+    static const char *const ids[] = {"a", "b", "c"};
+    listed(ids, 3, 3000);
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !strcmp(sc.app_name, "Tim") && s_model.tab_count == 0);
+}
+
+// A tab whose agentIds the frame dropped shows its count, and lists what the model holds of it: nothing.
+static void test_tabs_without_ids(void)
+{
+    two_tabs();
+    const tab_row_t big = {"t9", "Big", {NULL}, 7};
+    swarms_of((const tab_row_t[]){LEADER, big}, 2, "t1");
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS));
+    max_screen_t sc = screen();
+    CHECK(sc.tab_cards == 2 && sc.tab_agents[1] == 7 && sc.tab_working[1] == 0);
+    CHECK(max_feed_tabs_pick(&s_feed, "t9"));
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_EMPTY && !strcmp(sc.app_name, "Big") && sc.agents == 0 && sc.column_tabs);
+    CHECK(max_feed_tabs_open(&s_feed) && tabs_on_glass());
+}
+
+// Another tab's members are held for their states alone: a summary of theirs files no bell entry, which would take one
+// of the bell's sixteen slots from an agent it counts. The picked tab's agents and the daemon's list file theirs.
+static void test_tabs_summary_of_another_tab_files_nothing(void)
+{
+    two_tabs();
+    max_feed_summary(&s_feed, "d", "Did it", "Fixed the bug.", NULL, false, POD_TIER_LIST, 3000);
+    CHECK(agent("d") && !pod_model_unread_find(&s_model, "d"));
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    max_feed_summary(&s_feed, "e", "Did it", "Fixed the bug.", NULL, false, POD_TIER_LIST, 3100);
+    max_feed_summary(&s_feed, "a", "Did it", "Fixed the bug.", NULL, false, POD_TIER_LIST, 3200);
+    CHECK(pod_model_unread_find(&s_model, "e") && pod_model_unread_find(&s_model, "a"));
+}
+
+// The window's tab with tiles: a member the frame names with no tile is not in the window, so neither the card's count
+// nor the pick's list holds it.
+static void test_tabs_card_counts_its_tiles(void)
+{
+    two_tabs();
+    static cable_swarm_t items[2];
+    static cable_swarm_members_t members;
+    static cable_tile_t tiles[3];
+    memset(items, 0, sizeof items);
+    memset(&members, 0, sizeof members);
+    memset(tiles, 0, sizeof tiles);
+    const char *leader[] = {"a", "b", "c", "e"};   // e: named, on no tile
+    snprintf(items[0].id, sizeof items[0].id, "t1");
+    snprintf(items[0].name, sizeof items[0].name, "Leader");
+    for (int k = 0; k < 4; k++) snprintf(members.id[0][k], ID_MAX, "%s", leader[k]);
+    members.count[0] = 4;
+    items[0].agents = items[0].panes = 3;
+    snprintf(items[1].id, sizeof items[1].id, "t2");
+    snprintf(items[1].name, sizeof items[1].name, "Mobile");
+    snprintf(members.id[1][0], ID_MAX, "d");
+    members.count[1] = 1;
+    items[1].agents = items[1].panes = 1;
+    for (int k = 0; k < 3; k++) {
+        tiles[k] = (cable_tile_t){.x1 = (int16_t)(k * 333), .y1 = 0, .x2 = (int16_t)(k * 333 + 333), .y2 = 1000};
+        snprintf(tiles[k].agent_id, ID_MAX, "%s", leader[k]);
+    }
+    max_feed_swarms(&s_feed, items, 2, &members, "t1", tiles, 3);
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS));
+    max_screen_t sc = screen();
+    CHECK(sc.tab_cards == 2 && sc.tab_agents[0] == 3);
+    CHECK(max_feed_tabs_pick(&s_feed, "t1"));
+    sc = screen();
+    CHECK(sc.agents == 3);
+}
+
+// A member the frame names before the list brings it is placed once the list or a library row holds it.
+static void test_tabs_follow_the_roster(void)
+{
+    lib_rows();
+    fresh();
+    CHECK(due(1000) && s_off == 0);   // the link's sweep, its first page out
+    max_feed_library_sent(&s_feed, true, 1000);
+    CHECK(!due(1050));
+    // A frame that changes who is in a tab asks the library again at once, for the members it does not hold.
+    swarms_of((const tab_row_t[]){LEADER, MOBILE}, 2, "t1");
+    CHECK(due(1100) && s_off == 0);
+    max_feed_library_sent(&s_feed, true, 1100);
+    swarms_of((const tab_row_t[]){LEADER, MOBILE}, 2, "t1");   // the same frame again: nothing new to look up
+    CHECK(!due(1150));
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    CHECK(screen().kind == MAX_SCREEN_EMPTY);
+    const pro_agent_row_t rows[] = {{.id = "a"}, {.id = "b"}, {.id = "c"}, {.id = "d"}};
+    max_feed_agents(&s_feed, rows, 4, false, true, 1200);
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.agents == 1 && !strcmp(sc.cell[0]->id, "d"));
+}
+
+// With a tab picked, the agent page, its frozen order and swipes, the bell and Back walk the tab's agents.
+static void test_tabs_page_and_bell(void)
+{
+    two_tabs();
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    CHECK(max_feed_open(&s_feed, "e") && agent_page("e"));
+    CHECK(!max_feed_open(&s_feed, "a"));   // not in the tab's list
+    CHECK(s_feed.frozen_n == 2 && !strcmp(s_feed.frozen[0], "d") && !strcmp(s_feed.frozen[1], "e"));
+    CHECK(!strcmp(step(+1), "d") && !strcmp(step(+1), "e"));
+    max_feed_back(&s_feed);
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !strcmp(sc.app_name, "Mobile"));
+    // A finished turn of e asked to be told: the bell counts it and opens its page; a's, off the list, it does not.
+    max_feed_summary(&s_feed, "e", NULL, "Shipped", NULL, false, POD_TIER_LIST, 3000);
+    max_feed_summary(&s_feed, "a", NULL, "Shipped", NULL, false, POD_TIER_LIST, 3100);
+    sc = screen();
+    CHECK(sc.waiting == 1);
+    CHECK(max_feed_bell(&s_feed, 3200) && agent_page("e"));
+    // On the page, a summary of its agent is read at once: the page is on the glass.
+    max_feed_summary(&s_feed, "e", NULL, "Again", NULL, false, POD_TIER_LIST, 3300);
+    max_feed_back(&s_feed);
+    CHECK(screen().waiting == 0);
+}
+
+// The picker closes as Apps does: an agent's page or a card taking the glass; it opens over nothing else.
+static void test_tabs_picker_closes(void)
+{
+    two_tabs();
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && tabs_on_glass());
+    CHECK(max_feed_open(&s_feed, "a") && agent_page("a") && !s_feed.tabs_open);
+    max_feed_back(&s_feed);
+    // A card that takes the glass.
+    max_feed_needs_on(&s_feed, true, true, false);
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && tabs_on_glass());
+    feed(1, (ht_need_t[]){need_("n1", "a", HT_NEED_CARD, HT_NEED_VOICE, true)}, 5000);
+    CHECK(tick(5000) && card_up() && !s_feed.tabs_open);
+}
+
+// Six cards a page, swiped as Apps; the Shown card on its page.
+static void test_tabs_pages(void)
+{
+    fresh();
+    tab_row_t tabs[8];
+    char ids[8][8], names[8][8];
+    for (int i = 0; i < 8; i++) {
+        snprintf(ids[i], sizeof ids[i], "t%d", i);
+        snprintf(names[i], sizeof names[i], "Tab %d", i);
+        tabs[i] = (tab_row_t){ids[i], names[i], {"a"}, 0};
+    }
+    swarms_of(tabs, 8, "t7");
+    CHECK(max_feed_tabs_pages(&s_feed) == 2);
+    CHECK(!max_feed_tabs_turn(&s_feed, +1));   // not open
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS));
+    max_screen_t sc = screen();
+    CHECK(sc.tab_cards == 6 && sc.tab_shown_card == -1 && !strcmp(sc.tab_card[0]->id, "t0"));
+    CHECK(max_feed_tabs_turn(&s_feed, +1) && s_feed.tabs_page == 1 && !max_feed_tabs_turn(&s_feed, +1));
+    sc = screen();
+    CHECK(sc.tab_cards == 2 && sc.tab_shown_card == 1 && !strcmp(sc.tab_card[1]->id, "t7"));
+    CHECK(max_feed_tabs_turn(&s_feed, -1) && !max_feed_tabs_turn(&s_feed, -1));
+}
+
+// ---- following the computer's focus (#5959) ------------------------------------------------------------------------
+
+// The pane focused in Tim: its agent's page, from the Overview or another page, as the Pro's pod_ui_focus. Nothing goes
+// back to the computer (the feed has no send).
+static void test_focus_opens_the_page(void)
+{
+    fresh();
+    CHECK(max_feed_focus(&s_feed, "b", 2000) && agent_page("b"));
+    CHECK(max_feed_focus(&s_feed, "c", 2100) && agent_page("c"));
+    CHECK(s_feed.frozen_n == 3);
+    CHECK(!max_feed_focus(&s_feed, "c", 2200) && agent_page("c"));   // already there: no change
+    CHECK(!max_feed_focus(&s_feed, "", 2300) && !max_feed_focus(&s_feed, NULL, 2300) && agent_page("c"));
+}
+
+// The person is driving: a finger down, or a touch within MAX_FOLLOW_QUIET_MS, drops the focus (not kept for later).
+static void test_focus_waits_for_the_hand(void)
+{
+    fresh();
+    max_feed_touch(&s_feed, true, 2000);
+    CHECK(!max_feed_focus(&s_feed, "b", 2100) && screen().kind == MAX_SCREEN_OVERVIEW);
+    max_feed_touch(&s_feed, false, 2200);
+    CHECK(!max_feed_focus(&s_feed, "b", 2200 + MAX_FOLLOW_QUIET_MS - 1) && screen().kind == MAX_SCREEN_OVERVIEW);
+    CHECK(max_feed_focus(&s_feed, "b", 2200 + MAX_FOLLOW_QUIET_MS) && agent_page("b"));
+}
+
+// A card, Talk and the update keep the glass: the focus is dropped under them.
+static void test_focus_not_over_a_card_talk_or_update(void)
+{
+    card_short();
+    CHECK(!max_feed_focus(&s_feed, "a3", T_TAKE + 5000) && card_up() && !s_feed.page_open);
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    CHECK(max_talk_start(&s_feed.talk, agent("a"), false, 2000) == MAX_TALK_DO_BEGIN);
+    CHECK(!max_feed_focus(&s_feed, "b", 2100) && !strcmp(s_feed.page_agent, "a"));
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    CHECK(!max_feed_focus(&s_feed, "b", 2000) && !s_feed.page_open);
+}
+
+// The computer's focus wins over the Max's own tab pick: an agent outside the picked tab drops the pick, and its page
+// opens in the window's list. One inside it opens in the tab's list, the pick kept.
+static void test_focus_over_a_tab_pick(void)
+{
+    two_tabs();
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    CHECK(max_feed_focus(&s_feed, "e", 2000) && agent_page("e") && !strcmp(s_feed.tab, "t2"));
+    CHECK(max_feed_focus(&s_feed, "a", 2100) && agent_page("a") && !s_feed.tab[0]);
+    max_feed_back(&s_feed);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && screen().agents == 3 && !screen().column_tabs);
+}
+
+// An agent the Max does not hold yet: kept for MAX_FOLLOW_PENDING_MS and opened when the list brings it; later, dropped.
+static void test_focus_waits_for_the_agent(void)
+{
+    fresh();
+    CHECK(!max_feed_focus(&s_feed, "d", 2000) && !s_feed.page_open);
+    static const char *const four[] = {"a", "b", "c", "d"};
+    listed(four, 4, 2000 + MAX_FOLLOW_PENDING_MS - 1);
+    CHECK(agent_page("d"));
+    fresh();
+    CHECK(!max_feed_focus(&s_feed, "d", 2000));
+    listed(four, 4, 2000 + MAX_FOLLOW_PENDING_MS + 1);
+    CHECK(!s_feed.page_open);
+    // A link drop forgets it, and an unlinked Max follows nothing.
+    fresh();
+    CHECK(!max_feed_focus(&s_feed, "d", 2000));
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    listed(four, 4, 2100);
+    CHECK(!s_feed.page_open);
+    max_feed_link(&s_feed, false);
+    CHECK(!max_feed_focus(&s_feed, "a", 2200) && !s_feed.page_open);
+}
+
 int main(void)
 {
     test_agents();
@@ -2936,7 +3650,9 @@ int main(void)
     test_pages();
     test_page_kept_and_clamped();
     test_screen();
-    test_screen_dots_cap();
+    test_screen_working();
+    test_screen_name();
+    test_screen_pages_of_nine();
     test_sweep_full();
     test_sweep_statuses();
     test_sweep_keeps_done();
@@ -2951,7 +3667,6 @@ int main(void)
     test_page_frozen_order();
     test_page_arriving();
     test_page_leaving();
-    test_page_goto();
     test_page_swipe_drawn();
     test_page_one_agent();
     test_page_back();
@@ -2959,8 +3674,10 @@ int main(void)
     test_why_not_talk();
     test_page_talk();
     test_recap_drag();
+    test_recap_scroll_survives_a_settled_turn();
     test_recap_scroll_resets();
     test_card_letter_geometry();
+    test_card_keeps_the_cut_ellipsis();
     test_card_take_and_guards();
     test_card_ring_returns_true();
     test_card_row_gone_closes();
@@ -2993,6 +3710,8 @@ int main(void)
     test_cell_open();
     test_cell_open_row_gone();
     test_card_x_aside();
+    test_card_dismiss();
+    test_card_back_to_apps();
     test_card_stale_tap_after_close();
     test_card_tap_letter_opens();
     test_card_tap_pane_row();
@@ -3006,6 +3725,9 @@ int main(void)
     test_clarify_timeout();
     test_clarify_unsent();
     test_clarify_fast_answer();
+    test_menu_pick_then_send();
+    test_menu_unsent();
+    test_menu_stale_pick();
     test_clarify_after_glass_moved();
     test_link_down_ends_the_clarify();
     test_reply_up();
@@ -3033,6 +3755,13 @@ int main(void)
     test_updated_notice_once();
     test_updated_notice_not_over_the_update();
     test_talk_backed_out();
+    test_daemon_toast_shows_in_the_notice();
+    test_action_not_sent_shows_at_once();
+    test_daemon_toast_waits_behind_the_card();
+    test_daemon_toast_waits_behind_talk();
+    test_daemon_toast_newest_waits_stale_goes();
+    test_daemon_toast_not_over_the_update_nor_after_a_drop();
+    test_daemon_toast_in_the_pill_ends_under_a_card_or_talk();
     test_bell_counts_done_entries();
     test_bell_opens_a_done_entry();
     test_bell_rows_before_entries();
@@ -3056,6 +3785,23 @@ int main(void)
     test_apps_list_changes_under_the_page();
     test_apps_refused_under_the_update();
     test_apps_back_after_a_failed_update();
+    test_tabs_picker_with_two();
+    test_tabs_pick_lists_the_tab();
+    test_tabs_one_and_none();
+    test_tabs_back_paths();
+    test_tabs_follow_by_id();
+    test_tabs_without_ids();
+    test_tabs_summary_of_another_tab_files_nothing();
+    test_tabs_card_counts_its_tiles();
+    test_tabs_follow_the_roster();
+    test_tabs_page_and_bell();
+    test_tabs_picker_closes();
+    test_tabs_pages();
+    test_focus_opens_the_page();
+    test_focus_waits_for_the_hand();
+    test_focus_not_over_a_card_talk_or_update();
+    test_focus_over_a_tab_pick();
+    test_focus_waits_for_the_agent();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }

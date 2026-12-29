@@ -23,6 +23,7 @@ import { AuthSessionManager } from '../lib/authRefresh.js'
 import { tokenAnswer, tokenOptionsOf } from '../lib/authSession.js'
 import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess } from '../services/process.js'
+import { PasteDrops } from './pasteDropFiles.js'
 import { startGateway, type StartedGateway } from './start.js'
 import { sharedPeers } from './sharedTrust.js'
 
@@ -82,6 +83,10 @@ export function runGatewayService(options: GatewayServiceOptions): ServiceProces
   /** This process renews the account's sign-in (lib/authRefresh.ts): one manager, so every start of the gateway and the
    *  core's asks share a renewal in flight. Until the core audit of 2026-11-12 the core renewed it, and this asked it. */
   const tokens = options.tokens ?? new AuthSessionManager(backendHttpBase())
+  /** A phone's kept files (#6162): one store for the process, so each start's gateway keeps into it and one sweep runs.
+   *  Swept now, so a day-old file goes though no phone ever sends again. */
+  const drops = new PasteDrops(options.dataDir)
+  void drops.sweep()
 
   /** The gateway stopped: its link closed, its windows' sessions let go. Not waited on here: what comes after it
    *  on the link (a new `start`) must not wait for the old link's goodbye. The process's own stop waits for it. */
@@ -109,8 +114,11 @@ export function runGatewayService(options: GatewayServiceOptions): ServiceProces
       account: (payload.account as GatewayAccount | null) ?? { machineId: null, signIn: null },
       // Only the core can ask for the Wi-Fi device's process (core/gatewayLink.ts `wifi_serving`).
       wifiServing: async () => (await core?.query('wifi_serving').catch(() => null))?.serving === true,
+      // The core says `start` to a link that comes back: the gateway is built afresh, with the key now on disk.
+      startAgain: () => service.reconnect?.(),
     })
     running = started
+    started.port.keepFiles(drops)
     // Held first, so that nothing the link brings in is answered before the core is ready.
     if (payload.requestsOpen === false) started.port.holdRequests()
     started.port.localClients(localWindowsOf(payload.localClients))
@@ -178,8 +186,10 @@ export function runGatewayService(options: GatewayServiceOptions): ServiceProces
       case 'open': port.openRequests(); return
       case 'broadcast': {
         // A guest's harness's event goes to the group (which cannot open it) and sealed to that guest's sessions.
-        const guest = text(payload.guest)
-        if (guest) port.broadcast(record(payload.frame), guest)
+        // One app's alone, when the core names it (core/questions.ts re-announces to an app that joins).
+        const guest = text(payload.guest), only = text(payload.only)
+        if (only) port.broadcast(record(payload.frame), guest || undefined, only)
+        else if (guest) port.broadcast(record(payload.frame), guest)
         else port.broadcast(record(payload.frame))
         return
       }
@@ -317,6 +327,7 @@ export function runGatewayService(options: GatewayServiceOptions): ServiceProces
       const stopping = stop()
       await service.stop()
       await stopping
+      drops.close()
     },
   }
 }

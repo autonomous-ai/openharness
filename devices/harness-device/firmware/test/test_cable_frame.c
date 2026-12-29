@@ -20,6 +20,8 @@
 
 static int failures;
 static int checks;
+// The Eye streams its JPEG as Img frames; counting them proves the vectors still carry that type.
+static int img_vectors;
 
 static void fail(const char *name, const char *what)
 {
@@ -75,6 +77,12 @@ static void run_encode(const char *name, int type, const char *payload_hex, cons
     static uint8_t payload[MAX_HEX_BYTES], expected[MAX_HEX_BYTES], actual[MAX_HEX_BYTES];
     const size_t payload_len = unhex(payload_hex, payload, sizeof(payload));
     const size_t expected_len = unhex(frame_hex, expected, sizeof(expected));
+
+    if (strncmp(name, "img_", 4) == 0) {
+        img_vectors++;
+        checks++;
+        if (type != CABLE_TYPE_IMG) fail(name, "an img_ vector must carry CABLE_TYPE_IMG");
+    }
 
     const int n = cable_frame_encode((uint8_t)type, payload, payload_len, actual, sizeof(actual));
     checks++;
@@ -218,6 +226,7 @@ int main(int argc, char **argv)
     }
     free(line);
     fclose(f);
+    if (img_vectors == 0) fail("img_vectors", "no img_ encode vector in the file");
 
     printf("%s: %d checks, %d failure(s)\n", failures ? "FAILED" : "ok", checks, failures);
     return failures ? 1 : 0;

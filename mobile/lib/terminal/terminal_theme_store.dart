@@ -22,10 +22,7 @@ enum TerminalThemeChoice {
   /// Today's behaviour, and still the default: ground and cursor follow the
   /// palette chosen in Settings ▸ Appearance, and the ANSI ramp its brightness
   /// (`darkTerminalTheme`'s or `lightTerminalTheme`'s).
-  matchApp(
-    'Same as the app',
-    'Ground and cursor follow Settings ▸ Appearance',
-  ),
+  matchApp('Same as the app', 'Ground and cursor follow Settings ▸ Appearance'),
 
   /// Harness's own dark screen whatever the app wears — a light app with a
   /// dark terminal, the way many people keep an editor.
