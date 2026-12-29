@@ -109,14 +109,22 @@ Chief to devices:
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
   side, each agent on its own, at most 24 calls at once. Each says what is left open, what happens if nobody answers, and
   whether to bring it to the person, with the words and the facts they would ask for next.
-- **Think.** When two of the three would bring it, it is the person's: code opens the decision in the best of the looks'
-  words, held to `brain/check.ts` (the agent's own message, unanswered; no number that is in no message; nothing that
-  cannot be said aloud). A Claude Code session on Qwen4, which reasons too, hears of it at once and may say only what no
-  look could see: that the same choice is open already, or that a message the looks were not shown settles it. Code checks
-  both, and without a word from the session it opens after 30 s. One of three goes to the session as news, marked so, and
-  the rest as news at most every 30 s: it keeps one page, closes what was settled, writes down what came of a decision, and
-  opens one itself only for what lies between two agents. An agent that nobody answered for half an hour is looked at once
-  more: then all three must agree. News of an agent starts its looks over.
+- **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and
+  opens within seconds of the agent's stop. With all three it opens at once. With two it opens once it is checked, and the
+  check begins at the second yes. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
+  message, unanswered; no number that is in no message; nothing that cannot be said aloud; the screen's own options where
+  a question is open there. No session stands in the way.
+- **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or a message
+  elsewhere settles it. Code finds what could, in the last day's words, which it holds in memory; only then is the model
+  asked, in one reasoned call of 10 s at most. What it says is held to the messages, and no answer counts as nothing
+  found. What is found after a decision opened takes it back, joined or settled, unless the person is hearing it.
+- **Behind.** Think knows how many agents stopped and are not looked at yet, and since when no look gets an answer. "Nothing
+  needs you" is said only when none is behind. At a start those that ask are looked at first, then those the person wrote
+  to last.
+- **Think.** A Claude Code session on Qwen4, which reasons too. All that happened reaches it as news, at most every 30 s:
+  also what opened, and what one look of three would have brought. It keeps one page, closes what was settled, writes down
+  what came of a decision, and opens one itself only for what lies between two agents. An agent that nobody answered for
+  half an hour is looked at once more: then all three must agree. News of an agent starts its looks over.
 - **Talk.** Code answers what needs no model: a tap, one of the options, a plain yes or no, "next", "later", "again", "what
   needs me", "did you send it". The rest goes to a second Claude Code session on Qwen4, which does not reason, as the person
   waits for it: what they said, with what is new since it last heard of the page, the open decisions, what they decided and
