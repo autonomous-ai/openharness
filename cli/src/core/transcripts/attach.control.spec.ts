@@ -2,11 +2,10 @@ import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, s
 import { tmpdir } from 'node:os'
 import * as nativeReads from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OTHER_ENGINE_STATES } from '../../engines/otherEngines.js'
 import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { liveFor } from '../../engines/live.js'
-import type { RelaunchMark } from './relaunch.js'
 import { CopilotNormalizer } from '../../engines/copilot/normalizer.js'
 import { LIVE_PREPARE, LIVE_READ, LIVE_VERSION } from '../../engines/worker/liveProtocol.js'
 import { engineLiveRequests } from '../../engines/worker/liveRequests.js'
@@ -22,9 +21,10 @@ import { createLiveTransport } from '../engines/liveTransport.js'
 import { createLiveWatcher } from '../engines/liveWatcher.js'
 import { createCancel } from '../turns/cancel.js'
 import type { StopOver } from '../../lib/sessionInput.js'
-import { createTurnHooks, STOP_HOOK_GRACE_MS } from '../turns/turnHooks.js'
-import { createAttach } from './attach.js'
+import { createTurnHooks, STOP_HOOK_GRACE_MS, type TurnHooks } from '../turns/turnHooks.js'
+import { createAttach, type AttachDeps } from './attach.js'
 import { createIngest } from './ingest.js'
+import { createRelaunchMarks } from './relaunch.js'
 import { createSessionNormalizers } from './normalizers.js'
 import { notAFile } from '../../testing/notAFile.js'
 import { inProcessOtherStreams } from '../../testing/otherStreamsInProcess.js'
@@ -59,8 +59,9 @@ afterEach(async () => {
   vi.mocked(nativeReads.open).mockReset()
 })
 /** `holds`: whether a refused read can hold the row, and whether a Stop owns it. `store`: a database engine's. `pane`: what it shows.
+ *  `hooked`: a turn is open as its hooks say too, and every read passes them on its way to `emit`, as in core/main.ts.
  *  `engine`: one its engine worker reads. */
-function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: boolean; stopping?: boolean; store?: string; pane?: string } = {},
+function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: boolean; stopping?: boolean; store?: string; pane?: string; hooked?: boolean } = {},
   engine: ReaderEngine = 'claude') {
   const root = mkdtempSync(join(tmpdir(), 'attach-control-')), file = join(root, 'session.jsonl')
   writeFileSync(file, content)
@@ -78,7 +79,15 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
     },
     reattach: session => { void attach.attachSession(session, true) } })
-  const normalizers = createSessionNormalizers(others.streams, { open: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
+  // The turn the core follows, by its start, as its funnel keeps it (core/turns/funnel.ts).
+  let startedAt: number | undefined, starts = 0
+  const follows = (_id: string, events: Array<{ type: string }>, _read?: { replay?: boolean; resumed?: boolean; over?: boolean }): void => {
+    for (const { type } of events) if (type === 'turn_started') startedAt = ++starts; else if (type === 'turn_ended') startedAt = undefined
+  }
+  const normalizers = createSessionNormalizers(others.streams, holds.hooked
+    ? { open: id => hooks.open(id), closed: id => hooks.closed(id), forget: id => hooks.forget(id) }
+    : { open: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(follows), settled = vi.fn(), marks = createRelaunchMarks()
+  const tell: TurnHooks['transcript'] = holds.hooked ? (id, events, read) => hooks.transcript(id, events, read) : emit
   let worker = engineLiveRequests(engine)
   const asking = new Set<{ type: string; at: number }>()
   const transport = createLiveTransport({ call: async (_service, type, payload) => {
@@ -94,10 +103,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     reattach: session => attach.attachSession(session, true), hold: (session, reason) => attach.holdInterpretation(session, reason),
     refused: session => ingest.holdTranscript(session) }, others.streams)
   const profile = { ingest: vi.fn(), commit: vi.fn(), config: vi.fn(async () => {}) }
-  // Where Harness started its engine again (core/transcripts/relaunch.ts), once `relaunched` says so.
-  let relaunch: RelaunchMark | undefined
-  const relaunchMarks = { read: () => relaunch, complete: (_id: string, mark: RelaunchMark) => { if (relaunch === mark) relaunch = undefined } }
-  const attach = createAttach({ liveFor, normalizers, relaunchMarks, others: others.streams, remoteLive: live, watcher, resolve: () => row,
+  const attach = createAttach({ liveFor, normalizers, relaunchMarks: marks, turnStarted: () => startedAt, turnOver: (id, until) => hooks.closed(id, until), turnGoesOn: id => hooks.goesOn(id), others: others.streams, remoteLive: live, watcher, resolve: () => row,
     setInterpretationHold: (_id, revision, reason, create) => {
       if (row.identityHold || row.evidenceRevision !== revision || (!row.interpretationHold && !(create && reason))) return false
       if (!row.interpretationHold) row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
@@ -107,11 +113,11 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     runtimeProfiles: { transcriptFields: () => [], beginHydrate: () => profile, hydrate: vi.fn(), hydrateEvidence: vi.fn(), ingest: () => false,
       ingestConfig: async () => false, ingestPane: () => false, capturePane: async () => null },
     cursorDiscovery: { add: async () => {} }, device: () => undefined, captureTerminal: async () => holds.pane ?? null,
-    emit, settled, tokenUsage: { changed: () => {} }, questionWatcher: { linger: vi.fn() }, terminalLabel: () => 'private fixture',
+    emit: tell, settled, tokenUsage: { changed: () => {} }, questionWatcher: { linger: vi.fn() }, terminalLabel: () => 'private fixture',
     storeOf: async () => holds.store ?? null, concurrency: 1, refused })
   const ingest = createIngest({ liveFor, has: () => true, bySession: () => row, normalizers,
     tokenUsage: { changed: vi.fn() }, device: () => undefined, runtimeProfiles: { ingest: () => false, evidence: () => false },
-    announceTurnAborted: vi.fn(), emit, attachSession: attach.attachSession, announceSession: announce,
+    announceTurnAborted: vi.fn(), emit: tell, attachSession: attach.attachSession, announceSession: announce,
     stopping: () => holds.stopping ? Promise.resolve() : undefined,
     setIdentityHold: (_id, reason) => {
       if (!holds.on || row.identityHold === reason) return false
@@ -131,12 +137,12 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
   const hold = () => { row.identityHold = 'native evidence unavailable'; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1 }
   const recover = (words = 'recovering') => { delete row.identityHold; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; row.interpretationHold = words }
   cleanups.push(async () => { attach.forget(row.sessionId); await watcher.stop(); await others.stop(); rmSync(root, { recursive: true, force: true }) })
-  return { row, file, normalizers, emit, settled, stopLog, attach, cancel, cancels, hooks, profile, watcher, live, hold, recover, others, refused, announce,
+  return { row, file, normalizers, emit, settled, marks, stopLog, attach, cancel, cancels, hooks, profile, watcher, live, hold, recover, others, refused, announce,
     /** The oldest request to its worker still waiting on its answer, under a deadline on whatever clock is faked. */
     asking: () => asking.values().next().value,
     restartWorker: () => { worker = engineLiveRequests(engine) },
     /** Harness started its engine again here: its next attach reads what came before as the old engine's. */
-    relaunched: () => { relaunch = { offset: statSync(file).size, engineStarted: true } },
+    relaunched: () => marks.note(row.sessionId, statSync(file).size, true),
     failReads: (error: string) => {
       const reply = async () => ({ version: LIVE_VERSION, error })
       worker = { ...worker, [LIVE_PREPARE]: reply, [LIVE_READ]: reply }
@@ -1312,6 +1318,320 @@ it.each(['inline', 'worker'] as const)("%s: a turn that ended before the hook's 
   expect([t.watcher.tails(t.row.sessionId, t.file), t.watcher.tails(t.row.sessionId, restarted)]).toEqual([true, true])
 })
 
+// A restart stops the engine whatever it does (#6398), and the turn it cut has no end in the transcript: read again as the
+// new engine starts, it stood open, and its agent read as at work for a turn no engine was in any more. A plain restart is in
+// the same home; a person's Now is one into another, whose reading goes by a mark of the new engine.
+describe('a turn cut by a restart', () => {
+  const BEGAN = Date.now() - 60_000
+  /** A record Claude Code wrote [seconds] into the test's minute, as it writes them. */
+  const wrote = (seconds: number, record: { type: string; content: unknown; stop?: string }) => JSON.stringify({ type: record.type, uuid: `u${seconds}`,
+    timestamp: new Date(BEGAN + seconds * 1_000).toISOString(), message: { role: record.type, content: record.content, ...(record.stop ? { stop_reason: record.stop } : {}) } }) + '\n'
+  const says = (seconds: number, content: string) => wrote(seconds, { type: 'user', content })
+  const calls = (seconds: number, name: string) => wrote(seconds, { type: 'assistant', stop: 'tool_use', content: [{ type: 'tool_use', id: `t${seconds}`, name, input: {} }] })
+  const answers = (seconds: number) => wrote(seconds, { type: 'assistant', stop: 'end_turn', content: [{ type: 'text', text: 'done' }] })
+  const started = (userMessage: string) => ({ type: 'turn_started', payload: { userMessage } })
+
+  /** Claude Code in the middle of the turn `cut`, its earlier one ended by its Stop, with a call of [tool] unanswered. */
+  async function atWork(mode: 'inline' | 'worker', { tool = 'Bash', subagent = false } = {}) {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const t = setup(mode, says(0, 'earlier') + answers(1), { hooked: true }), id = t.row.sessionId
+    const reads = async (...records: string[]) => { appendFileSync(t.file, records.join('')); await t.watcher.pollSession(id) }
+    await t.attach.attachSession(t.row)
+    t.hooks.onTurnStop({ sessionId: id, firedAt: BEGAN + 2_000 })
+    await t.watcher.pollSession(id)
+    t.hooks.onPromptHook(id, BEGAN + 3_000)
+    await reads(says(3, 'cut'))
+    if (subagent) t.hooks.onSubagent({ sessionId: id, started: true, subagentId: 'sub-1', firedAt: BEGAN + 3_500 })
+    await reads(calls(4, tool))
+    expect(told(t)).toEqual([started('cut'), expect.objectContaining({ type: 'tool_start' })])
+    expect(holding(t)).toEqual({ open: true, question: tool === 'AskUserQuestion', subagents: subagent })
+    t.emit.mockClear(); t.settled.mockClear()
+    return { ...t, id, reads,
+      /** The restart: its new engine is marked where the old one's writing ends. A Now's row names the new home, whose
+       *  conversations are the one folder both have, by a link. [first]: what the new engine wrote before this reading. */
+      restarted: async (how: 'plain' | 'Now' = 'Now', first = '') => {
+        t.marks.note(id, statSync(t.file).size, true)
+        if (first) appendFileSync(t.file, first)
+        if (how === 'Now') {
+          const home = join(t.file, '..', 'another-home')
+          symlinkSync(join(t.file, '..'), home, win ? 'junction' : 'dir')
+          t.row.transcriptPath = join(home, 'session.jsonl')
+        }
+        expect(await t.attach.attachSession(t.row)).toBe(true)
+        expect(t.marks.size).toBe(0)
+      },
+      /** Claude Code's SessionStart: a start of its engine, a compaction (core/agents/bind.ts). */
+      sessionStart: async () => { expect(await t.attach.attachSession(t.row, true)).toBe(true) },
+    }
+  }
+  const told = (t: Pick<ReturnType<typeof setup>, 'emit'>) => t.emit.mock.calls.flatMap(([, events]) => events as Array<{ type: string; payload: Record<string, unknown> }>)
+  /** What still reads as at work: the agent, a question of its turn (core/questions.ts), its sub-agents. */
+  const holding = (t: Pick<ReturnType<typeof setup>, 'normalizers' | 'hooks' | 'row'>) => {
+    const turn = t.normalizers.liveParsers.get(t.row.sessionId)!.snapshot()
+    return { open: t.normalizers.sessionTurnOpen(t.row.sessionId), question: turn.turnOpen && turn.question === true, subagents: t.hooks.atWork(t.row.sessionId) }
+  }
+  const NOTHING = { open: false, question: false, subagents: false }
+  const modes = ['inline', 'worker'] as const
+
+  /** The next turn, from its prompt to the Stop that ends it. */
+  const nextTurn = async (t: Awaited<ReturnType<typeof atWork>>, words = 'next') => {
+    t.hooks.onPromptHook(t.id, BEGAN + 10_000)
+    await t.reads(says(10, words))
+    expect(holding(t)).toEqual({ ...NOTHING, open: true })
+    await t.reads(answers(11))
+    t.hooks.onTurnStop({ sessionId: t.id, firedAt: BEGAN + 12_000 })
+    await until(() => !t.normalizers.sessionTurnOpen(t.id))
+  }
+  const turns = (t: Pick<ReturnType<typeof setup>, 'emit'>) => told(t).filter(({ type }) => type === 'turn_started' || type === 'turn_ended')
+
+  const hows = ['plain', 'Now'] as const
+  it.each(modes.flatMap((mode) => hows.flatMap((how) => [[mode, how, 'a command running', {}], [mode, how, 'a question open', { tool: 'AskUserQuestion' }], [mode, how, 'a sub-agent at work', { subagent: true }]] as const)))(
+    '%s, %s, %s: is over at the first reading and stays so at each later one, and the next turn is told', async (mode, how, _what, doing) => {
+      const t = await atWork(mode, doing)
+      await t.restarted(how)
+      expect(holding(t)).toEqual(NOTHING)
+      // As the new engine starts, and as it compacts.
+      for (let again = 0; again < 2; again++) {
+        await t.sessionStart()
+        expect(holding(t)).toEqual(NOTHING)
+      }
+      expect(turns(t).filter(({ type }) => type === 'turn_started')).toEqual([])
+      // Its engine was stopped: what it wrote is no answer to recap.
+      expect(t.settled).not.toHaveBeenCalled()
+
+      await nextTurn(t)
+      const all = turns(t), next = all.findIndex(({ type }) => type === 'turn_started')
+      expect(all.slice(next)).toEqual([started('next'), { type: 'turn_ended', payload: {} }])
+    })
+
+  // The windows, the dial and the messages that wait go by this end, told as a Stop's: nothing rings and nothing is recapped.
+  it.each(modes.flatMap((mode) => hows.map((how) => [mode, how] as const)))('%s, %s: is told as ended once, aborted, as its new engine is read', async (mode, how) => {
+    const t = await atWork(mode)
+    // Claude Code writes as it starts: that goes on in no old turn.
+    await t.restarted(how, JSON.stringify({ type: 'mode', mode: 'normal', sessionId: t.id }) + '\n')
+    expect(turns(t)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    await t.sessionStart()
+    await nextTurn(t)
+    expect(turns(t).map(({ type }) => type)).toEqual(['turn_ended', 'turn_started', 'turn_ended'])
+  })
+
+  // Its last words were written just before it was stopped, as its row named no engine any more: read by nothing then.
+  it.each(modes.flatMap((mode) => hows.map((how) => [mode, how] as const)))('%s, %s: a turn that ended just before is told as ended, not as cut', async (mode, how) => {
+    const t = await atWork(mode)
+    appendFileSync(t.file, wrote(5, { type: 'user', content: [{ type: 'tool_result', tool_use_id: 't4', content: 'ok' }] }) + answers(6))
+    await t.restarted(how)
+    expect(holding(t)).toEqual(NOTHING)
+    await t.sessionStart()
+    expect(turns(t)).toEqual([{ type: 'turn_ended', payload: {} }])
+    await nextTurn(t)
+    expect(turns(t).slice(1)).toEqual([started('next'), { type: 'turn_ended', payload: {} }])
+  })
+
+  // Its lead had finished: the Stop that lets its end go went with its engine. With a sub-agent of it at work, that work was cut.
+  it.each(modes.flatMap((mode) => hows.flatMap((how) => [[mode, how, 'its Stop', false, 'ended', {}], [mode, how, 'a sub-agent', true, 'cut', { aborted: true }]] as const)))(
+    '%s, %s: a turn that ended and waits for %s is told as %s once, and holds nothing', async (mode, how, _what, subagent, _as, payload) => {
+      const t = await atWork(mode, { subagent })
+      await t.reads(wrote(5, { type: 'user', content: [{ type: 'tool_result', tool_use_id: 't4', content: 'ok' }] }), answers(6))
+      expect(turns(t)).toEqual([])
+      await t.restarted(how)
+      expect(holding(t)).toEqual(NOTHING)
+      expect(turns(t)).toEqual([{ type: 'turn_ended', payload }])
+      await nextTurn(t)
+      expect(turns(t).slice(1)).toEqual([started('next'), { type: 'turn_ended', payload: {} }])
+    })
+
+  // Claude Code wakes a lead with a sub-agent's end, in the turn whose end was read already.
+  it.each(modes.flatMap((mode) => hows.flatMap((how) => [[mode, how, 'is yet to be told of a sub-agent', 0], [mode, how, 'was just woken by one', 1], [mode, how, 'went on after one', 2]] as const)))(
+    '%s, %s: a turn whose lead %s is told as cut once', async (mode, how, _what, went) => {
+    const t = await atWork(mode, { subagent: true })
+    await t.reads(wrote(5, { type: 'user', content: [{ type: 'tool_result', tool_use_id: 't4', content: 'ok' }] }), answers(6))
+    // Named by the Stop of its end before, as one in the background is.
+    t.hooks.onTurnStop({ sessionId: t.id, firedAt: BEGAN + 6_500, running: { ids: ['sub-1'] } })
+    t.hooks.onSubagent({ sessionId: t.id, started: false, subagentId: 'sub-1', firedAt: BEGAN + 7_000 })
+    if (went) t.hooks.onPromptHook(t.id, BEGAN + 7_500)
+    if (went > 1) await t.reads(calls(8, 'Bash'))
+    expect(holding(t)).toEqual({ ...NOTHING, open: true })
+    await t.restarted(how)
+    expect(holding(t)).toEqual(NOTHING)
+    expect(turns(t)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    await nextTurn(t)
+    expect(turns(t).slice(1)).toEqual([started('next'), { type: 'turn_ended', payload: {} }])
+  })
+
+  it.each(modes)('%s: what its cut turn had yet to be told is not of the next one, that ended and waits for its Stop', async (mode) => {
+    const t = await atWork(mode, { subagent: true })
+    await t.reads(wrote(5, { type: 'user', content: [{ type: 'tool_result', tool_use_id: 't4', content: 'ok' }] }), answers(6))
+    t.hooks.onTurnStop({ sessionId: t.id, firedAt: BEGAN + 6_500, running: { ids: ['sub-1'] } })
+    t.hooks.onSubagent({ sessionId: t.id, started: false, subagentId: 'sub-1', firedAt: BEGAN + 7_000 })
+    await t.restarted('plain')
+    t.hooks.onPromptHook(t.id, BEGAN + 10_000)
+    await t.reads(says(10, 'next'), answers(11))
+    await t.restarted('plain')
+    expect(turns(t)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }, started('next'), { type: 'turn_ended', payload: {} }])
+  })
+
+  // Its first words came before the restart's reading was over, as of a long conversation.
+  it.each(modes)('%s: a sub-agent that the new engine started, and a question it asks, are its own', async (mode) => {
+    const t = await atWork(mode, { subagent: true }), at = Date.now() + 1_000
+    vi.spyOn(Date, 'now').mockReturnValue(at + 1_000)
+    t.marks.note(t.id, statSync(t.file).size, true)
+    vi.mocked(Date.now).mockReturnValue(at + 3_000)
+    t.hooks.onSubagent({ sessionId: t.id, started: true, subagentId: 'sub-2', firedAt: at + 2_000 })
+    t.hooks.onWait({ sessionId: t.id, firedAt: at + 2_000 })
+    expect(await t.attach.attachSession(t.row)).toBe(true)
+    expect([t.hooks.atWork(t.id), t.hooks.withheld(t.id)]).toEqual([true, true])
+    t.hooks.onSubagent({ sessionId: t.id, started: false, subagentId: 'sub-2', firedAt: at + 2_500 })
+    expect(t.hooks.atWork(t.id)).toBe(false)
+  })
+
+  // Whatever wrote it anew: a shorter file in its place, seen first by the tail or by the restart's reading.
+  it.each(modes.flatMap((mode) => [[mode, 'the tail', true], [mode, "the restart's reading", false]] as const))(
+    '%s: a conversation written anew before its engine starts, seen first by %s: the turn is over, and the next is told', async (mode, _by, tailFirst) => {
+      const t = await atWork(mode)
+      writeFileSync(`${t.file}.new`, says(3, 'cut') + calls(4, 'Bash'))
+      renameSync(`${t.file}.new`, t.file)
+      // The engine's worker refuses to read on in another file; the daemon's poll says so and goes on.
+      if (tailFirst) await t.watcher.pollSession(t.id).catch((error: Error) => { expect(error.message).toBe('ENGINE_TRANSCRIPT_CHANGED') })
+      await t.restarted('plain')
+      await until(() => !t.normalizers.sessionTurnOpen(t.id))
+      // A tail that reads it from its beginning tells the turn's start again, and by that an end before it, as on any such file.
+      expect(turns(t).at(-1)).toEqual({ type: 'turn_ended', payload: { aborted: true } })
+      expect(holding(t)).toEqual(NOTHING)
+      await nextTurn(t)
+      expect(turns(t).slice(-2)).toEqual([started('next'), { type: 'turn_ended', payload: {} }])
+    })
+
+  // Written as it was stopped, or by an Esc just before: no end of a turn that was done.
+  it.each(modes.flatMap((mode) => hows.map((how) => [mode, how] as const)))('%s, %s: a turn whose own words say that it was interrupted is told as cut', async (mode, how) => {
+    const t = await atWork(mode)
+    appendFileSync(t.file, wrote(5, { type: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] }))
+    await t.restarted(how)
+    expect(t.settled).not.toHaveBeenCalled()
+    await t.sessionStart()
+    expect(turns(t)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+  })
+
+  // A Stop earlier in the conversation is kept, and has a SessionStart read it whole: that reading closes the cut turn itself.
+  it.each(modes.flatMap((mode) => [[mode, 'the restart', false], [mode, 'its SessionStart', true]] as const))('%s: after an earlier Stop, a cut turn first read by %s is told as cut', async (mode, _what, bySessionStart) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const t = setup(mode, says(0, 'earlier'), { hooked: true }), id = t.row.sessionId
+    await t.attach.attachSession(t.row)
+    await t.cancel(t.row.agentId)
+    t.hooks.onPromptHook(id, BEGAN + 3_000)
+    for (const words of [says(3, 'cut'), calls(4, 'Bash')]) { appendFileSync(t.file, words); await t.watcher.pollSession(id) }
+    t.emit.mockClear(); t.settled.mockClear()
+    t.marks.note(id, statSync(t.file).size, true)
+    expect(await t.attach.attachSession(t.row, bySessionStart)).toBe(true)
+    expect(turns(t)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    expect(t.settled).not.toHaveBeenCalled()
+    expect(holding(t)).toEqual(NOTHING)
+  })
+
+  // The reading waited for its engine's worker, and the tail told the new engine's first turn meanwhile.
+  it.each(modes)('%s: what the tail told since the restart is told once, however late the reading', async (mode) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const t = setup(mode, says(0, 'earlier') + answers(1), { hooked: true }), id = t.row.sessionId
+    await t.attach.attachSession(t.row)
+    t.marks.note(id, statSync(t.file).size, true)
+    appendFileSync(t.file, says(6_000, 'next') + calls(6_001, 'Bash')); await t.watcher.pollSession(id)
+    await t.attach.attachSession(t.row, true)
+    await t.watcher.pollSession(id)
+    expect(told(t).map(({ type }) => type)).toEqual(['turn_started', 'tool_start'])
+    expect(holding(t)).toMatchObject({ open: true })
+  })
+
+  // Claude Code writes as it starts. Read by the tail before the reading, it leaves the cut turn the last one.
+  it.each(modes)('%s: a cut turn ends as well where the tail is past the restart already', async (mode) => {
+    const t = await atWork(mode)
+    t.marks.note(t.id, statSync(t.file).size, true)
+    await t.reads(JSON.stringify({ type: 'mode', mode: 'normal', sessionId: t.id }) + '\n')
+    await t.attach.attachSession(t.row)
+    expect(turns(t)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    expect(holding(t)).toEqual(NOTHING)
+    await nextTurn(t)
+    expect(turns(t).map(({ type }) => type)).toEqual(['turn_ended', 'turn_started', 'turn_ended'])
+  })
+
+  it.each(modes.flatMap((mode) => [[mode, 'up to the restart', false], [mode, 'after a Cancel, whole', true]] as const))('%s: a turn that began after the restart is not told as cut, however late the reading, %s', async (mode, _what, cancelled) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const t = setup(mode, says(0, 'earlier') + answers(1), { hooked: true }), id = t.row.sessionId
+    expect(await t.attach.attachSession(t.row)).toBe(true)
+    if (cancelled) await t.cancel(t.row.agentId)
+    t.marks.note(id, statSync(t.file).size, true)
+    appendFileSync(t.file, says(6_000, 'next')); await t.watcher.pollSession(id)
+    expect(turns(t)).toEqual([started('next')])
+    expect(await t.attach.attachSession(t.row, true)).toBe(true)
+    await t.watcher.pollSession(id)
+    expect(turns(t).filter(({ type }) => type === 'turn_ended')).toEqual([])
+    expect(holding(t)).toMatchObject({ open: true })
+  })
+
+  it.each(modes)('%s: a row held for its interpretation tells the end as well', async (mode) => {
+    const t = await atWork(mode)
+    t.hold(); t.recover()
+    await t.restarted('plain')
+    expect(t.row.interpretationHold).toBeUndefined()
+    expect(turns(t)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    expect(holding(t)).toEqual(NOTHING)
+  })
+
+  // SessionStart can be read after the first message the new engine took, and comes again with every compaction. The turn is
+  // known by its own start, not by its words: a person says "go on" more than once.
+  it.each(modes.flatMap((mode) => [[mode, 'other words', 'next'], [mode, 'the same words', 'cut']] as const))(
+    '%s: a new turn of %s goes on through a later reading, and is told once', async (mode, _what, words) => {
+      const t = await atWork(mode)
+      await t.restarted()
+      t.hooks.onPromptHook(t.id, BEGAN + 10_000)
+      await t.reads(says(10, words))
+      t.emit.mockClear()
+      await t.sessionStart()
+      expect(holding(t)).toEqual({ ...NOTHING, open: true })
+      expect(told(t)).toEqual([])
+      await t.reads(answers(11))
+      t.hooks.onTurnStop({ sessionId: t.id, firedAt: BEGAN + 12_000 })
+      await until(() => !t.normalizers.sessionTurnOpen(t.id))
+      expect(turns(t)).toEqual([{ type: 'turn_ended', payload: {} }])
+    })
+
+  it.each(modes)('%s: a later reading with no restart leaves the turn to the next prompt and keeps its sub-agent', async (mode) => {
+    const t = await atWork(mode, { subagent: true })
+    await t.sessionStart()
+    expect(holding(t)).toEqual({ ...NOTHING, open: true, subagents: true })
+    expect(told(t)).toEqual([])
+    await t.reads(says(10, 'next'))
+    expect(turns(t)).toEqual([{ type: 'turn_ended', payload: {} }, started('next')])
+    expect(holding(t)).toMatchObject({ subagents: true })
+  })
+
+  // Stopped or lost with its computer in the middle of a turn, then resumed: no restart told that turn's end, the first reading
+  // closes it by its mark, and the new engine's SessionStart comes after that.
+  it.each(modes)('%s: a resume of an engine that ended in it leaves it closed at each later reading, and the next turn is told', async (mode) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const t = setup(mode, says(0, 'earlier') + answers(1) + says(3, 'cut') + calls(4, 'Bash'), { hooked: true }), id = t.row.sessionId
+    t.marks.note(id, statSync(t.file).size, true)
+    expect(await t.attach.attachSession(t.row)).toBe(true)
+    for (let again = 0; again < 2; again++) {
+      expect(await t.attach.attachSession(t.row, true)).toBe(true)
+      expect(holding(t)).toEqual(NOTHING)
+    }
+    expect(told(t)).toEqual([])
+    appendFileSync(t.file, says(10, 'next')); await t.watcher.pollSession(id)
+    expect([turns(t), holding(t)]).toEqual([[started('next')], { ...NOTHING, open: true }])
+  })
+
+  it.each(modes)('%s: a daemon restart, whose engine runs on, picks the turn up once and keeps it with its sub-agent', async (mode) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const t = setup(mode, says(0, 'earlier') + answers(1) + says(3, 'cut') + calls(4, 'Bash'), { hooked: true }), id = t.row.sessionId
+    t.marks.note(id, statSync(t.file).size)
+    expect(await t.attach.attachSession(t.row)).toBe(true)
+    expect(t.emit.mock.calls).toEqual([[id, [started('cut')], { resumed: true }]])
+    t.hooks.onSubagent({ sessionId: id, started: true, subagentId: 'sub-1', firedAt: BEGAN + 5_000 })
+    expect(await t.attach.attachSession(t.row, true)).toBe(true)
+    expect(holding(t)).toEqual({ ...NOTHING, open: true, subagents: true })
+    expect(t.emit).toHaveBeenCalledOnce()
+  })
+})
+
 /** Codex's rollout records, with their time as Codex writes them: each a millisecond after the one before, as two
  *  records written in the same millisecond would not tell which turn opened first. */
 let codexAt = Date.now()
@@ -1474,3 +1794,38 @@ async function codexStoppedThenInterrupted(mode: 'inline' | 'worker') {
   return { ...t, held: () => t.row.identityHold ?? t.row.interpretationHold,
     restarts: async () => { if (mode === 'worker') t.restartWorker(); await t.attach.attachSession(t.row, true); await settled(t) } }
 }
+/** A Codex row with a turn running, and Harness starting Codex again under it, with no Esc. */
+async function codexRestartedMidTurn(mode: 'inline' | 'worker', unread = '') {
+  const t = setup(mode, '', { on: true }, 'codex')
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const held = () => t.row.identityHold ?? t.row.interpretationHold, open = () => t.normalizers.sessionTurnOpen(t.row.sessionId)
+  await t.attach.attachSession(t.row)
+  appendFileSync(t.file, codexTurn('T1')); await t.watcher.pollSession(t.row.sessionId)
+  expect([userTurns(t), open()]).toEqual([['T1'], true])
+  if (unread) appendFileSync(t.file, unread)
+  t.relaunched()
+  return { ...t, held, open,
+    restarts: async () => { if (mode === 'worker') t.restartWorker(); await t.attach.attachSession(t.row, true); await settled(t) } }
+}
+// The restart's reading closed the turn as abandoned: a close that was made, so the next reset, with no hold, leaves it
+// closed (shown by a reviewer).
+it.each(['inline', 'worker'] as const)('%s: codex: a turn closed as abandoned at a restart, with no Interrupt, is not opened again at the next reset', async mode => {
+  const t = await codexRestartedMidTurn(mode)
+  await t.restarts()
+  expect([t.held(), t.open()]).toEqual([undefined, false])
+  await t.restarts()
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, false, ['T1']])
+})
+// Codex can write that its turn was aborted as it is stopped.
+it.each(['inline', 'worker'] as const)('%s: codex: a turn it wrote as aborted before a restart is told so, not as done', async mode => {
+  const t = await codexRestartedMidTurn(mode, codexEvent({ type: 'turn_aborted', reason: 'interrupted' }))
+  await t.restarts()
+  expect([t.held(), t.open(), toldEnds(t).map(([payload]) => payload)]).toEqual([undefined, false, [{ aborted: true }]])
+})
+// The killed turn is told ended, aborted, at the restart's reading: the row is not left Working with no turn open.
+it.each(['inline', 'worker'] as const)('%s: codex: a restart in the middle of a turn tells that turn ended, aborted, at its reading', async mode => {
+  const t = await codexRestartedMidTurn(mode)
+  await t.restarts()
+  expect([t.held(), t.open(), toldEnds(t).map(([payload]) => payload)]).toEqual([undefined, false, [{ aborted: true }]])
+})

@@ -361,7 +361,8 @@ describe('restore ownership across asynchronous work', () => {
     h.deps.probeProcess = () => probe.promise
     await restoreAgents(h.deps)
     const swap = createPaneSwap({ restartJobs, byAgent: h.deps.registry.byAgent,
-      prepareSessionResume: async () => {}, keepAbandonedConversation: () => {}, serverOf: async () => '41:9', stopNative: async () => {}, askRunning: async () => null })
+      prepareSessionResume: async () => {}, keepAbandonedConversation: () => {}, serverOf: async () => '41:9', stopNative: async () => {}, askRunning: async () => null,
+      typedAgo: () => Infinity })
     expect(swap.restartJobs).toBe(restartJobs)
     probe.resolve(identity(8))
     await settled(h, 1, 1)

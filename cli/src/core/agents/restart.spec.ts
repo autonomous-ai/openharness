@@ -95,6 +95,7 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RestartDep
     terminalHintMachineName: () => 'studio',
     announceSession: vi.fn(),
     attach: vi.fn(),
+    attachSession: vi.fn(async () => true),
     refreshGridAssignment: vi.fn(),
     relaunchOverrides: vi.fn(async () => ({ ok: true, overrides: { env: { GRID_KEY: 'k' } } })) as never,
     downgradedPermission: vi.fn(async (_s, bypass: boolean) => ({ bypassPermission: bypass, permissionMode: 'auto' })) as never,
@@ -844,6 +845,39 @@ describe('restarting an agent', () => {
       const run = setup()
       expect(await run.restart('a1')).toEqual({ ok: true, session: expect.objectContaining({ agentId: 'a1', launch: { state: 'ready' }, processIdentity: newProcess }), resumed: true })
       expect(restartAgent).toHaveBeenCalled()
+    })
+
+    // The turn it cut ends by that (#6398). Codex says which conversation it is in only at its next prompt.
+    it.each(['claude', 'codex'] as const)('reads the conversation of a %s before it is over, however that reading ends', async (engine) => {
+      for (const ends of ['done', 'failed'] as const) {
+        const run = setup(agent({ engine })), order: string[] = []
+        let read!: () => void
+        vi.mocked(run.deps.attachSession).mockImplementationOnce(() => new Promise((resolve, reject) => { read = () => { order.push('read'); ends === 'done' ? resolve(true) : reject(new Error('EIO')) } }))
+        const over = run.restart('a1').then((answer) => { order.push('over'); return answer })
+        await vi.waitFor(() => expect(run.deps.attachSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'a1', processIdentity: newProcess })))
+        read()
+        expect([await over, order]).toEqual([expect.objectContaining({ ok: true }), ['read', 'over']])
+      }
+    })
+
+    it.each<[string, Partial<RegisteredSession>]>([['another engine', { engine: 'pi' }], ['one with no conversation yet', { sessionId: null as never }]])('waits for no reading of %s', async (_what, over) => {
+      const run = setup(agent(over))
+      expect(await run.restart('a1')).toMatchObject({ ok: true })
+      expect(run.deps.attach).toHaveBeenCalledOnce()
+      expect(run.deps.attachSession).not.toHaveBeenCalled()
+    })
+
+    it('is over without a reading that takes too long', async () => {
+      vi.useFakeTimers()
+      try {
+        const run = setup()
+        vi.mocked(run.deps.attachSession).mockReturnValue(new Promise(() => {}))
+        const over = vi.fn(), answer = run.restart('a1').then((result) => { over(); return result })
+        await vi.advanceTimersByTimeAsync(4_900)
+        expect([vi.mocked(run.deps.attachSession).mock.calls.length, over.mock.calls.length]).toEqual([1, 0])
+        await vi.advanceTimersByTimeAsync(200)
+        expect(await answer).toMatchObject({ ok: true })
+      } finally { vi.useRealTimers() }
     })
 
     // A question the old engine stood at is read as a launch's (#6250), not on the slow reads it was left to.

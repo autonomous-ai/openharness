@@ -16,7 +16,8 @@ const POLL_MS = 250
 
 /** The stop's checks when one cannot tell (a `ps` past its 3 s timeout under load, #5972), all within [STOP_CHECK_DEADLINE_MS]. */
 const STOP_CHECKS = 3
-/** From the first check: a restart's stop step (HOME_RESTART_MS.stop, 10 s) still has the 3 s grace after SIGTERM. */
+/** From the first check: a restart's stop step (HOME_RESTART_MS.stop) has the 3 s for what is being typed before, and the 3 s
+ *  grace after SIGTERM. */
 const STOP_CHECK_DEADLINE_MS = 7_000
 
 export interface PidRuntimeDeps {

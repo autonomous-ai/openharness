@@ -1757,6 +1757,12 @@ export class SessionInputController {
       || state.cancelling > 0 || state.controlLocked || state.awaitingFingerprint !== null)
   }
 
+  /** Whether something is being typed into [agentId]'s pane: not what waits its turn there, nor what was typed and awaits
+   *  the turn that takes it, as a message does that a busy Claude Code keeps for the next one (#6398). */
+  typing(agentId: string): boolean {
+    return this.statesOf(agentId).some(([, state]) => state.pasting || (state.writing === true && !state.paneWait))
+  }
+
   /** Whether a message typed into this pane awaits the turn that confirms it. */
   awaitingConfirmation(id: string): boolean {
     return this.states.get(id)?.awaitingFingerprint != null

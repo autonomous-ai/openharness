@@ -739,7 +739,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   }
 
   // Reading and writing panes through control leases (core/terminals/control.ts).
-  const terminalControl = createTerminalControl({ resolve: (target) => registry.resolve(target), terminals, refused: id => moveGate.refused(id) })
+  const terminalControl = createTerminalControl({ resolve: (target) => registry.resolve(target), terminals, refused: id => moveGate.refused(id), landed: id => hostQuiet.noteLanded(id) })
   const pinnedControls = terminalControl.pinnedControls
   restoreCancelled = (agentId) => pinnedControls.has(agentId) || moveHeld.has(agentId)
   const invalidateTerminalControl = terminalControl.invalidateTerminalControl
@@ -1334,7 +1334,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // makes no harness anyone's.
     onUnmarkedPut: (agentId) => personTyped?.(agentId),
     onArrow: (agentId) => arrowPressed?.(agentId),
-    onLanded: (agentId) => landed?.(agentId),
+    onLanded: (agentId) => { hostQuiet.noteLanded(agentId); landed?.(agentId) },
     onOutput: () => discoveryActivity(),
     moveGate,
   })
@@ -1510,6 +1510,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     settled: (sessionId) => mirror.settled(sessionId),
     // Built further down: asked when an attach follows Harness's relaunch of an engine, never now.
     turnStarted: (sessionId) => turnStartedAt.get(sessionId),
+    turnOver: (sessionId, until) => turnHooksRef?.closed(sessionId, until),
+    turnGoesOn: (sessionId) => turnHooksRef?.goesOn(sessionId) ?? false,
     // Built further down: asked when an attach has folded a transcript, never now.
     tokenUsage: { changed: target => usageLink.port.changed(target) },
   })
@@ -3071,6 +3073,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stopNative: (session, current) => nativeControls.stop(session, current),
     relaunchMarks,
     askRunning: launchHelpers.askRunning,
+    typedAgo: (id) => inputs.input.typing(id) || inputs.deviceInput.paneHeld(id) || terminalStreams.writesUnderWay(id) ? 0 : hostQuiet.sinceLanded(id),
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
   terminals.whileChanging(runtimeChanging)
@@ -3223,6 +3226,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     refreshGridAssignment: gridAssignments.refresh,
     announceSession,
     attach: agentHere,
+    attachSession: (session) => attachSession(session),
     relaunchOverrides,
     downgradedPermission,
     liveBypassPermission,

@@ -21,6 +21,7 @@
  * picked (`named`: there or nowhere), whatever the automatic setting says. One the switch leaves stays, with the switch's own
  * reason; none is forced. With that account at its limit, the rest stay.
  */
+import { TOGETHER_MAX } from './store.js'
 import type { AgentView } from '../core/api.js'
 import { TOOL_WATCH_MAX_AGENTS } from '../core/toolWatches.js'
 import { errorKind } from '../lib/log.js'
@@ -68,8 +69,14 @@ export interface AutomaticDeps {
  *  `rested`: a turn of it ended, or it came to rest, since it was last looked at. */
 type Waiting = { agentId: string; engine: AccountEngine; busy: boolean; rested: boolean } & ({ limit: Cooldown; batch?: never } | { limit?: never; batch: Run })
 
-/** A batch under way, with the account it goes to. */
-interface Run { kept: Batch; to: Account }
+/** A batch under way, with the account it goes to.
+ *  [stops]: those that the person's Now, at a place that says that all they run stops (#6398), is for, each with its engine and
+ *  conversation then. One that is another by its turn, or had to wait, goes at its turn's end. In memory alone, so a service that
+ *  starts again waits for each turn's end. [under]: those under way. [were]: those that were as the process ended. */
+interface Run { kept: Batch; to: Account; stops: Map<string, string>; under: Set<string>; were?: ReadonlySet<string> }
+
+/** The engine and the conversation that [row]'s agent is in. */
+const whichOf = ({ processIdentity: its, sessionId }: AgentView): string => `${its?.pid} ${its?.startMarker} ${sessionId}`
 
 export function createAutomatic(deps: AutomaticDeps): {
   /** The setting, as it is now. Off, nothing more is asked for. */
@@ -82,7 +89,7 @@ export function createAutomatic(deps: AutomaticDeps): {
   left(engine: AccountEngine): number
   /** The person's Move all to [to]: how many agents it moves. The same [moveId] again is the same batch; another takes the place
    *  of what the last one has not begun. */
-  moveAll(asked: { engine: AccountEngine; to: Account; moveId: string; at: number; now: boolean }): Promise<number>
+  moveAll(asked: { engine: AccountEngine; to: Account; moveId: string; at: number; now: boolean; stopsWork?: boolean }): Promise<number>
   /** The person's Stop: what has not begun stays. */
   stopAll(engine: AccountEngine): void
   /** Goes on with a batch kept before the process ended. */
@@ -106,6 +113,8 @@ export function createAutomatic(deps: AutomaticDeps): {
   let followed = new Set<string>()
   const unconfirmed = new Set<string>()
   let pumping = false
+  /** Those whose Now `stops` all they run, which go side by side. */
+  const side = new Set<string>()
   /** Each engine's batch, the last one kept after it ends. */
   const runs = new Map<AccountEngine, Run>()
   /** The batch whose agents are being read, by engine: the same request again meanwhile is the same. */
@@ -164,7 +173,18 @@ export function createAutomatic(deps: AutomaticDeps): {
     if (pumping) return
     pumping = true
     try {
-      for (let next; (next = nextOne());) await (next.batch ? goHand(next, next.batch) : go(next))
+      for (let next; (next = nextOne());) {
+        const { agentId } = next
+        if (next.batch?.stops.has(agentId)) {
+          if (side.size >= TOGETHER_MAX) break
+          side.add(agentId)
+          void goHand(next, next.batch).catch((error: unknown) => { log(`[accounts] move all · one stopped · ${errorKind(error)}`) })
+            .finally(() => { side.delete(agentId); void pump() })
+        } else {
+          if (side.size) break
+          await (next.batch ? goHand(next, next.batch) : go(next))
+        }
+      }
     } catch (error) {
       log(`[accounts] automatic · moves stopped · ${errorKind(error)}`)
     } finally {
@@ -174,7 +194,7 @@ export function createAutomatic(deps: AutomaticDeps): {
 
   /** The next to go: the person's first, then the automatic ones while the setting is on. */
   function nextOne(): Waiting | undefined {
-    const idle = [...waiting.values()].filter(({ busy }) => !busy)
+    const idle = [...waiting.values()].filter(({ busy, agentId }) => !busy && !side.has(agentId))
     return idle.find(({ batch }) => batch) ?? (isOn ? idle.find(({ batch }) => !batch) : undefined)
   }
 
@@ -206,6 +226,7 @@ export function createAutomatic(deps: AutomaticDeps): {
   /** Until its turn ends. One that ended as it was looked at is looked at again. */
   function wait(its: Waiting): void {
     its.busy = !its.rested
+    its.batch?.stops.delete(its.agentId)
   }
 
   function leave(agentId: string): void {
@@ -259,27 +280,28 @@ export function createAutomatic(deps: AutomaticDeps): {
     if (!found || !isOnOne(found.row) || found.key === null || deps.pickedAt(agentId) > run.kept.at) return done(run, agentId, undefined)
     // Another switch of it is under way, which the person or the agent asked for: a tap of the batch's would take its place.
     const going = switcher.state(agentId)?.show
-    if (going === 'waiting' || going === 'moving') return done(run, agentId, undefined)
+    if (going === 'waiting' || going === 'moving') return done(run, agentId, run.were?.has(agentId) ? 'unsure' : undefined)
     const look = await deps.look(found.row).catch(failed('agent not looked at'))
     if (!here()) return
     if (!look) return wait(its)
+    const stops = run.stops.get(agentId) === whichOf(found.row)
     // Now stops a working one's turn; otherwise it goes once that turn ended.
-    if (!run.kept.now && (look.state === 'working' || look.state === 'asks')) return wait(its)
+    if (!run.kept.now && !stops && (look.state === 'working' || look.state === 'asks')) return wait(its)
     if (look.state === 'unknown') return done(run, agentId, undefined)
     // Checked first: a Now switch stops the turn before it finds that the account can't take it. Any other reason is the switch's,
     // which waits out one of a moment, as just after a restart.
-    const no = await switcher.check(found.row, run.to, look.commands, 'tap')
+    const no = await switcher.check(found.row, run.to, look.commands, 'tap', stops)
     if (!here()) return
     if (no && TAKES_NONE.has(no.why)) return stays(run, agentId, no.why)
     waiting.delete(agentId)
     follow()
     // The person was told its background commands stop: those read now end, and one started since keeps it where it is.
     const taken = switcher.ask({
-      row: found.row, stop: null, to: run.to, by: 'tap', mayEnd: look.commands, named: true, ...(run.kept.now ? { now: true } : {}),
+      row: found.row, stop: null, to: run.to, by: 'tap', mayEnd: look.commands, named: true, ...(stops ? { now: true, stopsWork: true } : run.kept.now ? { now: true } : {}),
     })
     // Another switch of it is under way, which the person or the agent asked for: that one is its own.
     if ('error' in taken) return done(run, agentId, undefined)
-    run.kept.asked = agentId
+    run.under.add(agentId)
     keep(run)
     let end
     try {
@@ -301,18 +323,18 @@ export function createAutomatic(deps: AutomaticDeps): {
   /** What became of [agentId] of [run]: moved (null), stayed with [why], or neither, as it is no longer the person's to move. */
   function done(run: Run, agentId: string, why: SwitchWhy | null | undefined, from?: string): void {
     if (waiting.get(agentId)?.batch === run) leave(agentId)
-    if (run.kept.asked === agentId) run.kept.asked = null
+    run.under.delete(agentId)
     if (why === null) run.kept.moved.push(agentId)
     else if (why !== undefined) run.kept.stayed.push({ agentId, why, ...(from ? { from } : {}) })
     keep(run)
-    if (runs.get(run.kept.engine) === run && !run.kept.asked && !inLine(run).length) {
+    if (runs.get(run.kept.engine) === run && !run.under.size && !inLine(run).length) {
       const { moved, stayed } = run.kept
       log(`[accounts] move all · ${run.kept.engine} · ended · ${moved.length} moved · ${stayed.length} stayed`)
     }
   }
 
-  /** How many agents [run] moves: those waiting, the one under way, and those it is done with. */
-  const count = (run: Run): number => inLine(run).length + (run.kept.asked ? 1 : 0) + run.kept.moved.length + run.kept.stayed.length
+  /** How many agents [run] moves: those waiting, those under way, and those it is done with. */
+  const count = (run: Run): number => inLine(run).length + run.under.size + run.kept.moved.length + run.kept.stayed.length
 
   const inLine = (run: Run): string[] => [...waiting.values()].filter(({ batch }) => batch === run).map(({ agentId }) => agentId)
 
@@ -320,6 +342,7 @@ export function createAutomatic(deps: AutomaticDeps): {
   function keep(run: Run): void {
     if (runs.get(run.kept.engine) !== run) return
     run.kept.waiting = inLine(run)
+    run.kept.asked = [...run.under]
     deps.kept({ ...run.kept, waiting: [...run.kept.waiting], moved: [...run.kept.moved], stayed: [...run.kept.stayed] }, run.kept.engine)
   }
 
@@ -378,7 +401,7 @@ export function createAutomatic(deps: AutomaticDeps): {
       sweep()
       return [...waiting.values(), ...moving.values()].filter((each) => each.engine === engine).length
     },
-    async moveAll({ engine, to, moveId, at, now: hurried }) {
+    async moveAll({ engine, to, moveId, at, now: hurried, stopsWork = false }) {
       const was = runs.get(engine)
       if (was?.kept.moveId === moveId) return count(was)
       if (asking.get(engine) === moveId) return 0
@@ -390,11 +413,12 @@ export function createAutomatic(deps: AutomaticDeps): {
       } finally { if (asking.get(engine) === moveId) asking.delete(engine) }
       // Counted now: each is read again as its turn comes.
       // One under way already is that switch's.
-      const ids = agents.filter(({ row, key }) => isOnOne(row) && key !== null && key !== to.key && !moving.has(row.agentId))
-        .map(({ row }) => row.agentId)
+      const rows = agents.flatMap(({ row, key }) => isOnOne(row) && key !== null && key !== to.key && !moving.has(row.agentId) ? [row] : [])
+      const ids = rows.map(({ agentId }) => agentId)
       if (!ids.length) return 0
       if (ids.length > QUEUE_MAX) log(`[accounts] move all · ${engine} · ${ids.length - QUEUE_MAX} agents left out`)
-      const run: Run = { kept: { engine, moveId, to: to.id, at, now: hurried, waiting: [], asked: null, moved: [], stayed: [] }, to }
+      const run: Run = { kept: { engine, moveId, to: to.id, at, now: hurried && !stopsWork, waiting: [], asked: [], moved: [], stayed: [] }, to, under: new Set(),
+        stops: new Map(stopsWork ? rows.map((row) => [row.agentId, whichOf(row)]) : []) }
       start(run, ids)
       log(`[accounts] move all · ${engine} · started · ${inLine(run).length}`)
       return inLine(run).length
@@ -408,14 +432,14 @@ export function createAutomatic(deps: AutomaticDeps): {
       keep(run)
     },
     restore(batch, to) {
-      const run: Run = { kept: { ...batch, asked: null, waiting: [] }, to }
-      start(run, [...(batch.asked ? [batch.asked] : []), ...batch.waiting])
+      const run: Run = { kept: { ...batch, asked: [], waiting: [] }, to, stops: new Map(), under: new Set(), were: new Set(batch.asked) }
+      start(run, [...batch.asked, ...batch.waiting])
     },
     batch(engine) {
       const run = runs.get(engine)
       if (!run) return null
-      const { moveId, to, moved, stayed, asked } = run.kept
-      return { moveId, to, left: inLine(run).length + (asked ? 1 : 0), moved: [...moved], stayed: [...stayed] }
+      const { moveId, to, moved, stayed } = run.kept
+      return { moveId, to, left: inLine(run).length + run.under.size, moved: [...moved], stayed: [...stayed] }
     },
   }
 }

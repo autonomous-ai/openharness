@@ -30,7 +30,7 @@ type TicksOf = (pid: number) => number | null
 const run = patientExec(execFile)
 
 /** One read of the process table; null when `ps` failed. */
-function readTable(): Promise<string | null> {
+export function readTable(): Promise<string | null> {
   return new Promise((resolve) => {
     run('ps', ['-axo', 'pid=,ppid=,pgid=,lstart=,args='], { timeout: 3000, env: psEnv() }, (err, stdout) => resolve(err ? null : stdout))
   })
@@ -41,7 +41,7 @@ function readTable(): Promise<string | null> {
  * their start ticks, as `processRows` reads them, since a device that steps its clock after boot moves every `lstart`.
  * `pgid` stands where it reads the command name. Null for a table with nobody in it: `ps` lists itself at the least.
  */
-function runningRows(table: string | null, platform: NodeJS.Platform, ticksOf: TicksOf): ProcessRow[] | null {
+export function runningRows(table: string | null, platform: NodeJS.Platform, ticksOf: TicksOf): ProcessRow[] | null {
   const rows = (table ?? '').split('\n').flatMap((line) => parseProcessRow(line) ?? [])
   return rows.length ? withStartTicks(liveProcessRows(rows), ticksOf, platform) : null
 }

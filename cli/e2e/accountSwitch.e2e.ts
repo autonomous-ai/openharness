@@ -5,7 +5,8 @@
  * is made up.
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { sid } from '../src/lib/log.js'
@@ -743,7 +744,16 @@ describe('claude: an agent goes on under another account', () => {
 })
 
 describe('claude: Now, for an agent whose turn goes on (#5869)', () => {
-  /** `harness switch` as the person runs it in a terminal of their own: its exit code and what it printed. */
+  /** `harness switch` as a person runs it, in a terminal: what stands on its screen once it ended. */
+  const typedByHand = async (...args: string[]): Promise<string> => {
+    const { TMUX: _, TMUX_PANE: __, ...env } = on!.d.env, command = [process.execPath, ...sourcesCli(), ...args].map((word) => `'${word}'`).join(' ')
+    const pane = await on!.d.tmux.run('new-session', '-d', '-P', '-F', '#{pane_id}', '-x', '200', '-y', '20', '-s', `by-hand-${randomUUID()}`,
+      ...Object.entries(env).flatMap(([name, value]) => ['-e', `${name}=${value}`]), '/bin/sh', '-c', `${command}; echo "it ended: $?"; sleep 600`)
+    const screen = await until('the command to end', async () => { const text = await on!.d.capture(pane.trim()); return /it ended: \d/.test(text) && text }, 60_000, 100)
+    await on!.d.tmux.run('kill-pane', '-t', pane.trim())
+    return screen.trim()
+  }
+  /** `harness switch` as a script runs it, with no terminal: its exit code and what it printed. */
   const harness = (...args: string[]): Promise<{ code: number; out: string; err: string }> => new Promise((resolve) => {
     const { TMUX: _, TMUX_PANE: __, ...env } = on!.d.env
     const child = spawn(process.execPath, [...sourcesCli(), ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -774,12 +784,31 @@ describe('claude: Now, for an agent whose turn goes on (#5869)', () => {
     await until('its turn', () => agent.said(a, '!holdtool step 1') === 1, 30_000, 20)
     return { a, b, agent, before, pid, release }
   }
-  const STOPPED = 'reviewer: stopped its turn, now on Work · same conversation · stopped 1 command\n  It is told to go on.'
-
-  it('harness switch --now: one Esc, the stopped turn on the new account whole, told to go on with its command named, and the command gone', async () => {
-    const { b, agent, before, pid, release } = await atWork(), pressed = escapes(), from = on!.d.log().length
+  it('harness switch --now from a script: refused while a command runs, with nothing stopped; then one Esc, and told to go on', async () => {
+    const { b, agent, before, pid, release } = await atWork(), pressed = escapes()
     try {
-      expect(await harness('switch', 'reviewer', '--account', 'Work', '--now')).toEqual({ code: 0, out: STOPPED, err: '' })
+      const refused = await harness('switch', 'reviewer', '--account', 'Work', '--now')
+      expect([refused.code, refused.out, refused.err]).toEqual([5, '', '1 background command would stop. End it first. Or the person can press Now.'])
+      expect([escapes() - pressed, IsolatedDaemon.alive(pid), agent.engines().length]).toEqual([0, true, 1])
+    } finally { writeFileSync(release, '') }
+    await until('the command to end', () => !IsolatedDaemon.alive(pid), 30_000, 50)
+    const from = on!.d.log().length
+    expect(await harness('switch', 'reviewer', '--account', 'Work', '--now')).toEqual({ code: 0, out: 'reviewer: stopped its turn, now on Work · same conversation\n  It is told to go on.', err: '' })
+    expect([escapes() - pressed, ends(from)]).toEqual([1, 1])
+    await runsOn(agent, b, before)
+    await until('it to be told to go on', () => agent.told(b).length === 1, 60_000, 100)
+  })
+
+  // An app of before #6398 says nothing of all its work: its turn is stopped as its Interrupt does.
+  it("an older app's Now: one Esc, the stopped turn on the new account whole, told to go on with its command named, and the command gone", async () => {
+    const { b, agent, before, pid, release } = await atWork(), pressed = escapes()
+    try {
+      const { mark } = await agent.tap({ to: b.id })
+      expect(await agent.shows('waiting', mark)).toEqual({ show: 'waiting', from: agent.a.id, to: b.id, commands: 1 })
+      const from = on!.d.log().length
+      expect((await agent.tap({ action: 'now', mayEnd: 1 })).answer).toEqual({ ok: true })
+      // Nothing is left to say of it (#6380).
+      expect(await agent.ended(mark)).toBeUndefined()
       expect([escapes() - pressed, ends(from)]).toEqual([1, 1])
       await runsOn(agent, b, before)
       const moved = readFileSync(agent.transcript(b)!, 'utf8')
@@ -794,25 +823,76 @@ describe('claude: Now, for an agent whose turn goes on (#5869)', () => {
     } finally { writeFileSync(release, '') }
   })
 
-  it("the row's Now and harness switch --now together: one Esc, one switch", async () => {
+  // From a place that said what it costs (#6398): one restart into the other account, whatever the agent does.
+  it("a person's Now that may stop all its work: no Esc, the command gone, told to go on, and what waited in its queue sent again", async () => {
+    const { a, b, agent, before, pid, release } = await atWork()
+    try {
+      for (const content of ['and the tests', 'then the docs']) {
+        appendFileSync(agent.transcript(a)!, `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', timestamp: new Date().toISOString(), sessionId: before.sessionId, content })}\n`)
+      }
+      const pressed = escapes(), from = on!.d.log().length, { mark } = await agent.tap({ to: b.id })
+      await agent.shows('waiting', mark)
+      expect((await agent.tap({ action: 'now', mayEnd: 1, stopsWork: true })).answer).toEqual({ ok: true })
+      await until('what waited, on the new account', () => agent.said(b, 'then the docs') === 1, 60_000, 100)
+      await runsOn(agent, b, before)
+      expect([escapes() - pressed, IsolatedDaemon.alive(pid)]).toEqual([0, false])
+      expect([agent.told(b).length, agent.said(b, 'and the tests'), agent.said(b, 'then the docs')]).toEqual([1, 1, 1])
+      await until('it to end', () => ends(from) === 1, 30_000, 100)
+      // Nothing is left to say of it.
+      expect((await agent.row()).accountState).toBeUndefined()
+      await until('it to rest', async () => (await agent.row()).activity?.state === 'idle', 60_000, 100)
+      await agent.turn('after it')
+      expect(agent.said(b, 'after it')).toBe(1)
+    } finally { writeFileSync(release, '') }
+  })
+
+  it('a plain Restart in the middle of a turn: that turn is over, once, and the next message is answered', async () => {
+    const { a, agent, before, release } = await atWork()
+    try {
+      const { mark } = agent
+      expect((await on!.client.request('agent_restart', { agentId: agent.id }, 90_000)).error).toBeUndefined()
+      await runsOn(agent, a, before)
+      await until('it to rest', async () => (await agent.row()).activity?.state === 'idle', 60_000, 100)
+      const over = on!.client.frames.slice(mark).filter((frame) => frame.type === 'turn_ended' && frame.agentId === agent.id)
+      expect(over.map((frame) => frame.payload?.aborted ?? frame.aborted)).toEqual([true])
+      await agent.turn('after it')
+      expect(agent.said(a, 'after it')).toBe(1)
+    } finally { writeFileSync(release, '') }
+  })
+
+  it("the row's Now and a person's harness switch --now together: no Esc, one switch, told once", async () => {
     const { b, agent, before, release } = await atWork()
     try {
-      const { answer, mark } = await agent.tap({ to: b.id })
-      expect(answer.error).toBeUndefined()
-      expect(await agent.shows('waiting', mark)).toEqual({ show: 'waiting', from: agent.a.id, to: b.id, commands: 1 })
+      const { mark } = await agent.tap({ to: b.id })
+      await agent.shows('waiting', mark)
       const pressed = escapes(), from = on!.d.log().length
-      const [tapped, typed] = await Promise.all([agent.tap({ action: 'now', mayEnd: 1 }), harness('switch', 'reviewer', '--account', 'Work', '--now')])
+      const [tapped, typed] = await Promise.all([agent.tap({ action: 'now', mayEnd: 1, stopsWork: true }), typedByHand('switch', 'reviewer', '--account', 'Work', '--now')])
       expect(tapped.answer).toEqual({ ok: true })
-      expect(typed).toEqual({ code: 0, out: STOPPED, err: '' })
+      expect(typed).toBe('reviewer is on Work now, same conversation.\nit ended: 0')
       // Nothing is left to say of it (#6380).
       expect(await agent.ended(mark)).toBeUndefined()
-      expect([escapes() - pressed, ends(from)]).toEqual([1, 1])
+      expect([escapes() - pressed, ends(from), agent.told(b).length]).toEqual([0, 1, 1])
       await runsOn(agent, b, before)
     } finally { writeFileSync(release, '') }
   })
 })
 
 describe('codex: an agent goes on under another account', () => {
+  // Codex says which conversation it is in only at its next prompt: until then the row read as at work (#6398).
+  it('a plain Restart in the middle of a turn: that turn is over, once, and the next message is answered', async () => {
+    const { a, agent } = await pair('codex'), before = await agent.row()
+    agent.send('!holdtool step 1')
+    await until('its turn', async () => agent.said(a, '!holdtool step 1') === 1 && (await agent.row()).activity?.state !== 'idle', 30_000, 20)
+    const { mark } = agent
+    expect((await on!.client.request('agent_restart', { agentId: agent.id }, 90_000)).error).toBeUndefined()
+    await until('it to rest', async () => (await agent.row()).activity?.state === 'idle', 30_000, 100)
+    const over = on!.client.frames.slice(mark).filter((frame) => frame.type === 'turn_ended' && frame.agentId === agent.id)
+    expect(over.map((frame) => frame.payload?.aborted ?? frame.aborted)).toEqual([true])
+    await runsOn(agent, a, before)
+    await agent.turn('after it')
+    expect(agent.said(a, 'after it')).toBe(1)
+  })
+
   // An account's conversations are System default's (#5900), so there is no other copy of one there to find. One whose
   // conversations are still its own, as of an earlier release until they move in at a start, is no account to go on under.
   it('an account whose conversations are still its own: no account left, nothing is closed, and another copy there stays as it is', async () => {

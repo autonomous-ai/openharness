@@ -197,12 +197,12 @@ const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 const NO_UPDATE: AccountsDeps['codexUpdate'] = { skipped: async () => {}, resumed: async () => {} }
 /** A removal stopped by agents that can't go to System default now, the first of [them] named first (#5895). */
 const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', agents: them })
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault' | 'close'> = {
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'restartHere' | 'restartEnd' | 'say' | 'interrupt' | 'toDefault' | 'close'> = {
   toDefault: async () => 'done', close: async () => true,
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => null, waitAtLimitMenu: async () => false,
   // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
   rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
-  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken', interrupt: async () => 'rejected',
+  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), restartHere: async ({ sessionId }) => ({ ran: 'new', sessionId }), restartEnd: async () => ({ refused: 'other' }), say: async () => 'taken', interrupt: async () => 'rejected',
 }
 /** What a late part that returns no promise throws: it can't stall its old service's step, so it ends it. */
 class CaseOver extends Error {}
@@ -302,7 +302,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
     } }),
     guarded(mine, {
       // No background commands, unless a test runs some: no process is read here.
-      background: async () => ({ count: 0, lines: [], left: async () => [] }),
+      background: async () => ({ count: 0, lines: [], left: async () => [] }), startedBy: async () => ({ leave: () => {}, isOver: async () => true, end: async () => 0 }),
       // No installer is ever run here.
       codexUpdate: NO_UPDATE,
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => { settingAsks++; return switchOn },
@@ -3949,24 +3949,49 @@ describe('an agent that stops at its limit', () => {
     describe('and the person says Now', () => {
       /** Esc pressed in its pane: the turn stops, and it rests. */
       let pressed: number
-      beforeEach(() => { pressed = 0 })
+      /** The restarts where it is. */
+      let cut: number
+      /** The background commands it runs, those of them that outlive the switch, and whether the new engine starts. */
+      let running: number, outlives: number, starts: boolean
+      beforeEach(() => { pressed = 0; cut = 0; running = 2; outlives = 0; starts = true })
+      /** An engine that began at [at], as `ps` says it. */
+      const processOf = (at: number): NonNullable<AgentView['processIdentity']> => {
+        const [day, month, date, year, time] = new Date(at).toString().split(' ')
+        return { pid: 4242, executable: '/bin/claude', startMarker: `${day} ${month} ${date} ${time} ${year}` }
+      }
+      const labelled = async (): Promise<void> => {
+        for (const [name, label] of [['work', 'Personal'], ['spare', 'Work']]) {
+          await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf(name), name: label })
+        }
+      }
       /** At work, with two background commands, and switched to `spare` once its turn ends. */
       const waits = async (over: Partial<AccountsDeps> = {}, counted: Partial<AccountState> = { commands: 2 }): Promise<void> => {
         writeFileSync(path, '')
         doing = { ...IDLE, state: 'working' }
         begin({
-          background: async () => ({ count: 2, lines: ['a', 'b'], left: async () => [false, false] }),
+          background: async () => { const lines = ['a', 'b'].slice(0, running); return { count: running, lines, left: async () => lines.map((_, n) => n < outlives) } },
           door: door({
             look: async () => doing, settled: async () => doing, say: async (_id, text) => { said.push(text); return 'taken' },
             rested: (_row, signal) => doing.state === 'idle' ? Promise.resolve(doing)
               : new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
             interrupt: async () => {
               pressed++
-              doing = { ...IDLE, commands: 2 }
+              doing = { ...IDLE, commands: running }
               return 'taken'
+            },
+            // Its engine is another then, with none of its commands.
+            restartHere: async ({ sessionId }) => {
+              cut++
+              doing = IDLE
+              running = 0
+              if (agent.processIdentity) agent = { ...agent, processIdentity: { ...processOf(Date.now()), pid: 4243 } }
+              return { ran: 'new', sessionId }
             },
             restart: async (ask) => {
               restarts.push(ask)
+              doing = IDLE
+              if (!starts) return { ran: 'old', sessionId: ask.sessionId }
+              if (agent.processIdentity) agent = { ...agent, processIdentity: processOf(Date.now()) }
               moves(ask.home)
               return { ran: 'new', sessionId: ask.sessionId }
             },
@@ -4005,15 +4030,65 @@ describe('an agent that stops at its limit', () => {
       })
 
       it("and an agent's --now as well switch it once", async () => {
-        await waits()
-        for (const [name, label] of [['work', 'Personal'], ['spare', 'Work']]) {
-          await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf(name), name: label })
-        }
+        running = 0
+        await waits({}, {})
+        await labelled()
         const [tapped, asked] = await Promise.all([
-          pick({ action: 'now', mayEnd: 2 }), service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'agent', now: true }),
+          pick({ action: 'now', mayEnd: 0 }), service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'agent', now: true }),
         ])
-        expect([tapped, asked]).toEqual([{ ok: true }, { state: 'done', account: 'Work', from: 'Personal', stoppedTurn: true, commands: 2 }])
+        expect([tapped, asked]).toEqual([{ ok: true }, { state: 'done', account: 'Work', from: 'Personal', stoppedTurn: true }])
         expect([pressed, restarts.length]).toEqual([1, 1])
+      })
+
+      // #6398: whoever says `stopsWork` was told that all of its work stops.
+      describe('at a place that says that all of its work stops', () => {
+        const straight = (over: Json = {}): Promise<Json> => pick({ action: 'now', mayEnd: 0, stopsWork: true, ...over })
+        // Not of just now: `ps` says the start of the engine after it in whole seconds.
+        const waited = (content: string) => (): void => {
+          appendFileSync(path, `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', timestamp: new Date(Date.now() - MINUTE).toISOString(), sessionId: SESSION, content })}\n`)
+        }
+
+        it.each<[string, () => void, object | undefined]>([
+          ['nothing after a smooth move, though two commands stopped', () => {}, undefined],
+          ['the command that did not stop', () => { outlives = 1 }, { show: 'moved', to: '', survivors: 1 }],
+          ['that a waiting message was lost', waited('look [Image #1]'), { show: 'moved', to: '', messageLost: true }],
+          ['that a waiting command was not run', waited('/compact Image'), { show: 'moved', to: '', commandNotRun: true }],
+          ['that it is back on the old account, and what was stopped', () => { starts = false }, { show: 'refused', why: 'went_back', from: '', commands: 2 }],
+        ])('it moves at once, with no Esc, and its row says %s', async (_, given, says) => {
+          agent = { ...agent, processIdentity: processOf(Date.now() - HOUR) }
+          await waits()
+          given()
+          expect(await straight()).toEqual({ ok: true })
+          await soon(() => expect([pressed, cut, restarts]).toEqual([0, 1, [expect.objectContaining({ home: join(places(), 'spare') })]]))
+          await soon(() => expect(said).toEqual([expect.stringContaining(said1)]))
+          await soon(() => expect(logged.filter((line) => /switch · \w+ · (done|went_back)/.test(line))).toHaveLength(1))
+          await soon(() => {
+            if (!says) expect(last()).toBeUndefined()
+            else expect(last()).toMatchObject({ ...says, ...'to' in says ? { to: idOf('spare') } : { from: idOf('work') } })
+          })
+          expect(logged.join('\n')).not.toMatch(/Image|compact|`a`/)
+        })
+
+        it('its consent is true or no request, is for a Now alone, and is no guest\'s', async () => {
+          await waits()
+          for (const over of [{ stopsWork: 'yes' }, { stopsWork: false }]) expect(await straight(over)).toEqual({ error: 'INVALID_REQUEST' })
+          expect(await pick({ to: idOf('spare'), stopsWork: true })).toEqual({ error: 'INVALID_REQUEST' })
+          const guest = { local: false, owner: false, guest: 'kim@example.invalid' }
+          expect(await service.ask('accounts_switch', { agentId: 'one', action: 'now', mayEnd: 0, stopsWork: true }, guest)).toEqual({ error: 'OWNER_REQUIRED' })
+          expect([pressed, restarts, last()?.show]).toEqual([0, [], 'waiting'])
+        })
+
+        it.each<[string, Partial<AccountsDeps>, Partial<AccountState>, Json]>([
+          ['two commands', {}, { commands: 2 }, { commands: 2 }], ["commands that can't be counted (Windows)", { background: async () => null }, { uncounted: true }, {}],
+        ])("an agent's --now, with %s, is refused before its turn is stopped, and the person's goes", async (_, over, counted, more) => {
+          await waits(over, counted)
+          await labelled()
+          const ask = (by: string, field: Json = {}): Promise<Json> => service.ask('accounts_switch', { agentId: 'one', label: 'Work', by, now: true, ...field })
+          for (const field of [{}, { stopsWork: true }]) expect(await ask('agent', field)).toEqual({ error: 'COMMANDS', account: 'Work', from: 'Personal', ...more })
+          expect([pressed, restarts, said, last()?.show]).toEqual([0, [], [], 'waiting'])
+          expect(await ask('tap', { stopsWork: true })).toMatchObject({ state: 'done', account: 'Work', from: 'Personal' })
+          expect([pressed, cut, restarts.length]).toEqual([0, 1, 1])
+        })
       })
 
       it("is no guest's, nor for a guest's agent, and with no switch is none", async () => {
@@ -4686,7 +4761,7 @@ describe('an agent that stops at its limit', () => {
         doing = WORKING
         expect(await ask({ now: true, self: true })).toEqual({ error: 'NOW_ON_SELF' })
         expect(last()).toBeUndefined()
-        expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true, commands: 1, survivors: 1 })
+        expect(await ask({ now: true, by: 'tap' })).toEqual({ state: 'done', ...both, stoppedTurn: true, commands: 1, survivors: 1 })
         await soon(() => expect(said).toEqual([`${said1} ${stoppedLine('`a` (still running)')}`]))
         // Its command only ever goes to that agent: the log has its count.
         expect(logged).toContain('[accounts] claude switch · survivors · 1')
@@ -4704,7 +4779,7 @@ describe('an agent that stops at its limit', () => {
           }),
         })
         doing = WORKING
-        expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true })
+        expect(await ask({ now: true, by: 'tap' })).toEqual({ state: 'done', ...both, stoppedTurn: true })
         await soon(() => expect(said).toEqual([`${said1} Your background commands may have stopped with the switch; start again the ones you still need.`]))
       })
 
@@ -4945,14 +5020,14 @@ describe('an agent that stops at its limit', () => {
 
       describe('the other agents on that account', () => {
         /** Agents on `work` that stand at no limit, each in its conversation; and what the daemon is asked to follow. */
-        let team: AgentView[], looks: Record<string, Look>, hold: Promise<void> | null
+        let team: AgentView[], looks: Record<string, Look>, hold: Promise<void> | null, escaped: number, cut: string[]
         let lines: { agentIds: readonly string[]; tell(agentId: string, type: string): void }[]
         const member = (n: number): AgentView => {
           const sessionId = `00000000-0000-4000-8000-00000000010${n}`, transcriptPath = join(folder('work/projects/p'), `${sessionId}.jsonl`)
           writeFileSync(transcriptPath, `${JSON.stringify({ type: 'user', sessionId, timestamp: new Date(Date.now() - MINUTE).toISOString(), message: { role: 'user', content: 'go' } })}\n`)
           return row({ agentId: `member-${n}`, sessionId, transcriptPath })
         }
-        beforeEach(() => { team = [member(1), member(2)]; looks = {}; hold = null; lines = [] })
+        beforeEach(() => { team = [member(1), member(2)]; looks = {}; hold = null; lines = []; escaped = 0; cut = [] })
         const crew = async (over: Partial<AccountsDeps> = {}): Promise<Service> => {
           service = up({
             rows: async () => team,
@@ -4963,12 +5038,20 @@ describe('an agent that stops at its limit', () => {
             door: door({
               look: async ({ agentId }) => looks[agentId] ?? IDLE, settled: async ({ agentId }) => looks[agentId] ?? IDLE,
               // Esc ends a working one's turn.
-              interrupt: async ({ agentId }) => { delete looks[agentId]; return 'taken' },
+              interrupt: async ({ agentId }) => { escaped++; delete looks[agentId]; return 'taken' },
               rested: async ({ agentId }, signal) => looks[agentId] ? CORE.rested({ agentId } as AgentView, signal) : IDLE,
               say: async (_id, text) => { said.push(text); return 'taken' },
+              restartHere: async ({ agentId, sessionId }) => {
+                cut.push(agentId)
+                delete looks[agentId]
+                const at = team.findIndex((each) => each.agentId === agentId)
+                team[at] = { ...team[at], processIdentity: { pid: 4243 + at, executable: 'claude', startMarker: 'another' } }
+                return { ran: 'new', sessionId }
+              },
               restart: async (ask) => {
                 restarts.push(ask)
                 await hold
+                delete looks[ask.row.agentId]
                 const at = team.findIndex(({ agentId }) => agentId === ask.row.agentId)
                 service.tell({ kind: 'ended', agentId: ask.row.agentId })
                 team[at] = { ...team[at], claudeHome: ask.home, transcriptPath: join(ask.home!, 'projects', 'p', `${ask.sessionId}.jsonl`) }
@@ -5173,6 +5256,29 @@ describe('an agent that stops at its limit', () => {
             await soon(async () => expect(await moving()).toMatchObject({ left: 0, moved: ['member-1', 'member-2'] }))
           })
 
+          it('Now, at a place that says that all of their work stops: four side by side with no Esc, and one it cannot reach says why', async () => {
+            let go!: () => void
+            hold = new Promise((resolve) => { go = resolve })
+            team = [1, 2, 3, 4, 5, 6].map(member)
+            const states: Look['state'][] = ['working', 'asks', 'draft', 'unreadable', 'working', 'working']
+            looks = Object.fromEntries(team.map(({ agentId }, i) => [agentId, { ...IDLE, state: states[i]! }]))
+            // The sixth's conversation is open in two panes.
+            team.push(row({ ...team[5], agentId: 'member-9' }))
+            await crew()
+            await use({ now: true, stopsWork: true })
+            await soon(() => expect(restarts).toHaveLength(4))
+            await settled()
+            expect(restarts).toHaveLength(4)
+            go()
+            const five = [1, 2, 3, 4, 5].map((n) => `member-${n}`)
+            await soon(async () => expect(await moving()).toMatchObject({ left: 0 }))
+            const { moved: went, stayed } = await moving()
+            expect([[...went].sort(), stayed]).toEqual([five, expect.arrayContaining(['member-6', 'member-9'].map((agentId) => ({ agentId, why: 'two_panes' })))])
+            expect(restarts.map(({ row: { agentId } }) => agentId).sort()).toEqual(five)
+            expect([[...cut].sort(), escaped]).toEqual([five, 0])
+            for (const over of [{ stopsWork: true }, { now: true, stopsWork: 'yes' }]) expect(await use({ moveId: 'move-2', ...over })).toEqual({ error: 'INVALID_REQUEST' })
+          })
+
           it('a daemon that restarts midway goes on with what was not asked for', async () => {
             let go!: () => void
             hold = new Promise((resolve) => { go = resolve })
@@ -5180,13 +5286,32 @@ describe('an agent that stops at its limit', () => {
             await use()
             await soon(() => expect(restarts).toHaveLength(1))
             const kept = JSON.parse(readFileSync(join(root, 'data', 'accounts-state.json'), 'utf8')).moves
-            expect(kept).toEqual([expect.objectContaining({ engine: 'claude', moveId: 'move-1', waiting: ['member-2'], asked: 'member-1' })])
+            expect(kept).toEqual([expect.objectContaining({ engine: 'claude', moveId: 'move-1', waiting: ['member-2'], asked: ['member-1'] })])
             hold = null
             go()
             restarts = []
             await crew()
             await moved(2)
             expect(restarts.map(({ row: { agentId } }) => agentId)).toContain('member-2')
+          })
+
+          it('a daemon that restarts with four under way starts none of them twice, and names every one', async () => {
+            // The first service never hears how its four ended.
+            hold = new Promise(() => {})
+            team = [1, 2, 3, 4, 5, 6].map(member)
+            looks = Object.fromEntries(team.map(({ agentId }) => [agentId, { ...IDLE, state: 'working' as const }]))
+            await crew()
+            await use({ now: true, stopsWork: true })
+            await soon(() => expect(restarts).toHaveLength(4))
+            hold = null
+            looks = {}
+            await crew()
+            await soon(async () => expect(await moving()).toMatchObject({ left: 0 }))
+            const { moved: went, stayed } = await moving(), six = [1, 2, 3, 4, 5, 6].map((n) => `member-${n}`)
+            expect([...went, ...stayed.map(({ agentId }: { agentId: string }) => agentId)].sort()).toEqual(six)
+            await soon(() => expect(team.map(({ claudeHome }) => claudeHome)).toEqual(six.map(() => join(places(), 'spare'))))
+            // The core answers an id it knows with that one's end: asked again under it, it restarts nothing.
+            expect(new Set(restarts.map(({ row: { agentId }, creationId }) => `${agentId} ${creationId}`)).size).toBe(6)
           })
 
           it('after a restart, one whose engine the core sees again a moment later waits for it, and one it no longer has is let go', async () => {

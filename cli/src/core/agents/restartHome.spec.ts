@@ -926,7 +926,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
     isHeld: async () => held, releaseHold: async () => { await during.release?.() }, rootProcess: async () => 7000, paneState: async (_pane: unknown, server?: string) => { calls.push('pane'); servers.push(server); return pane },
   }
   let held = false
-  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id), askRunning: world_.askRunning,
+  const { paneSwapDeps } = createPaneSwap({ typedAgo: () => Infinity, byAgent: (id) => registry.byAgent(id), askRunning: world_.askRunning,
     prepareSessionResume: async (_row, current) => during.prepare?.call(current), keepAbandonedConversation: () => { throw Error('a conversation was left') }, serverOf: async () => '41:9',
     stopNative: async () => { await during.server?.() }, relaunchMarks: { note: notes } })
   const swaps = { paneSwapDeps: (...args: Parameters<typeof paneSwapDeps>): RestartAgentDeps =>
@@ -1216,18 +1216,18 @@ describe('the hold', () => {
       return { answer: await answer, held: ended - began, respawns: respawn.mock.calls.length }
     }
 
-    it('is over within 85 s, under what a waiting sender is given', async () => {
-      expect([look, record, stop, start]).toEqual([5_000, 5_000, 10_000, 30_000])
-      expect(look + record + stop + start + record + start).toBe(85_000)
-      expect(85_000).toBeLessThan(HOLD_WAIT_MS)
+    it('is over within 88 s, under what a waiting sender is given', async () => {
+      expect([look, record, stop, start]).toEqual([5_000, 5_000, 13_000, 30_000])
+      expect(look + record + stop + start + record + start).toBe(88_000)
+      expect(88_000).toBeLessThan(HOLD_WAIT_MS)
       const { answer, held, respawns } = await atItsBounds(async (into) => { into.stopping(); return after(stop - 1, 'killed') })
       expect(answer).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
-      expect([held, respawns]).toEqual([85_000 - 3, 2])
+      expect([held, respawns]).toEqual([88_000 - 3, 2])
     })
 
     // Signalled, and gone only once its stop was given up: by the time a stop may take both tries fit, and a moment later none does.
-    it.each<[string, number, number, number]>([['while both tries fit', stop - 500, 2, 85_000], ['too late for them', stop + 500, 0, 26_000]])(
-      'is over within 85 s with an old engine that leaves %s', async (_when, leaves, tries, bound) => {
+    it.each<[string, number, number, number]>([['while both tries fit', stop - 500, 2, 88_000], ['too late for them', stop + 500, 0, 29_000]])(
+      'is over within 88 s with an old engine that leaves %s', async (_when, leaves, tries, bound) => {
         const { answer, held, respawns } = await atItsBounds(async (into) => {
           into.stopping()
           into.signalled()

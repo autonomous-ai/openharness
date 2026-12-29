@@ -1,0 +1,31 @@
+name: Switch rows on a hosted Mac
+# A try of one branch (#6398); it never goes to main.
+on:
+  push:
+    branches: ['try/6398-mac']
+permissions:
+  contents: read
+concurrency:
+  group: try-6398-mac
+  cancel-in-progress: true
+jobs:
+  rows:
+    name: ${{ matrix.leg }}
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [claude, codex, messages, plain]
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      CLAUDE_VERSION: 2.1.358
+      CODEX_VERSION: 0.180.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24.22.3
+      - run: command -v tmux || brew install --quiet tmux
+      - run: bash .github/try/now-mac/mac.sh ${{ matrix.leg }}

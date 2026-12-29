@@ -44,11 +44,17 @@ export interface PaneSwapDeps {
   stopBackgroundJob?: ClearBackgroundJob
   /** Where a new engine's writing begins in its conversation, for the attach that follows (core/transcripts/relaunch.ts). */
   relaunchMarks?: Pick<RelaunchMarks, 'note'>
+  /** How long ago something was last typed into the agent's pane, by anyone: 0 while something is. */
+  typedAgo: (agentId: string) => number
   /** What the conversation runs now, read from its own file once its old engine has stopped (core/agents/launch.ts). */
   askRunning: (session: RegisteredSession, launch: RunningLaunch) => Promise<RestartAnswer | null>
 }
 
-export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, serverOf, stopNative, stopBackgroundJob, relaunchMarks, askRunning, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
+/** An engine writes down what was typed a moment after its Enter (Claude Code 63 to 110 ms, 319 on a slow computer), and
+ *  stopped before that it lost it (#6398): it is stopped this long after the last of it, and in [TYPED_WAIT_MS] at the latest. */
+const WRITTEN_DOWN_MS = 500, TYPED_WAIT_MS = 3_000, TYPED_POLL_MS = 25
+
+export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, serverOf, stopNative, stopBackgroundJob, relaunchMarks, askRunning, typedAgo, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
   /**
    * The dependencies a pane-process swap needs, for both callers that do one.
    *
@@ -163,6 +169,9 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       },
       terminate: async (checkAfterMs) => {
         const why = stopped.processIdentity ? null : await left()
+        for (const until = performance.now() + TYPED_WAIT_MS; !why && typedAgo(session.agentId) < WRITTEN_DOWN_MS && performance.now() < until && ownsOriginal();) {
+          await new Promise((resolve) => setTimeout(resolve, TYPED_POLL_MS))
+        }
         if (why || !ownsOriginal()) return why ?? 'not-ours'
         into?.stopping()
         // A failed native turn can leave the shared app-server holding its writer lock.
@@ -249,10 +258,8 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         // into it), and `engineLaunchEnv` adds Windows's own-process variables.
         stopBackgroundJob(session.engine, { bin: engineBin(session.engine), sessionId: session.sessionId,
           env: { ...process.env, ...launch.env, ...engineLaunchEnv(session.engine, launch.native) } }, line => console.log(`[resume] ${line}`)) } : {}),
-      // A file engine only: at a mark Claude Code's and Codex's parser closes the old turn silently, so the next prompt's
-      // record, which tells its end today, would not. A store engine's worker reads no bytes to mark.
-      // Into another home, theirs is marked too, as a resume marks it: the attach that follows reads another file.
-      ...(relaunchMarks && (into || isOtherEngine(session.engine) && !keepsStore(session.engine)) ? { relaunching: () => {
+      // A file engine only: a store engine's worker reads no bytes to mark.
+      ...(relaunchMarks && !(isOtherEngine(session.engine) && keepsStore(session.engine)) ? { relaunching: () => {
         const offset = reopened.sessionId && reopened.transcriptPath ? transcriptSize(reopened.transcriptPath) : null
         if (offset !== null) relaunchMarks.note(reopened.sessionId, offset, true)
       } } : {}),

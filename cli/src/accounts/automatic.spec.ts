@@ -518,6 +518,181 @@ describe('Move all', () => {
     expect(automatic.batch('claude')).toMatchObject({ left: 0, stayed: [{ agentId: 'a', why: 'signed_out' }, { agentId: 'b', why: 'signed_out' }, { agentId: 'c', why: 'signed_out' }] })
   })
 
+  // #6398: the person was told that all of their work stops. Each want has the consent, given as its own move begins.
+  describe('Now, with all of their work', () => {
+    const names = (count: number): string[] => Array.from({ length: count }, (_, i) => `a${i + 1}`)
+    const all = () => move('m1', { now: true, ...{ stopsWork: true } })
+    const consents = (): boolean[] => asked.map(({ want }) => 'stopsWork' in want)
+    const end = async (agentId: string, how: SwitchEnd = 'done'): Promise<void> => {
+      if (how === 'done') agents.find(({ row: its }) => its.agentId === agentId)!.key = L
+      open().find(({ want }) => want.row.agentId === agentId)!.end(how)
+      await settle()
+    }
+
+    it('40 agents by one press: four side by side, each asked for once, whatever it does', async () => {
+      const team = names(40), states: Look[] = [WORKING, { ...IDLE, state: 'asks' }, { ...IDLE, state: 'draft' }, { ...IDLE, commands: 3 }, { ...IDLE, state: 'unreadable' }]
+      agents = team.map((agentId) => on(agentId))
+      looks = Object.fromEntries(team.map((agentId, i) => [agentId, states[i % states.length]!]))
+      expect(await all()).toBe(40)
+      await settle()
+      expect(automatic.batch('claude')).toMatchObject({ left: 40, moved: [], stayed: [] })
+      const side: number[] = []
+      while (open().length && asked.length <= 40) {
+        side.push(open().length)
+        await done()
+      }
+      expect([Math.max(...side), side.slice(0, 37).every((count) => count === 4)]).toEqual([4, true])
+      expect([...ids()].sort()).toEqual([...team].sort())
+      expect(asked.map(({ want }) => want)).toEqual(ids().map((agentId) => expect.objectContaining({ row: row(agentId), to: TO, by: 'tap', now: true, stopsWork: true })))
+      expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: expect.arrayContaining(team), stayed: [] })
+    })
+
+    it("each is checked as a switch that stops its work: what it does is no reason, and the place's own names it", async () => {
+      const told: unknown[][] = [], parted = parts()
+      automatic = createAutomatic({ ...parted, switcher: { ...parted.switcher, check: async (...args: unknown[]) => {
+        told.push(args.slice(2))
+        return checks[(args[0] as AgentView).agentId] ?? null
+      } } })
+      agents = names(3).map((agentId) => on(agentId))
+      checks = { a2: { why: 'signed_out' } }
+      await all()
+      await settle()
+      expect(told[0]).toEqual([expect.any(Number), 'tap', true])
+      expect(automatic.batch('claude')!.stayed).toContainEqual({ agentId: 'a2', why: 'signed_out' })
+      for (const each of open()) await end(each.want.row.agentId)
+    })
+
+    // The person said yes to what ran then (#6398).
+    it.each<[string, () => void]>([
+      ['in another conversation', () => { agents[4]!.row = { ...agents[4]!.row, sessionId: 'another' } }],
+      ['another engine', () => { agents[4]!.row = { ...agents[4]!.row, processIdentity: { pid: 9, startMarker: 'later', executable: 'claude' } } }],
+    ])('one that is %s as its turn comes is not stopped: it goes once it rests', async (_, becomes) => {
+      agents = names(5).map((agentId) => on(agentId))
+      looks = { a5: WORKING }
+      await all()
+      await settle()
+      becomes()
+      for (const agentId of names(4)) await end(agentId)
+      expect([ids(), automatic.batch('claude')?.left]).toEqual([names(4), 1])
+      looks = {}
+      heard.ended('a5')
+      await settle()
+      expect([ids(), consents()]).toEqual([names(5), [true, true, true, true, false]])
+      await end('a5')
+    })
+
+    it('one that could not be looked at, and waits, is not stopped later', async () => {
+      agents = names(2).map((agentId) => on(agentId))
+      looks = { a2: new Error('no answer') }
+      await all()
+      await settle()
+      expect(ids()).toEqual(['a1'])
+      await end('a1')
+      looks = { a2: WORKING }
+      heard.ended('a2')
+      await settle()
+      expect(ids()).toEqual(['a1'])
+      looks = {}
+      heard.ended('a2')
+      await settle()
+      expect([ids(), consents()]).toEqual([['a1', 'a2'], [true, false]])
+      await end('a2')
+    })
+
+    it('one that was not reached is named with the reason, and the others go', async () => {
+      agents = names(6).map((agentId) => on(agentId))
+      looks = Object.fromEntries(names(6).map((agentId) => [agentId, WORKING]))
+      await all()
+      await settle()
+      expect(ids()).toEqual(names(4))
+      states.a2 = { show: 'refused', why: 'two_panes' }
+      await end('a2', 'refused')
+      for (const agentId of ['a4', 'a1', 'a3', 'a5', 'a6']) await end(agentId)
+      expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: ['a4', 'a1', 'a3', 'a5', 'a6'], stayed: [{ agentId: 'a2', why: 'two_panes' }] })
+    })
+
+    it('with that account signed out midway: the three beside it end by themselves, and the rest are not asked for', async () => {
+      agents = names(6).map((agentId) => on(agentId))
+      looks = Object.fromEntries(names(6).map((agentId) => [agentId, WORKING]))
+      await all()
+      await settle()
+      expect(open()).toHaveLength(4)
+      states.a1 = { show: 'refused', why: 'signed_out' }
+      await end('a1', 'refused')
+      expect(ids()).toEqual(names(4))
+      for (const agentId of ['a2', 'a3', 'a4']) await end(agentId)
+      const batch = automatic.batch('claude')!
+      expect([batch.left, batch.moved, batch.stayed.map(({ agentId }) => agentId).sort()]).toEqual([0, ['a2', 'a3', 'a4'], ['a1', 'a5', 'a6']])
+      expect(new Set(batch.stayed.map(({ why }) => why))).toEqual(new Set(['signed_out']))
+    })
+
+    it('agents that began after the press are not touched', async () => {
+      agents = names(5).map((agentId) => on(agentId))
+      await all()
+      agents.push(on('later'))
+      looks = { later: WORKING }
+      await settle()
+      while (open().length) await done()
+      expect([...ids()].sort()).toEqual(names(5))
+      expect(consents()).toEqual(Array(5).fill(true))
+      expect(automatic.batch('claude')).toMatchObject({ left: 0, stayed: [] })
+    })
+
+    it('Stop drops what has not begun, and the four under way end', async () => {
+      agents = names(6).map((agentId) => on(agentId))
+      await all()
+      await settle()
+      automatic.stopAll('claude')
+      expect(automatic.left('claude')).toBe(4)
+      while (open().length) await done()
+      expect([ids(), automatic.batch('claude')]).toEqual([names(4), expect.objectContaining({ left: 0, moved: names(4) })])
+    })
+
+    // The consent ends with the service: what is kept has none, and none of the four under way is lost.
+    it('after a restart the rest wait for the ends of their turns: nothing kept is a consent', async () => {
+      const team = names(6)
+      agents = team.map((agentId) => on(agentId))
+      looks = Object.fromEntries(team.map((agentId) => [agentId, WORKING]))
+      await all()
+      await settle()
+      expect(open()).toHaveLength(4)
+      const saved = JSON.parse(JSON.stringify(kept.at(-1))) as Batch
+      expect([saved.now, 'stopsWork' in saved]).toEqual([false, false])
+      // It names the four under way.
+      expect([[...saved.asked!].sort(), saved.waiting]).toEqual([names(4), ['a5', 'a6']])
+      asked = []
+      automatic = createAutomatic(parts())
+      automatic.restore(saved, TO)
+      await settle()
+      expect([ids(), [...followed].sort(), automatic.batch('claude')?.left]).toEqual([[], team, 6])
+      looks = {}
+      for (const agentId of team) heard.ended(agentId)
+      await settle()
+      while (open().length) await done()
+      expect([[...ids()].sort(), consents()]).toEqual([team, Array(6).fill(false)])
+    })
+
+    // The switcher goes on by itself with a switch it had begun (switcher.ts `resume`).
+    it('after a restart with four under way, none is started twice and each is named: moved, or staying with why', async () => {
+      const saved = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: ['a5'], asked: names(4), moved: [], stayed: [] } as unknown as Batch
+      agents = [on('a1', L), ...['a2', 'a3', 'a4', 'a5'].map((agentId) => on(agentId))]
+      states = { a2: { show: 'moving', to: 'acc-l' }, a3: { show: 'waiting', to: 'acc-l' } }
+      automatic.restore(saved, TO)
+      await settle()
+      for (const agentId of ['a2', 'a3']) {
+        states[agentId] = { show: 'moved', to: 'acc-l' }
+        agents.find(({ row: its }) => its.agentId === agentId)!.key = L
+        heard.ended(agentId)
+      }
+      await settle()
+      while (open().length) await done()
+      expect(ids()).toEqual(['a4', 'a5'])
+      const { left, moved, stayed } = automatic.batch('claude')!
+      expect([left, [...moved, ...stayed.map(({ agentId }) => agentId)].sort()]).toEqual([0, names(5)])
+      expect(moved).toEqual(expect.arrayContaining(['a1', 'a4', 'a5']))
+    })
+  })
+
   // Its first agent's turn there was refused as the login could not be renewed (#6030): the switch's check reads it signed
   // out from then on, and none of the rest is asked for.
   it('Now, with that account\'s login found to no longer work midway: no later agent\'s turn is stopped, and the rest stay', async () => {
@@ -622,8 +797,8 @@ describe('Move all', () => {
     await move()
     await settle()
     await done()
-    expect(kept.at(-1)).toEqual({ engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: [], asked: 'b', moved: ['a'], stayed: [] })
-    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: true, waiting: [], asked: 'b', moved: ['a'], stayed: [] }
+    expect(kept.at(-1)).toEqual({ engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: [], asked: ['b'], moved: ['a'], stayed: [] })
+    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: true, waiting: [], asked: ['b'], moved: ['a'], stayed: [] }
     looks = { b: WORKING }
     asked = []
     automatic = createAutomatic(parts())
@@ -633,11 +808,11 @@ describe('Move all', () => {
     expect([ids(), asked.at(-1)?.want.now]).toEqual([['b'], true])
     await done()
     expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: ['a', 'b'] })
-    expect(kept.at(-1)).toMatchObject({ waiting: [], asked: null, moved: ['a', 'b'] })
+    expect(kept.at(-1)).toMatchObject({ waiting: [], asked: [], moved: ['a', 'b'] })
   })
 
   it('after a restart, waits for an agent whose engine the core sees again a moment later, and moves it once it rests', async () => {
-    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: ['c'], asked: null, moved: [], stayed: [] }
+    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: ['c'], asked: [], moved: [], stayed: [] }
     parked = new Set(['c'])
     automatic.restore(saved, TO)
     await settle()
@@ -662,7 +837,7 @@ describe('Move all', () => {
   })
 
   it("one the core no longer has is the batch's no more", async () => {
-    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: ['c'], asked: null, moved: [], stayed: [] }
+    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: ['c'], asked: [], moved: [], stayed: [] }
     automatic.restore(saved, TO)
     await settle()
     expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: [], stayed: [] })

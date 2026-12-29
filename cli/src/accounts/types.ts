@@ -107,7 +107,8 @@ export type SwitchWaits = 'turn' | 'queue'
  *  stops any it runs. `stoppedTurn`: a Now stopped its turn to switch it. `survivors`: commands that still ran after.
  *  `paused`: of `none`, only a Pause kept an account from being offered, so not every account is at its limit (#5904); its
  *  `resetsAt` is then the agent's own, and it has no `to`. `back`: of `refused` `lab_refused`, it is on `from` again, as Codex
- *  refused the conversation on `to` (#5900): nothing to go back to. */
+ *  refused the conversation on `to` (#5900): nothing to go back to. `messageLost`, `commandNotRun`: a message, or a command of
+ *  the engine's own, waited in its queue as a Now stopped it, and was not sent again (#6398). */
 export interface AccountState {
   show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
   stop?: string
@@ -119,9 +120,17 @@ export interface AccountState {
   uncounted?: true
   stoppedTurn?: true
   survivors?: number
+  messageLost?: true
+  commandNotRun?: true
   paused?: true
   back?: true
 }
+
+/** When an engine started, at the earliest and at the latest, in ms since the epoch: `ps` on a Mac says the second alone. */
+export interface Start { from: number; to: number }
+/** An engine that was ended: when it had started, and the [next] one, once there is one. Null: that isn't known. The last one
+ *  without a [next] was only about to be ended, by the restart of the record's `creationId`. */
+export interface Cut { engine: string; start: Start | null; next?: Start | null }
 
 /** A switch under way, saved before each step. */
 export interface SwitchRecord {
@@ -144,6 +153,9 @@ export interface SwitchRecord {
   now?: true
   /** Esc was pressed for that, or may have been: never again. */
   interrupted?: true
+  /** The engines that a person's Now ended on the old account, or was about to (#6398): one, or more where a message had begun a
+   *  turn on the next by then. */
+  cuts?: Cut[]
   /** The message was left for the core. */
   said: boolean
   /** It goes on from an account whose login no longer works (#6030): the accounts that stop has been on, which it goes to
@@ -162,5 +174,6 @@ export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'n
 export interface Batch {
   /** [now]: the person said Now, and a working agent's turn is stopped rather than waited for. */
   engine: AccountEngine; moveId: string; to: string; at: number; now: boolean
-  waiting: string[]; asked: string | null; moved: string[]; stayed: { agentId: string; why: SwitchWhy; from?: string }[]
+  /** [asked]: those under way. */
+  waiting: string[]; asked: string[]; moved: string[]; stayed: { agentId: string; why: SwitchWhy; from?: string }[]
 }

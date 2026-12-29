@@ -347,9 +347,9 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
 }
 
 /** The longest each step may take while the agent's input is held. One after another, with the second record and the
- *  second try, they are 85 s, less than a sender waits (`HOLD_WAIT_MS`). `start` is a whole try: prepare, respawn, look, publish. */
-export const HOME_RESTART_MS = { look: 5_000, record: 5_000, stop: 10_000, start: 30_000 } as const
-/** From the hold to the old engine's end, for both tries to fit in those 85 s. An engine that was told to stop is waited for
+ *  second try, they are 88 s, less than a sender waits (`HOLD_WAIT_MS`). `start` is a whole try: prepare, respawn, look, publish. */
+export const HOME_RESTART_MS = { look: 5_000, record: 5_000, stop: 13_000, start: 30_000 } as const
+/** From the hold to the old engine's end, for both tries to fit in those 88 s. An engine that was told to stop is waited for
  *  a `look` more, and one that leaves past this is followed by none. */
 const STOPPED_WITHIN_MS = HOME_RESTART_MS.look + HOME_RESTART_MS.record + HOME_RESTART_MS.stop
 const LEAVING_POLL_MS = 250

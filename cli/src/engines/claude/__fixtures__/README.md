@@ -990,3 +990,11 @@ stand over it: `↑ 5 more lines`. A pane made lower leaves rows of the drawing 
 | `low-history-2.1.358-100x39.txt` | one of a command of twelve rows, whole in its pane |
 | `low-history-lowered-2.1.358-100x14.txt` | the same, its pane made lower: 14 rows are said to be over it, and seven are there |
 | `low-history-edit-lowered-2.1.358-100x12.txt` | an edit, its pane made lower from 39 rows: 29 are said, 23 are there |
+
+## Claude Code 2.1.358's own queue of messages (`message-queue-2.1.358.json`, #6398)
+
+The `queue-operation` records of 21 real conversations, with made-up words, by how each message left the queue or stayed in it:
+`waits` (two still in it as the engine ended), `nextturn`, `intoturn`, `takenback`, `backagain`, `removed`, `twins` (the same
+words twice), `esc`, `sendnow`, `quickterm`, `quickkill`, `kill1s`, the engine's own notices (`notice`, `noticewaits`,
+`noticelast`, `mixed`, `mixedheld`), `sixlines`, a shortened paste (`label`), one
+with a picture (`picture`) and a command of the engine's own (`slash`).

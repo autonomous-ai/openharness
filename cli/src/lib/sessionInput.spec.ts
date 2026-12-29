@@ -8838,6 +8838,72 @@ describe('input on its way into an agent\'s pane', () => {
   })
 })
 
+// What a restart that waits for no rest lets go in before it stops the engine (#6398): the part of the input on its way that
+// is being typed. Waited for too, a message that a busy engine has yet to take would hold it for the whole of its 3 s.
+describe('input being typed into an agent\'s pane', () => {
+  const typing = (controller: SessionInputController, id = 'h1'): boolean => controller.typing(id)
+  const fixture = (moveGate?: MoveGate) => {
+    let land!: () => void
+    const landed = new Promise<void>(resolve => { land = resolve })
+    const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission, ...(moveGate ? { moveGate } : {}),
+      getSession: id => ['s1', 'h1'].includes(id) ? session('claude') : undefined, validateRuntime: async () => true,
+      inject: async () => { await landed; return true }, sendKey: async () => true, onError: vi.fn() }))
+    return { controller, land }
+  }
+  afterEach(() => vi.useRealTimers())
+
+  it('is none for an agent nothing is sent to, a turn of its own running or not', () => {
+    const { controller } = fixture()
+    expect(typing(controller)).toBe(false)
+    controller.setTurnOpen('s1', true)
+    expect([typing(controller), typing(controller, 'another')]).toEqual([false, false])
+    controller.forget('s1')
+  })
+
+  it('is a message until all of it is in, and not while it waits for the turn that takes it', async () => {
+    vi.useFakeTimers()
+    const { controller, land } = fixture()
+    controller.submit('h1', 'hello')
+    await vi.advanceTimersByTimeAsync(0)
+    expect([typing(controller), controller.underWay('h1')]).toEqual([true, true])
+    land()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([typing(controller), controller.underWay('h1')]).toEqual([false, true])
+    controller.forget('h1')
+  })
+
+  // Counted, a draft that stays had every restart wait the whole of its 3 s (#6398).
+  it("is no message that waits for the person's draft to go", async () => {
+    vi.useFakeTimers()
+    const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission,
+      getSession: id => ['s1', 'h1'].includes(id) ? session('claude') : undefined, validateRuntime: async () => true,
+      inject: async () => ({ state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }), sendKey: async () => true, onError: vi.fn() }))
+    controller.submit('h1', 'from outside', 'device-1')
+    await vi.advanceTimersByTimeAsync(5_500)
+    expect([typing(controller), controller.underWay('h1')]).toEqual([false, true])
+    controller.forget('h1')
+  })
+
+  // A move to a grid holds the pane while it replaces the engine: counted, it waited the whole 3 s for itself. The keys of any
+  // other caller count as they land (terminals/control.ts `landed`).
+  it('is no pane that a caller holds: a move to a grid holds it while it replaces the engine', () => {
+    const { controller } = fixture()
+    const release = controller.acquireControl('h1')!
+    expect(typing(controller)).toBe(false)
+    release()
+    controller.forget('h1')
+  })
+
+  it('is no message that came once the agent was held: that one waits for the new engine', async () => {
+    const gate = new MoveGate(), { controller } = fixture(gate)
+    gate.hold('h1')
+    controller.submit('h1', 'sent after the press')
+    expect(typing(controller)).toBe(false)
+    controller.forget('h1')
+    await gate.refuseQueued('h1')
+  })
+})
+
 describe('while the agent changes host', () => {
   it('refuses messages and control after the transient hold is removed from an uncertain move', async () => {
     let refused = false

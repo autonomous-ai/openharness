@@ -153,7 +153,7 @@ export class LiveStreams {
       closes: JSON.stringify(ask.closes ?? []), closeThrough: replayCloses(ask.closes ?? [], reason => {
         parser.closeTurn(reason)
         stream.closed = reason
-        stream.turn = { ...stream.turn, turnOpen: false }
+        stream.turn = { ...parser.snapshot(), identity: stream.turn.identity }
       }) }
     const file = ask.session.transcriptPath
     const boundary = !ask.cursor && ask.rewritten ? await this.rewriteBoundary(ask) : undefined

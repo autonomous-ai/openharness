@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
@@ -25,9 +25,17 @@ import type { Account, AccountEngine, Identity, Stop, SwitchBy, SwitchRecord, Us
 
 /** All that was done, in its order; and what happens before each of these, which can fail it. */
 const did = vi.hoisted(() => ({
-  calls: [] as string[], copying: (_files: unknown): unknown => undefined, preparing: (): unknown => undefined,
-  listing: (): unknown => undefined,
+  calls: [] as string[], copying: (_files: unknown): unknown => undefined, preparing: (_account: { home: string | null }): unknown => undefined,
+  listing: (): unknown => undefined, drawing: (_id: string): void => {},
 }))
+vi.mock('node:crypto', async (real) => {
+  const actual = await real<typeof import('node:crypto')>()
+  return { ...actual, randomUUID: () => {
+    const drawn = actual.randomUUID()
+    did.drawing(drawn)
+    return drawn
+  } }
+})
 vi.mock('./copy.js', async (real) => {
   const actual = await real<typeof import('./copy.js')>()
   return { ...actual, copySession: async (files: SessionFiles) => {
@@ -39,7 +47,7 @@ vi.mock('./setup.js', async (real) => {
   const actual = await real<typeof import('./setup.js')>()
   return { ...actual, prepareSetup: async (...args: Parameters<typeof actual.prepareSetup>) => {
     did.calls.push('setup')
-    await did.preparing()
+    await did.preparing(args[0])
     return actual.prepareSetup(...args)
   } }
 })
@@ -99,6 +107,13 @@ let agents: Map<string, { row: AgentView; doing: Look }>
 let heard: Set<() => void>
 let watching = 0
 let restarts: Parameters<SwitchDeps['door']['restart']>[0][]
+/** The restarts of an agent where it is, by agent, and what the core does in place of each (#6398). */
+let cuts: string[]
+let insteadHere: ((row: AgentView, as: () => Promise<Restarted>) => Promise<Restarted>)[]
+/** How the core says that one of an earlier service ended. */
+let endHere: SwitchDeps['door']['restartEnd']
+/** How many processes of the engine that was ended there run on, whatever is done. */
+let outlive: number | Error
 let said: { agentId: string; text: string; inputId: string }[]
 /** What the core does in place of the restart that was asked, and of the message, the first time, the second time… */
 let instead: ((ask: Parameters<SwitchDeps['door']['restart']>[0], as: () => Promise<Restarted>) => Promise<Restarted>)[]
@@ -211,6 +226,35 @@ const write = (text: string, agentId = 'agent-1'): void => { appendFileSync(rowO
 const stopOf = (agentId = 'agent-1', at = NOW - MINUTE): Stop => stopIn('claude', agentId, limited(at).split('\n'), null)!.stop!
 const STOP = stopOf().id
 
+/** When a process began as `ps` says it: to the second, in the computer's own time. */
+function lstart(at: number): string {
+  const [day, month, date, year, time] = new Date(at).toString().split(' ')
+  return `${day} ${month} ${date} ${time} ${year}`
+}
+/** A record of Claude Code's own queue: a message that joins it, or leaves it. */
+const queued = (operation: 'enqueue' | 'dequeue' | 'remove', at: number, content?: string): string =>
+  `${JSON.stringify({ type: 'queue-operation', operation, timestamp: new Date(at).toISOString(), sessionId: idOf(1), ...(content === undefined ? {} : { content }) })}\n`
+
+/** The core's restart of an agent where it is, whatever it does: another engine, at rest in the same conversation. */
+/** How many first restarts were asked for as what an engine started was read, each time, and what comes as it is read. */
+/** How often what an engine started was left, and ended, and whether that engine is over. */
+let left = 0, enders = 0, engineOver: boolean | Error = true
+let cutsAsRead: number[] = [], readingStarted = async (): Promise<void> => {}
+async function restartHereAsTheCore({ agentId }: AgentView): Promise<Restarted> {
+  const it = agents.get(agentId)
+  if (!it) return { refused: 'other' }
+  another(it)
+  it.doing = IDLE
+  if (commands.get(agentId)) commands.set(agentId, 0)
+  return { ran: 'new', sessionId: it.row.sessionId }
+}
+/** Another engine runs it from now on. */
+function another(it: { row: AgentView }): void {
+  // The engine that ended may have had no start that is known.
+  const was = it.row.processIdentity ?? { pid: 4242, startMarker: '', executable: '/bin/claude' }
+  it.row = { ...it.row, processIdentity: { ...was, pid: was.pid + 1, startMarker: lstart(now) } }
+}
+
 /** The core's restart: only the conversation that was copied, of an idle agent, and only with the copy there. */
 async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes, commandsMayEnd }: Parameters<SwitchDeps['door']['restart']>[0]): Promise<Restarted> {
   const it = agents.get(agentId)
@@ -222,8 +266,10 @@ async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes
   const { engine } = row, codex = engine === 'codex'
   const was = (codex ? row.codexHome : row.claudeHome) ?? folder('default', engine as AccountEngine), to = into ?? folder('default', engine as AccountEngine)
   const transcriptPath = join(to, relative(was, row.transcriptPath!))
-  if (!existsSync(transcriptPath) || statSync(transcriptPath).size !== bytes) return { refused: 'changed' }
+  if (!existsSync(transcriptPath)) return { refused: 'changed' }
+  if (statSync(transcriptPath).size !== bytes) return { refused: 'changed' }
   it.row = { ...row, transcriptPath, ...(codex ? { codexHome: to } : { claudeHome: into }) }
+  if (row.processIdentity) another(it)
   it.doing = IDLE
   return { ran: 'new', sessionId }
 }
@@ -286,6 +332,16 @@ const door: SwitchDeps['door'] = {
     restarts.push(ask)
     const as = () => restartAsTheCore(ask)
     return await (instead.shift() ?? as)(ask, as)
+  },
+  restartHere: async (row) => {
+    did.calls.push('restartHere')
+    cuts.push(row.agentId)
+    const as = () => restartHereAsTheCore(row)
+    return await (insteadHere.shift() ?? as)(row, as)
+  },
+  restartEnd: async (row, creationId) => {
+    did.calls.push('restartEnd')
+    return endHere(row, creationId)
   },
   say: async (agentId, text, inputId) => {
     did.calls.push('say')
@@ -404,6 +460,15 @@ async function open(): Promise<void> {
       const lines = namedLines.get(agentId) ?? Array.from({ length: count ?? 0 }, (_, at) => `job ${at + 1}`)
       return { count: lines.length, lines, left: async () => lines.map((_, at) => at < surviving) }
     },
+    startedBy: async () => {
+      cutsAsRead.push(cuts.length)
+      await readingStarted()
+      return {
+        leave: () => { left++ },
+        isOver: async () => { if (engineOver instanceof Error) throw engineOver; return engineOver },
+        end: async () => { enders++; if (outlive instanceof Error) throw outlive; return outlive },
+      }
+    },
     stays: (from, to, why) => ['draft', 'unsure'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
   switcher = createSwitcher(deps)
@@ -455,9 +520,9 @@ beforeEach(() => {
   for (const path of [home, folder('default'), folder('default', 'codex')]) mkdirSync(path, { recursive: true })
   mkdirSync(data, { mode: 0o700 })
   now = NOW
-  Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, listing: () => undefined })
-  signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; whys = []; automaticOn = false; remade = 0; wentBack = []; saved = []; unsaved = new Map()
-  agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
+  Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, listing: () => undefined, drawing: () => {} })
+  signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; whys = []; left = enders = 0; engineOver = true; automaticOn = false; remade = 0; wentBack = []; saved = []; unsaved = new Map()
+  agents = new Map(); heard = new Set(); watching = 0; restarts = []; cuts = []; insteadHere = []; endHere = async () => ({ refused: 'other' }); outlive = 0; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
   screenWaits = []
   screenGone = (agentId, _, signal) => new Promise((resolve) => {
     const stop = (gone: boolean | null): void => { heard.delete(wake); resolve(gone) }
@@ -1559,6 +1624,20 @@ describe('the copy and the restart', () => {
         expect(logged).toContain(`[accounts] codex switch · tap · went back · ${reason}`)
         expect([ends, wentBack]).toEqual([[['codex', 'tap', 'went_back']], [reason]])
       })
+
+    it.each(['open_elsewhere', 'other_account'] as const)('at its %s screen, after a person\'s Now cut its turn (#6398): it is told to go on back where it was, and that commands may have stopped', async (dialog) => {
+      await codex()
+      does(WORKING)
+      const asking = ask({ to: account('b', 'codex'), named: true, stop: null })
+      if ('error' in asking) throw new Error(asking.error)
+      await until(() => switcher.waits('agent-1') === 'turn')
+      commands.set('agent-1', null)
+      instead = [shows(refuses(dialog)), leaves()]
+      await switcher.hurry('agent-1', 0, true)
+      expect(await asking.ended).toBe('went_back')
+      expect([cuts.length, restarts.length, said.map(({ text }) => text)]).toEqual([1, 2, [`${MESSAGE} ${MAY_HAVE_STOPPED}`]])
+      expect(rowOf()).toMatchObject({ codexHome: folder('default', 'codex'), sessionId: CODEX_ID })
+    })
 
     describe('at Codex\'s update screen after the resume (#6109)', () => {
       const UPDATE: Look = { state: 'asks', dialog: 'update', commands: 0 }
@@ -4157,6 +4236,1110 @@ describe('Now: a switch that waits for a turn stops it', () => {
     expect(switcher.state('agent-1')).toEqual(MOVED())
     switcher.turnEnded(rowOf(), false)
     expect(switcher.state('agent-1')).toBeNull()
+  })
+})
+
+// #6398: whoever pressed Now, at a place that says all of its work stops, has decided: `stopsWork`. Everybody else's Now, and
+// every other switch, is as in the tests above.
+describe("a person's Now always moves the agent", () => {
+  const BEGAN = NOW - HOUR
+  const PROCESS = { pid: 4242, startMarker: lstart(BEGAN), executable: '/bin/claude' }
+  const pick = (over: Partial<Want> = {}): Partial<Want> => ({ to: account('b'), named: true, stop: null, ...over })
+  /** The Now of a place that shows what it stops. */
+  const pressNow = (agentId = 'agent-1') => switcher.hurry(agentId, 0, true)
+  const moved = (): object => ({ show: 'moved', from: id('default'), to: id('b') })
+  const restarted = (): string[] => cuts
+  const words = (): string[] => said.map(({ text }) => text)
+  /** What its row says of what waited and was not sent again: a message is lost, and a command of the engine's own not run. */
+  type Unsent = 'messageLost' | 'commandNotRun'
+  const unsent = (): Unsent[] => (['messageLost', 'commandNotRun'] as const).filter((each) => (switcher.state('agent-1') as { [key in Unsent]?: true } | null)?.[each] === true)
+  // One that ends its test waiting leaves no timer.
+  afterEach(async () => {
+    for (const agentId of agents.keys()) switcher.cancel(agentId)
+    await new Promise((resolve) => { setImmediate(resolve) })
+  })
+
+  /** An agent of this computer, whose engine began an hour ago. */
+  function runs(doing: Look, agentId = 'agent-1', n = 1, lines = ''): void {
+    agents.set(agentId, { row: { ...agent(agentId, { n, lines }), processIdentity: PROCESS } as AgentView, doing })
+  }
+  /** How much was asked before the press: what it does is looked at after that. */
+  let before = 0
+  /** The waits for what is typed that were seen, by their time. */
+  let timers: { mock: { calls: unknown[][] } }, typedSeen = 0
+  beforeEach(() => { before = 0; typedSeen = 0; timers = vi.spyOn(globalThis, 'setTimeout') })
+  /** One at work whose switch to `b` waits for its turn, and which is [doing] that as Now is pressed. */
+  async function parked(doing: Look = WORKING, over: Partial<Want> = {}, processIdentity: typeof PROCESS | null = PROCESS): Promise<{ ended: Promise<string> }> {
+    if (!existsSync(folder('b'))) await start('b')
+    runs(WORKING)
+    agents.get('agent-1')!.row = { ...rowOf(), processIdentity } as AgentView
+    const { ended } = take(pick(over))
+    await until(() => switcher.waits('agent-1') === 'turn')
+    agents.get('agent-1')!.doing = doing
+    before = did.calls.length
+    return { ended }
+  }
+  /** What a switch comes to: its end, or that it waits. [waits]: also past the 30 s in which an agent may come to rest, and the
+   *  second in which what is typed into it goes in; a person's Now has neither. */
+  async function comes(ended: Promise<string>, waits = false): Promise<string> {
+    let end: string | null = null
+    void ended.then((its) => { end = its })
+    const turn = (): boolean => switcher.waits('agent-1') === 'turn', looked = (): boolean => did.calls.length > before && ['look', 'settled'].includes(did.calls.at(-1)!)
+    const rests = (): boolean => watching > 0 && did.calls.at(-1) === 'settled'
+    const waits_ = (): number => timers.mock.calls.filter(([, ms]) => ms === SECOND).length
+    const typed = (): boolean => looked() && waits_() > typedSeen
+    for (;;) {
+      await until(() => end !== null || turn() || rests() || typed())
+      if (end !== null) return end
+      if (turn()) return "waits for its turn's end"
+      // Once it was told to go on, it has 5 s to show that its new account doesn't take the conversation.
+      if (!waits && !said.length) return rests() ? 'waits for its rest' : 'waits for what is typed'
+      const isTyped = typed()
+      typedSeen = waits_()
+      await vi.advanceTimersByTimeAsync(isTyped ? SECOND : said.length ? 5 * SECOND : 30 * SECOND)
+    }
+  }
+  /** Its turn is over, by itself. */
+  function turnEnds(): void {
+    does(IDLE)
+    switcher.turnEnded(rowOf(), false)
+  }
+
+  const ASKS: Look = { state: 'asks', dialog: null, commands: 0 }, DRAFT: Look = { state: 'draft', dialog: null, commands: 0 }
+  const WAITS = "waits for its turn's end", BUSY = ['refused, busy', WAITS, WAITS, 'done, Esc', `${WAITS}, Esc`]
+  /** What turns a Now back today, and how today's four other ways end there: none of them changes. In order: the automatic
+   *  switch, one picked by name, an agent's, and a Now without the field, whose Esc is taken and then is not. */
+  const FOUND: [string, { doing: Look; runs?: number | null; rests?: true; meanwhile?: () => void; today: string[] }][] = [
+    ['works', { doing: WORKING, today: BUSY }],
+    ['asks', { doing: ASKS, today: ['refused, asks', ...BUSY.slice(1)] }],
+    ['stands at a permission', { doing: { ...ASKS, dialog: 'permission' }, today: ['refused, asks', ...BUSY.slice(1)] }],
+    ['has unsent text', { doing: DRAFT, today: Array(5).fill('refused, draft') }],
+    ["can't be read", { doing: UNREADABLE, today: ['refused, not_ready', ...Array(4).fill(WAITS)] }],
+    ['runs more commands than were counted', { doing: WORKING, runs: 3, today: ['refused, busy', ...Array(4).fill(WAITS)] }],
+    ["runs commands that can't be counted", { doing: WORKING, runs: null, today: BUSY }],
+    ['rests with commands of its own', { doing: { ...IDLE, commands: 3 }, runs: 3, rests: true, today: ['done', ...Array(4).fill('refused, commands')] }],
+    // Its conversation is longer than the one that was looked at, by the time it is asked for.
+    ['is written to meanwhile', { doing: WORKING, meanwhile: () => { write(asked('and the tests', now)) }, today: BUSY }],
+  ]
+  const finds = ({ runs: count, meanwhile }: typeof FOUND[number][1]): void => {
+    if (count !== undefined) commands.set('agent-1', count)
+    if (meanwhile) did.copying = () => { did.copying = () => undefined; meanwhile() }
+  }
+
+  it.each(FOUND)('one that %s: its engine is restarted where it is unless it rests, then into the account, with no Esc', async (_, found) => {
+    const { ended } = await parked(found.doing)
+    finds(found)
+    expect(await pressNow()).toBe('ok')
+    expect(await comes(ended)).toBe('done')
+    expect([cuts, restarts.length, pressed]).toEqual([found.rests ? [] : ['agent-1'], 1, []])
+    expect(restarts[0]).toMatchObject({ home: folder('b'), bytes: expect.any(Number), commandsMayEnd: found.rests ? 3 : 1 })
+    expect(switcher.state('agent-1')).toMatchObject(moved())
+  })
+
+  it.each(FOUND)('one that %s: every other switch ends as it did, and asks the core as it did', async (_, found) => {
+    await start('b')
+    const ways: [string, () => Promise<{ ended: Promise<string> }>][] = [
+      ['automatic', async () => { runs(found.doing, 'agent-1', 1, limited(NOW - MINUTE)); finds(found); return take({ by: 'auto' }) }],
+      ['by name', async () => { runs(found.doing); finds(found); return take(pick()) }],
+      ["an agent's", async () => { runs(found.doing); finds(found); return take(pick({ by: 'agent' })) }],
+      ['Now, its Esc taken', async () => { const its = await parked(found.doing); finds(found); await switcher.hurry('agent-1', 0); return its }],
+      ['Now, its Esc not taken', async () => {
+        const its = await parked(found.doing)
+        finds(found)
+        escaping = [async () => 'rejected']
+        await switcher.hurry('agent-1', 0)
+        return its
+      }],
+    ]
+    const came: string[] = []
+    for (const [name, way] of ways) {
+      const end = await comes((await way()).ended, true), why = switcher.state('agent-1')?.why
+      came.push([end, ...why ? [why] : [], ...pressed.length ? ['Esc'] : []].join(', '))
+      expect(cuts, name).toEqual([])
+      switcher.cancel('agent-1')
+      await until(() => watching === 0)
+      pressed = []; restarts = []; cuts = []; escaping = []; saved = []
+      did.copying = () => undefined
+      await store.endSwitch('agent-1')
+    }
+    expect(came).toEqual(found.today)
+  })
+
+  it.each(FOUND)('one that %s is not kept from it by the look before a switch', async (_, found) => {
+    await start('b')
+    runs(found.doing)
+    finds(found)
+    expect(await switcher.check(rowOf(), account('b'), 0, 'tap', true)).toBeNull()
+  })
+
+  it.each<[string, Partial<Want>]>([['an agent asked for', { by: 'agent' }], ['the agent asked for itself', { by: 'agent', self: true }]])(
+    'goes on a switch that %s: whoever pressed Now decides', async (_, over) => {
+      const { ended } = await parked(ASKS, over)
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([restarts.length, cuts.length, pressed]).toEqual([1, 1, []])
+    })
+
+  it('pressed twice at once is one restart', async () => {
+    const { ended } = await parked()
+    expect(await Promise.all([pressNow(), pressNow()])).toEqual(['ok', 'ok'])
+    expect(await comes(ended)).toBe('done')
+    expect([restarts.length, cuts.length, words()]).toEqual([1, 1, [MESSAGE]])
+  })
+
+  it.each<[string, () => unknown, string]>([
+    ['the account is signed out', () => { signedIn.set('b', { state: 'out' }) }, 'signed_out'],
+    ['the account has no room', () => { usage.set('b', async () => [window(100)]) }, 'no_room'],
+    ['the account is being removed', () => { leaving.add(id('b')) }, 'signed_out'],
+    ['the account was removed', () => store.remove(id('b')), 'signed_out'],
+    ['the conversation is open in two panes', () => { agents.set('agent-2', { row: { ...rowOf(), agentId: 'agent-2' }, doing: IDLE }) }, 'two_panes'],
+    ['the conversation is open in another app', () => { elsewhere.add('agent-1') }, 'two_panes'],
+    ['the two accounts do not share the conversation', () => {
+      rmSync(join(folder('b'), 'projects'))
+      mkdirSync(join(root, 'elsewhere'))
+      symlinkSync(join(root, 'elsewhere'), join(folder('b'), 'projects'), 'junction')
+    }, 'history_apart'],
+    ['the disk is full', () => { unsaved.set('copying', failure('ENOSPC')) }, 'disk'],
+  ])('is refused where %s, before anything is stopped', async (_, happens, why) => {
+    const { ended } = await parked()
+    await happens()
+    await pressNow()
+    expect(await comes(ended)).toBe('refused')
+    untouched()
+    expect(did.calls.filter((call) => ['restart', 'restartHere', 'interrupt', 'say'].includes(call))).toEqual([])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why })
+  })
+
+  describe('the consent', () => {
+    /** Comes between the press and the restart, [ms] after the press. */
+    const after = (ms: number) => async (): Promise<void> => {
+      const held = gate()
+      did.preparing = held.wait
+      await pressNow()
+      await until(held.begun)
+      did.preparing = () => undefined
+      now += ms
+      await vi.advanceTimersByTimeAsync(ms)
+      held.go()
+    }
+    it('that was over can be given again', async () => {
+      const { ended } = await parked()
+      dying = async () => { if (saved.at(-1)!.cuts) now += 20 * SECOND + 1 }
+      await pressNow()
+      await until(() => switcher.waits('agent-1') === 'turn')
+      dying = async () => {}
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([cuts.length, restarts.length]).toEqual([1, 1])
+    })
+
+    it('lasts for 20 s', async () => {
+      const { ended } = await parked()
+      await after(19 * SECOND)()
+      expect(await comes(ended)).toBe('done')
+      expect(cuts).toHaveLength(1)
+    })
+
+    // [asked]: how often the core was asked with it.
+    it.each<[string, number, () => Promise<void>]>([
+      ['20 s after the press', 0, after(20 * SECOND + 1)],
+      // The last that is written before the core is asked.
+      ['20 s after the press, all but asked by then', 0, async () => {
+        dying = async () => { if (saved.at(-1)!.cuts) now += 20 * SECOND + 1 }
+        await pressNow()
+      }],
+      ['once another engine runs in its place', 0, async () => {
+        dying = async (step) => {
+          if (step === 'copying') agents.get('agent-1')!.row = { ...rowOf(), processIdentity: { ...PROCESS, pid: 4243, startMarker: lstart(NOW - SECOND) } } as AgentView
+        }
+        await pressNow()
+      }],
+      ['with the service, which starts again', 0, async () => {
+        let gone = false
+        dying = async (step) => { if (step === 'copying') { gone = true; await new Promise(() => {}) } }
+        void pressNow()
+        await until(() => gone)
+        dying = async () => {}
+        await open()
+        await switcher.resume([rowOf()])
+      }],
+      ['once the core was asked with it and refused', 1, async () => {
+        insteadHere = [async () => ({ refused: 'working' })]
+        await pressNow()
+      }],
+      ['where the core does not know the agent yet', 0, async () => {
+        agents.get('agent-1')!.row = { ...rowOf(), active: false }
+        switcher.gone('agent-1')
+        await pressNow()
+        await until(() => switcher.waits('agent-1') === 'turn')
+        agents.get('agent-1')!.row = { ...rowOf(), active: true }
+        switcher.back(rowOf())
+      }],
+    ])("is over %s: no work is stopped, its row says that it waits, and its turn's end moves it", async (_, asked, happens) => {
+      await parked()
+      await happens()
+      await until(() => switcher.waits('agent-1') === 'turn' || ['moved', 'refused'].includes(switcher.state('agent-1')?.show ?? ''))
+      expect([cuts.length, restarts.length, pressed, said]).toEqual([asked, 0, [], []])
+      expect(store.switches(now)[0]?.cuts).toBeUndefined()
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'waiting', from: id('default'), to: id('b') })
+      dying = async () => {}
+      turnEnds()
+      await until(() => switcher.state('agent-1')?.show === 'moved')
+      expect([cuts.length, restarts.length, pressed]).toEqual([asked, 1, []])
+    })
+
+    // As without it: another conversation ends the switch, with nothing on its row.
+    it('is over in another conversation: nothing of that one is stopped', async () => {
+      const { ended } = await parked()
+      dying = async (step) => { if (step === 'copying') agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) } }
+      let over = false
+      void ended.then(() => { over = true })
+      await pressNow()
+      // The service sees it first, or the core, after which the agent is looked at once more a second later.
+      await until(() => over || restarts.length === 1)
+      await vi.advanceTimersByTimeAsync(SECOND)
+      expect(await ended).toBe('refused')
+      expect([rowOf().claudeHome, agents.get('agent-1')!.doing, pressed, said, switcher.state('agent-1')]).toEqual([null, WORKING, [], [], null])
+    })
+
+    it('is never on the disk', async () => {
+      const { ended } = await parked()
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect(cuts).toHaveLength(1)
+      expect(saved.filter((record) => record.now || record.interrupted || 'stopsWork' in record)).toEqual([])
+    })
+  })
+
+  describe('the words to go on', () => {
+    const TEAMMATES = '[ab12 from Leader · Claude Code · Mac Studio]\n\nCheck the tests as well.'
+    const TELLS = '[from Leader · Claude Code · Mac Studio, the harness that started you: more work. It reads your answer itself.]\n\nCheck the tests as well.'
+    it.each<[string, number | null, string]>([
+      ['nothing beside its turn', 0, MESSAGE],
+      ['two commands', 2, `${MESSAGE} ${stopped('`job 1`, `job 2`')}`],
+      ["commands that can't be read", null, `${MESSAGE} ${MAY_HAVE_STOPPED}`],
+    ])('are said once, and name what stopped: %s', async (_, count, text) => {
+      commands.set('agent-1', count)
+      const { ended } = await parked()
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([words(), cuts.length]).toEqual([[text], 1])
+    })
+
+    // The question the restart cut stays open until the core has read the conversation again.
+    it('wait for its rest on the new account', async () => {
+      const { ended } = await parked(ASKS)
+      instead = [async (_, as) => { const ran = await as(); agents.get('agent-1')!.doing = ASKS; return ran }]
+      await pressNow()
+      await until(() => restarts.length === 1 && watching > 0 || said.length > 0 || switcher.state('agent-1')?.show === 'moved')
+      expect([cuts.length, said, switcher.state('agent-1')?.show]).toEqual([1, [], 'moving'])
+      does(IDLE)
+      expect(await ended).toBe('done')
+      expect(words()).toEqual([MESSAGE])
+    })
+
+    it.each<[string, string, 'old' | 'new', boolean]>([
+      ["another agent's message", TEAMMATES, 'new', true],
+      ['a message of the one that started it', TELLS, 'new', true],
+      ["another agent's long message, in the tag of a paste", `<pasted_content id="a8e0">\n${TEAMMATES}\n</pasted_content id="a8e0">`, 'new', true],
+      ["a message of one whose name has a bracket", TEAMMATES.replace('Leader', 'Le]ad"er'), 'new', true],
+      ["the person's own words", 'Use the other file.', 'new', false],
+      ["the person's own words, which quote an agent's", `What does this mean?\n${TEAMMATES}`, 'new', false],
+      ["the person's own words that the old engine had", 'Use the other file.', 'old', true],
+    ])('where it is at work by then on %s', async (_, text, engine, told) => {
+      const { ended } = await parked()
+      if (engine === 'old') write(asked(text, now - 5 * SECOND))
+      write(queued('enqueue', now - SECOND, 'and then this'))
+      instead = [async (_ask, as) => {
+        const ran = await as()
+        if (engine === 'new') write(asked(text, now + 500))
+        agents.get('agent-1')!.doing = WORKING
+        return ran
+      }]
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      // What waited in the queue is sent either way, and after them.
+      expect([words(), cuts.length]).toEqual([[...told ? [MESSAGE] : [], 'and then this'], 1])
+    })
+  })
+
+  describe("what waited in Claude Code's own queue", () => {
+    const ONE = 'and the tests', TWO = 'then the docs', NOTICE = '<task-notification>\n<task-id>a1</task-id>\n</task-notification>'
+    const T = NOW - MINUTE
+    /** More of the conversation than the 64 MiB that are read of it, all of it written at [at]. */
+    const long = (at: number): void => {
+      const filler = line('system', '', at, { text: 'x'.repeat(1_000_000) })
+      for (let i = 0; i < 68; i++) write(filler)
+    }
+    const joins = (...texts: string[]): string => texts.map((text, i) => queued('enqueue', T + i, text)).join('')
+
+    const KIB = 1024
+    /** [sent] null: a message was lost, and none is sent. [more]: what the new engine writes as it comes up, and what the row
+     *  says of those that are not sent. */
+    const CASES: [string, () => void, string[] | null, { later?: () => void; row?: Unsent[] }?][] = [
+      ['two messages', () => { write(joins(ONE, TWO)) }, [ONE, TWO]],
+      ['the same words twice', () => { write(joins(ONE, ONE)) }, [ONE, ONE]],
+      ['one left after another began as a turn', () => { write(joins(ONE, TWO) + queued('dequeue', T + 9)) }, [TWO]],
+      ['one left after another was taken by the turn', () => { write(joins(ONE, TWO) + queued('remove', T + 9, TWO)) }, [ONE]],
+      ["the engine's own notices beside a message", () => { write(joins(NOTICE, ONE, NOTICE)) }, [ONE]],
+      ['none', () => {}, []],
+      ['a shortened paste, in its tag', () => { write(joins('see\n\n<pasted_content id="a8e0">\nrow 1\nrow 2\n</pasted_content id="a8e0">')) }, ['see\n\nrow 1\nrow 2']],
+      ['one of an engine before it', () => { write(queued('enqueue', BEGAN - MINUTE, TWO) + joins(ONE)) }, [ONE]],
+      // It takes its own notices through the same queue before the file says that it began.
+      ["one, and the new engine's own notices", () => { write(joins(ONE)) }, [ONE], { later: () => { write(queued('enqueue', now + 200, NOTICE) + queued('dequeue', now + 201)) } }],
+      ['a picture', () => { write(joins(ONE, 'look [Image #1]')) }, null],
+      ['records that do not add up', () => { write(joins(ONE) + queued('remove', T + 9, TWO)) }, null],
+      ['a record cut off', () => { write(`${joins(ONE)}${queued('enqueue', T + 9, TWO).slice(0, -9)}\n`) }, null],
+      ['20 messages', () => { write(joins(...Array.from({ length: 20 }, (_, i) => `message ${i}`))) }, Array.from({ length: 20 }, (_, i) => `message ${i}`)],
+      ['21 messages', () => { write(joins(...Array.from({ length: 21 }, (_, i) => `message ${i}`))) }, null],
+      ['64 KiB, all of them together', () => { write(joins('x'.repeat(40 * KIB), 'y'.repeat(24 * KIB))) }, ['x'.repeat(40 * KIB), 'y'.repeat(24 * KIB)]],
+      ['one byte more than 64 KiB, all of them together', () => { write(joins('x'.repeat(40 * KIB), `${'y'.repeat(24 * KIB - 1)}é`)) }, null],
+      // It could do its work at another moment than was meant.
+      ["a command of the engine's own", () => { write(joins('/compact')) }, [], { row: ['commandNotRun'] }],
+      ["a command of the engine's own between two messages", () => { write(joins(ONE, '/model opus', TWO)) }, [ONE, TWO], { row: ['commandNotRun'] }],
+      ["a picture and a command of the engine's own", () => { write(joins('/compact', 'look [Image #1]')) }, null, { row: ['messageLost', 'commandNotRun'] }],
+      ["21 messages and a command of the engine's own", () => { write(joins('/compact', ...Array.from({ length: 21 }, (_, i) => `message ${i}`))) }, null, { row: ['messageLost', 'commandNotRun'] }],
+      ["a command of the engine's own that began", () => { write(joins('/compact', ONE) + queued('dequeue', T + 9)) }, [ONE]],
+      ['one that begins with the place of a file', () => { write(joins('/tmp/build.log has the error')) }, ['/tmp/build.log has the error']],
+      ['one at the end of a conversation of more than 64 MiB', () => { long(BEGAN - MINUTE); write(joins(ONE)) }, [ONE]],
+      ['one further back than the last 64 MiB', () => { write(joins(ONE)); long(T + SECOND) }, null],
+    ]
+    it.each(CASES)('%s: sent again after the words to go on, in order, each once, or said on the row', async (_, waited, sent, { later, row = sent ? [] : ['messageLost'] } = {}) => {
+      const { ended } = await parked()
+      waited()
+      now += SECOND
+      insteadHere = [async (_row, as) => { const ran = await as(); later?.(); return ran }]
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([cuts.length, words()]).toEqual([1, [MESSAGE, ...sent ?? []]])
+      expect(new Set(said.map(({ inputId }) => inputId)).size).toBe(said.length)
+      expect(unsent()).toEqual(row)
+    })
+
+    // The core answers an id it knows with that one's end: one drawn as it is sent would have a second ask typed again.
+    it('goes under an id made from the move, none drawn for the sending', async () => {
+      const { ended } = await parked()
+      write(joins(ONE, ONE, TWO))
+      const drawn: string[] = []
+      instead = [async (_, as) => { did.drawing = (its) => { drawn.push(its) }; return as() }]
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      const ids = said.slice(1).map(({ inputId }) => inputId)
+      expect(ids).toEqual(Array(3).fill(expect.stringMatching(/^program:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)))
+      expect(ids.filter((its) => drawn.some((one) => its.includes(one)))).toEqual([])
+    })
+
+    it.each<[string, (typeof saying)[number], boolean]>([
+      ['the core took', async () => 'taken', false],
+      ['the agent has none of', async () => 'rejected', true],
+      ["the core couldn't be asked about", async () => { throw new Error(`not sent: ${ONE}`) }, true],
+    ])('one that %s: its words are in no log, no error and nothing that is kept', async (_, answer, isLost) => {
+      const { ended } = await parked()
+      write(joins(ONE))
+      saying = [async () => 'taken', answer]
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect(words()).toEqual([MESSAGE, ONE])
+      expect(unsent()).toEqual(isLost ? ['messageLost'] : [])
+      const kept = readdirSync(data).filter((name) => statSync(join(data, name)).isFile()).map((name) => readFileSync(join(data, name), 'utf8'))
+      expect(JSON.stringify([logged, saved, switcher.state('agent-1'), kept])).not.toContain(ONE)
+    })
+
+    it("a command of the engine's own that waited: its words are in no log and nothing that is kept", async () => {
+      const { ended } = await parked()
+      write(joins('/fixture-command with its words'))
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([words(), unsent()]).toEqual([[MESSAGE], ['commandNotRun']])
+      const kept = readdirSync(data).filter((name) => statSync(join(data, name)).isFile()).map((name) => readFileSync(join(data, name), 'utf8'))
+      expect(JSON.stringify([logged, saved, switcher.state('agent-1'), kept])).not.toMatch(/fixture-command|its words/)
+    })
+
+    it.each<[string, (typeof saying)[number]]>([
+      ['is refused', async () => 'rejected'], ["can't be asked about", async () => { throw new Error('no answer') }],
+    ])('where one of them %s, the rest still go, and the row says that one was lost, beside a command that was not run', async (_, answer) => {
+      const { ended } = await parked()
+      write(joins(ONE, TWO, '/compact', 'and the third'))
+      saying = [async () => 'taken', async () => 'taken', answer]
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([words(), unsent()]).toEqual([[MESSAGE, ONE, TWO, 'and the third'], ['messageLost', 'commandNotRun']])
+      expect([switcher.dismissLeft('agent-1'), switcher.state('agent-1')?.show, unsent(), switcher.dismissLeft('agent-1')]).toEqual([true, 'moved', [], false])
+    })
+
+    // Which records are of the engine that ended can't be told then.
+    it.each<[string, () => string, Unsent[]]>([
+      ['a message waiting', () => joins(ONE), ['messageLost']], ['nothing waiting', () => '', []],
+      ['a message that was taken', () => joins(ONE) + queued('dequeue', T + 9), []], ["the engine's own notice alone", () => joins(NOTICE), []],
+      ["a command of the engine's own", () => joins('/compact'), ['commandNotRun']], ['a message and such a command', () => joins('/compact', ONE), ['messageLost', 'commandNotRun']],
+    ])("where the old engine's start isn't known, nothing is sent; with %s", async (_, waited, row) => {
+      const { ended } = await parked(WORKING, {}, null)
+      write(waited())
+      now += SECOND
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([cuts.length, words(), unsent()]).toEqual([1, [MESSAGE], row])
+    })
+
+    it.each<[string, () => string, string[], Unsent[]]>([
+      ['two messages', () => joins(ONE, TWO), [ONE, TWO], []], ['none', () => '', [], []],
+      ["a command of the engine's own beside one", () => joins('/compact', ONE), [ONE], ['commandNotRun']], ['a picture', () => joins(ONE, 'look [Image #1]'), [], ['messageLost']],
+    ])('is sent on the old account where the new one does not start: %s', async (_, waited, sent, row) => {
+      const { ended } = await parked()
+      write(waited())
+      now += SECOND
+      instead = [async ({ sessionId }) => {
+        const it = agents.get('agent-1')!
+        it.row = { ...it.row, processIdentity: { ...PROCESS, pid: 4243, startMarker: lstart(now) } } as AgentView
+        it.doing = IDLE
+        return { ran: 'old', sessionId }
+      }]
+      await pressNow()
+      expect(await comes(ended)).toBe('went_back')
+      expect([cuts.length, rowOf().claudeHome, words()]).toEqual([1, null, [MESSAGE, ...sent]])
+      expect(new Set(said.map(({ inputId }) => inputId)).size).toBe(said.length)
+      expect([switcher.state('agent-1')?.why, unsent()]).toEqual(['went_back', row])
+    })
+
+    /** The service ends as it writes [at], and starts again. */
+    async function startsAgain(at: string): Promise<void> {
+      let gone = false
+      dying = async (step) => { if (step === at) { gone = true; await new Promise(() => {}) } }
+      void pressNow()
+      await until(() => gone)
+      dying = async () => {}
+      await open()
+      await switcher.resume([rowOf()])
+    }
+
+    // The record names the engine that was cut: the agent is told to go on, and has what waited, as if nothing had happened.
+    it('is sent again by a service that started again before anything was said', async () => {
+      await parked()
+      write(joins(ONE, TWO))
+      now += SECOND
+      await startsAgain('saying')
+      await until(() => switcher.state('agent-1')?.show === 'moved')
+      expect([restarts.length, words(), unsent()]).toEqual([1, [`${MESSAGE} ${MAY_HAVE_STOPPED}`, ONE, TWO], []])
+    })
+
+    it('is said to be lost by one that started again as it was being said, and nothing is said twice', async () => {
+      await parked()
+      write(joins(ONE))
+      now += SECOND
+      await startsAgain('said')
+      await until(() => switcher.state('agent-1')?.show === 'moved')
+      expect([restarts.length, words(), unsent()]).toEqual([1, [], ['messageLost']])
+    })
+
+    // Its restart was on the disk and never asked for: its turn was not cut.
+    it('is left where it is by one that started again before the core was asked', async () => {
+      await parked()
+      write(joins(ONE))
+      const cuts = [{ engine: `${PROCESS.pid} ${PROCESS.startMarker}`, start: { from: BEGAN, to: BEGAN + SECOND } }]
+      switcher.cancel('agent-1')
+      await store.saveSwitch({ agentId: 'agent-1', engine: 'claude', stop: null, from: id('default'), to: id('b'), by: 'tap', named: true, self: false, mayEnd: 0, step: 'copying',
+        said: false, creationId: 'c1', inputId: 'program:00000000-0000-4000-8000-000000000001', at: now, cuts })
+      does(IDLE)
+      await open()
+      await switcher.resume([rowOf()])
+      await until(() => switcher.state('agent-1')?.show === 'moved')
+      expect([restarted(), restarts.length, words(), unsent()]).toEqual([[], 1, [], []])
+    })
+
+    it("is said to be lost where the new account shows the lab's own screen", async () => {
+      const { ended } = await parked()
+      write(joins(ONE))
+      now += SECOND
+      instead = [async (_ask, as) => { const ran = await as(); agents.get('agent-1')!.doing = { ...IDLE, state: 'asks', dialog: 'account' }; return ran }]
+      await pressNow()
+      await comes(ended)
+      expect([switcher.state('agent-1')?.why, words(), unsent()]).toEqual(['lab_refused', [], ['messageLost']])
+    })
+
+    it('is sent once the core answers again, where the agent could not be looked at', async () => {
+      const { ended } = await parked()
+      write(joins(ONE))
+      now += SECOND
+      instead = [async (_ask, as) => { const ran = await as(); broken = 'rows'; return ran }]
+      await pressNow()
+      await comes(ended)
+      expect([switcher.state('agent-1')?.why, words(), unsent()]).toEqual(['unsure', [], []])
+      broken = null
+      await switcher.resume([rowOf()])
+      await until(() => switcher.state('agent-1')?.show === 'moved')
+      expect([restarts.length, words(), unsent()]).toEqual([1, [`${MESSAGE} ${MAY_HAVE_STOPPED}`, ONE], []])
+    })
+
+    it('is said to be lost where no engine starts any more', async () => {
+      const { ended } = await parked()
+      write(joins(ONE))
+      now += SECOND
+      instead = [async () => { agents.delete('agent-1'); return { ran: 'none' } as never }]
+      await pressNow()
+      await ended
+      expect([words(), unsent()]).toEqual([[], ['messageLost']])
+    })
+
+    it("is said to be lost where its conversation can't be read, and it goes on all the same", async () => {
+      const { ended } = await parked()
+      write(joins(ONE))
+      insteadHere = [async (_, as) => { const ran = await as(); agents.get('agent-1')!.row = { ...rowOf(), transcriptPath: null }; return ran }]
+      await pressNow()
+      await ended
+      expect([words(), unsent(), logged.some((each) => each.includes('queue not read'))]).toEqual([[MESSAGE], ['messageLost'], true])
+    })
+
+    // The person began to type there: each would wait out its 60 s (#6398).
+    it('is given up together after 60 s, and the row says so', async () => {
+      const { ended } = await parked()
+      write(joins(ONE, TWO, 'and the third'))
+      saying = [async () => 'taken', async () => { now += 60 * SECOND + 1; return 'rejected' }]
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([words(), unsent()]).toEqual([[MESSAGE, ONE], ['messageLost']])
+    })
+
+    it('that was lost stays on the row through the turn it goes on with', async () => {
+      const { ended } = await parked()
+      write(joins('look [Image #1]'))
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      switcher.turnEnded(rowOf(), false)
+      expect(unsent()).toEqual(['messageLost'])
+      switcher.turnEnded(rowOf(), false)
+      expect(switcher.state('agent-1')).toBeNull()
+    })
+
+    it('is none of a Codex: it wrote every message down before it ended', async () => {
+      await codex()
+      agents.get('agent-1')!.row = { ...rowOf(), processIdentity: PROCESS } as AgentView
+      does(WORKING)
+      const { ended } = take({ to: account('b', 'codex'), named: true, stop: null })
+      await until(() => switcher.waits('agent-1') === 'turn')
+      write(joins(ONE))
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([cuts.length, words()]).toEqual([1, [MESSAGE]])
+      expect(unsent()).toEqual([])
+    })
+  })
+
+  // What of it the person is shown is the service's (services/accounts.spec.ts).
+  it.each<[string, number, number | undefined]>([
+    ['no command after all stopped', 0, undefined], ['the commands that did not stop', 1, 1],
+  ])('its row says %s, and no message lost', async (_, still, survivors) => {
+    commands.set('agent-1', 2)
+    surviving = still
+    const { ended } = await parked()
+    await pressNow()
+    expect(await comes(ended)).toBe('done')
+    expect(cuts).toHaveLength(1)
+    expect([switcher.state('agent-1')?.survivors, unsent()]).toEqual([survivors, []])
+  })
+
+  // An engine's own processes name nothing: a Codex's commands outlive it on a Mac, and are counted alone.
+  it.each<[string, number | Error, number | undefined]>([['the commands of a Codex that do not end', 2, 2], ['none where that can\'t be read', new Error('ps'), undefined]])(
+    'its row says %s', async (_, left, survivors) => {
+      commands.set('agent-1', null)
+      outlive = left
+      const { ended } = await parked()
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect(switcher.state('agent-1')?.survivors).toBe(survivors)
+    })
+
+  describe('between its two restarts', () => {
+    const T = NOW - MINUTE, ONE = 'and the tests', TWO = 'then the docs'
+    /** What the agent does once its new engine runs where it was, the first time, the second time… */
+    const finds = (...then: (() => void)[]): void => {
+      insteadHere = then.map((next) => async (_row, as) => { const ran = await as(); next(); return ran })
+    }
+    const is = (doing: Look) => (): void => { agents.get('agent-1')!.doing = doing }
+    const steps = (): string[] => did.calls.slice(before).filter((call) => /^(saved|restart|say)/.test(call))
+
+    it('each step is on the disk before it is made', async () => {
+      const { ended } = await parked()
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect(steps()).toEqual(['saved copying', 'saved copying', 'restartHere', 'saved copying', 'saved restarting', 'restart', 'saved saying', 'saved saying said', 'say'])
+      const [asked, again] = saved.filter(({ cuts: its }) => its)
+      const first = { engine: `${PROCESS.pid} ${PROCESS.startMarker}`, start: { from: BEGAN, to: BEGAN + SECOND } }
+      expect([asked!.cuts, again!.cuts]).toEqual([[first], [{ ...first, next: { from: NOW, to: NOW + SECOND } }]])
+    })
+
+    it.each<[string, Look]>([
+      ['a message began a turn', WORKING], ['a message is on its way', { ...IDLE, coming: true }], ['a turn asks the person', ASKS], ['something is typed', DRAFT],
+    ])('%s: that engine is restarted too, and it is told to go on once', async (_, doing) => {
+      const { ended } = await parked()
+      finds(is(doing))
+      await pressNow()
+      expect(await passing(ended)).toBe('done')
+      expect([cuts.length, restarts.length, words(), rowOf().claudeHome]).toEqual([2, 1, [MESSAGE], folder('b')])
+    })
+
+    it('what waited in the queue of each engine is sent once each, in order', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      finds(() => { now += 5 * SECOND; write(queued('enqueue', now, TWO)); now += 5 * SECOND; is(WORKING)() })
+      await pressNow()
+      expect(await passing(ended)).toBe('done')
+      expect([cuts.length, words(), unsent()]).toEqual([2, [MESSAGE, ONE, TWO], []])
+    })
+
+    it('three times at most: then it stays, is told to go on there, and has what waited', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      finds(is(WORKING), is(WORKING), is(WORKING))
+      const over = pressNow().then(() => passing(ended))
+      await until(() => cuts.length === 3)
+      expect(await over).toBe('went_back')
+      expect([cuts.length, restarts.length, words(), rowOf().claudeHome]).toEqual([3, 0, [MESSAGE, ONE], null])
+      expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'went_back', from: id('default'), to: id('b') })
+    })
+
+    // An account that is signed out by then: nothing is typed at its sign-in, and one more start would ask again.
+    it.each<[string, Look]>([['a sign-in', { ...ASKS, dialog: 'sign_in' }], ["a screen nobody can read", UNREADABLE]])(
+      'its engine comes back to %s: it stays, with nothing typed, and what waited is said to be lost', async (_, doing) => {
+        const { ended } = await parked()
+        write(queued('enqueue', T, ONE))
+        finds(is(doing))
+        await pressNow()
+        let over = false
+        void ended.then(() => { over = true })
+        for (let i = 0; !over && i < 200; i++) { await until(() => over || watching > 0 || vi.getTimerCount() > 0); await vi.advanceTimersByTimeAsync(SECOND) }
+        expect(await ended).toBe('went_back')
+        expect([cuts.length, restarts.length, unsent()]).toEqual([1, 0, ['messageLost']])
+        expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
+        expect(words()).toEqual([])
+      })
+
+    it.each<[string, () => void, string]>([
+      ['the core refuses the second for good', () => { instead = [async () => ({ refused: 'other' })] }, 'went_back'],
+      ['the core finds it changed each time', () => { instead = Array(3).fill(async () => ({ refused: 'changed' })) }, 'went_back'],
+      ['the account was signed out meanwhile', () => { signedIn.set('b', { state: 'out' }) }, 'signed_out'],
+      ['the disk is full by then', () => { unsaved.set('restarting', failure('ENOSPC')) }, 'disk'],
+      ['the conversation was opened elsewhere', () => { elsewhere.add('agent-1') }, 'two_panes'],
+    ])('%s: it stays, is told to go on there, and has what waited', async (_, happens, why) => {
+      commands.set('agent-1', 2)
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      finds(happens)
+      await pressNow()
+      expect(await passing(ended)).toMatch(/refused|went_back/)
+      expect([cuts.length, rowOf().claudeHome, words(), unsent()]).toEqual([1, null, [`${MESSAGE} ${stopped('`job 1`, `job 2`')}`, ONE], []])
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why, commands: 2 })
+      expect(store.switches(now)).toEqual([])
+    })
+
+    it('another conversation is there: it stays, and nothing is typed into that one', async () => {
+      const { ended } = await parked()
+      finds(() => { agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) } })
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect([cuts.length, restarts.length, words()]).toEqual([1, 0, []])
+    })
+
+    it('the core refuses to restart the next engine too: it stays, is told to go on there, and has what waited', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      insteadHere = [async (_row, as) => { const ran = await as(); is(WORKING)(); return ran }, async () => { is(IDLE)(); return { refused: 'other' } }]
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect([cuts.length, restarts.length, words(), rowOf().claudeHome]).toEqual([2, 0, [MESSAGE, ONE], null])
+    })
+
+    it('the agent is closed: its row is gone', async () => {
+      const { ended } = await parked()
+      finds(() => { agents.get('agent-1')!.row = { ...rowOf() }; did.copying = () => { agents.delete('agent-1') } })
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect([cuts.length, words(), switcher.state('agent-1')?.why]).toEqual([1, [], 'stopped'])
+    })
+
+    it('the core starts again and has not found it yet: it is moved once it has', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      insteadHere = [async (_row, as) => {
+        const ran = await as()
+        did.copying = () => { did.copying = () => undefined; agents.get('agent-1')!.row = { ...rowOf(), active: false } }
+        return ran
+      }]
+      // Its row is there as the restart ends, and is not as it is looked at again.
+      instead = [async () => ({ refused: 'changed' })]
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect([switcher.state('agent-1')?.why, words(), store.switches(now).length]).toEqual(['unsure', [], 1])
+      agents.get('agent-1')!.row = { ...rowOf(), active: true }
+      switcher.back(rowOf())
+      await until(() => switcher.state('agent-1')?.show === 'moved')
+      expect([cuts.length, words(), unsent(), rowOf().claudeHome]).toEqual([1, [`${MESSAGE} ${MAY_HAVE_STOPPED}`, ONE], [], folder('b')])
+    })
+
+    it('it stays, and as it is to be told the core has no answer: it ends all the same', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      saying = [async () => { throw new Error('no answer') }]
+      instead = [async () => ({ refused: 'other' })]
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect([cuts.length, words(), unsent()]).toEqual([1, [MESSAGE, ONE], []])
+    })
+
+    it('it stays, and one look fails: it is told a moment later', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      instead = [async () => { broken = 'rows'; return { refused: 'other' } }]
+      const over = pressNow().then(() => passing(ended))
+      await until(() => logged.some((each) => each.includes('not told to go on')))
+      broken = null
+      expect(await over).toBe('went_back')
+      expect([words(), unsent(), store.switches(now)]).toEqual([[MESSAGE, ONE], [], []])
+    })
+
+    it('it stays, and the disk is full: nothing is said that is not on it, and its row says what is so', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      finds(() => { for (const step of ['copying', 'said']) unsaved.set(step, failure('ENOSPC')) })
+      await pressNow()
+      expect(await passing(ended)).toBe('refused')
+      expect([words(), unsent(), switcher.state('agent-1')?.why]).toEqual([[], ['messageLost'], 'disk'])
+    })
+
+    it('the core is away for a moment: it goes on once that is back', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      finds(() => { did.copying = () => { broken = 'rows' } })
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect([cuts.length, words(), switcher.state('agent-1')?.why, unsent()]).toEqual([1, [], 'unsure', []])
+      broken = null
+      did.copying = () => undefined
+      await switcher.resume([rowOf()])
+      await until(() => switcher.state('agent-1')?.show === 'moved')
+      expect([cuts.length, words(), unsent(), rowOf().claudeHome]).toEqual([1, [`${MESSAGE} ${MAY_HAVE_STOPPED}`, ONE], [], folder('b')])
+    })
+
+    it('it stays, and its row says so past the end of the turn it goes on with', async () => {
+      const { ended } = await parked()
+      instead = [async () => ({ refused: 'other' })]
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      switcher.turnEnded(rowOf(), false)
+      expect(switcher.state('agent-1')?.why).toBe('went_back')
+      switcher.turnEnded(rowOf(), false)
+      expect(switcher.state('agent-1')).toBeNull()
+    })
+
+    it('it goes back from another conversation: it is told to go on in its own, and what went into that one is said to be lost', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', T, ONE))
+      now += SECOND
+      saying = [async () => 'taken', async () => { agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }; return 'taken' }]
+      instead = [async (_, as) => { const ran = await as(); now += 5 * SECOND; return ran }, async ({ row }, as) => { agents.get('agent-1')!.row = { ...rowOf(), sessionId: row.sessionId }; return as() }]
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect([rowOf().claudeHome, rowOf().sessionId, words(), unsent()]).toEqual([null, idOf(1), [MESSAGE, ONE, MESSAGE], ['messageLost']])
+      expect(new Set(said.map(({ inputId }) => inputId)).size).toBe(3)
+    })
+
+    it('the core refuses the second time too: only the first is on its record', async () => {
+      const { ended } = await parked()
+      insteadHere = [async (_row, as) => { const ran = await as(); is(WORKING)(); return ran }, async () => { is(IDLE)(); return { refused: 'other' } }]
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect(saved.at(-1)!.cuts).toHaveLength(1)
+    })
+
+    // A Mac says of an engine's start only its second. What waited in the second before the next began is read for the one it waited in alone.
+    it.each([['the first', -SECOND, 0], ['the next', 0, 1]])('a message of the second in which the next engine began, in the queue of %s, is sent once', async (_, _at, engine) => {
+      const { ended } = await parked(), its = queued('enqueue', NOW, ONE)
+      if (!engine) write(its)
+      finds(() => { if (engine) write(its); now += 5 * SECOND; is(WORKING)() })
+      await pressNow()
+      expect(await passing(ended)).toBe('done')
+      expect([cuts.length, words().filter((each) => each === ONE).length]).toEqual([2, unsent().length ? 0 : 1])
+    })
+
+    it('its new engine takes a moment to rest: it is not restarted for that', async () => {
+      const { ended } = await parked()
+      finds(is(WORKING))
+      await pressNow()
+      await until(() => cuts.length === 1 && watching > 0)
+      is(IDLE)()
+      expect(await passing(ended)).toBe('done')
+      expect([cuts.length, restarts.length]).toEqual([1, 1])
+    })
+
+    it('neither a cancel nor another pick takes it off its way', async () => {
+      const { ended } = await parked(), held = gate()
+      insteadHere = [async (_row, as) => { const ran = await as(); did.copying = held.wait; return ran }]
+      await pressNow()
+      await until(held.begun)
+      expect([switcher.cancel('agent-1'), ask({ to: account('default'), named: true, stop: null })]).toEqual([false, { error: 'ALREADY' }])
+      held.go()
+      did.copying = () => undefined
+      expect(await comes(ended)).toBe('done')
+    })
+  })
+
+  describe('as what it runs is read, before the core is asked', () => {
+    beforeEach(() => { cutsAsRead = [] })
+    afterEach(() => { readingStarted = async () => {} })
+    it('neither a cancel nor another pick takes it off its way', async () => {
+      await start('b', 'c')
+      const { ended } = await parked(), held = gate()
+      readingStarted = async () => { await held.wait() }
+      await pressNow()
+      await until(held.begun)
+      expect([switcher.cancel('agent-1'), ask({ to: account('c'), named: true, stop: null })]).toEqual([false, { error: 'ALREADY' }])
+      held.go()
+      expect(await comes(ended)).toBe('done')
+      // Read while its engine ran.
+      expect([cutsAsRead, words(), switcher.state('agent-1')]).toEqual([[0], [MESSAGE], moved()])
+    })
+  })
+
+  it('that the core refuses waits no longer than it would have without it', async () => {
+    const { ended } = await parked()
+    void ended
+    const { at } = store.switches(now)[0]!
+    now += 20 * MINUTE
+    insteadHere = [async () => ({ refused: 'working' })]
+    left = enders = 0
+    await pressNow()
+    await until(() => cuts.length === 1 && switcher.waits('agent-1') === 'turn')
+    // What it runs is read no more, and none of it is ended.
+    expect([left > 0, enders]).toEqual([true, 0])
+    expect(store.switches(now)[0]!.at).toBe(at)
+  })
+
+  it('whose own account is signed out is not stopped, as its engine would come back to a sign-in: it waits', async () => {
+    const { ended } = await parked()
+    void ended
+    signedIn.set('default', { state: 'out' })
+    await pressNow()
+    await until(() => switcher.waits('agent-1') === 'turn')
+    expect([cuts, restarts, pressed, said, switcher.state('agent-1')?.show]).toEqual([[], [], [], [], 'waiting'])
+  })
+
+  describe('whose first restart', () => {
+    it('leaves no engine: its row says that it stopped, and what waited is lost', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', NOW - MINUTE, 'and the tests'))
+      insteadHere = [async () => { agents.delete('agent-1'); return { ran: 'none' } }]
+      await pressNow()
+      expect(await ended).toBe('went_back')
+      expect([restarts, words(), switcher.state('agent-1')?.why, unsent()]).toEqual([[], [], 'stopped', ['messageLost']])
+    })
+
+    it.each<[string, boolean]>([['and another engine runs: it is moved', true], ['and the same engine runs: nothing was stopped, and it waits', false]])(
+      "has no known end, %s", async (_, ran) => {
+        const { ended } = await parked()
+        insteadHere = [async (_row, as) => { if (ran) await as(); throw failure('RESTART_UNCONFIRMED') }]
+        await pressNow()
+        expect(await comes(ended)).toBe(ran ? 'done' : WAITS)
+        expect([cuts.length, restarts.length, words()]).toEqual([1, ran ? 1 : 0, ran ? [MESSAGE] : []])
+      })
+
+    // Its row can change while the core swaps the engine: the core says that, and what it did stands.
+    it('is refused once its engine was ended: it is moved, told to go on, and has what waited', async () => {
+      const { ended } = await parked()
+      write(queued('enqueue', NOW - MINUTE, 'and the tests'))
+      insteadHere = [async (_row, as) => { now += SECOND; await as(); return { refused: 'changed' } }]
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([restarts.length, words(), unsent()]).toEqual([1, [MESSAGE, 'and the tests'], []])
+    })
+
+    // The daemon started again before it ended the engine, and has yet to find the agent.
+    it.each<[string, 'refused' | 'unconfirmed', boolean | Error]>([
+      ['refused, its engine there', 'refused', false], ['unconfirmed, its engine there', 'unconfirmed', false], ["refused, and whether its engine is there can't be told", 'refused', new Error('ps')],
+    ])('is %s, by a core that has not found it yet: nothing it runs is ended, and it goes on as it did once it is found', async (_, how, over) => {
+      const { ended } = await parked()
+      write(queued('enqueue', NOW - MINUTE, 'and the tests'))
+      insteadHere = [async () => {
+        agents.get('agent-1')!.row = { ...rowOf(), active: false }
+        engineOver = over
+        if (how === 'refused') return { refused: 'changed' }
+        throw failure('RESTART_UNCONFIRMED')
+      }]
+      enders = 0
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect([enders, words(), unsent(), switcher.state('agent-1')?.why, store.switches(now).length]).toEqual([0, [], [], 'unsure', 1])
+      engineOver = true
+      agents.get('agent-1')!.row = { ...rowOf(), active: true }
+      endHere = async () => ({ refused: 'other' })
+      switcher.back(rowOf())
+      await until(() => switcher.waits('agent-1') === 'turn')
+      expect([restarts, words(), switcher.state('agent-1')?.show]).toEqual([[], [], 'waiting'])
+    })
+
+    // Linux's clock moved the start that its row names.
+    it("is refused, its row names another engine, and whether its own is there can't be told: nothing is ended, and its record stays", async () => {
+      const { ended } = await parked()
+      insteadHere = [async () => { agents.get('agent-1')!.row = { ...rowOf(), processIdentity: { ...PROCESS, startMarker: 'a second later' } }; engineOver = new Error('ps'); return { refused: 'changed' } }]
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect([enders, words(), switcher.state('agent-1')?.why, store.switches(now).length]).toEqual([0, [], 'unsure', 1])
+    })
+
+    it('is refused with its engine there, though its row names another start: nothing was stopped, and it waits', async () => {
+      await parked()
+      insteadHere = [async () => { agents.get('agent-1')!.row = { ...rowOf(), processIdentity: { ...PROCESS, startMarker: 'a second later' } }; engineOver = false; return { refused: 'changed' } }]
+      enders = 0
+      await pressNow()
+      await until(() => cuts.length === 1 && switcher.waits('agent-1') === 'turn')
+      expect([enders, restarts, words(), switcher.state('agent-1')?.show]).toEqual([0, [], [], 'waiting'])
+    })
+
+    it('is refused, and no engine is left: its row says that it stopped, and what outlived it', async () => {
+      const { ended } = await parked()
+      commands.set('agent-1', null)
+      outlive = 2
+      insteadHere = [async () => { agents.delete('agent-1'); return { refused: 'other' } }]
+      await pressNow()
+      expect(await passing(ended)).toBe('went_back')
+      expect(switcher.state('agent-1')).toMatchObject({ why: 'stopped', survivors: 2 })
+    })
+
+    it("can't be asked for: nothing was stopped, and it waits", async () => {
+      const { ended } = await parked()
+      insteadHere = [async () => { throw failure('DISCONNECTED') }]
+      await pressNow()
+      expect(await comes(ended)).toBe(WAITS)
+      expect([restarts, words()]).toEqual([[], []])
+    })
+  })
+
+  // The core finishes what it was asked for without it.
+  it.each<[string, 'after' | 'during' | 'before']>([
+    ['after the first of its two restarts', 'after'], ['while the core makes the first', 'during'], ['before the core ended its engine for the first', 'before'],
+  ])('goes on in a service that started again %s: moved, told once, and what waited once', async (_, when) => {
+      await parked()
+      write(queued('enqueue', NOW - MINUTE, 'and the tests'))
+      now += SECOND
+      let gone = false
+      let ends!: () => Promise<Restarted>
+      if (when !== 'after') insteadHere = [async (_row, as) => { ends = as; if (when === 'during') await as(); gone = true; return new Promise(() => {}) }]
+      else dying = async () => { if (saved.at(-1)!.cuts?.[0]?.next !== undefined) { gone = true; await new Promise(() => {}) } }
+      void pressNow()
+      await until(() => gone)
+      dying = async () => {}
+      const asked = saved.find(({ cuts: its }) => its)!.creationId
+      endHere = async (_row, creationId) => { expect(creationId).toBe(asked); return when === 'before' ? ends() : { ran: 'new', sessionId: idOf(1) } }
+      await open()
+      await switcher.resume([rowOf()])
+      await until(() => switcher.state('agent-1')?.show === 'moved')
+      expect([cuts.length, restarts.length, words(), unsent(), rowOf().claudeHome]).toEqual([1, 1, [`${MESSAGE} ${MAY_HAVE_STOPPED}`, 'and the tests'], [], folder('b')])
+    })
+
+  describe('in a service that started again between its two restarts', () => {
+    const ONE = 'and the tests', cut = { engine: `${PROCESS.pid} ${PROCESS.startMarker}`, start: { from: BEGAN, to: BEGAN + SECOND } }
+    /** As it left the record, with the agent on its next engine. */
+    async function comesBack(over: Partial<SwitchRecord>, before_ = (): void => {}): Promise<void> {
+      await parked()
+      write(queued('enqueue', NOW - MINUTE, ONE))
+      now += SECOND
+      switcher.cancel('agent-1')
+      another(agents.get('agent-1')!)
+      does(IDLE)
+      await store.saveSwitch({ agentId: 'agent-1', engine: 'claude', stop: null, from: id('default'), to: id('b'), by: 'tap', named: true, self: false, mayEnd: 0, step: 'copying',
+        said: false, creationId: 'c1', inputId: 'program:00000000-0000-4000-8000-000000000001', at: now, cuts: [cut], ...over })
+      before_()
+      await open()
+      const closed = ends.length
+      await switcher.resume([rowOf()])
+      await until(() => ['moved', 'refused'].includes(switcher.state('agent-1')?.show ?? '') && ends.length > closed)
+    }
+
+    it("the core can't say how the first ended: its row does", async () => {
+      await comesBack({}, () => { endHere = async () => { throw failure('RESTART_UNCONFIRMED') }; commands.set('agent-1', 2) })
+      expect([cuts.length, restarts.length, words(), unsent(), rowOf().claudeHome]).toEqual([0, 1, [`${MESSAGE} ${MAY_HAVE_STOPPED}`, ONE], [], folder('b')])
+    })
+
+    it('it had begun to tell it to go on where it was: nothing is said twice, and what waited is said to be lost', async () => {
+      await comesBack({ said: true, cuts: [{ ...cut, next: { from: now, to: now + SECOND } }] })
+      expect([restarts.length, words(), unsent(), switcher.state('agent-1')?.why]).toEqual([0, [], ['messageLost'], 'went_back'])
+    })
+
+    it.each<[string, Partial<SwitchRecord>]>([['', {}], [', and the account it goes to was removed', { to: 'gone' }]])('hours later%s: that work is not begun again by itself, and the row says so', async (_, over) => {
+      await comesBack({ at: NOW - 2 * HOUR, ...over })
+      expect([restarts.length, words(), unsent(), switcher.state('agent-1')?.show]).toEqual([0, [], ['messageLost'], 'refused'])
+    })
+
+    it.each(['restarting', 'saying'] as const)('hours later, %s, and the person has written to it since: what waited is not typed into their work, and is said to be lost', async (step) => {
+      await comesBack({ at: NOW - 2 * HOUR, step, cuts: [{ ...cut, next: { from: NOW, to: NOW + SECOND } }] }, () => {
+        agents.get('agent-1')!.row = { ...rowOf(), claudeHome: folder('b'), transcriptPath: join(folder('b'), relative(folder('default'), rowOf().transcriptPath!)) }
+        write(asked('Something else.', now + SECOND))
+      })
+      expect([words(), unsent(), switcher.state('agent-1')?.show]).toEqual([[], ['messageLost'], 'moved'])
+    })
+
+    it('another conversation is there by now: nothing is typed into that one', async () => {
+      await comesBack({}, () => { endHere = async () => { agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }; return { ran: 'new', sessionId: idOf(7) } } })
+      expect([restarts.length, words(), switcher.state('agent-1')?.why]).toEqual([0, [], 'went_back'])
+    })
+
+    it('the account it goes to was removed: it stays, and is told to go on there', async () => {
+      await comesBack({ to: 'gone' })
+      expect([restarts.length, words(), unsent(), switcher.state('agent-1')?.why]).toEqual([0, [`${MESSAGE} ${MAY_HAVE_STOPPED}`, ONE], [], 'signed_out'])
+    })
+  })
+
+  it('that does not start is back on the old account: its row says so and what was stopped, and it is told to go on there', async () => {
+    commands.set('agent-1', 2)
+    const { ended } = await parked()
+    instead = [async ({ sessionId }) => { agents.get('agent-1')!.doing = IDLE; return { ran: 'old', sessionId } }]
+    await pressNow()
+    expect(await comes(ended)).toBe('went_back')
+    expect([cuts.length, pressed, rowOf().claudeHome]).toEqual([1, [], null])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back', from: id('default'), to: id('b'), commands: 2 })
+    expect(words()).toEqual([`${MESSAGE} ${stopped('`job 1`, `job 2`')}`])
+  })
+
+  describe('of several agents', () => {
+    const names = ['agent-1', 'agent-2', 'agent-3', 'agent-4']
+    it('goes for four side by side, each once', async () => {
+      await start('b')
+      const ended = names.map((agentId, i) => { runs(WORKING, agentId, i + 1); return take(pick({ row: rowOf(agentId) })).ended })
+      await until(() => names.every((agentId) => switcher.waits(agentId) === 'turn'))
+      const held = names.map(() => gate())
+      let under = 0
+      instead = held.map(({ wait }) => async (_, as) => { under++; await wait(); return as() })
+      await Promise.all(names.map(pressNow))
+      await until(() => under === 4)
+      for (const { go } of held) go()
+      expect(await Promise.all(ended)).toEqual(names.map(() => 'done'))
+      expect([restarts.map(({ row: { agentId } }) => agentId).sort(), cuts.length, pressed]).toEqual([names, 4, []])
+      expect(said.map(({ agentId }) => agentId).sort()).toEqual(names)
+    })
+
+    // The setup of the first moves that account's conversations into the shared history: a second one would meet them on the way.
+    it('never goes for two whose conversations are not shared yet', async () => {
+      await start('b')
+      const made = join(harnessRoot('data', home), 'claude-profiles', 'm'), three = names.slice(0, 3)
+      mkdirSync(made, { recursive: true })
+      await linkClaudeProfile(made)
+      await open()
+      signedIn.set('m', { state: 'in', key: keyOf('m'), email: 'person9@example.invalid', organization: null, plan: null })
+      await store.setKey(id('m'), keyOf('m'))
+      for (const [i, agentId] of three.entries()) {
+        runs(WORKING, agentId, i + 1)
+        const row = rowOf(agentId), transcriptPath = join(made, 'projects', '-work-app', basename(row.transcriptPath!))
+        mkdirSync(dirname(transcriptPath), { recursive: true })
+        writeFileSync(transcriptPath, readFileSync(row.transcriptPath!))
+        rmSync(row.transcriptPath!)
+        agents.get(agentId)!.row = { ...row, transcriptPath, claudeHome: made }
+      }
+      const ended = three.map((agentId) => take(pick({ row: rowOf(agentId) })).ended)
+      await until(() => three.every((agentId) => switcher.waits(agentId) === 'turn'))
+      let early = 0
+      did.preparing = (its) => { if (its.home === made && !lstatSync(join(made, 'projects')).isSymbolicLink()) early++ }
+      await Promise.all(three.map(pressNow))
+      expect(await Promise.all(ended)).toEqual(['done', 'done', 'done'])
+      expect([early, restarts.map(({ row: { agentId } }) => agentId).sort()]).toEqual([1, three])
+    })
   })
 })
 

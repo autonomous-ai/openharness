@@ -48,6 +48,10 @@ export interface CoreDoor {
    *  [commandsMayEnd]. Rejects with RESTART_UNCONFIRMED when the end is not known either: the agent's row then says where it runs. */
   restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: number
     creationId: string }): Promise<Restarted>
+  /** Restarts the agent where it is, as a person does from its menu: at once, whatever it does (#6398). It is sent once too. */
+  restartHere(row: AgentView, creationId: string): Promise<Restarted>
+  /** What came of a restart that was asked for before this service started again, once it is over. Refused: it was never asked. */
+  restartEnd(row: AgentView, creationId: string): Promise<Restarted>
   /** Whether this daemon can do that. */
   moves(): Promise<boolean>
   /** Presses Esc once in the agent's pane, as the person stops a turn, through the core's key door. `rejected`: nothing went
@@ -80,7 +84,7 @@ export const WATCHES = 8
 /** What ends by itself on the screen is pushed by nothing: the pane still draws the work while the person's own Stop hooks
  *  run. So a change is followed by these looks, and then by none until the next one. */
 const LOOK_AGAIN_MS = [1_000, 5_000, 25_000]
-/** The core checks first, then has 85 s for both homes (core/agents/restartHome.ts). */
+/** The core checks first, then has 88 s for both homes (core/agents/restartHome.ts). */
 export const RESTART_MS = 120_000
 /** How long the core has to see the menu come, and go: it reads the pane every 1.5 s, and keeps a question until it missed it
  *  twice (lib/questionController.ts). */
@@ -297,6 +301,28 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
     return rows === 'untold' ? null : rows
   }
 
+  /** The end of the restart that [payload] asks for, of the agent in [sessionId]. */
+  async function restarted(sessionId: string, payload: Record<string, unknown> & { creationId: string }): Promise<Restarted> {
+    const line = await open()
+    let answer: Record<string, unknown> | null
+    try {
+      // An older one takes no notice of `home`: it would restart the agent where it is, and say that it did.
+      if (!canMove(line)) return { refused: 'unsupported' }
+      answer = await line.request('agent_restart', payload, RESTART_MS).catch(() => null)
+    } finally { line.close() }
+    // INTERNAL can come after the restart ran. Any other code comes before it.
+    if (typeof answer?.error === 'string' && answer.error !== 'INTERNAL') return { refused: REFUSALS.get(answer.error) ?? 'other' }
+    return (answer && endOf(answer, sessionId)) ?? endBy(payload.creationId, sessionId)
+  }
+  async function endBy(creationId: string, sessionId: string): Promise<Restarted> {
+    for (const ms of STATUS_MS) {
+      await wait(ms)
+      const status = await ask('agent_create_status', { creationId }).catch(() => null), end = status && endOf(status, sessionId)
+      if (end) return end
+    }
+    return unconfirmed()
+  }
+
   return {
     async look(row, drawn = true) {
       const line = await open()
@@ -323,27 +349,11 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       if (error === 'STALE_QUESTION') return false
       throw refusal(error, 'Harness did not answer the limit menu.')
     },
-    async restart({ row: { agentId }, sessionId, home, bytes, commandsMayEnd, creationId }) {
-      const line = await open()
-      let answer: Record<string, unknown> | null
-      try {
-        // An older one takes no notice of `home`: it would restart the agent where it is, and say that it did.
-        if (!canMove(line)) return { refused: 'unsupported' }
-        answer = await line.request('agent_restart', {
-          agentId, home, sessionId, transcriptBytes: bytes, creationId, ...(commandsMayEnd ? { endBackground: commandsMayEnd } : {}),
-        }, RESTART_MS).catch(() => null)
-      } finally { line.close() }
-      // INTERNAL can come after the restart ran. Any other code comes before it.
-      if (typeof answer?.error === 'string' && answer.error !== 'INTERNAL') return { refused: REFUSALS.get(answer.error) ?? 'other' }
-      let end = answer && endOf(answer, sessionId)
-      for (const ms of STATUS_MS) {
-        if (end) break
-        await wait(ms)
-        const status = await ask('agent_create_status', { creationId }).catch(() => null)
-        end = status && endOf(status, sessionId)
-      }
-      return end ?? unconfirmed()
-    },
+    restart: ({ row: { agentId }, sessionId, home, bytes, commandsMayEnd, creationId }) => restarted(sessionId, {
+      agentId, home, sessionId, creationId, transcriptBytes: bytes, ...(commandsMayEnd ? { endBackground: commandsMayEnd } : {}),
+    }),
+    restartHere: ({ agentId, sessionId }, creationId) => restarted(sessionId!, { agentId, creationId }),
+    restartEnd: ({ sessionId }, creationId) => endBy(creationId, sessionId!),
     async moves() {
       const line = await open()
       try { return canMove(line) } finally { line.close() }
@@ -359,9 +369,10 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
     async say(agentId, text, inputId) {
       const line = await open()
       try {
-        const { state, reason, error } = await line.request('input_ack', { agentId, text, inputId, ackMs: SAY_MS, takenMs: SAY_MS }, 2 * SAY_MS + 10_000)
+        const { state, reason, error, cancelled } = await line.request('input_ack', { agentId, text, inputId, ackMs: SAY_MS, takenMs: SAY_MS }, 2 * SAY_MS + 10_000)
         if (state === 'taken') return 'taken'
-        return NOT_TAKEN.has(error) || (state === 'rejected' && !IN_ITS_BOX.has(reason)) ? 'rejected' : 'unsure'
+        // Called off: it waited for words the person has in the box, and none of it was typed.
+        return NOT_TAKEN.has(error) || cancelled === true || (state === 'rejected' && !IN_ITS_BOX.has(reason)) ? 'rejected' : 'unsure'
       } catch { return 'unsure' } finally { line.close() }
     },
     async usage(engine, id, asked) {

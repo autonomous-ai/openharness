@@ -211,6 +211,54 @@ describe('--now: its turn is stopped for the switch', () => {
     expect((await run(NOW_ARGV, { state: 'done', ...BOTH })).out).toBe('reviewer is on Work now, same conversation.')
   })
 
+  // #6398. Its help says what stops, so the person who types it has decided. Nobody else has, nor one that can't be told.
+  it.each<[string, Partial<ClientDeps>, 'person' | 'agent']>([
+    ['a person at a terminal', { ...PERSON, terminal: true }, 'person'],
+    ["a person at a terminal of Harness's own", { pane: '%shell', terminal: true }, 'person'],
+    ['an agent in its pane', {}, 'agent'],
+    ['an agent in its pane, which has a terminal', { terminal: true }, 'agent'],
+    ['an agent outside Harness', { ...OUTSIDE, terminal: true }, 'agent'],
+    ['a script or a routine, with no terminal', { ...PERSON, terminal: false }, 'agent'],
+    ["one that can't be told", PERSON, 'agent'],
+    ['the tool harness_switch', { ...PERSON, terminal: true, env: { [VIA_MCP_ENV]: '1' } }, 'agent'],
+  ])('from %s', async (_, over, who) => {
+    const frames = [...TEAM(), frame('shell', { engine: 'terminal' })]
+    const want = { agentId: 'reviewer', label: 'Work', now: true, ...who === 'person' ? { by: 'tap', stopsWork: true } : { by: 'agent' } }
+    expect((await run(NOW_ARGV, { state: 'done', ...BOTH }, { ...over, frames })).asked).toEqual([want])
+    const office = new Machine('office-id', TEAM(), { state: 'done', ...BOTH })
+    await run([...NOW_ARGV, '--machine', 'Mac mini'], {}, { ...over, frames, office })
+    expect(office.asked).toEqual([want])
+    // Without --now it is what it was.
+    const [plain] = (await run(other, { state: 'done', ...BOTH }, { ...over, frames })).asked
+    expect(plain).not.toHaveProperty('stopsWork')
+  })
+
+  it.each<[string, Json]>([['two commands', { commands: 2 }], ["what can't be counted", {}]])(
+    'refused with %s: it says that the person can press Now', async (_, more) => {
+      const text = await run(NOW_ARGV, { error: 'COMMANDS', ...BOTH, ...more }), json = await run([...NOW_ARGV, '--json'], { error: 'COMMANDS', ...BOTH, ...more })
+      expect([text.code, text.out, json.json()]).toEqual([EXIT.refused, '', expect.objectContaining({ result: 'refused', code: 'COMMANDS', detail: text.err })])
+      expect(text.err).toMatch(/ackground command/)
+      expect(text.err).toMatch(/the person can press Now/)
+    })
+
+  const LOST = 'A waiting message was lost.', NOT_RUN = 'A waiting command was not run.'
+  it.each<[Json, string[]]>([
+    [{ messageLost: true }, [LOST]], [{ commandNotRun: true }, [NOT_RUN]], [{ messageLost: true, commandNotRun: true }, [LOST, NOT_RUN]], [{}, []],
+    [{ survivors: 2 }, ["2 commands didn't stop."]],
+  ])('one with %j of what waited in its queue: a line for each, and the same in the JSON', async (unsent, lines) => {
+    const answer = { state: 'done', ...BOTH, ...unsent }, person = { ...PERSON, terminal: true }
+    const { code, out } = await run(NOW_ARGV, answer, person)
+    expect([code, out.split('\n').map((line) => line.trim()).filter((line) => !line.startsWith('reviewer'))]).toEqual([EXIT.ok, lines])
+    expect((await run([...NOW_ARGV, '--json'], answer, person)).json()).toEqual({ agent: 'reviewer', result: 'switched', ...BOTH, ...unsent })
+  })
+
+  it('one that went back says the same, on its one line', async () => {
+    const answer = { error: 'WENT_BACK', ...BOTH, commands: 2, survivors: 1, messageLost: true, commandNotRun: true }, person = { ...PERSON, terminal: true }
+    const { code, err } = await run(NOW_ARGV, answer, person)
+    expect([code, err]).toEqual([1, `Work did not start. reviewer is still on Personal, same conversation. 1 command didn't stop. ${LOST} ${NOT_RUN}`])
+    expect((await run([...NOW_ARGV, '--json'], answer, person)).json()).toMatchObject({ result: 'went_back', survivors: 1, messageLost: true, commandNotRun: true })
+  })
+
   it('is no agent\'s for itself, by no name or by its own: nothing is sent', async () => {
     const LINE = '--now is for another agent: your own switch happens when your turn ends.'
     for (const name of [[], ['lead']]) {
@@ -446,12 +494,17 @@ describe('what is typed', () => {
   it('--help says what it does, and what the labs may make of it', async () => {
     const { code, out, asked } = await run(['--help'])
     expect([code, out, asked]).toEqual([EXIT.ok, SWITCH_USAGE, []])
-    expect(out).toBe(`Usage: harness switch [<name>] --account <label> [--now] [--machine <name>] [--json]
+    const start = `Usage: harness switch [<name>] --account <label> [--now] [--machine <name>] [--json]
 
 Moves a Claude Code or Codex agent to another of the person's accounts on its machine: same pane, same conversation.
 With no name, you: it happens when this turn ends. Labels: harness accounts.
---now stops another agent's turn, and its background commands, to switch it at once; it then waits for a message.
-Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`)
+`
+    const end = `
+Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`
+    expect([out.startsWith(start), out.endsWith(end)]).toEqual([true, true])
+    // Between them, what the person who types --now agrees to (#6398): its work stops, and what is typed there is gone.
+    const now = out.slice(start.length, -end.length)
+    for (const says of [/^--now /, /\bstops\b/i, /\btext\b[^.]*\blost\b/i]) expect(now).toMatch(says)
   })
 })
 
