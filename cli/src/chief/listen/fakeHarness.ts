@@ -148,6 +148,10 @@ export class FakeComputer {
     this.requests.push({ type, payload })
     if (type === 'agents_list') return { agents: structuredClone([...this.agents.values()].map(({ row }) => row).filter((row) => payload.includeStopped === true || row.status !== 'stopped')) }
     if (type === 'accounts_list') return this.accounts
+    if (type === 'session_search') {
+      const ended = [...this.agents.values(), ...this.left].flatMap(({ id, sessionId, lines }) => (lines.length ? [{ agentId: id, sessionId, at: Date.parse(JSON.parse(lines.at(-1)!).timestamp) }] : []))
+      return { hits: ended.filter(({ at }) => at >= Number(payload.from) && at <= Number(payload.to)).sort((a, b) => b.at - a.at).slice(0, Number(payload.limit)) }
+    }
     if (type === 'agents_watch') return this.watches ? { ok: true } : { error: 'UNSUPPORTED' }
     if (type === 'agent_close') return this.screens.get(String(payload.agentId)) ?? { activity: 'working' }
     if (type === 'agent_messages' && payload.action === 'who') {

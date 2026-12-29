@@ -350,6 +350,40 @@ describe('after a restart', () => {
     await until(async () => expect((await reader!.read(agent.id)).map(({ text }) => text)).toEqual(['ask 0', 'answer 0', 'ask 1', 'answer 1', 'ask 2', 'answer 2']))
   })
 
+  it('has every conversation an agent had while its computer was away', async () => {
+    const agent = other.agent('ios'), said = (n: number): string[] => [`person: ask ${n}`, `tool: Bash step ${n}`, `agent: answer ${n}`]
+    const talk = (n: number): void => { other.prompt(agent, `ask ${n}`); other.call(agent, 'Bash', { command: `step ${n}` }); other.say(agent, `answer ${n}`) }
+    talk(0)
+    await open()
+    await until(() => expect(there(agent)).toEqual(said(0)))
+    other.turnOff()
+    for (let n = 1; n < 5; n++) { other.now += 600_000; if (n > 1) other.clear(agent); talk(n) }
+    other.isOn = true
+    await until(() => expect(there(agent)).toEqual([0, 1, 2, 3, 4].flatMap(said)))
+    talk(5)
+    await until(() => expect(there(agent)).toEqual([0, 1, 2, 3, 4, 5].flatMap(said)))
+  })
+
+  it('has the last day of the conversations an agent left before Chief was first started', async () => {
+    const agent = here.agent('api'), whole = here.agent('web')
+    here.now -= 30 * 3_600_000
+    here.turn(agent, 'the day before', 'long ago')
+    here.clear(agent)
+    here.now += 10 * 3_600_000
+    here.turn(agent, 'this morning', 'Good morning.')
+    here.clear(agent)
+    here.now += 19 * 3_600_000
+    here.turn(agent, 'now', 'Yes.')
+    here.turn(whole, 'hi', 'hello')
+    await open()
+    expect(await kept(agent.id)).toContain('agent: Yes.')
+    await until(() => expect(there(agent)).toEqual(['person: this morning', 'agent: Good morning.', 'person: now', 'agent: Yes.']))
+    expect(changes.filter(({ older }) => older).map(({ messages }) => messages.map(({ text }) => text))).toEqual([['this morning', 'Good morning.']])
+    expect(reader!.agent(agent.id)!.person).toBe((await reader!.read(agent.id)).at(-2)!.n)
+    // Asked once for all of them.
+    expect(here.asked('session_search')).toHaveLength(1)
+  })
+
   it('says nothing twice of a conversation an agent goes back to', async () => {
     const agent = here.agent('api')
     here.turn(agent, 'one', 'first')

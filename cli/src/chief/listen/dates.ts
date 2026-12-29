@@ -92,7 +92,9 @@ export class Turns {
     }
     const rows = this.read.slice(0, this.next)
     for (const line of [...kept].reverse()) {
-      const row = rows.findIndex((turn) => turn.at <= time + SLACK_MS && holds(turn, line))
+      const known = rows.findIndex((turn) => turn.at <= time + SLACK_MS && holds(turn, line))
+      // Its clock may have been set since.
+      const row = known >= 0 ? known : rows.findIndex((turn) => holds(turn, line))
       if (row >= 0) return [restOf(rows[row], kept), ...rows.slice(0, row).reverse()].filter(({ ask, answer, tools }) => ask || answer || tools)
     }
     return rows.filter(({ at }) => at > time).reverse()

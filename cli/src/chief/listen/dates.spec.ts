@@ -103,5 +103,8 @@ describe('what came after what is kept, in a conversation its agent left', () =>
     expect(await said(['person: continue', 'tool: Bash npm test', 'agent: ok'], at[1] + 2_000)).toEqual([2, 3])
     expect(await said(['person: continue'], at[1])).toEqual([1, 2, 3])
     expect(await said(['person: something else'], at[1] + 2_000)).toEqual([2, 3])
+    // A clock that was a day behind as it was written: by the words all the same.
+    computer.turn(agent, 'and now', 'The very last answer.')
+    expect(await said(['person: and now', 'agent: The very last answer.'], at[0] - 86_400_000)).toEqual([])
   })
 })
