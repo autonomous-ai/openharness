@@ -392,7 +392,7 @@ const NO_TIME = [
 ].join('|')
 /** They want none of it now: no time, a no, or quiet. */
 const NOT_NOW = [
-  NO_TIME, 'not really(?: now)?|not at all|rather not|i d rather not', 'no|nope|nah|no no|no thanks|no thank you|sorry|i m sorry', 'leave me alone|go away|(?:be )?quiet|shut up|sh+|stop(?: it| talking)?|not interested|please|but|i|let me finish(?: this)?', 'giờ|bây giờ|lúc này', 'thôi(?: khỏi)?|khỏi(?: (?:cần|đi))?', 'im(?: (?:đi|lặng))?|đừng (?:làm phiền|nói)(?: nữa)?|trật tự', 'xin lỗi',
+  NO_TIME, '(?:i m|i am|we re) (?:all )?(?:good|fine|set)(?: thanks| thank you)?', 'not really(?: now)?|not at all|rather not|i d rather not', 'no|nope|nah|no no|no thanks|no thank you|sorry|i m sorry', 'leave me alone|go away|(?:be )?quiet|shut up|sh+|stop(?: it| talking)?|not interested|please|but|i|let me finish(?: this)?', 'giờ|bây giờ|lúc này', 'thôi(?: khỏi)?|khỏi(?: (?:cần|đi))?', 'im(?: (?:đi|lặng))?|đừng (?:làm phiền|nói)(?: nữa)?|trật tự', 'xin lỗi',
 ].join('|')
 const N_OF = '(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\\d{1,2}|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)', SHORT_WHILE = '(?:sec|secs|second|seconds|moment|tick|bit)'
 /** They want a moment first. */

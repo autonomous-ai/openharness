@@ -322,7 +322,7 @@ describe('until when they want none of it', () => {
   })
   it('and a yes with a condition is a yes, a "not really" a no', () => {
     for (const words of ['yes but make it short', 'I guess', 'only if it is quick', 'yeah, make it quick', 'one minute', 'nói nhanh thôi']) expect([wantsIt(words), isBusy(words)], words).toEqual([true, false])
-    for (const words of ['not really', 'I do not have time', "I don't have time right now", "I'd rather not"]) expect([wantsIt(words), isBusy(words)], words).toEqual([false, true])
+    for (const words of ['not really', 'I do not have time', "I don't have time right now", "I'd rather not", "I'm good, thanks.", "I'm good", "We're all set, thank you."]) expect([wantsIt(words), isBusy(words)], words).toEqual([false, true])
     for (const words of ['wait until Monday', 'the page is back', 'tell Docs to wait', 'is it ready', 'five new pages']) expect(isWait(words), words).toBe(false)
   })
 })
