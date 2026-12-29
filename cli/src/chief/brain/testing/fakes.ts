@@ -132,6 +132,9 @@ export class FakeDevices implements Devices {
   readonly elsewhere = new Set<string>()
   async take(id: string): Promise<boolean> { return !this.elsewhere.has(id) }
   wrote(): void { /* no other computer */ }
+  /** That the model is out, or answers again, each time it was told. */
+  readonly outs: boolean[] = []
+  model(out: boolean): void { this.outs.push(out); this.wake() }
   async send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> {
     this.sends.push({ agentId: to.agentId, text: to.text })
     this.wake()

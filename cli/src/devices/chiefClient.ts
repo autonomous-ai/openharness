@@ -52,6 +52,8 @@ export interface ChiefClient {
   chiefTake(id: string): ReturnType<Devices['take']>
   /** Chief wrote in its files, and how far it has thought: said again as the list is. */
   chiefWrote(to?: string): void
+  /** The model is refused, or answers again: said again as the list is. */
+  chiefModel(out: boolean): ReturnType<Devices['model']>
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -63,7 +65,7 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, shared, taken, talks } = value
+  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps) } }
@@ -83,6 +85,8 @@ function lineOf(text: string): ChiefLine | null {
   if (shared === true) return { shared }
   if (typeof taken === 'string') return { taken }
   if (typeof talks === 'boolean') return { talks }
+  if (typeof out === 'string') return { out }
+  if (typeof back === 'string') return { back }
   return null
 }
 
@@ -113,6 +117,7 @@ export function createChiefClient(dataDir: string, deps: {
   const list = shown((rows: readonly ChiefRow[]) => ({ type: 'chiefList', rows }))
   const keys = shown((ids: readonly string[]) => ({ type: 'chiefKeys', ids }))
   const wrote = shown((to: string | undefined) => ({ type: 'chiefWrote', ...(to !== undefined && { to }) }))
+  const model = shown((out: boolean) => ({ type: 'chiefModel', out }))
   /** Clips the devices have, whose `said` has not come. */
   const saying = new Set<number>()
 
@@ -149,6 +154,7 @@ export function createChiefClient(dataDir: string, deps: {
               void list.again()
               void keys.again()
               void wrote.again()
+              void model.again()
             }
             told = true
             give(line)
@@ -178,6 +184,7 @@ export function createChiefClient(dataDir: string, deps: {
       ? { ...row, options: row.options.filter((option) => option.trim()).slice(0, OPTIONS_MAX).map((option) => option.slice(0, OPTION_MAX)) } : row)),
     chiefKeys: (ids) => keys.say(ids.slice(0, KEYS_MAX)),
     chiefWrote: (to) => { void wrote.say(to) },
+    chiefModel: (out) => { void model.say(out) },
     async chiefTake(id) {
       const answer = await ask(dataDir, { type: 'chiefTake', id }, { timeoutMs: TAKE_WAIT_MS })
       return !(object(answer) && answer.ok === false)
@@ -222,3 +229,4 @@ export const chiefVolume: ChiefClient['chiefVolume'] = (level) => client().chief
 export const chiefSend: ChiefClient['chiefSend'] = (to) => client().chiefSend(to)
 export const chiefTake: ChiefClient['chiefTake'] = (id) => client().chiefTake(id)
 export const chiefWrote: ChiefClient['chiefWrote'] = (to) => client().chiefWrote(to)
+export const chiefModel: ChiefClient['chiefModel'] = (out) => client().chiefModel(out)

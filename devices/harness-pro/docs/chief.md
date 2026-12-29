@@ -130,7 +130,7 @@ Computer to Pro:
 | Frame | Meaning |
 |---|---|
 | `chief.ready {}` | After the welcome: this computer runs Chief. Home is the light. `chief.list` and `chief.keys` follow it each time: a new session starts from nothing. |
-| `chief.gone {}` | Chief's process ended: the light is dim and still until the next `chief.ready`. |
+| `chief.gone {}` | Chief's process ended, or its voice or its model is out (`out`, [below](#at-the-devices-listener)): the light is dim and still until the next `chief.ready`. |
 | `chief.list {total, at, items:[{id, topic, agent, urgent}]}` | DECISIONS, the most pressing first, whole each time it changes: 12 rows a frame at most, `at` the place of the first of them, `total` all there are; with none one frame, `total` 0. Drawn once the last has come, and never under a finger. `id` (24 bytes at most) is the same in every list. `topic` and `agent` are cut to what a row holds, 48 bytes each at most. `urgent` only when it is, and then `agent` begins with why: "by 18:00 · desk plants". |
 | `chief.say {id, answer, about, ends}` | A clip follows, spoken on whichever screen they are. `answer`: the reply to what was just said, or to a row they tapped; taken only while the light thinks. Not an answer: Chief begins a talk, refused while the person talks or touches, or has set it quiet; or it goes on in one (the next decision, or the first after `nothing`), taken while the open microphone has heard nothing yet: that recording is dropped (`voice.abort`) once the clip can begin, so the person who begins to speak before that is heard and the clip is not. `about`: the decision it is about, whose row is lit from this clip on, until a clip about another or about none, or the talk's end. The microphone opens after it, for 20 s, but for one that `ends` the talk: a goodbye. The same `id` once more, before the last frame of its sound: only `ends` is new, as that may be known with its last sentence. |
 | speech bytes, type `CABLE_TYPE_PCM` | `u32 id, u32 offset, u32 total` little-endian, then at most 4,096 bytes of 16 kHz mono PCM16, sent as the voice makes them. `total` is 0 while the length is not known; the last frame has it, and may have no sound with it. The Pro plays from 8,000 bytes (250 ms) in hand, or from the last frame if that comes first. Run dry, the clip is still on: the light thinks, a tap stops it as while it speaks, no microphone opens, and it goes on as more comes (a slow model has Chief say "One moment." first); after 25 s dry it is over, `chief.played` with `ok` false. At most 16 s a clip: a sentence that would pass them is not begun. |
@@ -189,6 +189,8 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"shared":true}` | Another computer's lines were written in Chief's files. |
 | `{"taken":"d142-k3f"}` | It is being answered on another computer. |
 | `{"talks":true}` | Whether a talk is on at another computer: for as long, looks give way here too. Sent as the stream opens and on each change. |
+| `{"out":"<ISO>"}` | Since then Chief cannot answer them: its voice is refused or has failed twice running, or it said itself that its model is out. The Pros show `chief.gone`, a talk is over (`lost`), `{"pro":false}` follows, and a `chiefSay` is 409. Sent as the stream opens too, while it is so. `{"seen":true}` still comes at a touch: a wish to know whether it is back. |
+| `{"back":"<ISO>"}` | It can again, and could not since then: `chief.ready`, the list, and `{"pro":true}`. |
 
 Chief to devices:
 
@@ -199,6 +201,7 @@ Chief to devices:
 | `{"type":"chiefEnd","renews":true}` | Nothing is said to what was heard, and Chief listens on. `renews` when it was for Chief: 20 s anew. Without it, for what was only a sound, or for somebody else, what is left of them. |
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
 | `{"type":"chiefWrote","to":"<ISO>"}` | Chief wrote in its files, and has thought about everything until then. |
+| `{"type":"chiefModel","out":true}` | The model is refused (401, 403), and is not there; `false` when it answers again, which Chief finds out itself. One that is only slow is not out. Said again as the stream opens. |
 | `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it may go. `{"ok":false}`: they answered it on another computer. |
 | `{"type":"chiefForget"}` | From `harness chief forget`, not from Chief: `{"ok":true,"later":["MacBook"]}` once it is so ([Forgetting](#forgetting)), `{"ok":false}` when it could not be done here. |
 | `{"type":"chiefVolume","level":8}` | `{"level":8}`: how loud Chief speaks on the Pro the person spoke to, 1 to 10, after `level` when there is one; from the next clip on, and kept for that Pro on each of their computers. 10, the loudest its power takes, until the person asks for less. `{}`: no Pro. |

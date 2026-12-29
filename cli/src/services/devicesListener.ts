@@ -1217,6 +1217,8 @@ export interface ChiefActs {
   send(words: { agentId: string; text: string; machine?: string; decision?: string }): Promise<{ ok: true; held: boolean; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
+  /** Its model is refused, or answers again. */
+  model(out: boolean): void
   /** Whether the person's words for a decision may go from here, or they answered it at another computer. */
   take(id: string): Promise<boolean>
   forget(): Promise<{ ok: true; later: string[] } | { ok: false }>
@@ -1238,7 +1240,7 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefTake' | 'chiefForget', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefForget', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
   return {
     chiefList: {
@@ -1293,6 +1295,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
         chief.wrote(to)
       },
     },
+    chiefModel: { maxBytes: 64, perSecond, handle: ({ out }) => typeof out === 'boolean' ? chief.model(out) : REFUSED },
     chiefTake: { maxBytes: 128, perSecond, handle: ({ id }) => isDecisionId(id) ? chief.take(id).then((ok) => ({ ok })) : REFUSED },
     chiefForget: { maxBytes: 64, perSecond: 1, answerMs: CHIEF_FORGET_MS, handle: () => chief.forget() },
   }

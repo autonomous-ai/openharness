@@ -35,6 +35,7 @@ import { createChiefLine, type ChiefLineDeps } from '../cable/chiefLine.js'
 import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { CHIEF_VOLUME_FILE, ChiefVolume } from '../cable/chiefVolume.js'
 import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
+import { VoiceWatch } from '../cable/chiefVoice.js'
 import { createChiefSend } from '../cable/chiefSend.js'
 import { createChiefSharing } from './devicesChief.js'
 import { openDaemon, whereFor } from '../agentClient/daemon.js'
@@ -1849,9 +1850,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }),
   })
   const chiefVolume = new ChiefVolume(join(core.dataDir, CHIEF_VOLUME_FILE), log, (pro, level) => chiefSharing.setVolume(pro, level))
+  const voiceWatch = new VoiceWatch({
+    voice: deps.chief?.voice ?? (async () => (await import('../chief/model.js')).voiceAccess(log, (options) => core.account.accessToken(options))),
+    changed: (isOut) => part.call('chief', () => chief.isOut('voice', isOut)), wanted: () => chief.hasPro, log,
+  })
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,
-    voice: deps.chief?.voice ?? (async () => (await import('../chief/model.js')).voiceAccess(log, (options) => core.account.accessToken(options))),
+    voice: () => voiceWatch.access(),
     start: () => {
       if (deps.chief) return deps.chief.start(log)
       const running = (async () => {
@@ -1861,12 +1866,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       running.catch((error: unknown) => log(`[chief] not started · ${errorKind(error)}`))
       return { stop: () => { void running.then((process) => process.stop(), () => {}) } }
     },
-    connected: () => part.call('chief', () => chiefSharing.proCame()),
+    connected: () => part.call('chief', () => {
+      chiefSharing.proCame()
+      voiceWatch.look()
+    }),
     left: () => part.call('chief', () => chiefSharing.proWent()),
     here: () => part.call('chief', () => chiefSharing.acted()),
     talking: (is) => part.call('chief', () => chiefSharing.talks(is)),
     mayBegin: () => chiefSharing.mayBegin(),
     wakeDisplay: createDisplayWake(log),
+    look: () => voiceWatch.look(),
     soon: () => chiefLine.warm(),
     volumes: chiefVolume,
   })
@@ -5466,6 +5475,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       },
       send: chiefSend,
       wrote: (to) => chiefSharing.wrote(to),
+      model: (out) => chief.isOut('model', out),
       take: (id) => chiefSharing.take(id),
       forget: () => {
         part.call('chief', () => chiefHeld.forget())
@@ -6254,6 +6264,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         chief.stop()
         chiefHeld.stop()
         chiefLine.stop()
+        voiceWatch.stop()
       })
       // Every ask told exit 5 while its stream is still open, and the Eye's files deleted: the listener's close would end
       // the streams with no answer.

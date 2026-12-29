@@ -153,7 +153,7 @@ function acts() {
     list: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
-    wrote: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
+    wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
   }
   return { did, handlers: chiefHandlers(did) }
@@ -249,6 +249,13 @@ describe('Chief\'s messages', () => {
     for (const message of [{}, { to: '2026-12-29T03:00:00.000Z' }]) expect(handle(handlers.chiefWrote, { type: 'chiefWrote', ...message })).toBeUndefined()
     expect(did.wrote.mock.calls).toEqual([[undefined], ['2026-12-29T03:00:00.000Z']])
     for (const to of ['now', 7, null, '2026-12-29T03:00:00Z']) expect(handle(handlers.chiefWrote, { type: 'chiefWrote', to })).toBe(REFUSED)
+  })
+
+  it('that its model is out or answers again is told as a yes or a no', () => {
+    const { did, handlers } = acts()
+    for (const out of [true, false]) expect(handle(handlers.chiefModel, { type: 'chiefModel', out })).toBeUndefined()
+    expect(did.model.mock.calls).toEqual([[true], [false]])
+    for (const out of [undefined, 1, 'yes']) expect(handle(handlers.chiefModel, { type: 'chiefModel', out })).toBe(REFUSED)
   })
 
   it('an answer about to go is told whether it may', async () => {

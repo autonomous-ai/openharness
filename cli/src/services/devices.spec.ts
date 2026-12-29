@@ -1376,7 +1376,7 @@ describe('the devices, as the core starts them', () => {
 describe('Chief at the devices', () => {
   type Told = (event: TurnDelivery) => void
   /** The devices with one agent in a pane, a Pro on Chief's desk, and Chief's process and its lines stood in for. */
-  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; faults?: string[] } = {}) => {
+  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; voice?: NonNullable<DevicesDeps['chief']>['voice']; faults?: string[] } = {}) => {
     const listener = fakeListener(), stopped = vi.fn(), began = vi.fn(() => ({ stop: stopped })), heard = new Set<Told>()
     const agent = { agentId: 'a1', registeredAt: 1, engine: 'claude', sessionId: 's1', active: true, runtimes: [{}] }
     const core = fakeCore({
@@ -1386,7 +1386,7 @@ describe('Chief at the devices', () => {
         activity: processCoreApi(dataDir, 'devices').agents.activity },
       turns: { onDelivery: vi.fn((hear: Told) => { heard.add(hear); return () => { heard.delete(hear) } }) },
     })
-    const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: async () => null, ...(over.line && { line: over.line }) } }) })
+    const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), ...(over.line && { line: over.line }) } }) })
     const [{ handlers }] = listener.given
     const desk = seen.host.chief!, frames: Array<Record<string, unknown>> = [], lines: unknown[] = []
     const pro = desk.connect({ mac: 'pro-1', send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, asleep: false, over: () => {}, lang: () => 'en', log: () => {} })
@@ -1557,6 +1557,30 @@ describe('Chief at the devices', () => {
     expect(await away.tell('chiefSend', { agentId: 'a9', text: 'Hello?', machine: 'm2' })).toEqual({ ok: false, reason: 'Its computer cannot be reached now.' })
   })
 
+  it('is off the Pro within the clip whose voice was refused, and back at the touch after which it speaks again', async () => {
+    let isRefused = true
+    const { frames, lines, open, pro, tell } = begin({ voice: async () => ({ async *speak() {
+      if (isRefused) throw Object.assign(new Error('refused'), { code: 'HTTP_401' })
+      yield Buffer.from(Int16Array.from({ length: 4_000 }, (_, i) => (i % 50) * 60).buffer)
+    } }) })
+    open()
+    await eventually(() => expect(frames.map(({ t }) => t)).toContain('chief.keys'))
+    expect(tell('chiefSay', { id: 1, text: 'The phone prices.' })).toEqual({ ok: true })
+    await eventually(() => expect(frames.at(-1)).toEqual({ t: 'chief.gone' }))
+    await eventually(() => expect(lines).toContainEqual({ said: { id: 1, ok: false } }))
+    const out = lines.find((line) => 'out' in (line as object)) as { out: string }
+    expect(tell('chiefSay', { id: 2, text: 'And the button.' })).toBe(NOT_NOW)
+    expect(logs.filter((line) => line.startsWith('[chief] voice'))).toEqual(['[chief] voice out · HTTP_401'])
+    isRefused = false
+    pro.frame({ t: 'chief.control', op: 'seen' })
+    await eventually(() => expect(lines).toContainEqual({ back: out.out }))
+    await eventually(() => expect(frames.slice(-3).map(({ t }) => t)).toEqual(['chief.ready', 'chief.list', 'chief.keys']))
+    expect(tell('chiefSay', { id: 3, text: 'The phone prices.' })).toEqual({ ok: true })
+    // The model's own word on itself does the same.
+    tell('chiefModel', { out: true })
+    await eventually(() => expect(frames.at(-1)).toEqual({ t: 'chief.gone' }))
+  })
+
   it('is started from its own files, and reaches another computer the way every tool of this one does', async () => {
     const stop = vi.fn()
     vi.mocked(startChiefProcess).mockResolvedValue({ stop } as never)
@@ -1624,7 +1648,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefEnd', 'chiefKeys', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefTake', 'chiefForget', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefEnd', 'chiefKeys', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefForget', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)

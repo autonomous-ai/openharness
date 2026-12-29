@@ -196,6 +196,11 @@ export type ChiefLine =
   | { taken: string }
   /** A talk is on at another computer, or no more: for as long, looks give way here too. */
   | { talks: boolean }
+  /** Chief cannot answer them, since then: its voice is refused or keeps failing, or its model is out (`Devices.model`). The Pros
+   *  show that it is not there, a talk is over (`lost`), and no clip is taken. Told as the stream opens too, while it is so. */
+  | { out: string }
+  /** It can again, and could not since then. */
+  | { back: string }
 
 export interface ChiefClip {
   id: number
@@ -239,6 +244,8 @@ export interface Devices {
   take(id: string): Promise<boolean>
   /** Chief wrote in its files, for every other computer. [to]: it has thought about everything until then. */
   wrote(to?: string): void
+  /** The model is refused, or answers again. While it is [out], Chief is not there on the Pros. One that is only slow is not out. */
+  model(out: boolean): void
 }
 
 export const DECISION_KINDS = ['ship', 'design', 'scope', 'order', 'access', 'spend', 'delete', 'fix', 'other'] as const

@@ -103,6 +103,8 @@ export interface ChiefDeskDeps {
   left(): void
   /** Lights this computer's display. It stays locked. */
   wakeDisplay(): void
+  /** They touched a Pro while Chief is out: whether its voice is back is looked into at once. */
+  look(): void
 }
 
 /** Every Pro with Chief on this computer, and what Chief last showed on them. */
@@ -115,6 +117,9 @@ export class ChiefDesk {
   private stopped = false
   rows: readonly ChiefRow[] = []
   order: readonly string[] = []
+  /** What of Chief is out though its process is there, and since when. */
+  private readonly outs = new Set<'voice' | 'model'>()
+  outSince: string | undefined
   /** The Pro whose cable went in the middle of a talk last, and when. */
   cutOff: { mac: string; at: number } | undefined
 
@@ -186,6 +191,7 @@ export class ChiefDesk {
   /** Whether a Pro took the clip: the one it answers, else the one a talk is on at. Where Chief begins one it is on the Pro
    *  they touched last, and on no other. */
   say(clip: ChiefClip): boolean {
+    if (this.outSince !== undefined) return false
     const pros = [...this.pros], on = pros.find((pro) => pro.says === clip.id)
     if (on) return on.add(clip)
     // What was still to come of a clip that is over goes with it.
@@ -222,7 +228,33 @@ export class ChiefDesk {
 
   /** Chief's process is there, for the first time or again: the light may be touched. */
   came(): void {
-    for (const pro of this.pros) void pro.ready()
+    if (this.outSince !== undefined) this.tell({ out: this.outSince })
+    else for (const pro of this.pros) void pro.ready()
+  }
+
+  /** Chief's voice or its model is refused, or answers again. Without either it cannot answer them, so it is not there on any
+   *  Pro: on 2026-12-29 one looked alive for hours, listened, thought and said nothing. */
+  isOut(what: 'voice' | 'model', is: boolean): void {
+    if (is) this.outs.add(what)
+    else this.outs.delete(what)
+    const since = this.outSince
+    if ((this.outs.size > 0) === (since !== undefined)) return
+    if (since === undefined) {
+      this.outSince = new Date().toISOString()
+      this.tell({ out: this.outSince })
+      this.went()
+    } else {
+      this.outSince = undefined
+      this.tell({ back: since })
+      this.came()
+    }
+    this.changed()
+  }
+
+  /** They touched a Pro meanwhile: they wish to know. */
+  looks(): void {
+    this.tell({ seen: true })
+    this.deps.look()
   }
 
   /** It went: nobody answers, so the light is dim until it is back. */
@@ -230,7 +262,8 @@ export class ChiefDesk {
     for (const pro of this.pros) pro.gone()
   }
 
-  get there(): boolean { return this.deps.lines.isOpen() }
+  get there(): boolean { return this.deps.lines.isOpen() && this.outSince === undefined }
+  get hasPro(): boolean { return this.pros.size > 0 }
 
   // ── from the Pros ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -251,7 +284,7 @@ export class ChiefDesk {
   }
 
   changed(): void {
-    const awake = [...this.pros].filter((pro) => !pro.asleep)
+    const awake = this.outSince === undefined ? [...this.pros].filter((pro) => !pro.asleep) : []
     this.deps.lines.pro({ pro: awake.length > 0, quiet: awake.length > 0 && awake.every((pro) => pro.quiet) })
   }
 
@@ -542,7 +575,7 @@ export class ChiefPro {
     if (this.port.talking() === 'chief') return this.speaks(true)
     this.think(note)
     if (isAll) this.clip?.go()
-    if (!text || !told) this.end()
+    if (!text || !told || this.desk.outSince !== undefined) this.end()
   }
 
   /** A `chief.*` frame of the Pro's. Anything not as chief.md has it does nothing. */
@@ -556,7 +589,10 @@ export class ChiefPro {
   }
 
   private touched({ op, decision, by }: Frame): void {
-    if (op === 'talk' || op === 'next' || op === 'stop' || op === 'seen') this.here()
+    if (op === 'talk' || op === 'next' || op === 'stop' || op === 'seen') {
+      this.here()
+      if (this.desk.outSince !== undefined) return this.desk.looks()
+    }
     switch (op) {
       case 'talk':
         // They lead, whatever was before it.

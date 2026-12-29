@@ -138,6 +138,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     connected: vi.fn(),
     left: vi.fn(),
     wakeDisplay: vi.fn(),
+    look: vi.fn(),
     soon: vi.fn(),
     here: vi.fn<() => void>(),
     talking: vi.fn<(is: boolean) => void>(),
@@ -981,6 +982,70 @@ describe('a clip that comes in pieces', () => {
     expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
     expect(pro.logged.join()).toMatch(/not all said · Error/)
     expect(pro.logged.join()).not.toContain('stranger')
+  })
+})
+
+// With the voice and the model refused for hours the Pro looked alive: it listened, it thought, and it said nothing (2026-12-29).
+describe('a voice or a model that is out', () => {
+  const ISO = expect.stringMatching(/^\d{4}-.*Z$/)
+
+  it('takes Chief off every Pro, ends the talk, and no clip is taken; both back, it is there again with all it shows', async () => {
+    const { desk, lines, states, plug } = deskOf()
+    const pros = [plug(), plug()]
+    desk.list(rows(2))
+    await settled()
+    pros[0]!.control('talk')
+    for (const pro of pros) pro.frames.length = 0
+    lines.length = 0
+    desk.isOut('voice', true)
+    await settled()
+    expect(pros.map(({ frames }) => frames)).toEqual([[{ t: 'chief.gone' }], [{ t: 'chief.gone' }]])
+    expect(lines).toEqual([{ out: ISO }, { over: 'lost' }])
+    expect(states.at(-1)).toEqual({ pro: false, quiet: false })
+    expect(desk.say(clip())).toBe(false)
+    // What is shown meanwhile waits: a Pro that comes is told nothing of Chief.
+    desk.list(rows(1))
+    desk.keys(['a1'])
+    const late = plug()
+    await late.pro.ready()
+    desk.isOut('model', true)
+    desk.isOut('voice', false)
+    await settled()
+    expect([pros[0]!.frames.length, late.frames]).toEqual([1, []])
+    desk.isOut('model', false)
+    await settled()
+    for (const pro of [...pros, late]) expect(pro.frames.slice(-4)).toEqual([VOLUME, { t: 'chief.ready' }, ...shown(1), { t: 'chief.keys', ids: ['a1'] }])
+    // Since the first of the two went.
+    const { out } = lines[0] as { out: string }
+    expect(lines.filter((line) => 'out' in line || 'back' in line)).toEqual([{ out }, { back: out }])
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(desk.say(clip())).toBe(true)
+  })
+
+  it('a touch meanwhile begins nothing: it is a wish to know, looked into and told at once', async () => {
+    const { desk, deps, lines, plug } = deskOf()
+    const pro = plug()
+    desk.isOut('voice', true)
+    await settled()
+    lines.length = 0
+    for (const op of ['talk', 'next', 'seen', 'stop']) pro.control(op)
+    expect(lines).toEqual([{ seen: true }, { seen: true }, { seen: true }, { seen: true }])
+    expect(deps.look).toHaveBeenCalledTimes(4)
+    expect(pro.pro.talks).toBe(false)
+    // Its own switches stay its own.
+    pro.control('quiet')
+    expect(pro.pro.quiet).toBe(true)
+  })
+
+  it('is told to a Chief that starts meanwhile, and its Pro stays dark', async () => {
+    const { desk, lines, plug } = deskOf()
+    desk.isOut('voice', true)
+    const pro = plug()
+    lines.length = 0
+    desk.came()
+    await settled()
+    expect(lines).toEqual([{ out: ISO }])
+    expect(pro.frames).toEqual([])
   })
 })
 
