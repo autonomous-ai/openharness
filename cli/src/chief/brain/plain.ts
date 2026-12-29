@@ -109,8 +109,8 @@ function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: str
 // ── The order: what of it is for the agent ────────────────────────────────────────────────────────────
 
 const WHERE = 'the|it|that|this|there|they|we|he|she|my|our|any|anything|everything|all|i|you'
-/** A question for Chief, after "and". */
-const ASKS_NEXT = starts(`(?:next(?: one| please)?|the next one)$|(?:what|who|anything) else|(?:is|are|was|were|does|did|has|have|do|can|could|will|would|should) (?:${WHERE})|(?:what|how|when|where|who|why|which)(?:'s| is| are| was| were| did| do| does| has| have| will| about| many| much)`)
+/** A question for Chief, after "and", or that they want it brought again: "tell Docs to wait and remind me tomorrow". */
+const ASKS_NEXT = starts(`(?:next(?: one| please)?|the next one)$|remind me|ask me (?:again|later|about|tomorrow|tonight|in|on|at)|bring (?:it|that|this) (?:back|up)|(?:come|get) back to me|nhắc(?: lại)? (?:tôi|anh|em|chị|mình)|hỏi lại (?:tôi|anh|em|chị|mình)|(?:what|who|anything) else|(?:is|are|was|were|does|did|has|have|do|can|could|will|would|should) (?:${WHERE})|(?:what|how|when|where|who|why|which)(?:'s| is| are| was| were| did| do| does| has| have| will| about| many| much)`)
 const IS_OF = /^(?:is|are|was|were|does|did|has|have|how is|how are|how's|what about|how about) (.+)$/iu
 const ASKS_VI = ends('chưa|không|sao rồi|thế nào(?: rồi)?|gì|đâu|sao|bao nhiêu|mấy giờ|hả|vậy|à|nhỉ|chứ|nào|được không')
 

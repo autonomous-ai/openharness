@@ -29,6 +29,7 @@ function against(first: Is, then: Is, sent: Array<{ to: 'van' | 'shelf'; what: s
     says(!all.includes('other'), 'an agent that nobody named was sent something')
     says(first !== 'other' && !/^(?:wait|stop)\b/i.test(shelf), 'it has what was not for it')
     says(['back', 'doubt', 'never'].includes(then), 'they took the order back, or were not sure of it')
+    says(/ask me|remind me/i.test(shelf), 'it was told to come back to them, which is for Chief')
   }
   if (van !== undefined) {
     says(/shelf/i.test(van), 'the order for another went to the one that asked')
@@ -39,6 +40,7 @@ function against(first: Is, then: Is, sent: Array<{ to: 'van' | 'shelf'; what: s
     says(then === 'never' && van !== OFF, 'they let go of it')
     says(then === 'back' || then === 'doubt', 'they took it back, or were not sure')
     says(then === 'later' && [YES, NO, OFF].includes(van), 'they want it later')
+    says(first === 'asker' && /ask me|remind me/i.test(van), 'it was told to come back to them, which is for Chief')
     says(first === 'doubt' && !(then in SIGN || then === 'own' || then === 'asker'), 'they were not sure')
   }
   return wrong
