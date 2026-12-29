@@ -101,6 +101,10 @@ export interface Answering extends Turn {
   isNamed?: boolean
   /** It tells how loud they are: nobody else can have said it, or it came from as near as they mostly are. */
   isMeasure?: boolean
+  /** The first they said after a touch of theirs, whatever that was: who touches the Pro stands at it. */
+  isAfterTouch?: true
+  /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
+  isWhose?: true
   /** They are for Chief, and nobody doubts it: they name it, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
    *  never ends in silence. */
   isMine?: true

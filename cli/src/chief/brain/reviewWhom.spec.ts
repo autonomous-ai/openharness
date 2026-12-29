@@ -320,6 +320,12 @@ describe('a judge that is wrong as it can be', () => {
   it.each([['Yes.', -22], ['Yes, wait with it.', -34], ['Tell Site to wait.', -34]])('N14 "%s" at %d dB is: beside the Pro, or with what it is to', async (words, loud) => {
     await doubted(); await say(words, loud); expect(whose()).toEqual(['Site: Yes, open it', expect.stringMatching(/^Site: .*wait/i)])
   })
+  // They said "Wait, no.", and were asked whether Site is told to wait. "No, wait." three metres away, to the other Chief, was theirs said twice.
+  it.each([['No, wait.', -34, 1], ['No, wait.', -21, 2]] as const)('N17 "%s" at %d dB, after the same of theirs was asked back', async (words, loud, sent) => {
+    await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
+    await puts(); await say('Yes, open it.', -20); expect(await say('No, wait.', -20)).toMatch(/^Shall I tell Site to wait/)
+    await say(words, loud); expect(whose()).toHaveLength(sent)
+  })
   it('N15 and a no from there ends it, as nothing is sent for that', async () => {
     await doubted(); await say('No.', -34); await say('No.', -34); expect(await say('Yes.', -20)).not.toMatch(/Sent|Done/); expect(whose()).toHaveLength(1)
   })
@@ -336,6 +342,14 @@ describe('a judge that is wrong as it can be', () => {
     })
     it('L2 with nothing known yet it is the sentence they tapped for, whatever was heard before it', async () => {
       await say('Tell me a joke.', -19); await beside(-34); odds = -6; await say('they sat there for an hour', -34); odds = 6
+      expect([await isDoubted(-34), await isDoubted(-19)]).toEqual([true, false])
+    })
+    // Who picks from the list, or stops Chief with a touch, stands at the Pro as well: they never tapped, and nothing was known of their voice.
+    it.each([['at once', ''], ['once somebody else has spoken', 'they sat there for an hour'], ['once another Chief has', "I'm passing that on. Sent!"]])('L5 and from what they say after any touch of theirs, %s', async (_when, others_) => {
+      talk.line({ over: 'tap' }); await puts()
+      if (others_) { odds = -6; await say(others_, -34); odds = 6 }
+      await say('Not yet.', -19); talk.line({ over: 'tap' })
+      await beside(-34); odds = -6; await say('they sat there for an hour', -34); odds = 6
       expect([await isDoubted(-34), await isDoubted(-19)]).toEqual([true, false])
     })
     it('L4 nor at another computer of theirs, whose Pro hears them from elsewhere', async () => {

@@ -259,9 +259,9 @@ export function openByCode(talk: Talking): ByCode {
       await turn.asking
       return true
     }
-    // They were asked about these very words, and say them again: that is what they mean, whoever else reads it.
+    // They were asked about these very words, and say them again: that is what they mean, whoever else reads it. But somebody else says "No, wait." too.
     const before = talk.past.at(-1)
-    if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard)) {
+    if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard) && !turn.isWhose) {
       turn.saidTwice = true
       turn.stands = { ...turn.stands, later: undefined }
     }
