@@ -17,8 +17,8 @@ static EXT_RAM_BSS_ATTR uint16_t frame[LARGE*LARGE], dot_frame[DOT*DOT];
 static EXT_RAM_BSS_ATTR uint16_t strands[THEMES][256*256], soft[THEMES][256*256];
 static const float TAU = 6.283185307f;
 typedef struct {
-    bool pending, muted, news;
-    int side, theme;
+    bool pending;
+    int side, theme, gain;   // gain: 256 as it is, less is dimmer
     unsigned revision, painted;
     int painted_side;
     uint32_t now;
@@ -28,44 +28,49 @@ typedef struct {
 static ring_t rings[2];   // the one in the middle or on a tile, and the small one
 
 // A scene has at most one of each, rasterized once outside the model lock.
-static void light(ht_scene_t *s, int x, int y, int side, int theme, bool news, uint32_t now, ph_motion_t motion, int energy)
+static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now, ph_motion_t motion, int energy, int gain)
 {
     ring_t *ring=&rings[side==DOT];
     ring->pending=true;
     ring->side=side;
     ring->theme=theme;
-    ring->muted=theme==PH_SILVER;
-    ring->news=news;
     ring->now=now;
     ring->motion=motion;
     ring->energy=energy;
-    const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) |
-        ((unsigned)theme<<21) | ((unsigned)news<<24) | ((unsigned)energy<<25);
+    ring->gain=gain;
+    const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) | ((unsigned)theme<<21) | ((unsigned)energy<<24);
     ring->revision=revision;
     const ht_pro_bitmap_t image = { side==DOT ? dot_frame : frame, NULL, side, side, revision, NULL };
     ht_pro_image(s,x-side/2,y-side/2,&image);
 }
 
-void ph_light(ht_scene_t *s, uint32_t now, bool muted, bool news, ph_motion_t motion, int energy)
+void ph_light(ht_scene_t *s, uint32_t now, ph_colour_t colour, ph_motion_t motion, int energy, int gain)
 {
-    light(s,360,356,LARGE,muted ? PH_SILVER : news ? PH_AMBER : PH_BLUE,news,now,motion,energy);
+    light(s,360,356,LARGE,colour,now,motion,energy,gain);
 }
 
-void ph_small_light(ht_scene_t *s, int x, int y, uint32_t now, ph_colour_t colour, bool news, ph_motion_t motion, int energy)
+void ph_small_light(ht_scene_t *s, int x, int y, uint32_t now, ph_colour_t colour, ph_motion_t motion, int energy)
 {
-    light(s,x,y,DOT,colour,news,colour==PH_OFF ? 0 : now,motion,energy);
+    light(s,x,y,DOT,colour,now,motion,energy,256);
 }
 
 void ph_note_light(ht_scene_t *s, int x, int y, int cols, uint32_t now, int energy)
 {
-    light(s,x,y,cols==3 ? TILE : cols==2 ? SMALL : LARGE,PH_GREEN,false,now,PH_LIGHT_LISTEN,energy);
+    light(s,x,y,cols==3 ? TILE : cols==2 ? SMALL : LARGE,PH_GREEN,now,PH_LIGHT_LISTEN,energy,256);
+}
+
+// How much of their twenty seconds is left, out of a whole circle's 360 * 16: a thin line round the light, from the top, that the
+// time eats clockwise.
+void ph_time_left(ht_scene_t *s, int left)
+{
+    if (left>0) pod_arc16(s,360*16,356*16,200*16,5*16,90*16+left/2,left/2,ht_rgb(0x1C7A52));
 }
 
 // What the person decided is on its way: the light turns green and leaves by the top.
 void ph_sent_light(ht_scene_t *s, uint32_t now, uint32_t age)
 {
     const float t=age<CHIEF_SENT_HOLD_MS ? 0 : (age-CHIEF_SENT_HOLD_MS)/(float)(CHIEF_SENT_MS-CHIEF_SENT_HOLD_MS);
-    light(s,360,356-(int)(560*t*t),LARGE,PH_GREEN,false,now,PH_LIGHT_IDLE,0);
+    light(s,360,356-(int)(560*t*t),LARGE,PH_GREEN,now,PH_LIGHT_IDLE,0,256);
 }
 
 // A touch on a light that is off is answered as a head says no: two small turns that die away, in px.
@@ -77,7 +82,7 @@ int ph_no(uint32_t age)
 
 void ph_off_light(ht_scene_t *s, uint32_t age)   // nobody is there: grey and still
 {
-    light(s,360+ph_no(age),356,LARGE,PH_OFF,false,0,PH_LIGHT_IDLE,0);
+    light(s,360+ph_no(age),356,LARGE,PH_OFF,0,PH_LIGHT_IDLE,0,256);
 }
 
 static void map_ring(uint16_t *map, int side)
@@ -119,11 +124,11 @@ static void bake(int theme)
             const float fade=j<28 ? j/28.f : j>183 ? (j>=216 ? 0.f : (216-j)/33.f) : 1.f;
             float *rgb=spoke[j];
             float r=8+91*shift, g=248-195*shift, b=264;
-            if (theme==PH_AMBER) { r=295; g=201-98*shift; b=48+40*shift; }
+            if (theme==PH_DIM) { r*=.4f; g*=.4f; b*=.46f; }
             if (theme==PH_GREEN) { r=24+70*shift; g=304; b=126+108*shift; }
             if (theme==PH_SILVER) { r=116+32*shift; g=r+6; b=r+14; }
             if (theme==PH_OFF) { r=38; g=42; b=48; }
-            const float shine=theme==PH_OFF ? .16f*white : white;
+            const float shine=theme==PH_OFF ? .16f*white : theme==PH_DIM ? .3f*white : white;
             rgb[0]=3+fade*(light*r+shine); rgb[1]=6+fade*(light*g+shine); rgb[2]=11+fade*(light*b+shine);
             strands[theme][i*256+j] = ht_rgb((channel(rgb[0])<<16) | (channel(rgb[1])<<8) | channel(rgb[2]));
         }
@@ -149,23 +154,20 @@ static float phase(const ring_t *ring, unsigned period) { return (ring->now%peri
 static void motion(const ring_t *ring)
 {
     const float energy=ring->energy*.01f;
-    const float drift=phase(ring,5200), breath=6.f*sinf(drift);
-    const float lap=phase(ring,1400), turn=phase(ring,3100);
+    const bool rests=ring->motion==PH_LIGHT_IDLE;
+    const float drift=phase(ring,rests ? 7600 : 5200), breath=6.f*sinf(drift);
+    const float lap=phase(ring,1400), turn=phase(ring,rests ? 7600 : 3100);
     for (int i=0; i<256; i++) {
         const float a=i*(TAU/256.f);
         const float ripple=sinf(3*a-turn), fold=cosf(2*a+turn);
         float shift=breath+1.9f*ripple, trace=0, opacity=0;
         switch (ring->motion) {
-        case PH_LIGHT_IDLE:
+        case PH_LIGHT_IDLE:   // small, so that a talk that begins is seen from the corner of the eye
+            shift-=26;
             break;
-        case PH_LIGHT_LISTEN: {
-            // An inward wave draws in the next word. Sound opens the rim.
-            const float inhale=(1.f-cosf(lap))*.5f;
-            shift=4+6*fold+energy*(14+6*ripple+4*fold);
-            trace=95-42*inhale+shift+4*ripple;
-            opacity=130+50*inhale+45*energy;
+        case PH_LIGHT_LISTEN:   // the ring stands open, and the light inside it tells the rest: core()
+            shift=7+3*fold+energy*(9+3*ripple);
             break;
-        }
         case PH_LIGHT_THINK: {
             // One tapered highlight follows the outer curve clockwise.
             const float trail=(1.f+cosf(a-lap))*.5f;
@@ -176,18 +178,13 @@ static void motion(const ring_t *ring)
             break;
         }
         case PH_LIGHT_SPEAK:
-            // The outgoing wave follows the envelope of the actual PCM.
-            shift=3*ripple+energy*(11+10*sinf(4*a+lap)+6*fold);
-            trace=140+shift+energy*(10+4*cosf(5*a-lap));
-            opacity=40+160*energy;
+            // The whole ring goes out and in with the voice that is heard.
+            shift=3*ripple-4+energy*(27+13*sinf(4*a+lap)+7*fold);
+            trace=138+shift+4*cosf(5*a-lap);
+            opacity=70+175*energy;
             break;
         }
-        if (ring->muted && ring->news) {
-            const float spark=glow(9*(1-cosf(a+.74f)));
-            if (spark>.08f) { trace=140+shift; opacity=225*spark; }
-        }
         if (ring->side==DOT) {   // the same, larger: a pixel is as wide as nine texels
-            if (ring->motion==PH_LIGHT_LISTEN) opacity=0;   // the core tells it
             if (ring->motion==PH_LIGHT_SPEAK) { shift=3*ripple+energy*(38+8*sinf(3*a+lap)); trace=132+shift; opacity=235*energy; }
             if (ring->motion==PH_LIGHT_THINK) trace=128+shift;
         }
@@ -195,20 +192,21 @@ static void motion(const ring_t *ring)
     }
 }
 
-// An arm's length away the small light must still tell what it does. So a light inside the ring is an open microphone, and
-// it grows with the voice.
+// A light inside the ring is an open microphone, and it opens with their voice.
 static void core(const ring_t *ring, uint16_t *out)
 {
-    static const unsigned colour[THEMES]={[PH_BLUE]=0x7DE9FF,[PH_AMBER]=0xFFC879,[PH_SILVER]=0xC9D3DE,[PH_GREEN]=0x7DFFBE,[PH_OFF]=0};
-    const float energy=ring->energy*.01f, inhale=(1.f-cosf(phase(ring,1400)))*.5f;
-    const float reach=8.5f+1.5f*inhale+7.f*energy;
-    const uint16_t rgb=ht_rgb(colour[ring->theme]);
-    for (int y=0; y<DOT; y++) for (int x=0; x<DOT; x++) {
-        const float dx=x+.5f-DOT*.5f, dy=y+.5f-DOT*.5f;
-        const float edge=reach+3.f-sqrtf(dx*dx+dy*dy);
+    const int side=ring->side;
+    const bool small=side==DOT;
+    const float energy=ring->energy*.01f, inhale=(1.f-cosf(phase(ring,2800)))*.5f;
+    const float reach=small ? 8.5f+1.5f*inhale+7.f*energy : side*(.062f+.008f*inhale+.2f*energy), soft=small ? 6.f : side*.075f;
+    const uint16_t rgb=ht_rgb(0x7DFFBE);
+    const int from=(int)(side*.5f-reach-soft), to=side-from;
+    for (int y=from<0 ? 0 : from; y<to && y<side; y++) for (int x=from<0 ? 0 : from; x<to && x<side; x++) {
+        const float dx=x+.5f-side*.5f, dy=y+.5f-side*.5f;
+        const float edge=reach+soft*.5f-sqrtf(dx*dx+dy*dy);
         if (edge<=0) continue;
-        const float solid=edge>=6.f ? 1.f : edge/6.f;
-        out[y*DOT+x]=ht_pro_over(rgb,out[y*DOT+x],(unsigned)(solid*solid*(205+50*energy)));
+        const float solid=edge>=soft ? 1.f : edge/soft;
+        out[y*side+x]=ht_pro_over(rgb,out[y*side+x],(unsigned)(solid*solid*(205+50*energy)));
     }
 }
 
@@ -226,9 +224,11 @@ static void paint(ring_t *ring)
     bake(theme);
     motion(ring);
     const uint16_t ground=ht_rgb(NIGHT);
-    const uint16_t glint=ht_rgb(theme==PH_GREEN ? 0xC2FFE4 : ring->muted && ring->news ? 0xFFB462 : ring->news ? 0xFFF4CB : 0xD4FAFF);
+    const uint16_t glint=ht_rgb(theme==PH_GREEN ? 0xC2FFE4 : 0xD4FAFF);
     const uint16_t *texture=(side==DOT ? soft : strands)[theme];
-    const int near=side==DOT ? 150 : 9, far=side==DOT ? 48 : 14;   // how wide the glint is
+    const bool head=ring->motion==PH_LIGHT_THINK;   // seen from across the room
+    const int near=side==DOT ? 150 : head ? 90 : 12, far=side==DOT ? 48 : head ? 38 : 16;   // how wide the glint is
+    const int gain=ring->gain;
     for (int i=0; i<side*side; i++) {
         const unsigned word=map[i];
         if (!word) { out[i]=ground; continue; }
@@ -236,12 +236,13 @@ static void paint(ring_t *ring)
         const int radius=word&255;
         const int from=radius-p.shift;
         uint16_t rgb=(unsigned)from<216u ? texture[(word&0xff00)+from] : ground;
+        if (p.shift<0 && radius<28) rgb=ht_pro_over(rgb,ground,(unsigned)radius*9);   // drawn in, its inner edge would be cut
         const int gap=radius-p.trace;
         if (p.opacity && gap>=-far && gap<=far)
             rgb=ht_pro_over(glint,rgb,(unsigned)(p.opacity*near/(near+gap*gap)));
-        out[i]=rgb;
+        out[i]=gain<256 ? ht_pro_over(rgb,ground,(unsigned)gain) : rgb;
     }
-    if (side==DOT && ring->motion==PH_LIGHT_LISTEN) core(ring,out);
+    if (ring->motion==PH_LIGHT_LISTEN && gain==256) core(ring,out);
 }
 
 // Called outside the model lock.

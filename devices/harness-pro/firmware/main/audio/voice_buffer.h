@@ -37,7 +37,7 @@ bool voice_start_feed(voice_start_t *start, const int16_t *pcm, size_t samples);
 // `room`, how loud it is with nobody speaking, is kept from one recording to the next. `heard`: a voice was in this one.
 enum { VOICE_HUM = 160 };   // 40 ms at 4 kHz
 typedef struct {
-    unsigned energy, level, room, lowest, blocks, hum, gap, longest;
+    unsigned energy, level, room, lowest, blocks, hum, gap, longest, loudness;   // loudness: 0..100 over the room, for the eye
     int x, y;
     bool heard;
     int16_t low[VOICE_HUM];

@@ -241,6 +241,7 @@ void pro_voice_tick(uint32_t t) { (void)t; }
 bool pro_rec_speaking(void) { return false; }
 bool pro_rec_heard(void) { return false; }
 unsigned pro_rec_level(void) { return 0; }
+unsigned pro_rec_loudness(void) { return 0; }
 
 static pro_touch_t TCH;
 // What the app sent, as the effect it performed.
@@ -381,7 +382,6 @@ static void to_note(void) {   // a1's, recording
 static void to_chief(void) {
     notif_setup();
     CHECK(!pro_app_chief_ready());
-    pro_app_chief_light(0);
     render();
     expect(tap_at(360, 360), POD_FX_VOICE_BEGIN, "@chief");
     CHECK(V.open && pod_ui_talking(&U) && !strcmp(pod_ui_screen_name(&U), "listen"));
@@ -2465,7 +2465,6 @@ static void *cable_task(void *arg) {
     static const char *order[POD_FAMILIAR_MAX];
     for (int n = 0; n < POD_FAMILIAR_MAX; n++) order[n] = CIDS[POD_AGENTS_MAX - 1 - n];
     (void)pro_app_chief_ready();
-    pro_app_chief_light(49);
     pro_app_chief_keys(order, POD_FAMILIAR_MAX);
     static uint8_t pcm[4096];
     bool ok;

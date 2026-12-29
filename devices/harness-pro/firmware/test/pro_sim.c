@@ -325,6 +325,7 @@ bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
 bool pro_rec_heard(void) { return g_rec.activity.heard; }
 unsigned pro_rec_level(void) { return g_rec.level; }
+unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }
 bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been
 // dry. No PCM leaves the simulator.

@@ -8,7 +8,7 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 bash "$here/pro_sim.sh" "$fw" "$out"
 python3 - "$out/pro_sim" "$here/pro_sim_fixture.jsonl" "$out" "$fw" <<'PY'
-import base64, json, os, random, re, struct, sys
+import base64, json, math, os, random, re, struct, sys
 from PIL import Image
 
 sim_bin, fixture_path, out, fw = sys.argv[1:5]
@@ -166,7 +166,15 @@ def colour():   # the light as the eye sees it, from the pixels of its ring
     if len(lit) < 500:
         return "off"
     r, g, b = (sum(p[k] for p in lit) / len(lit) for k in range(3))
-    return "amber" if r > b + 40 else "green" if g > r + 40 and g > b + 20 else "blue" if b > r + 40 else "silver"
+    return "red" if r > b + 40 else "green" if g > r + 40 and g > b + 20 else "blue" if b > r + 40 else "silver"
+
+
+def left():   # how much of the thin line round the light is there, of 1: their time to speak
+    path = os.path.join(out, "left.png")
+    sim.cmd({"png": path})
+    with Image.open(path) as pic:
+        dots = pic.convert("RGB")
+        return sum(dots.getpixel((round(360 + 200 * math.cos(math.radians(a))), round(356 + 200 * math.sin(math.radians(a)))))[1] > 90 for a in range(360)) / 360
 
 
 def pixels():
@@ -306,7 +314,7 @@ ends("a locked boot")
 boots("a locked computer with Chief", greet=[*LOCKED, *READY, dict(t="chief.light", waiting=2)])
 sim.rx(400, [dict(t="wake")])
 sim.cmd({"at": 500})
-check(page() == "chief" and colour() == "amber", "the unlock shows what waits")
+check(page() == "chief" and colour() == "blue", "the unlock shows the light, which says nothing of what waits")
 ends("a locked boot with Chief")
 boots("a hand on the side button", "dark")
 sim.cmd({"at": 100, "host": True})
@@ -345,7 +353,7 @@ check([m["t"] + m.get("op", "") for m in sim.sent if m["t"] in ("chief.control",
 begin = sent("voice.begin")[0]
 check(begin["agentId"] == "@chief" and not {"focusId", "proposalId", "replyId"} & set(begin), f"the words are Chief's: {begin}")
 sim.cmd({"at": 1300})
-check(pixels() != still and colour() == "blue", "the light moves as it listens")
+check(pixels() != still and colour() == "green" and left() > .95, f"green: it is theirs to speak, for the whole of their time: {left()}")
 wordless("listening")
 capture("02-listening")
 sound(1310, 2100, 4000)
@@ -353,8 +361,10 @@ sound(2100, 2500, 0)
 check(not hushes(), "a breath is no pause")
 sound(2500, 2900, 0)
 check(mic() and not count("voice.end") and hushes() == ["pause"], "a short pause is still the person's, but the computer may begin on it")
+check(colour() == "blue" and left() == 0, "and the light thinks already: they were heard")
 sound(2900, 3400, 4000)
 check(hushes() == ["pause", "resume"], "they go on: told once")
+check(colour() == "green", "and the light listens on")
 sound(3400, 4200, 0)
 check(mic() and hushes() == ["pause", "resume", "pause"], "again")
 sound(4200, 4600, 0)
@@ -513,7 +523,7 @@ check(say(4500, 42, answer=True), "and are answered")
 sim.cmd({"at": 5100})
 check(mic(), "in a talk like any other")
 hold_light(5300)
-check(ops()[-1] == "voice" and talk() and mic() and colour() == "blue", "a hold ends the quiet, and nothing else")
+check(ops()[-1] == "voice" and talk() and mic() and colour() == "green", "a hold ends the quiet, and nothing else")
 hold_light(6300)
 check(ops()[-1] == "quiet" and not talk() and not mic() and not overs(), "quiet in a talk ends it")
 ends("quiet")
@@ -530,10 +540,14 @@ t = turn(1200)
 sim.rx(t + 100, [dict(t="chief.end", renews=True)])
 sim.cmd({"at": t + 300})
 check(mic() and talk() and light() == "listens", "it listens on")
-wait(t + 400, t + 19900)
-check(mic(), "for twenty seconds")
+wait(t + 400, t + 10100)
+check(.4 < left() < .6, f"half of their time is gone: {left()}")
+wait(t + 10100, t + 19900)
+check(mic() and left() < .08, f"for twenty seconds: {left()}")
 wait(t + 19900, t + 20500)
 check(overs() == ["silence"], "from then")
+wait(t + 20500, t + 20900)
+check(colour() == "blue" and left() == 0, "and the light rests")
 t += 21000
 press(t)
 wait(t + 200, t + 12000)
@@ -846,7 +860,9 @@ sim.cmd({"at": 30600})
 sim.rx(31000, [dict(t="chief.say", id=102, answer=False, ends=False)])
 check(add(31010, 102, 0, 100, last=False), "a tenth of a second")
 wait(31100, 48000)
-sound(48000, 57500, 4000)
+for at in range(48000, 57500, 500):
+    sound(at, at + 500, 4000)
+    sim.rx(at + 495, [dict(t="chief.heard")])   # the computer makes out their words
 check(mic() and talk() and count("voice.abort") == 1, "they speak as it is given up")
 sound(57500, 58700, 0)
 check(count("voice.end") == 1 and light() == "thinks", "and are heard to the end")
@@ -1127,7 +1143,7 @@ press(7300)
 check(ops() == ["seen"] + ["wakeDisplay"] * 2, "after five seconds it asks again")
 sim.rx(7800, [dict(t="wake")])
 sim.cmd({"at": 8000})
-check(colour() == "amber" and len(sim.screen()["rows"]) == 4 and light() == "rests", "the unlock shows what came meanwhile")
+check(colour() == "blue" and len(sim.screen()["rows"]) == 4 and light() == "rests", "the unlock shows what came meanwhile")
 slide(8100, False)
 check(page() == "decisions", "on DECISIONS")
 press(8400, 360, 84 + 60)

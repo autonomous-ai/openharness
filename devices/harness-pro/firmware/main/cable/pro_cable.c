@@ -1323,9 +1323,7 @@ static void handle_chief(const char *t, const cJSON *p)
         if (pro_app_chief_ready()) (void)pro_cable_chief("quiet", NULL);
     } else if (!strcmp(t, "chief.gone")) {
         pro_app_chief_gone();
-    } else if (!strcmp(t, "chief.light")) {
-        if (whole_number(p, "waiting", 0, CHIEF_WAITING_MAX, &n)) pro_app_chief_light((int)n);
-        else s_bad++;
+    } else if (!strcmp(t, "chief.light")) {   // how many wait, from a computer before 0.1.6415: the light says nothing of it
     } else if (!strcmp(t, "chief.say")) {
         const char *about = str_of(p, "about");
         if (whole_number(p, "id", 1, UINT32_MAX, &n)) pro_app_chief_say((uint32_t)n, flag(p, "answer"), about ? about : "", flag(p, "ends"));

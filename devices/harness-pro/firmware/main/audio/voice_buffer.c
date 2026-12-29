@@ -1,5 +1,6 @@
 #include "voice_buffer.h"
 #include <assert.h>
+#include <math.h>
 #include <string.h>
 void voice_buffer_init(voice_buffer_t *b, uint8_t *storage, uint32_t capacity)
 {
@@ -161,6 +162,10 @@ bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t sam
     } else if (++state->gap > HUM_GAP) {
         state->hum = 0;
     }
+    // Nothing to see up to a fifth over the room, all of it at eight times the room.
+    const float times = (float)level / (float)(room > 40 ? room : 40), over = times > 1.2f ? 38.f * log2f(times / 1.2f) : 0.f;
+    const unsigned shows = over > 100.f ? 100 : (unsigned)over, falls = state->loudness * 6 / 7;
+    state->loudness = shows > falls ? shows : falls;
     // Require 100 ms of activity, allowing brief gaps within a word. It is over 20 ms after the last.
     if (loud || hum) {
         state->energy += (unsigned)samples;

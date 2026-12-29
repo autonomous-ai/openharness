@@ -157,7 +157,7 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
             const ht_pro_font_t *face = cols==3 ? &ph_sb_22 : cols==2 ? &ph_sb_26 : &ph_sb_34;
             ht_pro_rect_aa(s,x,y,w,h,26,C(0x1D644D));
             ht_pro_rect_aa(s,x+2,y+2,w-4,h-4,24,s->background);
-            ph_note_light(s,cx,y+(label-y-(cols==3 ? 12 : 22))/2,cols,now_ms,f->mic_level*25);
+            ph_note_light(s,cx,y+(label-y-(cols==3 ? 12 : 22))/2,cols,now_ms,f->mic_level);
             if (cols!=3 || !live_name(s,a->name,cx,label-5,w-14)) {
                 key_name(txt,sizeof txt,a->name,w-14,face);
                 const int width=ht_pro_width(face,txt);

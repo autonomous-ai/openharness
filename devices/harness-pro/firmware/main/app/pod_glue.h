@@ -24,7 +24,6 @@ typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_o
 // What Chief's light did as a finger came down on the glass.
 typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_SPEAKS } pod_light_t;
 
-enum { POD_LISTEN_MS = 20000 };   // a talk ends after this much silence
 enum { POD_SAW_MS = 400 };        // from the eye to the finger on the glass
 
 typedef struct {

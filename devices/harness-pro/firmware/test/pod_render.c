@@ -1,16 +1,17 @@
 // Dev tool (golden.sh, codex_size.py, test_ph_perf.sh and pod_render.py build it): one screen of a fixed demo model as a
 // 720 x 720 PPM.
 // Usage: pod_render [--spec out.json] <screen> <out.ppm|-> [now_ms]
-//   chief[:waits][:listen|:think|:speak|:quiet|:sent]   the light, blue or amber
+//   chief[:listen[:low|:loud|:late|:talks]|:think|:speak[:low]|:quiet|:sent|:over]   the light: nobody, low or loud words,
+//                                             late in the twenty seconds, words made out; their end
 //   off[:no]                                  the light with nobody there, and the small "no" a touch on it gets
 //   waiting                                   the computer is locked and its screen is asked to wake
 //   decisions[:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end]   the list, 20 rows if not said, one row slid to by
-//                                             a finger; and what Chief's small light does: :off|:listen|:think|:speak|:quiet|:sent
+//                                             a finger; and what Chief's small light does in a talk: :listen|:think|:speak|:sent
 //   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty]   every agent, in 3, 2 or 1 columns, with the same light
 //   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
 //   time:<screen>                             prints how long that screen takes to draw instead
-// now_ms counts from the touch for :sent and :no, else it is the clock.
+// now_ms counts from the touch for :sent, :over and :no, else it is the clock.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -153,7 +154,6 @@ static void decisions(const char *screen)
         d->urgent = i == 0 && n > 1 && !has(screen, ":calm");
     }
     l->rows = (uint8_t)n;
-    M.chief.waiting = (uint8_t)n;
     if (has(screen, ":lit")) snprintf(l->lit, sizeof l->lit, "d1");
     if (has(screen, ":green")) l->row[1].green_ms = 1;
     if (has(screen, ":down")) l->offset = 7 * DEC_PITCH;
@@ -165,12 +165,14 @@ static void does(const char *screen)   // what Chief does meanwhile
 {
     struct pod_chief *c = &M.chief;
     c->ready = !has(screen, ":off");
-    if (has(screen, ":waits")) c->waiting = 3;
     c->recording = has(screen, ":listen");
     c->thinking = has(screen, ":think");
     c->speaking = has(screen, ":speak");
     c->quiet = has(screen, ":quiet");
-    F.speech_level = 60;
+    c->talk = c->recording || c->thinking || c->speaking || has(screen, ":sent");
+    c->worded = has(screen, ":talks");   // their words are made out: the time left stands
+    F.speech_level = has(screen, ":low") ? 12 : 60;
+    F.mic_level = has(screen, ":low") ? 0 : has(screen, ":loud") ? 95 : 45;
 }
 
 static bool build(const char *screen, uint32_t *now, bool relative)
@@ -179,6 +181,8 @@ static bool build(const char *screen, uint32_t *now, bool relative)
     if (!strncmp(screen, "chief", 5)) {
         does(screen);
         if (has(screen, ":sent")) { *now += relative; c->sent_at = relative ? 1 : *now; }
+        if (has(screen, ":over")) { *now += relative; c->over_at = relative ? 1 : *now; }
+        c->turn_at = *now - (has(screen, ":late") ? 17000 : has(screen, ":loud") ? 3000 : 6500);
         return true;
     }
     if (!strncmp(screen, "off", 3)) {
@@ -339,7 +343,7 @@ int main(int argc, char **argv)
     demo();
     ht_scene_clear(&S, ht_rgb(0xffffffu));
     F.scene = &S;
-    F.mic_level = 3;
+    F.mic_level = 45;
     if (!strncmp(screen, "ota:", 4)) {
         const bool restart = !strcmp(screen + 4, "restart");
         ph_view_ota(&F, "0.1.1", "0.1.2", restart ? 100 : atoi(screen + 4), restart);

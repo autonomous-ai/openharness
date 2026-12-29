@@ -8,8 +8,9 @@ Harness daemon over USB.
 The Pro is where a person talks with Chief, their chief of staff ([how it works](docs/chief.md)). It has three screens, one
 swipe apart, and starts on the one in the middle.
 
-- **The light** is Chief. Blue: nothing waits for you. Amber: something does. Green: an agent took your words. Silver: quiet.
-  Dim: this computer has no Chief.
+- **The light** is Chief, and shows whose turn it is. Green: yours. A line runs round it for as long as Chief listens, and a
+  light inside opens with your voice. Dim blue with one bright head running round: Chief thinks. Bright blue and moving: Chief
+  speaks. Small and dim: nobody talks (silver: quiet; grey: this computer has no Chief).
 - **Decisions**, a swipe right, is what waits for you, the most pressing first. Tap one to talk about it.
 - **Live**, a swipe left, is your agents.
 
@@ -32,8 +33,7 @@ A swipe left from the light: a tile for each agent. What you say to one goes to 
 - The names over the tiles choose a team or an app, **All** is everyone. The grid icon goes through 3×3, 2×2 and 1×1, and the
   Pro keeps that size.
 - Whoever you wrote to last comes first, on the Pro or at the computer. The tiles hold still while you scroll, touch or speak.
-- Chief's light is small at the top right here and on Decisions, for a tap or a hold like the big one: filled while the
-  microphone is open, a bright head running round it while Chief thinks, wider with each word Chief says.
+- Chief's light is small at the top right here and on Decisions, for a tap or a hold like the big one, in the same colours.
 
 Only a swipe or the side button changes the screen. Without Chief the light is dim, Decisions is empty, and Live works in full.
 It holds 100 agents.
@@ -41,7 +41,7 @@ It holds 100 agents.
 See any screen without a board, from `firmware/`:
 
 ```sh
-python3 test/pod_render.py chief:waits decisions:lit:speak decisions:viet live:waits:listen live:note look:desk --now 118340
+python3 test/pod_render.py chief:listen:loud decisions:lit:speak decisions:viet live:think live:note look:desk --now 118340
 PRO_REVIEW_DIR=/tmp/pro-review bash test/test_pro_sim.sh   # the frames of the whole walk
 ```
 

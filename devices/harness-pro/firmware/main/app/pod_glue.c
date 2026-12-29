@@ -318,6 +318,7 @@ void pod_ui_talk_over(pod_ui_t *u, const char *by)
 {
     struct pod_chief *c = &u->model.chief;
     const bool on = c->talk;
+    c->over_at = on && hears_chief(c) ? (u->model.clock_ms ? u->model.clock_ms : 1) : 0;
     pod_ui_shut(u);
     hush(u);
     c->talk = c->thinking = c->led = false;

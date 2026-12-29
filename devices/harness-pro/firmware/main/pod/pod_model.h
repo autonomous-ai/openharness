@@ -128,6 +128,8 @@ typedef enum { POD_HINT_NONE, POD_HINT_NO_COMPUTER, POD_HINT_OPEN_APP } pod_link
 // moves at_ms on past a day, so the difference never wraps however long no frame comes.
 typedef struct { bool set; uint32_t epoch_s, at_ms; int16_t offset_min; } pod_wall_t;
 
+enum { POD_LISTEN_MS = 20000 };   // a talk with Chief ends after this much silence
+
 typedef struct {
     pod_agent_t agents[POD_AGENTS_MAX];
     uint8_t agent_count;
@@ -138,9 +140,8 @@ typedef struct {
     char familiar[POD_FAMILIAR_MAX][ID_MAX];
     // Chief (docs/chief.md), as his light shows it on all three screens.
     struct pod_chief {
-        bool ready;                      // Chief is there: the light is lit, else dim and still (Live needs none of it)
+        bool ready;                      // Chief is there: the light is lit, else grey and still (Live needs none of it)
         bool quiet;                      // held: Chief never speaks first
-        uint8_t waiting;                 // decisions that wait: the light is amber
         bool talk;                       // a talk is on, from its first tap or clip until it is over
         bool thinking;                   // the light waits for Chief's words
         bool speaking;                   // Chief's clip is playing
@@ -161,6 +162,7 @@ typedef struct {
         uint32_t turn_at;                // when the last turn was: the 20 s run from here
         bool spared;                     // … and were stretched once, for words that were not made out
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
+        uint32_t over_at;                // when a talk ended at the open microphone: the green fades from here
         uint32_t sent_until;             // Live: the note's tile says Sent until then
         uint32_t sent_at;                // when a decision reached its agent: the green light
         uint32_t refused_at;             // when a touch found the light off: its small "no"

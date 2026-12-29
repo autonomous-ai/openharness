@@ -386,7 +386,6 @@ void pro_app_chief_gone(void)
         pod_ui_talk_over(&s_pod, NULL);
         decisions_none();
         c->ready = false;
-        c->waiting = 0;
         // Words on their way have nobody to hear them. A note to an agent goes on.
         words = !strcmp(s_voice_agent, CHIEF) && pro_voice_waiting() && !begin_pending();
         settle();
@@ -418,17 +417,6 @@ void pro_app_chief_list(int total, int at, const decision_t *rows, int n)
     pro_app_lock();
     if (s_pod.model.chief.ready) decisions_set(&s_pod.model.decisions, list, total);
     change();
-    pro_app_unlock();
-}
-
-void pro_app_chief_light(int waiting)
-{
-    pro_app_lock();
-    struct pod_chief *c = &s_pod.model.chief;
-    if (s_linked && c->waiting != waiting) {
-        c->waiting = (uint8_t)waiting;
-        change();
-    }
     pro_app_unlock();
 }
 
@@ -1443,7 +1431,7 @@ static bool sleep_locked(pro_sleep_t why)
         // The computer knows of its own lock, not of the button.
         pod_ui_talk_over(&s_pod, why == PRO_SLEEP_BUTTON ? "tap" : NULL);
         struct pod_chief *c = &s_pod.model.chief;
-        *c = (struct pod_chief){.ready = c->ready, .quiet = c->quiet, .waiting = c->waiting};
+        *c = (struct pod_chief){.ready = c->ready, .quiet = c->quiet};
         settle();
         change();
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
@@ -1759,7 +1747,7 @@ bool pro_app_take_scene(ht_scene_t *scene)
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
         s_pod.frame.speech_level = (int)audio_speech_level();
-        s_pod.frame.mic_level = (int)pro_rec_level();   // the Pets voice wave
+        s_pod.frame.mic_level = (int)pro_rec_loudness();
         const int64_t built = esp_timer_get_time();
         s_pod.waiting_for_host = waiting_for_host();
         pod_ui_render(&s_pod, scene, ms());
