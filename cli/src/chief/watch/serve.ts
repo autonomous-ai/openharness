@@ -7,13 +7,14 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { PAGE_FILES, pageFile, type PageFile } from './page.js'
+import { PAGE_FILES, pageBuild, pageFile, type PageFile } from './page.js'
 import { askIn, type Ask, type Watched } from './protocol.js'
 
 const BODY_BYTES = 64 * 1024
 const STREAMS = 16
 /** A line now and then, so a browser that went away without a word is noticed. */
 const BEAT_MS = 25_000
+const HERE_MS = 1_500
 /** What one that reads too slowly may hold here. It asks for all of it again when it is back. */
 const BEHIND_BYTES = 8 * 1024 * 1024
 
@@ -36,7 +37,23 @@ async function body(request: IncomingMessage): Promise<string | null> {
   return Buffer.concat(parts).toString('utf8')
 }
 
-export async function serve(watched: Watched, { secret = randomBytes(24).toString('base64url') }: { secret?: string } = {}): Promise<{ url: string; close(): Promise<void> }> {
+export interface Address { port: number; secret: string }
+export interface Served extends Address { url: string; close(): Promise<void> }
+
+export const urlOf = ({ port, secret }: Address): string => `http://127.0.0.1:${port}/${secret}/`
+
+/** Whether a page is served at [address] now. */
+export async function isServed(address: Address): Promise<boolean> {
+  try {
+    const response = await fetch(`${urlOf(address)}here`, { signal: AbortSignal.timeout(HERE_MS) })
+    return response.status === 204
+  } catch { return false }
+}
+
+/** [at]: where it was served before. Rejects when that port is another's. */
+export async function serve(watched: Watched, at?: Address): Promise<Served> {
+  const secret = at?.secret ?? randomBytes(24).toString('base64url')
+  const build = pageBuild()
   let host = ''
   const streams = new Set<ServerResponse>()
 
@@ -59,9 +76,10 @@ export async function serve(watched: Watched, { secret = randomBytes(24).toStrin
         const beat = setInterval(() => response.write(':\n\n'), BEAT_MS)
         streams.add(response)
         response.on('close', () => { clearInterval(beat); unfollow(); streams.delete(response) })
-        response.write(':\n\n')
+        response.write(`data: ${JSON.stringify({ build })}\n\n`)
         return
       }
+      if (name === 'here') return end(204)
       if (name === 'marks.jsonl') {
         const cases = await watched.ask({ get: 'cases' })
         if (!Array.isArray(cases)) return end(502)
@@ -83,10 +101,11 @@ export async function serve(watched: Watched, { secret = randomBytes(24).toStrin
   const server = createServer((request, response) => {
     answer(request, response).catch(() => { if (response.headersSent) response.destroy(); else response.writeHead(500, HEADERS).end() })
   })
-  await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', done) })
-  host = `127.0.0.1:${(server.address() as AddressInfo).port}`
+  await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(at?.port ?? 0, '127.0.0.1', done) })
+  const { port } = server.address() as AddressInfo
+  host = `127.0.0.1:${port}`
   return {
-    url: `http://${host}/${secret}/`,
+    port, secret, url: urlOf({ port, secret }),
     close: () => new Promise((done) => { for (const stream of streams) stream.end(); server.close(() => done()); server.closeAllConnections() }),
   }
 }

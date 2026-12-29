@@ -204,7 +204,8 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   in, and what comes of it is added under the same id: a look is watched while it is taken.
 - **Where the time went**, from the end of the person's words to Chief's first: `spent` on what was heard and said, `waited` and
   `first` on each time the model was asked. A `heard` step is there from the moment the microphone opens.
-- **The page** is served by the command itself on 127.0.0.1, at an address only it knows, until it ends. It refuses every
+- **The page** is served by the command itself on 127.0.0.1, at an address only it knows, until it ends: the same one
+  each time (`watch.json`), so a tab left open goes on by itself, and a second command opens the page of the first. It refuses every
   other host and site, and loads nothing from outside. Chief's process has no port for it and does not know whether anyone
   watches: it writes `running.json`, and the command looks at the files' sizes four times a second while the page is open.
 - **Why not.** For each agent, code says from the last look at it why it was not brought, in one line.
@@ -233,6 +234,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
+| `watch.json`: the port and the secret of the page of `harness chief watch`, on the computer it is watched from | the first time it is watched | 60 bytes | when its port stays another program's |
 | `running.json`: that Chief runs, since when, and what it waits for | as it starts and is ready | 100 bytes | as it ends |
 | `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
 | `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |

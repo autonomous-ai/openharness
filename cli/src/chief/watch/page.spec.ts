@@ -144,8 +144,16 @@ describe.skipIf(!path)('the page', () => {
     expect(page.errors).toEqual([])
   })
 
-  it('says so when the command has ended', async () => {
+  it('says so when the command has ended, and goes on by itself where it was once it runs again', async () => {
+    await page.size(1400, 900)
+    await page.run("location.hash = '#marks'")
+    await page.until("document.querySelector('.list .note')")
+    const { port, secret } = server
     await server.close()
     await page.until("document.querySelector('#now h1').textContent === 'The monitor has ended'")
+    append({ id: 'meanwhile', at: new Date().toISOString(), kind: 'said', title: 'Said: meanwhile', in: 'meanwhile' })
+    server = await serve(watcher, { port, secret })
+    await page.until("document.querySelector('#now h1').textContent !== 'The monitor has ended' && document.querySelector('#rows [data-step=meanwhile]')")
+    expect(await page.run('location.hash')).toBe('#marks')
   })
 })

@@ -117,18 +117,23 @@ async function load(older = false) {
 // --- Live ---
 
 let wordsLater
+let build = ''
 function listen() {
   const events = new EventSource('events')
-  let opened = false
-  events.onopen = () => { link = 'live'; drawNow(); void load(); opened = true }
+  events.onopen = () => { link = 'live'; drawNow(); void load() }
   events.onmessage = ({ data }) => {
     const news = JSON.parse(data)
+    // The command runs again from a newer Harness: so does this page, where the person is.
+    if (news.build) { if (build && news.build !== build) location.reload(); build = news.build; return }
     if (news.now) { const was = now; now = news.now; toldNow(was) }
-    if (news.again) void load()
-    else if (news.steps) toldSteps(news.steps)
+    if (news.again) { void load(); void drawDetail(true) } else if (news.steps) toldSteps(news.steps)
   }
-  // The browser tries again by itself while the command runs.
-  events.onerror = () => { link = opened ? 'over' : 'opening'; drawNow() }
+  // It ended, or this computer slept: at the same address when it runs again.
+  events.onerror = () => {
+    if (link !== 'over') { link = 'over'; drawNow() }
+    events.close()
+    setTimeout(listen, 1_500)
+  }
 }
 
 function toldSteps(told) {
@@ -161,7 +166,7 @@ function drawNow() {
   const top = $('now')
   if (!now) { top.replaceChildren(h('.state', h('.light.off'), h('div', h('h1', link === 'over' ? 'The monitor has ended' : 'Opening Chief')))); return }
   const waits = now.waiting.filter((one) => !isPutOff(one)), put = now.waiting.length - waits.length
-  const say = link === 'over' ? ['fault', 'The monitor has ended', 'Run harness chief watch again. What is below stays as it was.']
+  const say = link === 'over' ? ['fault', 'The monitor has ended', 'Run harness chief watch again and this page goes on by itself.']
     : now.chief === 'away' ? ['fault', `${now.on} does not answer`, 'Chief runs there. It is asked again until it does.']
     : now.chief === 'off' ? ['off', `Chief is not running${now.on ? ` on ${now.on}` : ' here'}`, `It starts with a Harness Pro on the cable.${now.steps ? ' What it did before is below.' : ''}`]
       : now.chief === 'no-model' ? ['fault', 'Chief has no model', 'It waits for its key or the Harness server, and looks again every minute.']

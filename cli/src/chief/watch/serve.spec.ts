@@ -1,7 +1,7 @@
 import { request } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ask, News, Watched } from './protocol.js'
-import { serve } from './serve.js'
+import { isServed, serve } from './serve.js'
 
 let server: Awaited<ReturnType<typeof serve>>
 let asked: Ask[]
@@ -57,6 +57,16 @@ describe('what it refuses', () => {
   })
 })
 
+it('is known by its address and secret together, and serves there again', async () => {
+  const { port, secret, url } = server
+  expect([await isServed({ port, secret }), await isServed({ port, secret: 'x'.repeat(32) })]).toEqual([true, false])
+  await expect(serve(watched, { port, secret })).rejects.toMatchObject({ code: 'EADDRINUSE' })
+  await server.close()
+  expect(await isServed({ port, secret })).toBe(false)
+  server = await serve(watched, { port, secret })
+  expect(server.url).toBe(url)
+})
+
 it('pushes what is new, and lets go of one that left', async () => {
   const over = new AbortController()
   const response = await fetch(new URL('events', server.url), { signal: over.signal })
@@ -64,8 +74,8 @@ it('pushes what is new, and lets go of one that left', async () => {
   await vi.waitFor(() => expect(tell.size).toBe(1))
   for (const told of tell) told({ steps: [{ id: 'a', at: '', kind: 'said', title: 'two\nlines' }] })
   let text = ''
-  while (!text.includes('data:')) text += (await reader.read()).value
-  expect(JSON.parse(text.slice(text.indexOf('data:') + 5))).toEqual({ steps: [{ id: 'a', at: '', kind: 'said', title: 'two\nlines' }] })
+  while (!text.includes('two')) text += (await reader.read()).value
+  expect(JSON.parse(text.slice(text.lastIndexOf('data:') + 5))).toEqual({ steps: [{ id: 'a', at: '', kind: 'said', title: 'two\nlines' }] })
   over.abort()
   await vi.waitFor(() => expect(tell.size).toBe(0))
 })

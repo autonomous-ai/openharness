@@ -1,8 +1,12 @@
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { keptAddress, openAt } from './address.js'
 import { runWatch, type WatchDeps } from './command.js'
+import { serve, type Served } from './serve.js'
 import { makeSteps, type Made } from './testing/madeSteps.js'
 import { openWatcher } from './watcher.js'
 
@@ -21,6 +25,54 @@ it('serves the page until it is ended, and no longer', async () => {
   over.abort()
   expect(await running).toBe(0)
   await expect(fetch(url)).rejects.toThrow()
+})
+
+it('has one address, also after it ended, and a second one opens the page of the first', async () => {
+  const opened: string[] = []
+  const more = { open: (at: string) => { opened.push(at); return true } }
+  const running = run([], more)
+  await vi.waitFor(() => expect(opened).toHaveLength(1))
+  if (process.platform !== 'win32') expect(statSync(join(made.folder, 'watch.json')).mode & 0o777).toBe(0o600)
+  expect(await run([], more)).toBe(0)
+  expect(said.at(-1)).toContain('runs already')
+  over.abort()
+  await running
+  over = new AbortController()
+  const next = run([], more)
+  await vi.waitFor(() => expect(opened).toHaveLength(3))
+  expect(new Set(opened).size).toBe(1)
+  over.abort()
+  await next
+})
+
+it('waits for its port, and takes another address whole when it stays another program\'s', async () => {
+  const other = createServer((_, response) => response.writeHead(200).end('not Chief'))
+  await new Promise<void>((done) => other.listen(0, '127.0.0.1', done))
+  const { port } = other.address() as AddressInfo, secret = 's'.repeat(32)
+  writeFileSync(join(made.folder, 'watch.json'), JSON.stringify({ port, secret }))
+  const watcher = openWatcher(made.folder)
+  try {
+    const moved = await openAt(made.folder, (at) => serve(watcher, at), { waitMs: 300 }) as Served
+    expect(moved.port).not.toBe(port)
+    expect(moved.secret).not.toBe(secret)
+    expect(keptAddress(made.folder)).toEqual({ port: moved.port, secret: moved.secret })
+    await moved.close()
+    // One that ends in time gives the port back.
+    writeFileSync(join(made.folder, 'watch.json'), JSON.stringify({ port, secret }))
+    const waits = openAt(made.folder, (at) => serve(watcher, at), { waitMs: 5_000 })
+    other.closeAllConnections()
+    await new Promise((done) => { other.close(done) })
+    const same = await waits as Served
+    expect([same.port, same.secret]).toEqual([port, secret])
+    await same.close()
+  } finally { watcher.close(); other.close() }
+})
+
+it('keeps no address it cannot use', () => {
+  for (const text of ['', '{}', '{"port":"1","secret":"x"}', `{"port":70000,"secret":"${'s'.repeat(32)}"}`, `{"port":80,"secret":"../${'s'.repeat(29)}"}`]) {
+    writeFileSync(join(made.folder, 'watch.json'), text)
+    expect(keptAddress(made.folder)).toBeNull()
+  }
 })
 
 it('prints each step whole as it comes, one under way once it landed', async () => {
