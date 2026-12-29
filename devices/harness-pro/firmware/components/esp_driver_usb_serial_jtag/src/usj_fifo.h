@@ -1,4 +1,4 @@
-// Harness Pro and Max: the P4's USB-Serial-JTAG FIFO, with one access to EP1 per byte (#5191).
+// Harness Pro and Max: the USB-Serial-JTAG FIFO of the P4 (rev 3), with one access to EP1 per byte (#5191).
 // EP1 is one register for both directions: a read takes a received byte, a write queues a byte to send. ESP-IDF
 // 5.5.4's usb_serial_jtag_ll_write_txfifo reads EP1 before each write, so a send could take bytes out of a received
 // packet that still waited. ESP-IDF 5.5.5 dropped that read (espressif/esp-idf 72d7affdb7), and so does this.

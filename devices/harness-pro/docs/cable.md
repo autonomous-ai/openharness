@@ -501,7 +501,7 @@ The USB-Serial/JTAG path of the Pro or the Max loses bytes host to device, each 
 (`ping`, `turn.done`, `focus`, `question.close`...) can vanish whole and nothing notices. Three layers catch it:
 
 - **Count below the driver.** The firmware carries a copy of ESP-IDF 5.5.4's `esp_driver_usb_serial_jtag`
-  (`firmware/components/`) with two atomic counters; the `alive` heartbeat prints `isr_rx` (bytes the ISR pulled from
+  (`firmware/components/`) with two atomic counters, and sends that no longer read the receive FIFO (#5191); the `alive` heartbeat prints `isr_rx` (bytes the ISR pulled from
   the hardware FIFO) and `ring_drop` (ring-buffer pushes that failed). If `isr_rx` is short of what the daemon wrote,
   the loss is on the wire; if `ring_drop` moves, the reader is too slow.
 - **Partial frames.** A frame that stops arriving mid-way (its tail lost) is dropped after 300 ms of silence, counted as
