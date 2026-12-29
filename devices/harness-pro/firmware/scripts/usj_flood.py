@@ -10,7 +10,11 @@ when the flood starts (a flash's own) is no restart.
 
 The daemon holds the port: stop it first, and start it again after.
 
-  usj_flood.py /dev/cu.usbmodemXXXX [--minutes 15]
+  usj_flood.py /dev/cu.usbmodemXXXX [--minutes 15] [--kbps 20]
+
+It also counts lost bytes (#5191): the Pro logs its received bytes once a minute (`isr_rx`), and the flood pauses just
+before each of those lines, so each minute's bytes sent and received must be equal. --kbps slows the flood to where a
+Pro that resets at full speed lives long enough to be counted.
 
 Exit 0: no reset within the time. Exit 1: the Pro reset (its lines are printed). Exit 2: the port failed.
 Counts only: the printed lines are the Pro's boot and crash crumbs, with any MAC address masked.
@@ -113,6 +117,30 @@ class Restart:
         return False
 
 
+class Lost:
+    """Bytes sent that the Pro never received, from its once-a-minute `alive` line. `hold` is true while the flood must
+    be quiet: until the first line (the count's start), then from just before each next one."""
+    EVERY, QUIET, LATE = 60.0, 3.0, 10.0
+
+    def __init__(self):
+        self.at = self.sent = self.isr = None
+        self.total = 0
+
+    def hold(self, now: float) -> bool:
+        return self.at is None or self.EVERY - self.QUIET <= now - self.at < self.EVERY + self.LATE
+
+    def line(self, line: str, sent: int, now: float):
+        """The bytes lost since the last alive line, or None: no alive line, the first one, or one the flood met."""
+        m = re.search(r"\balive up=.*\bisr_rx=(\d+)", line)
+        if not m:
+            return None
+        quiet, isr = self.hold(now), int(m.group(1))
+        lost = sent - self.sent - (isr - self.isr) if quiet and self.at is not None and self.sent is not None else None
+        self.at, self.isr, self.sent = now, isr, sent if quiet else None
+        self.total += lost or 0
+        return lost
+
+
 def mask(line: str) -> str:
     return re.sub(r"\b([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", "<mac>", line)
 
@@ -121,6 +149,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("port")
     ap.add_argument("--minutes", type=float, default=15.0)
+    ap.add_argument("--kbps", type=float, default=0.0, help="at most this many KB a second (default: full speed)")
     args = ap.parse_args()
     try:
         fd = os.open(args.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
@@ -134,15 +163,24 @@ def main() -> int:
     reader, sent, rounds = Reader(), 0, 0
     start = time.monotonic()
     end = start + args.minutes * 60
-    pending = frame({"t": "welcome", "machine": {"id": "bench", "name": "Bench"}, "features": []})
+    welcome = frame({"t": "welcome", "machine": {"id": "bench", "name": "Bench"}, "features": []})
+    pending, greeted, lost, begun = welcome, start, Lost(), None
     booted = None
     restart = Restart()
     last_report = start
     while time.monotonic() < end:
+        now = time.monotonic()
         if not pending:
-            rounds += 1
-            pending = roster(rounds)
-        r, w, _ = select.select([fd], [fd], [], 0.5)
+            if not lost.hold(now):
+                if begun is None:
+                    begun, sent0 = now, sent
+                    print(f"{now - start:7.1f}s the flood begins")
+                rounds += 1
+                pending = roster(rounds)
+            elif lost.at is None and now - greeted >= 5:   # the Pro ends a session that is quiet for 15 s
+                pending, greeted = welcome, now
+        due = begun is None or not args.kbps or sent - sent0 < args.kbps * 1024 * (now - begun)
+        r, w, _ = select.select([fd], [fd] if pending and due else [], [], 0.01 if pending else 0.5)
         if r:
             try:
                 data = os.read(fd, 65536)
@@ -153,6 +191,9 @@ def main() -> int:
             for line in reader.feed(data):
                 if booted is None and restart.seen(line):
                     booted = []
+                    print(f"{time.monotonic() - (begun or start):7.1f}s into the flood")
+                if booted is None and (gone := lost.line(line, sent, time.monotonic())) is not None:
+                    print(f"{time.monotonic() - start:7.1f}s lost {gone} B this minute, {lost.total} B in all")
                 if booted is not None:
                     booted.append(mask(line))
                     if len(booted) >= 12:
