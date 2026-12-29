@@ -90,6 +90,32 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.talks[0].over).toBeUndefined()
   })
 
+  // The first words had been "Got a minute? Three things …", from nobody they knew.
+  story('somebody new, whose agents were there before Chief: it says who it is once it has read them all, and what needs them, and never again', async (it) => {
+    const [site, shop] = [await it.agent('site'), await it.agent('shop')]
+    await it.agent('docs')
+    await it.says(site, PHONE.words)
+    await it.says(shop, BUTTON.words)
+    await it.plug()
+    const first = await it.pro.says(0, 60_000)
+    expect(first.text).toMatch(/^Hi, I'm Chief\. I've read your 3 agents\. Two things need you, (?:the )?(?:phone prices|button edge) first\. Got a minute\?$/)
+    expect(await goesOn(it, 'What can you do?')).toMatch(/^I'm Chief\. I read along with your agents/)
+    expect(await goesOn(it, 'And what is waiting?')).toMatch(/phone prices|button edge/i)
+    it.pro.hangUp()
+    await sleep(1_000)
+    expect(await hears(it, () => it.pro.pick(it.pro.rows[0]!.id))).toMatch(/Put them up today\?|Order the longer one\?/)
+    expect(await goesOn(it, 'Yes.')).toMatch(SAYS_SENT)
+    expect(it.pro.heard.filter(({ text }) => /^Hi, I'm Chief/.test(text)), 'how often it said who it is').toHaveLength(1)
+  }, { isNew: true })
+
+  story('somebody new who touches it before Chief has said a word, and says hello', async (it) => {
+    await it.agent('site')
+    await it.plug()
+    it.pro.touch()
+    expect(await goesOn(it, 'Hello?')).toMatch(/^Hi, I'm Chief\. (?:I've read your agent, and nothing needs you right now|I'm still reading your agent)\./)
+    expect(await goesOn(it, 'Who are you?')).toMatch(/^I'm Chief\. I read along with your agents/)
+  }, { isNew: true })
+
   story('a goodbye ends it, in either language: Chief says one back, and the microphone stays shut', async (it, mind) => {
     await it.agent('site')
     await it.plug()
