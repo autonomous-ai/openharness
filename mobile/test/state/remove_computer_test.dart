@@ -9,6 +9,7 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
 import 'package:harness_mobile/phone/device_detail_page.dart';
+import 'package:harness_mobile/phone/phone_status.dart';
 import 'package:harness_mobile/phone/welcome/unlock_computer.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
@@ -308,6 +309,67 @@ void main() {
       isNot(contains(boxPub)),
       reason: 'a device just removed is no new device',
     );
+  });
+
+  test('its key removed while it is off: removed once the list has it, also when the app opens again, until it has a new one', () async {
+    await backend.add(box, 'machine', _mid, 'Studio');
+    final app = await launch()
+      ..trustSettleRound = const Duration(milliseconds: 1);
+    app.connectionStatusForTest(_mid, ConnectionStatus.connected);
+    final machine = app.stateOf(_mid)!..nodeOnline = false;
+    PhoneMachineStatus status() => phoneMachineStatusOf(machine);
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(done(), isTrue);
+    }
+
+    // Not confirmed: nothing says it is gone.
+    backend.appendsLost = true;
+    expect(await app.removeDevice(boxPub, machineId: _mid), 'UNCONFIRMED');
+    expect(machine.linkAsk, isNull);
+    expect(status(), PhoneMachineStatus.offline);
+
+    backend.appendsLost = false;
+    expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+    await until(() => machine.linkAsk == LinkAsk.removed);
+    expect(status(), PhoneMachineStatus.needsPassword);
+
+    // As the app opens again: nothing in memory, and its dial finds no key here.
+    machine
+      ..needsLink = false
+      ..linkAsk = null;
+    expect(status(), PhoneMachineStatus.offline);
+    app.localFailureForTest(_mid, 4404, 'NO_PEER_LINK');
+    await until(() => machine.linkAsk == LinkAsk.removed);
+    expect(status(), PhoneMachineStatus.needsPassword);
+
+    // Signed in again, and off: an ordinary computer.
+    final again = await E2eeIdentity.fromSeed(List.filled(32, 4));
+    await backend.add(again, 'machine', _mid, 'Studio');
+    await app.deviceLog!.refresh();
+    await until(() => !machine.needsLink);
+    expect(status(), PhoneMachineStatus.offline);
+    app.handleAppPaused();
+  });
+
+  test('a computer the list never had a key of is not removed', () async {
+    final app = await launch()
+      ..trustSettleRound = const Duration(milliseconds: 1);
+    final machine = app.stateOf(_mid)!..nodeOnline = false;
+    for (final unreadable in [false, true]) {
+      backend.unreadable = unreadable;
+      machine.needsLink = false;
+      for (var i = 0; i < 3; i++) {
+        app.localFailureForTest(_mid, 4404, 'NO_PEER_LINK');
+        await settle();
+      }
+      expect(machine.needsLink, isTrue);
+      expect(machine.linkAsk, isNot(LinkAsk.removed));
+      expect(phoneMachineStatusOf(machine), PhoneMachineStatus.offline);
+    }
+    app.handleAppPaused();
   });
 
   test('a sign-out that fails stops before the record, and says so', () async {
