@@ -421,10 +421,18 @@ export function countSaid(n: number, tongue: Tongue): string {
   return n <= 10 ? one(n) : `${ten === 1 ? 'mười' : `${one(ten)} mươi`}${unit ? ` ${unit === 1 && ten > 1 ? 'mốt' : unit === 5 ? 'lăm' : one(unit)}` : ''}`
 }
 
-/** A topic as it stands in a sentence: "the camera prices", "Mac 2", "Site's question". */
+const BIGGER = 'more|less|fewer|better|worse|shorter|longer|faster|slower|cheaper|larger|bigger|smaller|higher|lower|newer|older|quicker|brighter|darker|lighter|warmer|colder|clearer|simpler|safer|easier|earlier|later|closer|wider|narrower|stronger|weaker|harder|softer|louder|quieter|deeper|tighter|smarter|plainer|thinner|thicker|nicer'
+/** Words before which no "the" can stand, or that say no thing but what is done or asked: "how to pay", "two lamps", "moving the shop". */
+const NO_THE = new RegExp(`^(?:the|a|an|my|your|our|his|her|its|their|this|that|these|those|how|what|when|where|who|why|which|whether|if|no|not|all|both|every|each|any|some|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|to|in|on|at|with|without|for|after|before|by|from|yes|${BIGGER}) |^\\p{L}{2,}ing(?:$| (?:the|a|an|my|your|our|his|her|its|their|this|that|to|in|on|at|with|without|for|from|by|up|out|off|over|again)(?: |$))`, 'iu')
+/** More than one: "camera prices", "prices of the lamp". A "lens" and a "status" are one. */
+const isMany = (topic: string): boolean => { const head = topic.split(/ (?:of|for|in|on|with|to|from|at|by|after|before|and|or) /)[0]; return /(?<![sui])s$/.test(head) && !/(?:^| )(?:gas|lens|canvas|atlas|bias|alias|series)$/i.test(head) }
+/** A topic as it stands in a sentence: "the lamp arm", "camera prices", "shorter answers", "Mac 2", "Site's question". */
 export function inWords(topic: string, tongue: Tongue): string {
-  if (tongue === 'vi' || /['’]s /.test(topic) || /\d$/.test(topic) || /^(?:the|a|an|your|my) /i.test(topic)) return topic
-  return `the ${topic.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())}`
+  // As it is said: "shorter-answers" is two words, and "UTF-8" is one.
+  const said = topic.replace(/(?<=\p{Ll})-(?=\p{Ll})/gu, ' ')
+  if (tongue === 'vi' || /['’]s /.test(said) || /\d$/.test(said)) return said
+  const inside = said.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
+  return NO_THE.test(said) || isMany(said) ? inside : `the ${inside}`
 }
 
 /** "Twenty. The camera prices, the lamp arm and Mac 2 matter most. Which ones?" Up to three are all named. */

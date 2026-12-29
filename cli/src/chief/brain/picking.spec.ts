@@ -192,12 +192,12 @@ describe('what is said', () => {
   const twenty = [...EN, ...EN, ...EN].slice(0, 20)
   it('is how many wait and the first three, or all of up to three', () => {
     expect([twenty, EN.slice(0, 3), EN.slice(0, 2)].map((some) => whatWaits(some, 'en'))).toEqual([
-      'Twenty. The camera prices, the lamp arm and Mac 2 matter most. Which ones?', 'Three: the camera prices, the lamp arm and Mac 2. Which one first?', 'Two: the camera prices and the lamp arm. Which one first?'])
+      'Twenty. Camera prices, the lamp arm and Mac 2 matter most. Which ones?', 'Three: camera prices, the lamp arm and Mac 2. Which one first?', 'Two: camera prices and the lamp arm. Which one first?'])
     expect([[...VI, ...VI, ...VI].slice(0, 20), VI.slice(0, 2)].map((some) => whatWaits(some, 'vi'))).toEqual([
       'Có hai mươi việc. Gấp nhất là Giá camera, Tay đèn và Máy Mac 2. Cái nào trước?', 'Có hai việc: Giá camera và Tay đèn. Cái nào trước?'])
   })
   it('is what waits besides', () => {
-    expect([moreWaits(EN.slice(1, 4), 'en'), moreWaits(EN, 'en'), moreWaits(VI.slice(1, 3), 'vi'), moreWaits(VI, 'vi')]).toEqual(['Three more: the lamp arm, Mac 2 and the shop colours.', 'Seven more. The camera prices, the lamp arm and Mac 2 matter most.', 'Còn hai việc: Tay đèn và Máy Mac 2.', 'Còn bảy việc. Gấp nhất là Giá camera, Tay đèn và Máy Mac 2.'])
+    expect([moreWaits(EN.slice(1, 4), 'en'), moreWaits(EN, 'en'), moreWaits(VI.slice(1, 3), 'vi'), moreWaits(VI, 'vi')]).toEqual(['Three more: the lamp arm, Mac 2 and shop colours.', 'Seven more. Camera prices, the lamp arm and Mac 2 matter most.', 'Còn hai việc: Tay đèn và Máy Mac 2.', 'Còn bảy việc. Gấp nhất là Giá camera, Tay đèn và Máy Mac 2.'])
   })
   it('is what will be put off, said back with how many and until when', () => {
     expect([restSaid(17, at(1, 9), NOW, 'en'), restSaid(1, at(0, 20), NOW, 'en'), restSaid(3, NOW + 7_200_000, NOW, 'en'), restSaid(4, at(3, 9), NOW, 'en')]).toEqual(['Ask you about the other seventeen tomorrow at 9?', 'Ask you about the other one tonight at 8?', 'Ask you about the other three today at 2?', 'Ask you about the other four on Friday at 9?'])
@@ -209,10 +209,15 @@ describe('what is said', () => {
   })
   it('is which of two', () => {
     expect([whichTopicSaid(['Lamp arm', 'Lamp voice'], 'en'), whichTopicSaid(['Tay đèn', 'Giọng đèn'], 'vi')]).toEqual(['The lamp arm, or the lamp voice?', 'Tay đèn, hay Giọng đèn?'])
-    expect(whichTopicSaid(['Shop prices', 'Lamp prices', 'Camera prices', 'Old prices'], 'en')).toBe('Four fit that: the shop prices, the lamp prices and the camera prices among them. Which one?')
+    expect(whichTopicSaid(['Shop prices', 'Lamp prices', 'Camera prices', 'Old prices'], 'en')).toBe('Four fit that: shop prices, lamp prices and camera prices among them. Which one?')
   })
   it('has each topic as it stands in a sentence, and each number as a word', () => {
-    expect(['Camera prices', 'Mac 2', "Site's question", 'The menu', 'US prices'].map((topic) => inWords(topic, 'en'))).toEqual(['the camera prices', 'Mac 2', "Site's question", 'The menu', 'the US prices'])
+    const said = { 'Camera prices': 'camera prices', 'Mac 2': 'Mac 2', "Site's question": "Site's question", 'The menu': 'the menu', 'US prices': 'US prices', 'Lamp arm': 'the lamp arm', Beta: 'the beta', 'New status': 'the new status', 'Broken glass': 'the broken glass', 'Red lens': 'the red lens', 'Risk analysis': 'the risk analysis',
+      // As it is said aloud: a name of a folder is words, and no "the" where none can stand.
+      'shorter-answers': 'shorter answers', 'Longer battery': 'longer battery', 'front-page text': 'the front page text', 'UTF-8 names': 'UTF-8 names', 'A4-size paper': 'the A4-size paper', 'Moving the shop': 'moving the shop', Hiring: 'hiring', 'Shipping to Spain': 'shipping to Spain', 'Landing page': 'the landing page', 'How to pay': 'how to pay', 'Two colours': 'two colours', 'No music': 'no music',
+      'Prices of the lamp': 'prices of the lamp', 'Colour of the lamps': 'the colour of the lamps', 'Your answer': 'your answer' }
+    for (const [topic, is] of Object.entries(said)) expect(inWords(topic, 'en'), topic).toBe(is)
+    expect(inWords('Trang-giá mới', 'vi')).toBe('Trang giá mới')
     expect([1, 12, 13, 17, 20, 21, 49].map((n) => countSaid(n, 'en'))).toEqual(['one', 'twelve', 'thirteen', 'seventeen', 'twenty', 'twenty-one', 'forty-nine'])
     expect([1, 10, 11, 15, 20, 21, 35, 49].map((n) => countSaid(n, 'vi'))).toEqual(['một', 'mười', 'mười một', 'mười lăm', 'hai mươi', 'hai mươi mốt', 'ba mươi lăm', 'bốn mươi chín'])
   })
