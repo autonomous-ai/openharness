@@ -2,7 +2,7 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { answersIt, asksBackground, asksPicture, asksStatus, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, readsAsAnswer, saysNot, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
+import { answersIt, asksBackground, asksPicture, asksStatus, content, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, readsAsAnswer, saysNot, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { inWords } from '../picking.js'
@@ -179,10 +179,10 @@ export function openByModel(talk: Talking): ByModel {
         return await talk.inOwnWords(turn)
       }
     } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken) {
-      // Their own words for the open question are sent, though the model made nothing of them.
-      if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && readsAsAnswer(heard, '') === 'plain' && answersIt(heard, asked) === true && !loudness(heard, asked) && (await talk.delivery.decide(turn, { decision: asked.id, words: heard })).ok) {
-        code.push('the model did nothing with their answer: it goes in their own words')
-        return await talk.finish(turn, '', { heardBySession: true })
+      // Nothing goes to an agent because the model did nothing with it: they are asked whether it is for that one.
+      if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && !questionsIn(reply.text) && readsAsAnswer(heard, '') === 'plain' && answersIt(heard, asked) === true && !loudness(heard, asked)) {
+        code.push('the model did nothing with what reads as their answer: they are asked, and nothing is sent')
+        return await talk.askWhether(turn, asked)
       }
       // Nothing but a question is said to an answer or an order that nothing was done with.
       if (acting || maybe) reply.text = questionsIn(reply.text)
@@ -239,8 +239,11 @@ export function openByModel(talk: Talking): ByModel {
       const without = (of: Decision): string => sentences(reply.text).filter((one) => !one.endsWith('?') && !nearTo([of], one, 2).length).join(' ')
       if (d && isTheirs && await talk.still(d.id, STILL_MS)) {
         code.push(`its answer came near "${d.topic ?? d.question}", which nobody had put to them: that is put in its own words, by code`)
+        const own = few(without(d), FEW, turn.words), told = new Set(content(`${turn.words} ${own}`)), its = content(sentences(d.spoken).filter((one) => !one.endsWith('?')).join(' '))
+        // It has told how that stands: only what is asked comes after it. In another language than the talk's nothing does.
+        if (tongueOf(d.spoken) !== talk.tongue) return await talk.finish(turn, own, { heardBySession: true })
         talk.queue = [d.id, ...talk.queue.filter((id) => id !== d.id)]
-        return await talk.finish(turn, few(without(d), FEW, turn.words), { heardBySession: true, goesOn: true })
+        return await talk.finish(turn, own, { heardBySession: true, goesOn: true, isTold: its.filter((word) => told.has(word)).length * 2 >= its.length })
       }
       if (d && !isTheirs) {
         code.push(`it met their question with "${d.topic ?? d.question}", which they had not brought up: that is left out`)

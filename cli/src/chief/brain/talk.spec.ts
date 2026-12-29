@@ -830,6 +830,20 @@ describe('it begins to speak with its first sentence', () => {
     expect([...steps.values()].filter((step) => step.kind === 'said').map((step) => step.in)).toEqual(['[cheerful] Site is live since ten. [cheerful] The first orders came in.'])
   })
 
+  it('and what waits comes after it with what is asked alone, where the answer has told how it stands', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?', yes: 0, no: 1 })
+    const goOn = slow('The beta is ready and all checks pass; euro prices are untested. I', ' would open the beta tonight.')
+    hear('how far along is the beta')
+    await devices.until(() => devices.pieces.length > 0)
+    goOn()
+    const { text } = await devices.says()
+    expect(text.match(/all checks pass/g), text).toHaveLength(1)
+    expect(text).toMatch(/Open it to everyone tonight\?$/)
+    await answered()
+    expect((await say('yes')).text).toMatch(WENT)
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'said', call: 0 })
+  })
+
   it('with each check on it that the whole had: a claim, another language, words of those who build it, its talk to itself', async () => {
     for (const [words, first, rest, heard] of [
       ['how is Site', "I'll tell Site to go on. Site is live. An", 'd it sells.', ['Site is live.', 'And it sells.']],
@@ -1676,7 +1690,8 @@ describe('while not every agent was looked at', () => {
     left = { agents: 0, starting: false }
     expect((await say('next')).text).toBe('That was all.')
     // A bare yes would be to that, and not to the beta.
-    await say('yes, open the beta')
+    await say('what needs me?')
+    await say('yes')
     expect((await say('what needs me')).text).toBe('Nothing needs you right now.')
   })
 })

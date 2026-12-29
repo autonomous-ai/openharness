@@ -6,6 +6,7 @@ import type { Decision } from '../../types.js'
 import { LATELY_MS, took } from '../brief.js'
 import { changeOf, isForNext, lastOf } from '../change.js'
 import { isOpen } from '../check.js'
+import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
@@ -20,6 +21,7 @@ import { inWords, moreWaits, wantsTopic } from '../picking.js'
 import { asksDone, order, sinceSaid } from '../plain.js'
 import { arrivedSaid, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, viewSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
+import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { laterAt, putsOff, timeIn, whenSaid } from '../when.js'
 import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.js'
@@ -122,6 +124,14 @@ export function openByCode(talk: Talking): ByCode {
     await talk.finish(turn, SAID.leave[talk.tongue], { goesOn: true })
   }
 
+  /** It is put off, for as long as they said or an hour, and stays before them: they may have it in a moment. */
+  const takeTime = async (turn: Answering, d: Decision): Promise<void> => {
+    const now = talk.now(), { until, due } = againAt(d, timeIn(turn.heard, now), now)
+    talk.decisions.close(d.id, 'later', { until: talk.iso(until) }, 'they want time for it')
+    await talk.finish(turn, due === undefined ? SAID.time[talk.tongue] : dueSaid(due, now, talk.tongue), { asks: d.id })
+    talk.table = { id: d.id, at: now, isKept: true }
+  }
+
   /** What needs no model. True once the turn is answered. */
   const byCode = async (turn: Answering): Promise<boolean> => {
     const { asked, heard } = turn
@@ -168,6 +178,10 @@ export function openByCode(talk: Talking): ByCode {
     // "Okay", "great", with nothing asked: they heard it.
     const isNote = TAKES_NOTE.test(plain(heard)), at = asked && isAt(turn, asked)
     if (!asked && isNote && turn.before && !turn.before.includes('?') && !turn.stands.opens && !turn.stands.tells) { turn.spoken = true; return did('they take note of what Chief said: nothing is said to it', () => talk.devices.end(true)) }
+    // They want time for it, or take Chief up on its offer to keep it: that is nothing for its agent.
+    const isKept = asked?.how === 'later'
+    if (isKept && TAKES_NOTE.test(plain(heard))) { turn.spoken = true; return did('they have their time for it: nothing is said to that', () => talk.devices.end(true)) }
+    if (asked && !turn.stands.offer && !(turn.stands.later && isYes(heard)) && wantsTime(heard, asked, isKept || turn.stands.later !== undefined || offersToKeep(turn.before))) return did('they want time for it: it is put off, and nothing goes to its agent', () => takeTime(turn, asked))
     // A bare yes or no answers a question only where that was the last thing Chief said: "Okay." to "Sent" deleted the banner that had been
     // asked about before it. What only takes note gets nothing, and the rest is asked back by name.
     if (asked && !turn.question && (isYesOrNo(heard) || agrees_(heard) || isNote) && (!at || (at === 'near' && isNote && !/^(?:yes|yeah|yep|yup|ừ|có)(?= |$)/u.test(plain(heard))))) {
@@ -284,7 +298,7 @@ export function openByCode(talk: Talking): ByCode {
       if (!named_?.isIt && yesOrNoIn(heard) !== undefined && !isYesOrNo(heard) && !isQuestion(heard) && namesOther(heard, asked, [...talk.decisions.open(), ...answeredLately(talk.decisions.all(), talk.now())], talk.reader.agents())) {
         return did('they name something else as well, so it may not be to what was put to them: they are asked, and nothing is sent', () => talk.askWhether(turn, asked))
       }
-      const choice = turn.question && isYesOrNo(heard) ? undefined : understood(asked, heard, turn.put, turn.before, turn.isBack) ?? endsBy(asked, heard, talk.namesIn(heard))
+      const choice = turn.question && isYesOrNo(heard) ? undefined : (turn.put ? undefined : goesAhead(asked, heard)) ?? understood(asked, heard, turn.put, turn.before, turn.isBack) ?? endsBy(asked, heard, talk.namesIn(heard)) ?? choiceOf(asked, heard)
       if (choice === 'neither') return did('they want none of what was put to them, and did not say what instead', () => talk.finish(turn, SAID.neither[talk.tongue]))
       if (choice) {
         const option = asked.options[choice.option]

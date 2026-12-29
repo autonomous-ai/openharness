@@ -20,6 +20,7 @@ export const SHORT = {
   noMore: { en: '[calm] That was all.', vi: '[calm] Hết rồi.' },
   later: { en: '[calm] Later, then.', vi: '[calm] Để sau vậy.' },
   sorry: { en: '[curious] Say that once more?', vi: '[curious] Nói lại giúp nhé?' },
+  time: { en: '[calm] Sure, take your time.', vi: '[calm] Ừ, cứ nghĩ đi nhé.' },
   stays: { en: '[cheerful] Okay, it stays in the list.', vi: '[cheerful] Ừ, vẫn để trong danh sách.' },
   /** They let go of what they were asked. */
   leave: { en: "[calm] Okay, I'll leave it.", vi: '[calm] Ừ, vậy thôi nhé.' },

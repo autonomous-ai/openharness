@@ -54,7 +54,8 @@ it.each([
   mind = async (heard) => { await decide(undefined, heard); return '<say>[cheerful] Done.</say>' }
   await say(words)
   expect(devices.sends).toEqual([])
-  expect(decisions.get(note.id)!.how).toBeUndefined()
+  // Or they want time for it.
+  expect(decisions.get(note.id)!.how ?? 'later').toBe('later')
 })
 
 it.each(['chờ anh xem đã', 'không rảnh', 'để anh hỏi vợ đã'])('nor by code in the other language, where only a model can tell: "%s"', async (words) => {

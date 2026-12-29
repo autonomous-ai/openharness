@@ -76,7 +76,8 @@ describe('sends nothing, whatever a model tries', () => {
     claims = 'Sent! Site opens it now. The lights are green over there.'
     expect(await say(words)).not.toMatch(/sent|opens|lights/i)
     expect(devices.sends).toEqual([])
-    expect(decisions.get(d.id)!.how).toBeUndefined()
+    // "Let me think" puts it off, and all else leaves it as it is.
+    expect(decisions.get(d.id)!.how ?? 'later').toBe('later')
   })
 
   it.each([

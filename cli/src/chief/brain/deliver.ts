@@ -5,6 +5,7 @@
  */
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
+import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
 import { against, agrees, answersIt, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, tongueOf, understood, within, type Put } from './heard.js'
@@ -13,6 +14,7 @@ import { agrees_, leaving, letsGo } from './letgo.js'
 import { answeredLately, namesOther } from './other.js'
 import { questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
+import { wantsTime } from './time.js'
 
 export interface Sent {
   agent: string
@@ -256,6 +258,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       if (!isOpen(d)) return no(d.how === 'typed' ? `${d.id} is closed: they answered it at the keyboard.` : `${d.id} is closed: ${d.how === 'said' ? 'they have already decided it' : 'its agent moved on without it'}. Use tell to say something else to the agent.`)
       const name = reader.agent(d.agent)?.name ?? ''
       if (doubts(words) || doubts(said.turn.heard)) return no(`They are not sure yet: "${said.turn.heard}" is no answer. Nothing was sent. Tell them the one fact that matters most for it, or offer to put it off.`)
+      if (!said.turn.isOffered && wantsTime(said.turn.heard, d)) return no(`They want time for ${d.id}: "${said.turn.heard}" is no answer for its agent. Nothing was sent. Put it off, and say that they may take their time.`)
       // "Yes" is about what they were just asked. For any other decision their words have to say which.
       const about = `${d.question} ${d.options.join(' ')} ${d.spoken} ${name}`
       const asked = said.turn.table === d.id
@@ -293,7 +296,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         return give(said.turn, d, wanted, { first: d.options[wanted]!, heard: said.turn.heard, words, why: input.reason })
       }
       // Their very words for one of the options stand over what the model made of them.
-      const choice = asked ? understood(d, words, said.turn.put, said.turn.before, said.turn.isBack) : undefined
+      const choice = asked ? (said.turn.put ? undefined : goesAhead(d, words)) ?? understood(d, words, said.turn.put, said.turn.before, said.turn.isBack) : undefined
       const exact = typeof choice === 'object' && choice.sure ? choice.option : optionOf(d.options, words)
       const given = input.option
       const picked = exact ?? (given === undefined || given === null || given === '' ? null

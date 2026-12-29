@@ -120,6 +120,8 @@ it.each([
 })
 it.each<[string, string]>([['yes', 'Yes, open it'], ['no', 'Keep it closed'], ['yes, open it', 'Yes, open it'], ['keep it closed', 'Keep it closed'], ['open it tonight', 'Yes, open it'], ['no, keep it closed', 'Keep it closed'], ['yes, tell Site to open it', '']])('W2 and an answer that names nobody else goes: "%s"', async (words, option) => {
   await put(); hear(words); await answered(); await settle()
+  // With a model that does nothing it is asked back, and goes with their yes.
+  if (!sentTo().length && devices.clips.at(-1)?.text.endsWith('?')) { hear('yes'); await answered(); await settle() }
   expect(sentTo().join()).toMatch(option ? new RegExp(`^Site: (?:${option}|${words})$`) : /^Site: /)
 })
 it.each(['no, Docs is fine', 'yes, Docs can have it', 'yes, the green box is fine', 'open it for Docs'])('W3 nor where the model says that it is the answer: "%s"', async (words) => {

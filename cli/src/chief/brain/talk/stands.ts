@@ -89,7 +89,7 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** The decision they were just asked, while it still waits. */
   const onTable = (): Decision | undefined => {
     const d = talk.table && talk.now() - talk.table.at < TABLE_MS ? talk.decisions.get(talk.table.id) : undefined
-    return d && isOpen(d) && d.how !== 'later' ? d : undefined
+    return d && isOpen(d) && (d.how !== 'later' || talk.table?.isKept) ? d : undefined
   }
   const recent = (): Before | undefined => (talk.before && talk.now() - talk.before.at < TABLE_MS ? talk.before : undefined)
   /** They have heard this one: a "yes" is about it. */

@@ -119,3 +119,35 @@ it('closes also where its agent does not take it: nothing is asked again', async
   expect(await say('ignore it')).toBe("Okay, I'll leave it.")
   expect(decisions.open()).toEqual([])
 })
+
+describe('they want time for it', () => {
+  it('a yes to Chief\'s own offer to keep the question goes to no agent, though the model does nothing with it', async () => {
+    mind = (heard) => /get back/.test(heard) ? '<say>[calm] They come at nine. I can hold the question until you are back.</say>' : '<say>[cheerful] Okay.</say>'
+    expect(await say("I'm not sure. Let me ask the gardener, I'll get back to you.")).toBe('Sure, take your time.')
+    expect(await say('Hold it. Yes. That sounds right. Send it back to me.')).toMatch(/take your time/i)
+    expect(await say('yes')).toBe('')
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(note.id)).toMatchObject({ how: 'later' })
+    expect(asked).toEqual([])
+  })
+  it('also where only the model knew that they wanted time, and offered to keep it', async () => {
+    mind = () => '<say>[calm] I can hold the question until you are back.</say>'
+    await say('hm, the painters, I have my doubts there')
+    for (const words of ['Hold it. Yes. That sounds right.', 'yes']) await say(words)
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(note.id)!.how).toBe('later')
+  })
+  it('is never pressed, and they may still have it in a moment', async () => {
+    expect(await say('Let me think about it.')).toBe('Sure, take your time.')
+    expect(await say('let me think about it')).toBe('Sure, take your time.')
+    await say('paste it')
+    expect(devices.sends).toHaveLength(1)
+    expect(devices.sends[0].text).not.toMatch(/^let me/i)
+  })
+  it('nothing goes because the model did nothing with it: they are asked', async () => {
+    mind = () => '<say>[cheerful] Noted.</say>'
+    const back = await say('write the painters that they should ring at the side gate')
+    expect(devices.sends).toEqual([])
+    expect(back).toMatch(/\?$/)
+  })
+})
