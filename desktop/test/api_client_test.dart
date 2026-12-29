@@ -177,6 +177,7 @@ void main() {
   test('a removal nobody answered for is not confirmed; one never asked for, or refused, says why', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     (int, String)? answer = (503, 'GATEWAY_UNAVAILABLE');
+    String? detail;
     server.listen((request) async {
       await request.drain<void>();
       if (answer case (final status, final error)?) {
@@ -186,7 +187,7 @@ void main() {
           ..persistentConnection = false
           ..statusCode = status
           ..headers.contentType = ContentType.json
-          ..write(jsonEncode({'error': error}));
+          ..write(jsonEncode({'error': error, 'detail': ?detail}));
         await request.response.close();
       } else {
         // Asked for, and then no answer.
@@ -205,6 +206,12 @@ void main() {
     expect(await api.daemonRemoveDevice('k'), 'UNCONFIRMED');
     answer = null;
     expect(await api.daemonRemoveDevice('k'), 'UNCONFIRMED');
+    // A busy backend is no answer for now.
+    detail = 'RATE_LIMITED';
+    answer = (409, 'REFUSED');
+    expect(await api.daemonRemoveDevice('k'), 'UNCONFIRMED');
+    detail = 'FORBIDDEN';
+    expect(await api.daemonRemoveDevice('k'), 'REFUSED');
     answer = (409, 'NOT_ACTIVE');
     expect(await api.daemonRemoveDevice('k'), 'NOT_ACTIVE');
     await server.close(force: true);
