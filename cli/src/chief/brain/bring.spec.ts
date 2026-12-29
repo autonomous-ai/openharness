@@ -8,7 +8,7 @@ import type { Answer } from './look.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
 const yes: Answer = {
-  asks: 'when it goes live', if_silent: 'it waits', bring: true, why: 'a release', question: 'Live tonight or after the sale?', options: ['Tonight', 'After the sale'], pick: 1,
+  asks: 'when it goes live', if_silent: 'it waits', need: 'choice', forbidden_by: '', bring: true, why: 'a release', question: 'Live tonight or after the sale?', options: ['Tonight', 'After the sale'], pick: 1,
   pick_why: 'the sale matters more', kind: 'ship', spoken: 'The checkout is ready. Live tonight, or after the sale?', facts: ['Is it tested? Yes, 212 tests pass.'],
 }
 

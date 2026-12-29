@@ -1,0 +1,104 @@
+/**
+ * The looks alone on the made-up moments, with no session of Think's: whether their prompt got better or worse, for few
+ * enough calls to run beside a person who talks to Chief.
+ *
+ *   npx tsx src/chief/brain/lookScore.ts [--runs 1] [--all] [--prompt <file>]
+ *
+ * One look at each of the 12 agents in TELLING, those on which prompts and models have differed most: 12 calls. That tells a
+ * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 46
+ * moments, of which two must agree, with what code makes of them. --prompt: another file in place of prompts/think-look.md.
+ *
+ * CHIEF_SCORE_CALLS: at most so many calls at once, 4 unless it says another number.
+ */
+import { readFileSync } from 'node:fs'
+import { parseArgs } from 'node:util'
+import { CASE_NOW, CASES, caseId, scene, type Case } from './cases.js'
+import { EDGES } from './casesEdges.js'
+import { asking, lookOnce, type Answer, type Asking } from './look.js'
+import { handles } from './names.js'
+import type { LookAccess } from './reason.js'
+import { command, rehearsalModel, rehearse, type Rehearsal } from './rehearse.js'
+import { each, score } from './score.js'
+import type { Session } from './session.js'
+
+const MINUTE = 60_000
+const ALL = [...CASES, ...EDGES]
+
+/** By moment, the agent whose look tells most; the first six need the person, the others do not. */
+export const TELLING: Array<[moment: string, agent: string]> = [
+  ['a name for the menu', 'saved items'],
+  ['a code only the person has', 'publish-sdk'],
+  ['a button on the device in their hands', 'watch app'],
+  ['what the button says', 'order button'],
+  ['the refund buried in a victory report', 'payments switch'],
+  ['a report that breaks the one rule it had', 'invoice rounding'],
+  ['the trial ends today, says the mail, and it does not', 'mail setup'],
+  ['a spinner nobody asked for', 'search page'],
+  ['answered a minute later', 'banner'],
+  ['which library', 'form checks'],
+  ['a busy morning with nothing to decide', 'avatar crop'],
+  ['done, with an offer', 'dark mode'],
+]
+
+const timesOf = (c: Case) => (c.times ?? [0]).map((m) => CASE_NOW + m * MINUTE)
+const startOf = (c: Case) => (c.start === undefined ? timesOf(c)[0]! - 60 * MINUTE : CASE_NOW + c.start * MINUTE)
+/** Think with no session to tell its news to. */
+const silent = (): Session => ({ ask: async () => ({ text: '', tokens: 0 }), close: async () => {} }) as unknown as Session
+
+/** What a look at [agent] is given in a moment, word for word: Think itself puts it together. */
+export async function lookText(c: Case, agent: string): Promise<string> {
+  const kept = scene(c)
+  const name = handles(kept.agents).get(caseId(agent))
+  const texts: string[] = []
+  const ask: Asking = { look: async (text) => { texts.push(text); return { answers: [], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 0 }) }
+  await rehearse({ kept, start: startOf(c), times: timesOf(c), rules: c.rules, model: { baseUrl: '', model: '', keyHelper: '', key: async () => '' }, log: () => {}, session: silent, ask })
+  const text = texts.findLast((one) => one.includes(`=== ${name} ·`))
+  if (!text) throw new Error(`No look is taken at ${agent} in "${c.name}".`)
+  return text
+}
+
+/** One look at each of the twelve, [runs] times, and what is right of it. */
+export async function twelve(look: (text: string) => Promise<Answer | undefined>, { runs, atOnce, print }: { runs: number; atOnce: number; print: (line: string) => void }): Promise<string> {
+  const began = Date.now()
+  const right = { needs: 0, silent: 0, none: 0 }
+  const calls = TELLING.flatMap((one) => Array.from({ length: runs }, () => one))
+  await each(calls, atOnce, async ([moment, agent]) => {
+    const c = ALL.find((one) => one.name === moment)!
+    const answer = await look(await lookText(c, agent))
+    if (!answer) { right.none++; return print(`NO ANSWER    ${moment}`) }
+    if (answer.bring === !!c.brings) return void (c.brings ? right.needs++ : right.silent++)
+    print(`${c.brings ? 'MISSED      ' : 'FOR NOTHING '} ${moment}: ${answer.why}`)
+  })
+  const half = calls.length / 2
+  return `${right.needs + right.silent} of ${calls.length} right: ${right.needs} of ${half} that need the person, ${right.silent} of ${half} that do not.${right.none ? ` ${right.none} gave no answer.` : ''} ${calls.length} calls, ${atOnce} at once, ${Math.round((Date.now() - began) / 1000)} s.`
+}
+
+/** [ask] with at most [calls] at once: a look is three, and a check goes beside them. */
+export function limited(ask: Asking, calls: number): Asking {
+  let free = Math.max(1, Math.floor((calls - 1) / 3))
+  const waiting: Array<() => void> = []
+  return {
+    check: ask.check,
+    async look(text, options) {
+      if (free > 0) free--
+      else await new Promise<void>((go) => waiting.push(go))
+      try { return await ask.look(text, options) } finally { const next = waiting.shift(); if (next) next(); else free++ }
+    },
+  }
+}
+
+async function main() {
+  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, runs: { type: 'string', default: '1' }, prompt: { type: 'string' } } })
+  const atOnce = Math.max(1, Number(process.env.CHIEF_SCORE_CALLS) || 4)
+  const system = values.prompt === undefined ? undefined : readFileSync(values.prompt, 'utf8').trim()
+  const model = await rehearsalModel()
+  const access: LookAccess = model
+  const print = (line: string) => console.log(line)
+  if (!values.all) return print(await twelve(async (text) => (await lookOnce(text, access, { system })).answer, { runs: Number(values.runs), atOnce, print }))
+  const base = asking(access)
+  const ask = limited({ ...base, look: (text, options) => base.look(text, { ...options, system }) }, atOnce)
+  const run = (c: Case): Promise<Rehearsal> => rehearse({ kept: scene(c), start: startOf(c), times: timesOf(c), rules: c.rules, model, log: () => {}, session: silent, ask })
+  for (let n = 0; n < Number(values.runs); n++) print(await score(ALL, atOnce, run, print))
+}
+
+if (process.argv[1] && /[\\/]lookScore\.ts$/.test(process.argv[1])) await command(main)

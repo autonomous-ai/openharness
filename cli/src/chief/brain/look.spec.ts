@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AT_ONCE, lookAt, LOOKS, readAnswer, type LookAccess } from './look.js'
 
 const yes = {
-  asks: 'when it goes live', if_silent: 'it waits', bring: true, why: 'a release', question: 'Live tonight?', options: ['Tonight', 'After the sale'], pick: 1, pick_why: 'the sale matters more', kind: 'ship' as const,
+  asks: 'when it goes live', if_silent: 'it waits', need: 'choice' as const, forbidden_by: '', bring: true, why: 'a release', question: 'Live tonight?', options: ['Tonight', 'After the sale'], pick: 1, pick_why: 'the sale matters more', kind: 'ship' as const,
   spoken: 'The checkout is ready. Live tonight, or after the sale?', facts: ['Is it tested? Yes, every test passes.'],
 }
 
@@ -37,11 +37,11 @@ async function model(say: (asked: Asked, n: number) => string | number | undefin
 
 describe('a look', () => {
   it('asks three times, with room to think, and gives back the three answers', async () => {
-    const { access, asked } = await model((_, n) => JSON.stringify(n === 2 ? { asks: '', if_silent: 'nothing', bring: false, why: 'a report' } : yes))
+    const { access, asked } = await model((_, n) => JSON.stringify(n === 2 ? { asks: '', if_silent: 'nothing', need: 'none', bring: false, why: 'a report' } : yes))
     const { answers, failed } = await lookAt('=== shop\n| Live tonight?', access)
     expect(failed).toEqual([])
     expect(answers.filter((a) => a.bring)).toEqual([yes, yes])
-    expect(answers.find((a) => !a.bring)).toEqual({ asks: '', if_silent: 'nothing', bring: false, why: 'a report', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: [] })
+    expect(answers.find((a) => !a.bring)).toEqual({ asks: '', if_silent: 'nothing', need: 'none', forbidden_by: '', bring: false, why: 'a report', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: [] })
     expect(asked).toHaveLength(LOOKS)
     expect(asked[0]!.headers).toMatchObject({ 'x-api-key': 'first', authorization: 'Bearer first', 'anthropic-version': '2023-06-01' })
     expect(asked[0]!.body).toMatchObject({ model: 'a-model', max_tokens: 3500, temperature: 0.7, thinking: { type: 'enabled', budget_tokens: 2500 }, messages: [{ role: 'user', content: '=== shop\n| Live tonight?' }] })
@@ -113,7 +113,11 @@ describe('a look', () => {
 describe('an answer', () => {
   it('is read out of what is around it, and is none without a yes or a no', () => {
     expect(readAnswer(`Sure. ${JSON.stringify(yes)} Done.`)).toEqual(yes)
-    expect(readAnswer('{"bring": true, "why": 3, "options": "a", "pick": "1", "facts": [1, "Two? Yes."]}')).toEqual({ asks: '', if_silent: '', bring: true, why: '', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: ['Two? Yes.'] })
+    expect(readAnswer('{"bring": true, "why": 3, "options": "a", "pick": "1", "facts": [1, "Two? Yes."]}')).toEqual({ asks: '', if_silent: '', need: 'choice', forbidden_by: '', bring: true, why: '', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: ['Two? Yes.'] })
+    // To bring it, it has to say what for, of the needs there are.
+    expect(readAnswer('{"bring": true, "need": "none"}')!.bring).toBe(false)
+    expect(readAnswer('{"bring": true, "need": "they would want a say"}')!.bring).toBe(false)
+    expect(readAnswer('{"bring": true, "need": "Hands"}')).toMatchObject({ bring: true, need: 'hands' })
     for (const none of ['', 'no', '{"bring": "yes"}', '{"bring": true', '[]', 'null']) expect(readAnswer(none)).toBeUndefined()
   })
 })

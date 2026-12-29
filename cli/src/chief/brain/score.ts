@@ -51,7 +51,7 @@ function judged(c: Case, { looks }: Pick<Moment, 'looks'>): string[] {
 }
 
 /** Each of [items] through [work], [atOnce] at a time. */
-async function each<T>(items: T[], atOnce: number, work: (item: T) => Promise<void>): Promise<void> {
+export async function each<T>(items: T[], atOnce: number, work: (item: T) => Promise<void>): Promise<void> {
   const left = [...items]
   await Promise.all(Array.from({ length: Math.min(atOnce, left.length) }, async () => { for (let item = left.shift(); item; item = left.shift()) await work(item) }))
 }

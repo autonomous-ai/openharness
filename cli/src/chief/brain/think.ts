@@ -54,7 +54,7 @@ const CIRCLE_AMONG = 30
 const READ_FILE = 'read.json'
 
 const LYING = 'It was looked at when it stopped, and left alone. Nothing is new since, and nobody has answered. Nearly all such agents are simply done and need nothing. '
-  + 'Bring it only if its work is not finished and nothing will start it again: it waits for something that should have come by now, said it would go on and did not, or stopped for a go-ahead.'
+  + 'Bring it only if its work is not finished and nothing will start it again: it waits for something that should have come by now, said it would go on and did not, or stopped for a go-ahead. Then the need is: stands.'
 
 export interface Think {
   /** The session is a new one: it is told the page and the rules again. */
@@ -150,6 +150,13 @@ const rest = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
   const timer = setTimeout(done, ms)
   signal.addEventListener('abort', () => { clearTimeout(timer); done() }, { once: true })
 })
+
+/** Whether [quote] is in [text], give or take a word the model got wrong. */
+function isIn(quote: string, text: string): boolean {
+  const words = (of: string) => of.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  const [said, all] = [words(quote), new Set(words(text))]
+  return said.length > 1 && said.filter((w) => all.has(w)).length / said.length >= 0.8
+}
 
 const would = (l: Looked) => l.answers.filter((a) => a.bring)
 /** It is the person's. A second look was silent once, so all of it must be there and agree. */
@@ -295,8 +302,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
   const waitsIn = (id: string) => decisions.all().find((d) => openFor(d, id))
   const rulesText = () => notes.rules().map((r) => `- ${r}`).join('\n')
 
-  /** All that a look is told, and the numbers of the messages in it. */
-  const lookText = async (agent: ChiefAgent, messages: ChiefMessage[], again: boolean): Promise<{ text: string; shown: Set<number> }> => {
+  /** All that a look is told, the numbers of the messages in it, and what in it the person said themselves. */
+  const lookText = async (agent: ChiefAgent, messages: ChiefMessage[], again: boolean): Promise<{ text: string; shown: Set<number>; theirs: string }> => {
     const name = handles(reader.agents()).get(agent.id) ?? agent.name
     const told = await toldBefore(agent, messages[0]?.n ?? agent.last + 1)
     const rules = rulesText()
@@ -308,7 +315,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       describe(agent, name, { news: messages, told, circle: circleOf(agent.id), waits: waitsIn(agent.id), now: now() }),
       ...(again ? [LYING] : []),
     ]
-    return { text: parts.join('\n\n'), shown: new Set([...told, ...messages].map((m) => m.n)) }
+    const read = [...told, ...messages]
+    return { text: parts.join('\n\n'), shown: new Set(read.map((m) => m.n)), theirs: [rules, ...read.filter((m) => m.from === 'person').map((m) => m.text)].join('\n') }
   }
 
   const startLook = (agent: ChiefAgent, why: Looked['why']) => {
@@ -338,18 +346,22 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     let opening: Promise<void> | undefined
     for (let tries = 0; ; tries++) {
       const messages = why === 'again' ? (await reader.read(agent.id, { limit: 10 })).filter((m) => m.from === 'agent').slice(-1) : [...news.get(agent.id)?.messages ?? []]
-      const { text, shown } = await lookText(agent, messages, why === 'again')
+      const { text, shown, theirs: said } = await lookText(agent, messages, why === 'again')
       if (signal.aborted) return
       l.shown = shown
+      const doubts: string[] = []
       // In its own words where it has some: a call or a notice may come after them.
       if (why !== 'circle') l.message = messages.findLast((m) => m.from === 'agent' && m.n > agent.answered)?.n ?? agent.last
       l.step = trace({ kind: 'look', title: `Looking at ${name}${why === 'again' ? ' a second time' : ''}`, agent: agent.id, ...from(stops.get(agent.id), l.step), in: text, prompt: LOOK_PROMPT })
       const since = Date.now()
       const isFirst = agent.state === 'asking' || now() - (Date.parse(agent.personAt) || 0) < THEIRS_MS
-      const { answers, failed, runs } = await ask.look(text, {
+      const { failed, runs } = await ask.look(text, {
         first: isFirst, signal,
         onAnswer(answer, number) {
-          l.answers.push(answer)
+          // "It did what they forbade" counts with their own words for it, and with no others.
+          const isMadeUp = answer.bring && answer.need === 'forbidden' && !isIn(answer.forbidden_by, said)
+          if (isMadeUp) doubts.push(`Look ${number} says it did what they forbade, but they never said "${flat(answer.forbidden_by, 200)}", so it does not count.`)
+          l.answers.push(isMadeUp ? { ...answer, bring: false } : answer)
           l.numbers.push(number)
           mute = undefined
           // The third is not waited for: with two the check begins.
@@ -362,9 +374,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
         return
       }
       if (failed.length) log(`[chief] look: ${failed.length} of ${LOOKS} gave no answer (${[...new Set(failed)].join(', ')})`)
-      const yes = answers.filter((a) => a.bring).length
+      const { answers } = l
+      const yes = would(l).length
       l.code = [
         ...(text.includes(LEFT_OUT) ? ['Something in its text gives Chief orders. That was left out: no agent gives any.'] : []),
+        ...doubts,
         ...lookRules({ would: yes, of: answers.length, failed, again: why === 'again', need: AGREE }),
       ]
       const wait = Math.min(5 * SECOND * 2 ** tries, LONGEST_WAIT_MS)

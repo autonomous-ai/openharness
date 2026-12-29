@@ -6,7 +6,7 @@ import { checkText, openMemory, readCover } from './unseen.js'
 const NOW = Date.parse('2026-12-29T14:00:00Z')
 const said = (n: number, from: ChiefMessage['from'], text: string, hours = 1): ChiefMessage => ({ n, from, text, at: new Date(NOW - hours * 3_600_000).toISOString() })
 const choice: Answer = {
-  asks: 'the monthly price', if_silent: '', bring: true, why: '', question: 'Is the monthly price 9 or 12 dollars?', options: ['9 dollars', '12 dollars'], pick: 0, pick_why: '', kind: 'spend',
+  asks: 'the monthly price', if_silent: '', need: 'choice', forbidden_by: '', bring: true, why: '', question: 'Is the monthly price 9 or 12 dollars?', options: ['9 dollars', '12 dollars'], pick: 0, pick_why: '', kind: 'spend',
   spoken: 'The plan says 9 dollars, the old site 12. Which is it?', facts: [],
 }
 

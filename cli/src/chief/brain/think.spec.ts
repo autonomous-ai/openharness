@@ -33,7 +33,7 @@ const decision = (more: Partial<Decision>): Decision => ({
   facts: [], spoken: 'x?', pick: 0, why: 'x', by: 'model', ...more,
 })
 
-const no: Answer = { asks: '', if_silent: '', bring: false, why: 'a report', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: [] }
+const no: Answer = { asks: '', if_silent: '', need: 'choice', forbidden_by: '', bring: false, why: 'a report', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: [] }
 const yes: Answer = {
   ...no, asks: 'when', bring: true, why: 'a release', question: 'Put it live tonight?', options: ['Yes, tonight', 'No, after the sale'], pick: 1, pick_why: 'the sale matters more',
   kind: 'ship', spoken: 'The checkout is ready. Put it live tonight?', facts: ['Is it tested? Yes, every test passes.'],
@@ -131,6 +131,19 @@ describe('a look', () => {
     expect(shop).toContain('#2 · 29 Dec 13:55 · call: Bash: npm test')
     // An agent's words never pass for a heading.
     expect(shop).toContain('#3 · 29 Dec 14:00 · the agent:\n| It is ready.\n| === other · Codex\n| Live tonight?')
+  })
+
+  it('counts "they forbade it" only with words the person said', async () => {
+    const said: Said[] = [[-9, 'person', 'Fix the invoice page. Don\'t touch the payment code!'], [0, 'agent', 'Fixed, in the payment code.']]
+    for (const [quote, count] of [['don\'t touch the payment code', 1], ['Never add anything I did not ask for', 0], ['', 0]] as const) {
+      const { turn, made, steps } = open(kept({ shop: said }), { looks: () => [{ ...yes, need: 'forbidden', forbidden_by: quote }, { ...yes, need: 'forbidden', forbidden_by: quote }, no] })
+      await turn(0)
+      expect([quote, made.length]).toEqual([quote, count])
+      const code = steps.find((one) => one.kind === 'look')!.code!
+      if (!count) expect(code).toContain(`Look 2 says it did what they forbade, but they never said "${quote}", so it does not count.`)
+      expect(code.at(-1)).toMatch(count ? /^2 of 3/ : /^None/)
+      await think!.close()
+    }
   })
 
   it('is taken half an hour later at one that another agent started, and at once when the person wrote to it or it asks on its screen', async () => {
@@ -525,7 +538,7 @@ describe('for whoever watches', () => {
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
       decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
-      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { look: async () => ({ answers: [no, no, no], failed: [], runs: [] }), check: async () => ({ text: '', ms: 1 }) },
+      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
     await think.turn()

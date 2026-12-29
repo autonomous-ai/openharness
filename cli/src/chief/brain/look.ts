@@ -9,11 +9,18 @@ import { LookFailed, reason, type LookAccess, type Reasoning } from './reason.js
 
 export { AT_ONCE, LookFailed, type LookAccess } from './reason.js'
 
+const NEEDS = ['choice', 'hands', 'forbidden', 'circles', 'loss', 'stands', 'none'] as const
+export type Need = (typeof NEEDS)[number]
+
 /** What one look makes of an agent. All after `why` is there only when it would bring it. */
 export interface Answer {
   /** What the agent's last message leaves for the person to settle; empty for nothing. */
   asks: string
   if_silent: string
+  /** What it needs the person for. */
+  need: Need
+  /** The person's words that forbade what it did, when that is the need. */
+  forbidden_by: string
   bring: boolean
   why: string
   question: string
@@ -40,24 +47,26 @@ const FACTS = 8
 const words = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 const list = (value: unknown): string[] => (Array.isArray(value) ? value.map(words).filter(Boolean) : [])
 
-/** The JSON object in what the model wrote, whatever it put around it; undefined when there is none that says yes or no. */
+/** The JSON object in what the model wrote, whatever it put around it; undefined when there is none that says yes or no.
+ *  One that would bring it and names no need says no: "they would want a say" is not one. */
 export function readAnswer(text: string): Answer | undefined {
   const from = text.indexOf('{'), to = text.lastIndexOf('}')
   let said: Record<string, unknown>
   try { said = JSON.parse(text.slice(from, to + 1)) as Record<string, unknown> } catch { return undefined }
   if (typeof said?.bring !== 'boolean') return undefined
+  const need = NEEDS.find((n) => n === words(said.need).toLowerCase()) ?? (said.need === undefined ? 'choice' : 'none')
   return {
-    asks: words(said.asks), if_silent: words(said.if_silent), bring: said.bring, why: words(said.why), question: words(said.question),
+    asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), bring: said.bring && need !== 'none', why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: words(said.spoken), facts: list(said.facts).slice(0, FACTS),
   }
 }
 
 /** One look: one call, one answer, and all that the model made of it, also when that is no answer. */
-async function once(text: string, access: LookAccess, first: boolean, signal?: AbortSignal): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
+export async function lookOnce(text: string, access: LookAccess, { first, signal, system = prompt(LOOK_PROMPT) }: Pick<LookOptions, 'first' | 'signal' | 'system'> = {}): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
   const from = Date.now()
   try {
-    const { text: out, ...run } = await reason({ system: prompt(LOOK_PROMPT), text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: LOOK_MS, signal, first })
+    const { text: out, ...run } = await reason({ system, text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: LOOK_MS, signal, first })
     const answer = readAnswer(out)
     return answer ? { answer, run: { ...run, out } } : { run: { ...run, out, failed: 'unreadable' }, failed: 'unreadable' }
   } catch (error) {
@@ -73,14 +82,16 @@ export interface LookOptions {
   /** Before the looks at others that wait. */
   first?: boolean
   signal?: AbortSignal
+  /** Another standing prompt than its own, for a score. */
+  system?: string
   /** Told of each answer as it comes, with which of the three it is, from 1. */
   onAnswer?: (answer: Answer, number: number) => void
 }
 
 /** Three looks at one agent, [text] being all they are told. */
-export async function lookAt(text: string, access: LookAccess, { first = false, signal, onAnswer }: LookOptions = {}): Promise<Looks> {
+export async function lookAt(text: string, access: LookAccess, { onAnswer, ...options }: LookOptions = {}): Promise<Looks> {
   const looks = await Promise.all(Array.from({ length: LOOKS }, async (_, i) => {
-    const look = await once(text, access, first, signal)
+    const look = await lookOnce(text, access, options)
     if (look.answer) onAnswer?.(look.answer, i + 1)
     return look
   }))
