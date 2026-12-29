@@ -10,6 +10,7 @@ import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 
+import 'support/engine_input.dart';
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -151,6 +152,76 @@ void main() {
       expect(input[0], isEmpty);
       await _settleAndDispose(tester, app);
     },
+  );
+
+  // Linux types as Desktop 1.5.2 did: the keyboard moves at Flutter's microtask, so a letter
+  // typed right behind the move is the old pane's, typed before the new pane's input opens.
+  group('on Linux a letter typed right behind', () {
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+
+    testWidgets('a move by key stays in the old pane', (tester) async {
+      final (app, panes, input) = await twoPanes(tester);
+      final engine = EngineInput(tester, 'linux');
+
+      _press(
+        LogicalKeyboardKey.arrowRight,
+        modifier: LogicalKeyboardKey.altLeft,
+      );
+      engine.letterRightBehind('a');
+      await engine.run();
+
+      expect(app.focusedPaneId, panes[1].id);
+      expect([_typed(input[0]), _typed(input[1])], ['a', '']);
+      await _settleAndDispose(tester, app);
+    }, variant: linux);
+
+    testWidgets('a click on another pane stays in the old pane', (
+      tester,
+    ) async {
+      final (app, panes, input) = await twoPanes(tester);
+      final engine = EngineInput(tester, 'linux');
+      final at = tester.getCenter(_panel(panes[1]));
+
+      tester.binding.handlePointerEvent(
+        PointerDownEvent(pointer: 7, position: at),
+      );
+      tester.binding.handlePointerEvent(
+        PointerUpEvent(pointer: 7, position: at),
+      );
+      engine.letterRightBehind('a');
+      await engine.run();
+
+      expect(app.focusedPaneId, panes[1].id);
+      expect([_typed(input[0]), _typed(input[1])], ['a', '']);
+      await _settleAndDispose(tester, app);
+    }, variant: linux);
+  });
+
+  // macOS's engine hands the app a key only once the one before it is typed, so a letter
+  // pressed before the move is typed in the old pane's input before the move's key comes.
+  testWidgets(
+    'on macOS a letter pressed before a move by key stays in the old pane',
+    (tester) async {
+      final (app, panes, input) = await twoPanes(tester);
+      final engine = EngineInput(tester, 'macos');
+
+      await engine.letters('a');
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.metaLeft,
+        platform: 'macos',
+      );
+      await engine.press(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyUpEvent(
+        LogicalKeyboardKey.metaLeft,
+        platform: 'macos',
+      );
+      await engine.run();
+
+      expect(app.focusedPaneId, panes[1].id);
+      expect([_typed(input[0]), _typed(input[1])], ['a', '']);
+      await _settleAndDispose(tester, app);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets('keys typed right behind a tab switch never reach the old tab', (

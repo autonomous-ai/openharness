@@ -210,6 +210,41 @@ class EngineInput {
     }
   }
 
+  /// Presses [letter] right behind the key before it, as Linux's engine hands keys on: no
+  /// microtask runs between them, and the app leaves the letter to the platform as it hears it,
+  /// so the platform types it after what the app had sent by then and before what it sends later.
+  void letterRightBehind(String letter) {
+    final key = _keyOf(letter);
+    final physical = PhysicalKeyboardKey(
+      PhysicalKeyboardKey.keyA.usbHidUsage +
+          key.keyId -
+          LogicalKeyboardKey.keyA.keyId,
+    );
+    final keys = ServicesBinding.instance.keyEventManager;
+    for (final down in [true, false]) {
+      keys.handleKeyData(
+        ui.KeyData(
+          type: down ? ui.KeyEventType.down : ui.KeyEventType.up,
+          physical: physical.usbHidUsage,
+          logical: key.keyId,
+          timeStamp: Duration.zero,
+          character: down ? letter : null,
+          synthesized: false,
+        ),
+      );
+      keys.handleRawKeyMessage(
+        KeyEventSimulator.getKeyData(
+          key,
+          platform: os,
+          isDown: down,
+          physicalKey: physical,
+          character: down ? letter : null,
+        ),
+      );
+    }
+    _queue.add(_Type(key, letter, null, null));
+  }
+
   Future<bool> _keyAt(
     LogicalKeyboardKey key,
     String? character,
