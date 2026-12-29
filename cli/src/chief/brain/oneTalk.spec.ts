@@ -1535,6 +1535,51 @@ describe('an answer, and something else behind it in the same breath', () => {
     expect(await say(words)).toMatch(/phone prices/i)
     expect([sent(), decisions.get(d.id)!.how]).toEqual([['Site: Yes, do it'], 'said'])
   })
+  describe('and more is picked', () => {
+    const picks = async (...topics: string[]): Promise<Decision[]> => {
+      const all = await there(...topics)
+      talk.line({ touch: 'talk' }); await pass(50)
+      await say('What waits?')
+      expect(await say('all of them')).toContain('phone prices')
+      mind = () => `<say>[calm] ${FOUR}</say>`
+      return all
+    }
+    it.each(['Later. How many orders came in?', 'Yes. How is Cleaner?'])('"%s": the next one comes after that answer', async (words) => {
+      const [, second] = await picks('Phone prices', 'Button edge', 'Roof garden')
+      expect(await say(words)).toMatch(/Four came in this morning\. The button edge are ready\. Shall we take them\?$/)
+      await say('yes')
+      expect(decisions.get(second!.id)).toMatchObject({ call: 0, how: 'said' })
+    })
+    it('or after their next word, where it is too much for one clip', async () => {
+      const [, second] = await picks('Phone prices', 'Button edge', 'Roof garden')
+      const long = `Four came in this morning, ${'and one of them is for the big blue lamp in the window, '.repeat(3)}so far.`
+      mind = () => `<say>[calm] ${long}</say>`
+      expect(await say('Later. How many orders came in?')).not.toMatch(/button edge/i)
+      expect(await say('okay')).toContain('The button edge are ready.')
+      expect(decisions.get(second!.id)!.how).toBeUndefined()
+    })
+    it('"Not now." is to all of it, and what they ask is answered', async () => {
+      const all = await picks('Phone prices', 'Button edge', 'Roof garden')
+      expect(await say('Not now. How is Cleaner?')).toBe(FOUR)
+      expect(devices.clips.at(-1)).not.toHaveProperty('ends')
+      await say('yes')
+      expect([sent(), all.map(({ id }) => decisions.get(id)!.how)]).toEqual([[], [undefined, undefined, undefined]])
+    })
+    it('the answer to the second, right behind "Sent!", with something else after it', async () => {
+      const [first, second] = await picks('Phone prices', 'Button edge')
+      expect(await say('yes')).toMatch(/The button edge are ready\. Shall we take them\?$/)
+      expect(await say('Later. How many orders came in?')).toMatch(/^I'll remind you\. Four came in this morning\./)
+      expect([first, second].map((d) => decisions.get(d!.id)!.how)).toEqual(['said', 'later'])
+    })
+  })
+  it('after "Hold on. How many orders came in?" the question is theirs to come back to', async () => {
+    const d = await asks()
+    expect(await say('Hold on. How many orders came in?')).toBe(FOUR)
+    await pass(6_000)
+    expect(await say("Okay, I'm back.")).toContain('Shall we take them?')
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
   // What comes after it holds it back, is of the same thing or its agent, doubts it, or was said to somebody in the room, as the yes may have been.
   it.each([
     'Yes. Wait, how is Docs?', 'Yes, but how is Docs?', 'Yes. Really?', 'Yes. Is it ready?', 'Yes. Are you sure?', 'Yes. Why?', 'Yes. What does it cost?', 'Yes. Can we take them back later?', 'Yes. How is Site?', 'Yes. Tell Site to stop.', 'Yes. Should we cancel the project?', 'Yes. What should I decide?',

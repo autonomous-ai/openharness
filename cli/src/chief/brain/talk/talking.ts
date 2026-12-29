@@ -59,6 +59,8 @@ export const TABLE_MS = 10 * 60_000
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
   id: string
+  /** They said something of their own beside their answer: the next of what they picked comes after that. */
+  goesOn?: true
   since: number
   /** The end of their words: its clock runs from there. */
   from: number

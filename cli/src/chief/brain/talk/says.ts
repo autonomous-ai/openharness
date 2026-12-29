@@ -187,6 +187,12 @@ export function openSays(talk: Talking): Says {
       busy ??= enoughUntil(turn.whole ?? turn.heard, talk.now())
       if (n) said_ = [said_, leftSaid(n, false, talk.tongue)].filter(Boolean).join(' ')
     }
+    // They answered, and said something of their own in the same breath: what they picked goes on after that, or after their next word where it is too much for one clip.
+    if (turn.goesOn && !goesOn && !ends && talk.queue.length && !said_.includes('?')) {
+      const [next] = talk.openOf(talk.queue)
+      if (next && [saidIn(turn), became, said_, next.spoken].join(' ').length <= MOST_LETTERS) goesOn = true
+      else if (next) stands.cameFor = [...talk.queue]
+    }
     // Decided, and more was picked: that comes by itself.
     const isDecided = said_ === '' && turn.asked !== undefined && turn.sent.some((one) => one.ok) && !isOpen(talk.decisions.get(turn.asked.id) ?? turn.asked)
     // Chief had asked for a minute, and they had something of their own: that is done, and what it came for comes after it.
