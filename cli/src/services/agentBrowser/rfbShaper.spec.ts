@@ -614,8 +614,9 @@ describe('RfbShaper', () => {
       })
 
       // Chrome's find box stands over the page: the tool server tells a press in it from one in the page (#6424).
-      // Escape in the page does not close it; it stays with its tab, so only a key to another tab clears it.
-      it('a find key says the find box is open with each press after it, Escape or not, until a key to another tab', () => {
+      // Right after a find key the focus is in the box, and Escape closes it; after a press, Escape may be the page's,
+      // which does not close it. It stays with its tab, so a key to another tab clears it.
+      it('a find key says the find box is open with each press after it, until Escape before any press or a key to another tab', () => {
         const ctrl = 0xffe3
         const shift = 0xffe1
         const finds: number[][][] = [
@@ -631,9 +632,19 @@ describe('RfbShaper', () => {
           r.texts[0]!.answer('refused')
           expect(r.texts.map(({ at }) => at), JSON.stringify(find)).toEqual([{ x: 800, y: 100, tabbed: false, findOpen: true, previous: { x: 500, y: 400 } }])
         }
-        const escaped = pressed()
-        escaped.push(...finds[0]!, ...keysOf([0xff1b]), press(800, 100), lift(800, 100), textMessage('你'))
-        expect(escaped.texts.map(({ at }) => at.findOpen)).toEqual([true])
+        for (const find of finds) {
+          const escaped = pressed()
+          escaped.push(...find, ...keysOf([0xff1b]), press(800, 100), lift(800, 100), textMessage('你'))
+          expect(escaped.texts.map(({ at }) => at.findOpen), JSON.stringify(find)).toEqual([undefined])
+        }
+        // Escape after a press, in the page or in the box, leaves it open.
+        const pressedFirst = pressed()
+        pressedFirst.push(...finds[0]!, press(800, 100), lift(800, 100), ...keysOf([0xff1b]), press(800, 100), lift(800, 100), textMessage('你'))
+        expect(pressedFirst.texts.map(({ at }) => at.findOpen)).toEqual([true])
+        // Escape closed it; a find key opens it again.
+        const again = pressed()
+        again.push(...finds[0]!, ...keysOf([0xff1b]), ...finds[1]!, press(800, 100), lift(800, 100), textMessage('你'))
+        expect(again.texts.map(({ at }) => at.findOpen)).toEqual([true])
 
         const switches: number[][][] = [
           [keyEvent(1, ctrl), ...keysOf([0xff09]), keyEvent(0, ctrl)], // Ctrl+Tab
