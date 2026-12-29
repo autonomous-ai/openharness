@@ -153,6 +153,10 @@ jobs:
             exit 1
           fi
           meta="${INPUT_METADATA_PATH:-harness/desktop/metadata.json}"
+          if [[ ! "$meta" =~ ^harness/desktop/[A-Za-z0-9._-]+\.json$ ]]; then
+            echo '::error::metadata_path must be harness/desktop/<name>.json'
+            exit 1
+          fi
           artifact_prefix="harness/desktop/$ver"
           artifact_base_url=https://cdn.autonomous.ai
           candidate_prefix=""
@@ -318,23 +322,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Keep the entire Desktop component and its shared packaging helpers.
-          # The mobile lock is included only to preserve the existing pub-cache key.
           sparse-checkout: |
             /desktop/
             /.github/actions/
             /scripts/validate-change.py
             /scripts/verify-desktop-release.py
-            /mobile/pubspec.lock
             /scripts/gcs_put_once.py
             /scripts/gcs_manifest.py
             /cli/scripts/lib/gcs.sh
           sparse-checkout-cone-mode: false
 
-      # main prepares shared caches. A release only restores: per-tag uploads cannot
-      # help the next tag and added 81s after the 1.2.51 macOS build had finished.
+      # A release downloads its toolchain and packages anew, about a minute more, and restores no cache.
       - uses: ./.github/actions/desktop-flutter
         with:
           version: ${{ env.FLUTTER_VERSION }}
+          restore-cache: 'false'
 
       - name: Build the universal app, unsigned
         run: python3 -I scripts/build-macos-variants.py "$VERSION" --only build
@@ -590,7 +592,6 @@ jobs:
           sparse-checkout: |
             /desktop/
             /.github/actions/
-            /mobile/pubspec.lock
             /scripts/apt-install.sh
           sparse-checkout-cone-mode: false
 
@@ -600,16 +601,18 @@ jobs:
           pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev liblzma-dev libstdc++-12-dev
 
       # Flutter has no Linux ARM64 SDK archive. Its action installs the same
-      # pinned SDK from Git, verifies the revision, and reuses main's native cache.
+      # pinned SDK from Git and verifies the revision.
       - uses: ./.github/actions/desktop-flutter
         if: matrix.arch != 'arm64'
         with:
           version: ${{ env.FLUTTER_VERSION }}
+          restore-cache: 'false'
 
       - uses: ./.github/actions/desktop-flutter-arm64
         if: matrix.arch == 'arm64'
         with:
           version: ${{ env.FLUTTER_VERSION }}
+          restore-cache: 'false'
 
       # appimagetool packages the Linux bundle into the single-file .AppImage the release publishes
       # (see RELEASE.md). --appimage-extract-and-run in package-desktop-linux.sh means the runner
@@ -1264,7 +1267,11 @@ jobs:
       - name: Remove the scratch manifests
         env:
           SCRATCH_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
-        run: gcloud storage rm -r "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}" || true
+        run: |
+          set -euo pipefail
+          # Any attempt of this run: a rerun of this job alone keeps the first attempt's prefix.
+          [[ "$SCRATCH_PREFIX" =~ ^harness/desktop/\.ci/${GITHUB_RUN_ID}-[0-9]+$ ]]
+          gcloud storage rm -r "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}" || true
       - name: Remove failed or consumed candidate packages and disposable promotion objects
         env:
           OWN_CANDIDATE: ${{ needs.version.outputs.candidate_prefix }}
