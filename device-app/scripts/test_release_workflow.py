@@ -496,6 +496,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_windows_signing_has_no_switch(self):
         self.assertNotRegex(self.text, r"\bWINDOWS_SIGNING\b")
         self.assertRegex(self.job("check-windows"), r'release-check\.sh out "\$VERSION" "\$PUBKEY" --signed\n')
+        # The committed key, as COMMITTED_KEY is.
+        self.assertRegex(self.job("check-windows"), r'PUBKEY="\$\(sed -n .+ device-app/src-tauri/tauri\.conf\.json\)"\n')
 
     def test_check_windows_only_gates(self):
         # It checks sign-windows's artifact, the one publish takes, and hands nothing on: publish trusts no file of its.
