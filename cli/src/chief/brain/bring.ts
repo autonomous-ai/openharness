@@ -38,8 +38,28 @@ export function answers(options: string[], spoken: string): string[] {
   return kept.length < 2 ? ['Yes', 'No'] : kept
 }
 
+/**
+ * The options open on an agent's screen, word for word, as only those can be chosen there, in the order the look names
+ * them, so "the second one" is the second that was said. [pick]: the look's, as it stands among them.
+ */
+export function onScreen(screen: string[], looked: string[], pick: number): { options: string[]; pick: number } {
+  const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+  const like = (a: string, b: string) => {
+    const [x, y] = [words(a), words(b)]
+    return [...x].filter((w) => y.has(w)).length / Math.max(1, Math.min(x.size, y.size))
+  }
+  const left = [...screen]
+  const found = looked.map((o) => {
+    const best = left.reduce<string | undefined>((a, b) => (like(b, o) > (a === undefined ? 0 : like(a, o)) ? b : a), undefined)
+    if (best !== undefined) left.splice(left.indexOf(best), 1)
+    return best
+  })
+  const options = [...found.filter((o) => o !== undefined), ...left].slice(0, 4)
+  return { options, pick: Math.max(0, options.indexOf(found[pick] ?? '')) }
+}
+
 /** The looks' words for it, the best first: what can be said as it is, what the others would say too, what is short. */
-export function wordings({ name, answers: looks }: Pick<Seen, 'name' | 'answers'>): Array<Omit<OpenInput, 'agent' | 'message'>> {
+export function wordings({ name, answers: looks, screen = [] }: Pick<Seen, 'name' | 'answers'> & { screen?: string[] }): Array<Omit<OpenInput, 'agent' | 'message'>> {
   const would = looks.filter((a) => a.bring)
   const near = new Map(would.map((a) => [a, would.reduce((sum, b) => sum + (a === b ? 0 : alike(choice(a), choice(b))), 0)]))
   const best = would.toSorted((a, b) => Number(!!unspeakable(a.spoken)) - Number(!!unspeakable(b.spoken)) || near.get(b)! - near.get(a)! || a.spoken.length - b.spoken.length)
@@ -52,9 +72,10 @@ export function wordings({ name, answers: looks }: Pick<Seen, 'name' | 'answers'
     ...best.slice(0, 1).map((a) => [a, unspeakable(waits) ? 'One of your agents waits for a decision only you can make. Do you want to hear it?' : waits] as const),
   ]
   return say.filter(([, spoken]) => !unspeakable(spoken)).map(([a, spoken]) => {
-    const options = answers(a.options, spoken)
+    const said = answers(a.options, spoken)
+    const { options, pick } = screen.length > 1 ? onScreen(screen, a.options, a.pick) : { options: said, pick: a.pick >= 0 && a.pick < said.length ? a.pick : 0 }
     return {
-      kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: a.pick >= 0 && a.pick < options.length ? a.pick : 0,
+      kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick,
        why: a.pick_why || a.why || 'It is what the agent needs to go on.',
       facts: [a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts),
     }
@@ -66,7 +87,8 @@ export async function bring(seen: Seen, desk: Desk): Promise<Decision | undefine
   const { reader, decisions, now } = desk
   const { agent, message } = seen
   const despite = new Set<string>()
-  for (const words of wordings(seen)) {
+  const screen = agent.state === 'asking' ? agent.question?.options : undefined
+  for (const words of wordings({ ...seen, screen })) {
     for (;;) {
       const checked = await checkOpen({ agent: agent.id, message, ...words, despite: [...despite] }, { reader, decisions: decisions.all(), now: now() })
       if (checked.ok) {
@@ -127,7 +149,7 @@ export function wordOn(name: string, text: string, writing = false): Word | unde
     const said = line.slice(want.length)
     if (/^\s*bring\b/i.test(said)) return { is: 'bring' }
     if (writing && i === lines.length - 1) continue
-    const same = /\bsame (?:\w+ )?as (?:(d\d+)\b|(.+))/i.exec(said)
+    const same = /\bsame (?:\w+ )?as (?:(d\d+(?:-[a-z0-9]+)?)\b|(.+))/i.exec(said)
     if (same) return { is: 'same', as: same[1]?.toLowerCase() ?? same[2]!.replace(/[.\s]+$/, '') }
     const settled = /\b(?:settled|answered) by (.+?),?\s*#(\d+)/i.exec(said)
     if (settled) return { is: 'settled', agent: settled[1]!, message: Number(settled[2]) }

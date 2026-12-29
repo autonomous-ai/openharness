@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
-import { answers, bring, join, shorter, wordings, wordOn, type Desk, type Seen } from './bring.js'
+import { answers, bring, join, onScreen, shorter, wordings, wordOn, type Desk, type Seen } from './bring.js'
 import { unspeakable } from './check.js'
 import type { Decisions, NewDecision } from './decisions.js'
 import { clock, type Kept } from './kept.js'
@@ -59,6 +59,23 @@ describe('the words for a decision', () => {
   })
 })
 
+describe('a question open on a screen', () => {
+  it('is answered with its own options, word for word, in the order they are said', () => {
+    const screen = ['Use PostgreSQL (Recommended)', 'Use SQLite', 'Ask me later']
+    expect(onScreen(screen, ['SQLite', 'Postgres, or PostgreSQL'], 1)).toEqual({ options: ['Use SQLite', 'Use PostgreSQL (Recommended)', 'Ask me later'], pick: 1 })
+    expect(onScreen(screen, ['Something else'], 0)).toEqual({ options: screen, pick: 0 })
+    expect(onScreen(['Library', 'Saved', 'My Kitchen'], ['My kitchen', 'Saved', 'Library'], 2)).toEqual({ options: ['My Kitchen', 'Saved', 'Library'], pick: 2 })
+    expect(onScreen(['1', '2', '3', '4', '5', '6'], ['5'], 0)).toEqual({ options: ['5', '1', '2', '3'], pick: 0 })
+  })
+
+  it('keeps its yes and no as they stand there', async () => {
+    const at = desk({ shop: 'Allow the deploy?\n- Yes\n- No, and tell me why' })
+    const agent = { ...at.reader.agent('shop')!, state: 'asking' as const, question: { id: 'q', text: 'Allow the deploy?', options: ['Yes', 'No, and tell me why'] } }
+    const look = { ...yes, question: 'Allow the deploy or not?', options: ['Yes, allow it', 'No, stop'], spoken: 'The shop wants to go live. Allow it, or not?', facts: [], pick: 1 }
+    expect(await bring({ agent, name: 'shop', message: 1, answers: [look] }, at)).toMatchObject({ options: ['Yes', 'No, and tell me why'], pick: 1 })
+  })
+})
+
 describe('bringing it', () => {
   const ready = 'It is ready: 212 tests pass. Live tonight or after the sale?'
 
@@ -108,6 +125,7 @@ describe('the line on an agent', () => {
     const text = 'Looking.\n- **shop**: bring\n`api`: same as d12.\nsite: the same choice as `shop`.\nLead (PM): settled by web app #14, the person said so\nother: I would leave it'
     expect(wordOn('shop', text)).toEqual({ is: 'bring' })
     expect(wordOn('api', text)).toEqual({ is: 'same', as: 'd12' })
+    expect(wordOn('api', 'api: same as d142-k3f')).toEqual({ is: 'same', as: 'd142-k3f' })
     expect(wordOn('site', text)).toEqual({ is: 'same', as: 'shop' })
     expect(wordOn('Lead (PM)', text)).toEqual({ is: 'settled', agent: 'web app', message: 14 })
     for (const name of ['other', 'nobody', 'sho']) expect(wordOn(name, text)).toBeUndefined()
