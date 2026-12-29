@@ -332,7 +332,8 @@ export class RfbShaper {
     if (/[\u0000-\u001f\u007f]/.test(text)) return this.shut('RFB text message holds a control character')
     // Some input methods commit a letter and its marks apart.
     text = text.normalize('NFC')
-    // No press since the focus may have left the page: keys, into whatever has it.
+    // ASCII and the keymap's letters arrive whole as keys wherever the focus is; any text does with no press since the
+    // focus may have left the page, into whatever has it.
     if (!this.at || [...text].every(char => AS_KEYS.has(char))) return this.keys(text)
     const waiting: Waiting = { text, held: [], heldBytes: 0 }
     this.waiting = waiting
