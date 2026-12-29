@@ -70,11 +70,20 @@ The owner's words, 2026-12-29.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
   whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).
 
-**Chief begins**, on the Pro they touched or stood at last and on no other, as a decision opens (it waits 20 s for others,
-and opens once for all) or as they come back after ten minutes away to something new. "Later": nothing for an hour. No
-answer: it stays in the list, and Chief never begins a talk for that one again. Never while they speak, record or are in a
-talk, nor within 60 s of one; never quiet, asleep or with the computer locked. Once in ten minutes at most, unless an
-agent stands still on it with a time within the hour.
+**Chief begins**, on the Pro they touched or stood at last and on no other. That it comes to them, so that nobody goes from
+agent to agent to see what waits, is what it is there for (the owner, 2026-12-29: "proactively reaching out is gonna be the
+biggest feature"). `brain/opening.ts`:
+
+- As a decision opens: it waits 20 s for others, and opens once for all. One that waited while Chief was not running, and that
+  they never heard of, counts as opened.
+- Again, for as long as it waits: an hour after it was last put to them, then two, four and so on up to a day. "Later" and
+  "not now" are an hour, a time they say is that time ("one second" is two minutes): then it comes back by itself.
+- As they come back after ten minutes away: at once, with what is new and with what nobody had answered.
+- To whoever did something at any of their computers within the hour. After ten minutes without a word to an agent they were
+  "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost.
+- Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked.
+  Once in ten minutes at most, but for a time that they said, as they come back, or when an agent stands still on it with a
+  time within the hour.
 
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 
@@ -112,7 +121,7 @@ Pro to computer:
 
 | Frame | Meaning |
 |---|---|
-| `voice.begin {agentId:"@chief"}`, bytes, `voice.end`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. One that no word has shown of by its end is the room's, and over within 0.3 s, at once where nobody spoke: words show 0.25 s after they are said. Far from the speech service it is waited for as much longer as the way there and back takes. Only one in which somebody was loud enough for the dial's gate is asked of the second transcriber, once and for 2.5 s at most. The room's, too, is a lone letter or a hum with nobody heard. It is heard whatever they record next, to an agent or to Chief, so that answer may come, by its own `uploadId`, while they do. |
+| `voice.begin {agentId:"@chief"}`, bytes, `voice.end`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. One that no word has shown of by its end is the room's, and over within 0.3 s, at once where nobody spoke: words show 0.25 s after they are said. Far from the speech service it is waited for as much longer as the way there and back takes. The recognizer's own last word is waited for, 1.5 s at most, where the stream has been open for less than 2 s, or the Pro heard a voice (it told a pause, or somebody was loud enough for the dial's gate); and only such a voice is asked of the second transcriber, once and for 2.5 s at most. The room's, too, is a lone letter with nobody heard. It is heard whatever they record next, to an agent or to Chief, so that answer may come, by its own `uploadId`, while they do. |
 | `chief.ack {id, offset}` | The bytes it holds of that clip: the next frame starts there, also when that is less than was sent. -1 refuses it. |
 | `chief.played {id, ok}` | The clip reached its end, or did not. |
 | `chief.control {op:"talk"}` | A tap on a light with no talk on: they lead, and `voice.begin` comes with it. No clip is due. |
@@ -452,8 +461,8 @@ the talk gives it at once, so it is there 50 ms after the tap, before they have 
 has it too. Each line is written after those it follows, whatever the clock there says, so the last is known: by clocks
 alone a yes went to the question before it.
 
-When Chief last began a talk, for which decisions, and until when they said "later" is read from the lines too: once in
-ten minutes is once on all of them. While a talk is on, looks give way on every computer.
+When Chief last began a talk, what became of each decision that was put to them, and until when they want none is read from the
+lines too: once in ten minutes is once on all of them. While a talk is on, looks give way on every computer.
 
 **Never twice.** Before words for a decision go to an agent, the other Chiefs at work are asked for it, 700 ms at most, and
 hold it from then on. Of two at the same moment the earlier goes, and the other tells the person that it is answered. A

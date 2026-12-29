@@ -45,10 +45,10 @@ export interface Exchange {
   view?: true
   /** What their next words are to, on whichever computer they say them. */
   stands?: Stands
-  /** Chief began the talk with it, for these decisions: never again for them. */
+  /** Chief began the talk with it, for these decisions. */
   began?: string[]
-  /** They said later to that: Chief begins none for an hour. */
-  busy?: true
+  /** They said not now to that: Chief begins none before this, ISO. */
+  busy?: string
   /** The talk ended here: nothing it asked is before them any more, on no computer. No exchange of its own; [table] is the
    *  decision it had asked last. */
   over?: true

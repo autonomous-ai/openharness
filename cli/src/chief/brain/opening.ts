@@ -1,26 +1,33 @@
 /**
- * When Chief begins a talk, and with which words. It begins as a decision opens (20 s are waited for others, then it opens once
- * for all) and as they come back after ten minutes away to something new. It never begins one where they are busy, and never a
- * second time for the same decision: what they gave no answer to stays in the list. The devices have the last word: of the
- * Chiefs on their computers one is let through, and one that is not has said nothing.
+ * When Chief begins a talk, and with which words. That it comes to them by itself, so that nobody has to go from agent to agent
+ * to see what waits, is what it is there for. It begins as a decision opens (20 s are waited for others, then it opens once for
+ * all), and again for one that still waits: at the time they said, else after an hour, then two, four and so on, and as they
+ * come back after ten minutes away when nobody had answered. It never begins one where they are busy. The devices have the last
+ * word: of the Chiefs on their computers one is let through, and one that is not has said nothing.
  */
 import { isHum, isNo, isYes, plain, type Tongue } from './heard.js'
 import { COUNTS } from './speech.js'
 import { timeIn } from './when.js'
 import { inWords, type Waits } from './picking.js'
+import type { Presence } from '../types.js'
 
 /** Others that open within this are told in the same opening. */
 export const GATHER_MS = 20_000
 /** Not within this of a talk. */
 const AFTER_MS = 60_000
-/** And not twice within this, but for one that is urgent. */
+/** And not twice within this, but for one that is urgent, at the time they said, or as they come back. */
 const APART_MS = 10 * 60_000
-/** "Later" is nothing for so long. */
+/** "Later" is nothing for so long, and what still waits is brought again after this. */
 export const BUSY_MS = 60 * 60_000
+/** Each time twice as long, up to this. */
+const MOST_MS = 24 * 60 * 60_000
 /** The Pro did not take it, for a reason of its own: asked again after this. */
 const AGAIN_MS = 60_000
 /** The computer is unlocked, or the Pro awake, a moment before it is known that they came back, and from what. */
 const BACK_MS = 2_000
+/** Who did something at one of their computers within this may hear Chief. After ten minutes they were "away", and whoever sat at
+ *  their desk with other work was never called (2026-12-29). Said to an empty room it is lost for nothing: it comes again. */
+const NEAR_MS = 60 * 60_000
 
 /** What stands in the way of a talk now, for whoever watches, and when that is over where a time is known. */
 export interface Hold { why: string; until?: number }
@@ -29,21 +36,37 @@ export interface Around {
   pro: boolean
   quiet: boolean
   locked: boolean
-  /** They are at one of their computers, as far as anyone can tell. */
+  /** They may hear it, as far as anyone can tell (isNear). */
   there: boolean
   /** A talk is on, or they are speaking. */
   isTalking: boolean
   /** When the last talk ended, 0 for never. */
   endedAt: number
 }
+/** A decision that was put before them, by Chief's own beginning or in any talk. */
+export interface Raised {
+  /** How often Chief began with it. */
+  times: number
+  at: number
+  /** From when on Chief may begin with it again. */
+  due: number
+  /** Nobody said a word when Chief began: they may not have been there. */
+  isMissed?: boolean
+  /** The time is one they said. */
+  isTheirs?: boolean
+}
 /** What was begun before, on any of their computers. */
-export interface Begun { asked: ReadonlySet<string>; at: number; busyUntil: number; times: number }
+export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number }
+
+export const isNear = ({ there, lastWord }: Pick<Presence, 'there' | 'lastWord'>, now: number): boolean => there || now - Date.parse(lastWord) < NEAR_MS
+/** How long what Chief has begun with so often is let be. */
+export const restMs = (times: number): number => Math.min(MOST_MS, BUSY_MS * 2 ** Math.max(0, times - 1))
 
 export interface Opening {
   /** What waits has changed. */
   changed(): void
-  /** They came back: these opened, and so many things they had asked for were finished, while they were away. */
-  back(opened: string[], finished: number): void
+  /** They came back, and so many things they had asked for were finished while they were away. */
+  back(finished: number): void
   /** Something that stood in the way may not any more. */
   poke(): void
   close(): void
@@ -57,48 +80,64 @@ export function openOpening({ waits, isUrgent, around, begun, begin, held, now =
   begun: () => Begun
   /** Says it, and tells for which of these. Undefined: it was not taken, and nothing was said. */
   begin: (ids: string[], back?: { finished: number }) => Promise<string[] | undefined>
-  /** A decision came and began no talk, for this reason. */
+  /** A decision waits and no talk was begun with it, for this reason. */
   held: (id: string, why: string) => void
   now?: () => number
 }): Opening {
-  /** Those that were there as Chief started are no news. */
-  const known = new Set(waits().map(({ id }) => id))
-  /** Those that no talk was begun for yet, since when. */
-  const fresh = new Map<string, number>()
+  /** What waits, since when. One that was put off, or never reached its agent, and waits again came up anew. */
+  const came = new Map<string, number>(waits().map(({ id }) => [id, begun().raised.has(id) ? 0 : now()]))
   let returned: { finished: number } | undefined
   let timer: NodeJS.Timeout | undefined
   let isBeginning = false, isClosed = false
 
+  /** What waits, in the order of the list: the first of them is the one that is named. */
+  const open = (): string[] => {
+    const ids = waits().map(({ id }) => id)
+    for (const id of came.keys()) if (!ids.includes(id)) came.delete(id)
+    for (const id of ids) if (!came.has(id)) came.set(id, now())
+    return ids
+  }
+  /** What became of it since it came up. */
+  const raised = (id: string): Raised | undefined => {
+    const was = begun().raised.get(id)
+    return was && was.at >= came.get(id)! ? was : undefined
+  }
+  /** From when on Chief may begin with it. */
+  const dueAt = (id: string): number => {
+    const was = raised(id)
+    if (returned && (!was || was.isMissed)) return 0
+    return was ? was.due : came.get(id)! + GATHER_MS
+  }
   const hold = (ids: string[]): Hold | undefined => {
     const { pro, quiet, locked, there, isTalking, endedAt } = around(), before = begun(), at = now()
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
-    // Said to an empty room it would count as asked, and they would never hear of it.
     if (!there) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (at < endedAt + AFTER_MS) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
-    if (at < before.busyUntil) return { why: 'they said later: nothing for an hour', until: before.busyUntil }
-    if (at < before.at + APART_MS && !ids.some(isUrgent)) return { why: 'Chief began a talk less than ten minutes ago', until: before.at + APART_MS }
+    if (at < before.until) return { why: 'they said not now', until: before.until }
+    if (at < before.at + APART_MS && !returned && !ids.some((id) => isUrgent(id) || raised(id)?.isTheirs)) return { why: 'Chief began a talk less than ten minutes ago', until: before.at + APART_MS }
     return undefined
   }
   const wait = (ms: number): void => {
     clearTimeout(timer)
     if (!isClosed) timer = setTimeout(() => { void attempt() }, Math.max(0, ms))
   }
+  const rest = (): void => { const all = open(); if (all.length) wait(Math.min(...all.map(dueAt)) - now()); else clearTimeout(timer) }
   const attempt = async (): Promise<void> => {
     if (isBeginning || isClosed) return
-    const open = new Set(waits().map(({ id }) => id)), { asked } = begun()
-    for (const id of fresh.keys()) if (!open.has(id) || asked.has(id)) fresh.delete(id)
-    // In the order of the list: the first of them is the one that is named.
-    const ids = waits().map(({ id }) => id).filter((id) => fresh.has(id))
-    if (!ids.length && !returned?.finished) return
-    const gathered = Math.min(...ids.map((id) => fresh.get(id)!)) + GATHER_MS
-    if (!returned && now() < gathered) return wait(gathered - now())
+    const all = open(), at = now()
+    if (!returned?.finished && !all.some((id) => dueAt(id) <= at)) {
+      returned = undefined
+      return rest()
+    }
+    // With the first of them goes all that came up meanwhile.
+    const ids = all.filter((id) => !raised(id) || dueAt(id) <= at)
     const no = hold(ids)
     if (no) {
       for (const id of ids) held(id, no.why)
-      return no.until === undefined ? undefined : wait(no.until - now())
+      return no.until === undefined ? undefined : wait(no.until - at)
     }
     isBeginning = true
     const told = await begin(ids, returned).catch(() => undefined)
@@ -107,23 +146,19 @@ export function openOpening({ waits, isUrgent, around, begun, begin, held, now =
       for (const id of ids) held(id, 'the Pro did not take it')
       return wait(AGAIN_MS)
     }
-    for (const id of told) fresh.delete(id)
     if (told.length === ids.length) returned = undefined
+    rest()
   }
+  // What waited as Chief started and was never brought is brought: to them it is news.
+  if (came.size) wait(BACK_MS)
 
   return {
-    changed() {
-      const news = waits().filter(({ id }) => !known.has(id))
-      for (const { id } of news) { known.add(id); fresh.set(id, now()) }
-      if (news.length) void attempt()
-    },
-    back(opened, finished) {
-      for (const id of opened) { known.add(id); if (!begun().asked.has(id)) fresh.set(id, now()) }
-      if (!fresh.size && !finished) return
+    changed() { void attempt() },
+    back(finished) {
       returned = { finished }
       void attempt()
     },
-    poke() { if (fresh.size || returned) wait(BACK_MS) },
+    poke() { if (returned || waits().length) wait(BACK_MS) },
     close() { isClosed = true; clearTimeout(timer) },
   }
 }
@@ -147,9 +182,14 @@ const DONE: Ways = {
   en: [(_, n) => `Welcome back. ${n === '1' ? 'One thing you asked for is' : `${upper(n)} things you asked for are`} done. Want to hear?`],
   vi: [(_, n) => `Về rồi à! ${upper(n === '1' ? 'một' : n)} việc đã nhờ xong rồi. Nghe không?`],
 }
+/** With what they know of, and that still waits. */
+const STILL: Ways = {
+  en: [(topic, n) => n === '1' ? `Back to ${topic}. Got a minute now?` : `Still ${n} things waiting, ${topic} first. Got a minute?`, (topic, n) => n === '1' ? `About ${topic} again. Good time?` : `${upper(n)} things still wait for you, ${topic} first. Good time?`],
+  vi: [(topic, n) => n === '1' ? `Vẫn còn chuyện ${topic}. Rảnh chưa?` : `Vẫn còn ${n} việc, ${topic} trước. Rảnh chưa?`, (topic, n) => n === '1' ? `Lại chuyện ${topic} đây. Nghe chút nhé?` : `${upper(n)} việc vẫn đang chờ, ${topic} trước. Nghe chút nhé?`],
+}
 /** The words it begins with. [times]: how often it has begun before, so that it is never the same twice in a row. */
-export function openingSaid(all: Waits[], { finished, isBack, times, tongue }: { finished?: number; isBack?: boolean; times: number; tongue: Tongue }): string {
-  const n = all.length, ways = n ? isBack ? BACK : n === 1 ? ONE : MANY : DONE, total = n || finished || 0
+export function openingSaid(all: Waits[], { finished, isBack, isAgain, times, tongue }: { finished?: number; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue }): string {
+  const n = all.length, ways = n ? isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY : DONE, total = n || finished || 0
   return ways[tongue][times % ways[tongue].length](n ? inWords(all[0].topic, tongue) : '', total === 1 ? '1' : count(total, tongue))
 }
 

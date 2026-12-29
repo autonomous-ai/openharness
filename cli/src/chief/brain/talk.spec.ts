@@ -683,10 +683,10 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     }
   })
 
-  it('nothing more is looked up after twelve', async () => {
+  it('nothing more is looked up after eight', async () => {
     mind = never()
     hear('how is the beta')
-    await pass(11_900)
+    await pass(7_900)
     expect(talk.turn()!.isLate).toBeUndefined()
     await pass(200)
     expect(talk.turn()!.isLate).toBe(true)
@@ -744,6 +744,15 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(last()).toMatchObject({ text: expect.stringMatching(WENT) })
     expect(last()).not.toHaveProperty('answers')
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said' })
+  })
+
+  it('at the very end, when it had looked, it asks which one they mean', async () => {
+    mind = (text, options) => { const all = searching(text, options); talk.turn()!.hasFound = true; return all }
+    hear('How far along is the print shop')
+    await pass(24_900)
+    expect(devices.clips).toEqual([])
+    await pass(200)
+    expect(last()!.text).toMatch(/\. I can't find that\. Which one do you mean\?$/)
   })
 
   it('says that it cannot think only at the very end, or when it failed twice', async () => {
@@ -1013,7 +1022,7 @@ describe('only what is meant to be heard is spoken', () => {
 describe('a yes that is hummed', () => {
   const label = { kind: 'design' as const, options: ['Keep the label in', 'Drop the label'], spoken: "The new print shows the short names either way. One correction: the label stays in. Did you mean for the label to go?", pick: 0, facts: [] }
 
-  it.each([['Mhmm.', 1, WENT], ['Mm-hmm', 1, WENT], ['Uh-huh.', 1, WENT], ['Yup', 1, WENT], ['ừ', 1, WENT_VI], ['Ừm.', 1, WENT_VI], ['ừa', 1, WENT_VI], ['Dạ', 1, WENT_VI], ['Uh-uh.', 0, WENT], ['Nah', 0, WENT]] as const)('"%s" is an answer to what was asked', async (words, option, said) => {
+  it.each([['Yup', 1, WENT], ['yeah', 1, WENT], ['ừ', 1, WENT_VI], ['ừa', 1, WENT_VI], ['Dạ', 1, WENT_VI], ['Nah', 0, WENT]] as const)('"%s" is an answer to what was asked', async (words, option, said) => {
     const d = open(site, 'Drop the label?', { ...label, yes: 1, no: 0 })
     await tap()
     expect((await say(words)).text).toMatch(said)
@@ -1022,11 +1031,25 @@ describe('a yes that is hummed', () => {
     expect(asked).toEqual([])
   })
 
+  // A hum may be anybody's in the room: it is a yes to "got a minute?" alone.
+  it.each([['Mhmm.', 1], ['Mm-hmm', 1], ['Uh-huh.', 1], ['Uh-uh.', 0]] as const)('"%s" is none: it is asked once more in a few words, and a second one is as if nobody had spoken', async (words, option) => {
+    const d = open(site, 'Drop the label?', { ...label, yes: 1, no: 0 })
+    await tap()
+    expect((await say(words)).text).toBe(`${label.options[option]}, yes?`)
+    expect(devices.sends).toEqual([])
+    const clips = devices.clips.length, ends = devices.ends
+    hear(words)
+    await devices.until(() => devices.ends > ends)
+    expect(devices.clips).toHaveLength(clips)
+    expect((await say('yes')).text).toMatch(WENT)
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: option })
+  })
+
   it('says one of the two back when nobody knows which a yes takes, and then the other', async () => {
     for (const more of [{}, { yes: 1, no: 0, spoken: 'The label stays in for tonight. Keep it, or drop it?' }]) {
       open(site, 'Drop the label?', { ...label, ...more })
       await tap()
-      expect(await say('Mhmm.')).toMatchObject({ text: 'Keep the label in, yes?' })
+      expect(await say('yes')).toMatchObject({ text: 'Keep the label in, yes?' })
       await tap()
       expect((await say('no')).text).toMatch(/^(?:Keep the label in|Drop the label), yes\?$/)
       await tap()
@@ -1034,7 +1057,7 @@ describe('a yes that is hummed', () => {
     }
     expect((await say('yes')).text).toBe('Keep the label in, yes?')
     expect((await say('no')).text).toBe('Drop the label, yes?')
-    expect((await say('mhm')).text).toMatch(WENT)
+    expect((await say('yeah')).text).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Drop the label\n/)
   })
 
@@ -1042,7 +1065,7 @@ describe('a yes that is hummed', () => {
     for (const [words, option] of [['drop it', 'Drop the label'], ['keep it in', 'Keep the label in'], ['drop it please', 'Drop the label']] as const) {
       open(site, 'Drop the label?', label)
       await tap()
-      await say('mhmm')
+      await say('yes')
       expect((await say(words)).text, words).toMatch(WENT)
       expect(devices.sends.at(-1)!.text).toMatch(new RegExp(`^${option}\\n`))
     }
@@ -1054,7 +1077,7 @@ describe('a yes that is hummed', () => {
     await tap()
     expect(await say('Trouble label on rock.')).toMatchObject({ text: 'Drop the label?' })
     expect(devices.sends).toEqual([])
-    expect((await say('Mhmm.')).text).toMatch(WENT)
+    expect((await say('Yup.')).text).toMatch(WENT)
     expect(devices.sends).toHaveLength(1)
     expect(devices.sends[0].text).toMatch(/^Drop the label\n/)
     expect(JSON.stringify([...devices.sends, ...decisions.all()])).not.toMatch(/trouble|rock/i)
@@ -1093,7 +1116,7 @@ describe('a yes that is hummed', () => {
   it('takes a hum after no question for no more than that', async () => {
     mind = () => 'Site is live since ten.'
     await say('how is Site')
-    for (const words of ['Mhmm.', 'ừm', 'dạ']) {
+    for (const words of ['Mhmm.', 'uh-huh', 'ừm']) {
       const ends = devices.ends
       hear(words)
       await devices.until(() => devices.ends > ends)
@@ -1243,7 +1266,7 @@ describe('a yes is to what Chief asked last', () => {
     await tap()
     mind = () => 'Which colour do you like better?'
     await say('hm, hard to say, they all look good')
-    for (const words of ['yes', 'no', 'mhmm']) {
+    for (const words of ['yes', 'no']) {
       expect(await say(words), words).toMatchObject({ text: 'Blue, White, or The old one?' })
       await say('hm, hard to say, they all look good')
     }

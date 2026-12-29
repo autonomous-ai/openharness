@@ -537,7 +537,7 @@ class Day:
     # ---- all of it rests, and a plain talk and a plain note still work ----
     def rest(self):
         self.held = True
-        self.loud = 0
+        self.loud = self.noise = 0
         for _ in range(60):
             self.run(self.t + 3000)
             if self.locked:

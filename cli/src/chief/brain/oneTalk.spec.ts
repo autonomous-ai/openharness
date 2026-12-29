@@ -55,8 +55,14 @@ beforeEach(async () => {
   await start()
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
-/** These were there before: Chief begins no talk for them. */
-const there = async (...topics: string[]): Promise<Decision[]> => { await talk.close(); const all = topics.map((topic) => waits(topic)); await start(); return all }
+/** These were there before, and Chief had just begun a talk with them: for an hour it begins none. */
+const there = async (...topics: string[]): Promise<Decision[]> => {
+  await talk.close()
+  const all = topics.map((topic) => waits(topic))
+  new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', over: true, began: all.map(({ id }) => id) })
+  await start()
+  return all
+}
 
 describe('they begin', () => {
   it('with a tap: Chief says nothing, and brings the first that waits when they say nothing', async () => {
@@ -133,7 +139,7 @@ describe('Chief begins', () => {
     expect([...steps.values()].filter((one) => ['heard', 'said', 'sent'].includes(one.kind)).every((one) => one.talk === conversation.id)).toBe(true)
   })
 
-  it.each(["I'm in a meeting", 'Not now, later.', 'later', 'no', 'not now', 'busy', 'để sau nhé'])('and "%s" is nothing for an hour, no answer never again for that one', async (words) => {
+  it.each(["I'm in a meeting", 'Not now, later.', 'later', 'no', 'not now', 'busy', 'để sau nhé'])('and "%s" is nothing for an hour: then it comes with that one again, by itself', async (words) => {
     waits('Phone prices')
     await pass(20_100)
     expect(await say(words)).toMatch(/^(?:Okay, later\.|Ừ, để sau nhé\.)$/)
@@ -145,24 +151,62 @@ describe('Chief begins', () => {
     waits('Button edges')
     await pass(50 * 60_000)
     expect(devices.clips).toHaveLength(2)
-    expect([...steps.values()].filter((one) => one.kind === 'held').at(-1)).toMatchObject({ code: ['they said later: nothing for an hour'] })
+    expect([...steps.values()].filter((one) => one.kind === 'held').at(-1)).toMatchObject({ code: ['they said not now'] })
     await pass(11 * 60_000)
-    expect(last()).toMatch(/button edges/i)
-    talk.line({ over: 'silence' })
-    await pass(3 * 60 * 60_000)
+    expect(last()).toMatch(/phone prices/i)
     expect(devices.clips).toHaveLength(3)
   })
 
-  it('and "one second" is no hour: "Sure.", and the talk is over', async () => {
-    for (const words of ['one second', 'hold on', 'five minutes', 'chờ chút']) {
-      waits('Phone prices')
-      await pass(20_100)
-      expect(await say(words), words).toMatch(/^(?:Sure|Ừ nhé)\.$/)
-      expect(devices.clips.at(-1), words).toHaveProperty('ends', true)
-      expect(devices.sends).toEqual([])
-      talk.line({ over: 'end' })
-      await pass(3 * 60 * 60_000)
-    }
+  it.each([['one second', 2], ['hold on', 2], ['five minutes', 5], ['chờ chút', 2]] as const)('and "%s" is no hour: "Sure.", and it comes back after %i minutes', async (words, minutes) => {
+    const phone = waits('Phone prices')
+    await pass(20_100)
+    expect(await say(words)).toMatch(/^(?:Sure|Ừ nhé)\.$/)
+    expect(devices.clips.at(-1)).toHaveProperty('ends', true)
+    expect(devices.sends).toEqual([])
+    talk.line({ over: 'end' })
+    await pass(minutes * 60_000 - 5_000)
+    expect(devices.clips).toHaveLength(2)
+    await pass(10_000)
+    expect(last()).toMatch(/phone prices/i)
+    expect(await say('yes')).toBe(phone.spoken)
+  })
+
+  it('and when nobody answers it comes again: as they come back, else after an hour, and after two', async () => {
+    const phone = waits('Phone prices')
+    await pass(20_100)
+    talk.line({ over: 'silence' })
+    await pass(15 * 60_000)
+    expect(devices.clips).toHaveLength(1)
+    const at = new Date().toISOString()
+    reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 16 * 60_000).toISOString() })
+    await pass(5_000)
+    expect(last()).toMatch(/^(?:Welcome back|There you are)\. .*phone prices/i)
+    talk.line({ over: 'silence' })
+    // They work on something else at their desk.
+    reader.goes({ there: false, since: at, lastWord: new Date(Date.now() + 90 * 60_000).toISOString() })
+    await pass(2 * 60 * 60_000 - 60_000)
+    expect(devices.clips).toHaveLength(2)
+    await pass(2 * 60_000)
+    expect(last()).toMatch(/^(?:Back to|About) (?:the )?phone prices/)
+    expect([...steps.values()].filter((one) => one.kind === 'conversation').at(-1)).toMatchObject({ code: ['a decision still waited'] })
+    expect(await say('yes')).toBe(phone.spoken)
+    expect(await say('yes')).toMatch(WENT)
+    talk.line({ over: 'silence' })
+    await pass(24 * 60 * 60_000)
+    expect(devices.clips).toHaveLength(5)
+  })
+
+  it('and not a minute after a talk with what they heard in it and left', async () => {
+    talk.line({ touch: 'talk' })
+    const phone = waits('Phone prices')
+    talk.line({ nothing: true })
+    await pass(50)
+    expect(last()).toBe(phone.spoken)
+    talk.line({ over: 'silence' })
+    await pass(50 * 60_000)
+    expect(devices.clips).toHaveLength(1)
+    await pass(11 * 60_000)
+    expect(last()).toMatch(/phone prices/i)
   })
 
   it('as they come back to something new, once', async () => {
@@ -194,7 +238,7 @@ describe('Chief begins', () => {
     const pieces = devices.pieces.length
     // Where code cannot tell, the model does, and no "one moment" is said before it has.
     mind = () => '<say></say>'
-    for (const words of ['Right here. On your desk. It is', "It's 25 degrees. Overcast today.", 'the blue ones are over there, Peter']) {
+    for (const words of ['Over there. By the plants. That is', "Light rain today, and eighteen degrees.", 'the blue ones are over there, Peter']) {
       const missed = devices.missed
       expect(await say(words), words).toBe('')
       expect(devices.missed, words).toBe(missed + 1)
@@ -294,13 +338,13 @@ describe('what waits', () => {
     expect(await say("What's going on?")).toMatch(/^Two wait for you: (?:the )?button edges and (?:the )?shop colours\. The page went live this morning\.$/)
     talk.line({ touch: 'next', decision: button.id })
     await pass(50)
-    mind = () => '<say>[calm] The restart can wait; the recording is more important right now.</say>'
+    mind = () => '<say>[calm] The arms can wait; I would rather see the colours first.</say>'
     const models = asked.length
-    expect(await say("I'm not really sure. Let's skip this for now.")).toMatch(/^Okay, it stays in the list\. One more: (?:the )?shop colours\.$/)
+    expect(await say("Hm, hard to say. Skip that one for now.")).toMatch(/^Okay, it stays in the list\. One more: (?:the )?shop colours\.$/)
     expect(decisions.open().map((d) => d.id)).toEqual([button.id, shop.id])
     // Again is what was said last, word for word, however they ask for it.
     const before = last()
-    for (const words of ['What was said? What did you say?', "Sorry, I didn't catch that.", 'say it again', 'nói gì vậy']) expect(await say(words), words).toBe(before)
+    for (const words of ['Come again? What was that?', "Sorry, I didn't catch that.", 'say it again', 'nói gì vậy']) expect(await say(words), words).toBe(before)
     expect(asked).toHaveLength(models)
     expect(devices.sends).toEqual([])
   })
@@ -437,7 +481,7 @@ describe('which of what waits', () => {
   })
 })
 
-describe('the model never puts a decision in its own words (a walk on the real one, 14:05)', () => {
+describe('the model never puts a decision in its own words', () => {
   const team = (): Decision[] => [
     waits('Shop door key', { question: 'Add the key to the shop door tonight?', options: ['Add it tonight', 'Leave it for now'], spoken: 'The shop door needs its key. Add it tonight?' }),
     waits('Welcome letter', { question: 'Send the welcome letter as written?', options: ['Send it as written', 'Wait'], spoken: 'The welcome letter is written. Send it as it is?' }),
@@ -447,10 +491,23 @@ describe('the model never puts a decision in its own words (a walk on the real o
 
   it('what its answer comes near is put whole, by code, and a yes is to that', async () => {
     const [key] = await begin()
-    mind = () => '<say>[cheerful] Mail is done with the letters. Can you add the key tonight?</say>'
-    expect(await say('how is Mail')).toBe(`Mail is done with the letters. ${key.spoken}`)
+    mind = () => '<say>[cheerful] Can you add the key tonight?</say>'
+    expect(await say('how is the shop door')).toBe(key.spoken)
     expect(await say('yes')).toMatch(WENT)
     expect(devices.sends).toMatchObject([{ agentId: key.agent, text: expect.stringMatching(/^Yes|^Add it tonight/) }])
+  })
+
+  it('and a question of theirs is answered, never met with one that they did not bring up', async () => {
+    await begin()
+    const wrote = ['<say>[curious] Add the key tonight, or leave it for now?</say>', '<say>[cheerful] Four.</say>']
+    mind = () => wrote.shift()!
+    expect(await say("How many days are in May?")).toBe('Four.')
+    expect(asked[1]).toContain('Answer only what they asked: "How many days are in May?"')
+    // What it said beside that is said.
+    mind = () => '<say>[cheerful] Mail is done with the letters. Can you add the key tonight?</say>'
+    expect(await say('how is Mail')).toBe('Mail is done with the letters.')
+    expect(await say('okay')).not.toMatch(WENT)
+    expect(devices.sends).toEqual([])
   })
 
   it('what would you do, and do that, with none before them: the first of what was named is put, never "say it once more"', async () => {
@@ -604,6 +661,25 @@ describe('the talk', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it('waits for the rest of what a pause cut in the middle, and hears it as one', async () => {
+    talk.line({ touch: 'talk' })
+    mind = () => '<say>[happy] Three to one, by its last word.</say>'
+    const hears = async (...parts: string[]): Promise<string> => { let said = ''; for (const part of parts) said = await say(part); return said }
+    expect(await hears('What is the state of', 'the print shop')).toBe('Three to one, by its last word.')
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain('They said: "What is the state of the print shop"')
+    expect(await hears('tell Docs to', 'wait until tomorrow')).toMatch(/Docs/)
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Wait until tomorrow\./) }])
+    // Nothing is done on the half of it, and with nothing after it nothing is said; the time to speak begins anew.
+    const [ends, missed, clips] = [devices.ends, devices.missed, devices.clips.length]
+    for (const words of ['how about the', 'I want', 'can you ask', 'hỏi thằng', 'cái vụ']) { expect(await say(words), words).toBe(''); await pass(13_000) }
+    expect([devices.ends - ends, devices.missed - missed, devices.clips.length - clips]).toEqual([5, 0, 0])
+    expect(devices.sends).toHaveLength(1)
+    // What takes it back is that, and not its end.
+    expect(await hears('tell Docs to', 'never mind')).toBe('')
+    expect(devices.sends).toHaveLength(1)
+  })
+
   it('that is over has no question before them: an answer to it is no answer any more, and it is put to them again', async () => {
     const [phone] = await there('Phone prices', 'Button edges')
     for (const [over, words] of [['silence', 'yes'], ['tap', 'no'], ['end', 'yes, do it']] as const) {
@@ -699,7 +775,7 @@ describe('"leave it", to a question that offers just that', () => {
     const [prices] = await there('Phone prices')
     talk.line({ touch: 'next', decision: prices.id })
     await pass(50)
-    expect(await say("I'm not really sure. Let's skip this for now.")).toContain('stays in the list')
+    expect(await say("Hm, hard to say. Skip that one for now.")).toContain('stays in the list')
     expect([devices.sends.length, decisions.get(prices.id)!.how]).toEqual([0, undefined])
   })
 })

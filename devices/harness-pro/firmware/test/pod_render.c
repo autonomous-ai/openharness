@@ -131,15 +131,17 @@ static void note(const char *screen, const char *id)
 static void decisions(const char *screen)
 {
     static const struct { const char *topic, *agent; } ROWS[] = {
-        {"Camera prices", "lamp arm"}, {"Lamp arm length", "Mac 2 design"}, {"Mac 2 login", "desktop"}, {"Refund for March", "billing"},
-        {"Release 1.4 today", "firmware-pro"}, {"Hotel in Da Nang", "travel"}, {"Kitchen quote", "home"}, {"Logo colours", "website"},
-        {"Test phone broken", "mobile-ci"}, {"New API key", "backend"}, {"Data for training", "chief-train"}, {"Contract with Vinh", "legal"},
-        {"Office chairs", "home"}, {"Photo for the page", "landing"}, {"Which bank", "billing"}, {"Old servers off", "infra"},
-        {"Beta testers", "mobile"}, {"Name of the lamp", "Mac 2 design"}, {"Price in Europe", "lamp arm"}, {"Backups to delete", "infra"}},
-      LONG[] = {{"Kitchen renovation contractor deposit", "home-renovation-planning-2026"}, {"Sign the supplier agreement before Friday", "lamp-arm-sourcing-and-quality"},
-        {"Internationalisation", "a"}, {"Move the whole team to the new plan", "accounts-and-billing"}, {"OK?", "desktop"}},
-      VIET[] = {{"Gi\u00e1 camera an ninh", "c\u00e1nh tay \u0111\u00e8n"}, {"\u0110\u1eb7t ph\u00f2ng \u0110\u00e0 N\u1eb5ng", "chuy\u1ebfn \u0111i"},
-        {"H\u1ee3p \u0111\u1ed3ng v\u1edbi anh Vinh", "ph\u00e1p l\u00fd"}, {"M\u00e0u s\u01a1n nh\u00e0 b\u1ebfp", "s\u1eeda nh\u00e0"}, {"Tr\u1ea3 l\u1ea1i ti\u1ec1n th\u00e1ng Ba", "k\u1ebf to\u00e1n"}};
+        {"Open the beta", "site"}, {"Old or new video", "docs"}, {"Price in Europe", "shop"}, {"Refund for March", "billing"},
+        {"Release 1.4 today", "mobile"}, {"Printer contract", "legal"}, {"Name of the app", "brand"}, {"Blue or green", "site"},
+        {"Old backups", "infra"}, {"Answer a review", "support"}, {"Free plan limits", "shop"}, {"Who gets access", "backend"},
+        {"French or Spanish", "docs"}, {"Longer trial", "billing"}, {"New icon", "brand"}, {"Test on tablets", "mobile"},
+        {"Terms of the raffle", "legal"}, {"Two or three columns", "site"}, {"Old servers off", "infra"}, {"Weekly report", "support"}},
+      LONG[] = {{"Office printer contract for two more years", "contracts-and-office-supplies-2026"},
+        {"Send the new price list before Friday", "prices-and-offers-for-shops-in-europe"}, {"Internationalisation", "a"},
+        {"Move the whole site to the new plan", "accounts-and-billing"}, {"OK?", "site"}},
+      VIET[] = {{"M\u1edf b\u1ea3n th\u1eed", "trang web"}, {"Gi\u00e1 b\u00e1n \u1edf ch\u00e2u \u00c2u", "c\u1eeda h\u00e0ng"},
+        {"H\u1ee3p \u0111\u1ed3ng m\u00e1y in", "ph\u00e1p l\u00fd"}, {"T\u00ean c\u1ee7a \u1ee9ng d\u1ee5ng", "th\u01b0\u01a1ng hi\u1ec7u"},
+        {"Tr\u1ea3 l\u1ea1i ti\u1ec1n th\u00e1ng Ba", "k\u1ebf to\u00e1n"}};
     decisions_t *l = &M.decisions;
     const bool vi = has(screen, ":viet"), big = has(screen, ":long");
     int n = has(screen, ":none") ? 0 : has(screen, ":1") ? 1 : has(screen, ":3") ? 3 : has(screen, ":6") ? 6 : has(screen, ":49") ? 49 : vi || big ? 5 : 20;

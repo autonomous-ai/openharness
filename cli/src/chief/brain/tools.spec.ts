@@ -102,16 +102,15 @@ describe('who may use what', () => {
 })
 
 describe('looking things up for one answer', () => {
-  const NOW = 'Answer now with what you have, and say in a few words what you have not seen.'
+  const NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and ask which one they mean.'
 
-  it('ends with the third look, and a fourth is told the same (the owner asked for the token limit, and it searched 45 times)', async () => {
+  it('ends with the second look, and a third is told the same (the owner asked for the token limit, and it searched 45 times)', async () => {
     reader.write(site, 'agent', 'The limit of the letters is 2,000 people.')
-    saying("How's the token limit? Are we at risk?")
+    saying("How are the token limits? Will they last?")
     expect((await use('talk', 'search', { words: 'token limit' })).text).not.toContain(NOW)
-    expect((await use('talk', 'read_agent', { agent: 'Site' })).text).not.toContain(NOW)
-    const third = await use('talk', 'search', { words: 'limit' })
-    expect(third.refused).toBe(false)
-    expect(third.text).toMatch(/2,000 people\.\n\nAnswer now with what you have/)
+    const second = await use('talk', 'search', { words: 'limit' })
+    expect(second.refused).toBe(false)
+    expect(second.text).toMatch(/2,000 people\.\n\nAnswer now with what you have/)
     for (const [name, args] of [['search', { words: 'quota' }], ['read_agent', { agent: 'Docs' }]] as const) expect(await use('talk', name, args)).toEqual({ text: NOW, refused: true })
     // What they say next is another answer.
     saying('and what is Docs doing')
@@ -120,9 +119,10 @@ describe('looking things up for one answer', () => {
 
   it('answers the same look twice with that it has it already, whatever the order of its words', async () => {
     reader.write(site, 'agent', 'Token limits reset on Friday.')
-    saying("How's the token limit? Are we at risk?")
+    saying("How are the token limits? Will they last?")
     await use('talk', 'search', { words: 'token limit' })
     for (const words of ['token limit', 'limit token', 'Tokens, limits']) expect(await use('talk', 'search', { words })).toEqual({ text: `You have that already. ${NOW}`, refused: true })
+    saying('and what is Site doing')
     await use('talk', 'read_agent', { agent: 'Site' })
     expect(await use('talk', 'read_agent', { agent: 'site', limit: 12 })).toMatchObject({ refused: true })
     // Further back is not the same.
@@ -130,7 +130,7 @@ describe('looking things up for one answer', () => {
   })
 
   it('is over once the answer is late, and binds Think in nothing', async () => {
-    saying("How's the token limit? Are we at risk?", { isLate: true })
+    saying("How are the token limits? Will they last?", { isLate: true })
     expect(await use('talk', 'search', { words: 'token' })).toEqual({ text: NOW, refused: true })
     for (let i = 0; i < 6; i++) expect((await use('think', 'search', { words: 'token' })).text).not.toContain(NOW)
   })

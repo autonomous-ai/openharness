@@ -41,7 +41,8 @@ export interface RecordingLevel { peak: number; rms: number; clip: number; heard
  *  spoken (VoiceStream, #5666). */
 export interface VoiceRecording {
   push(chunk: Buffer): void
-  finish(): Promise<string>
+  /** [isVoice]: the dial's own ear heard somebody in it. */
+  finish(isVoice?: boolean): Promise<string>
   abort(): void
   level(): RecordingLevel
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined

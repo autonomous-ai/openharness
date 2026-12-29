@@ -36,7 +36,7 @@ import { SerialLink, findDialPort, serialPortName } from './serial.js'
 import { PortAccessError } from './portAccess.js'
 import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrary.js'
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
-import { CHIEF, isHum, type ChiefDesk, type ChiefPro } from './chiefPro.js'
+import { CHIEF, isLetter, type ChiefDesk, type ChiefPro } from './chiefPro.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { VOICE_MAX_MS } from '../lib/voiceOpen.js'
 import { dialText, noticeSummary } from './dialText.js'
@@ -3041,7 +3041,7 @@ export class CableSession {
       talking: () => this.voice ? (this.voice.chief ? 'chief' : 'agent') : this.agentNotes > 0 ? 'agent' : undefined,
       words: () => {
         const words = this.voice?.chief ? this.voiceSegments?.soFar?.() : undefined
-        return words && isHum(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
+        return words && isLetter(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
       },
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       log: (line) => this.log(`cable: ${line}`),
@@ -3650,6 +3650,7 @@ export class CableSession {
     this.voice = null
     // Words that are known already are told now, but behind those of a note before it.
     if (note && !note.before) note.known = chief?.ended()
+    const isVoice = note !== undefined && chief?.hasVoice === true
     const refusal = this.voiceRefusal?.generation === generation ? this.voiceRefusal : undefined
     this.voiceRefusal = undefined
     if (refusal) {
@@ -3703,7 +3704,7 @@ export class CableSession {
     this.log(`cable: voice ${seconds.toFixed(1)}s (${Math.round(turn.bytes / 1024)} KB) → stt`)
 
     // Numbers only: how many segments went up while the person talked, and how long Done waited for the rest.
-    const finished = segments.finish().finally(() => {
+    const finished = segments.finish(isVoice).finally(() => {
       const { segments: uploaded, early, retries } = segments.counts()
       this.log(`cable: voice segments=${uploaded} early=${early} retries=${retries} ` +
         `tail=${Math.round(performance.now() - arrived)}ms`)
@@ -3749,7 +3750,7 @@ export class CableSession {
       this.log(`cable: voice retry · ${again.end === 'answered' ? `transcript=${transcript.length}` : again.end}`)
       if (!current()) return
     }
-    if (note && isHum(transcript) && !level.heard) transcript = ''
+    if (note && isLetter(transcript) && !level.heard) transcript = ''
     if (!transcript) {
       // Speech with no word in the transcript is the transcriber's miss (language, noise, clipping), not a press with
       // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).

@@ -198,13 +198,90 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await until('Chief to begin with the new one', () => it.pro.talks.length === 2 || null, 60_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(/later|okay/i)
-    expect(it.pro.waiting, 'put off: the talk, not what waits').toBe(2)
+    // Put off: the talk, not what waits.
+    await it.pro.light(2, 30_000)
     it.later(30 * MINUTE)
     it.pro.swipe('light')
     await it.says(site, MAC.words)
     await sleep(35_000)
     expect(it.pro.talks, 'begun within the hour').toHaveLength(2)
   }, { clock: true, ms: 400_000 })
+
+  // Four ways to be a nuisance (the lead, 2026-12-29): twice for one thing within the hour, over their words or right after "sent", with the
+  // question itself in place of a "got a minute?", and more than once in ten minutes.
+  const begun = (it: ChiefWorld): number => it.pro.talks.filter(({ by }) => by === 'chief').length
+  story('Chief begins once in an hour for the same thing, whatever becomes of Harness and of the clock meanwhile', async (it) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.swipe('light')
+    await it.says(site, PHONE.words)
+    await until('Chief to begin', () => begun(it) === 1 || null, 60_000, 50)
+    await until('the talk to be over', () => it.pro.talks[0].over, 40_000, 50)
+    const again = async (what: string, ms = 32_000) => {
+      it.pro.swipe('decisions')
+      await sleep(ms)
+      expect(begun(it), what).toBe(1)
+    }
+    await it.daemon.stop()
+    await it.daemon.start()
+    await it.reconnect()
+    await it.pro.light(1, 60_000)
+    await again('begun again after a restart', 60_000)
+    it.later(-40 * MINUTE)
+    await again('begun again with the clock set back')
+    it.later(75 * MINUTE)
+    await again('begun again after thirty-five minutes')
+  }, { clock: true, ms: 420_000 })
+
+  story('after “later” Chief comes back in an hour or more, once, and asks for a minute before it asks anything else', async (it) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.swipe('light')
+    await it.says(site, PHONE.words)
+    await until('Chief to begin', () => begun(it) === 1 || null, 60_000, 50)
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+    expect(await goesOn(it, 'Not now, later.')).toMatch(/later|okay/i)
+    await until('the talk to be over', () => it.pro.talks.at(-1)!.over, 40_000, 50)
+    it.later(50 * MINUTE)
+    it.pro.swipe('decisions')
+    await sleep(30_000)
+    expect(begun(it), 'begun within the hour').toBe(1)
+    it.later(20 * MINUTE)
+    it.pro.swipe('light')
+    await until('Chief to begin once more', () => begun(it) === 2 || null, 90_000, 50)
+    const text = it.pro.heard.at(-1)!.text
+    expect(text).toMatch(/\?/)
+    expect(text, 'the question itself').not.toContain('Put them up today?')
+    await until('the talk to be over', () => it.pro.talks.at(-1)!.over, 40_000, 50)
+    // Nobody answered: not again in the next ten minutes.
+    it.later(9 * MINUTE)
+    it.pro.swipe('decisions')
+    await sleep(30_000)
+    expect(begun(it), 'begun in ten minutes').toBe(2)
+  }, { clock: true, ms: 420_000 })
+
+  story('Chief begins nothing over their words, nor for a minute after a talk in which something was sent', async (it, mind) => {
+    const [site, shop] = [await it.agent('site'), await it.agent('shop')]
+    await it.plug()
+    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
+    it.pro.swipe('light')
+    await it.says(site, PHONE.words)
+    await it.pro.light(1)
+    await hears(it, () => it.pro.tap())
+    // Another begins to wait as they answer the first.
+    await it.says(shop, BUTTON.words)
+    expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
+    const sent = Date.now()
+    it.pro.press()
+    await sleep(6_000)
+    expect(it.pro.refused, 'said into their words').toEqual([])
+    it.pro.release()
+    await until('the talk to be over', () => it.pro.talk === null || null, 60_000, 50)
+    const over = it.pro.talks.at(-1)!.overAt!
+    await until('Chief to begin for the other', () => begun(it) === 1 || null, 150_000, 50)
+    expect(it.pro.talks.at(-1)!.at - over, 'after the talk').toBeGreaterThan(59_000)
+    expect(it.pro.talks.at(-1)!.at - sent).toBeGreaterThan(60_000)
+  }, { ms: 420_000 })
 
   story('an office: two people talk near the open microphone; no answer, nothing sent, and the twenty seconds run on', async (it, mind) => {
     const site = await it.agent('site')
@@ -287,8 +364,11 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       if (isLocked) await it.lock(true)
       // Heard of before the time passes.
       await sleep(2_000)
+      // The agent ends its turn as they are gone: it has its words a moment before the clock moves, as it waits for them by that clock.
+      const asked = asks(BUTTON.words)
+      await sleep(60)
       it.later(12 * MINUTE)
-      await asks(BUTTON.words)
+      await asked
       await it.pro.light(1)
       await sleep(25_000)
       expect(it.pro.heard, 'said while nobody was there').toEqual([])

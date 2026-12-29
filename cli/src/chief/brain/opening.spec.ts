@@ -1,29 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BUSY_MS, busyUntil, isBusy, isWait, openingSaid, openOpening, wantsIt, type Around, type Begun, type Opening } from './opening.js'
+import { busyUntil, isBusy, isNear, isWait, openingSaid, openOpening, restMs, wantsIt, type Around, type Opening, type Raised } from './opening.js'
 import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
-let open: string[], around: Around, begun: { asked: Set<string>; at: number; busyUntil: number; times: number }
+let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number }
 let urgent: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
-const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id], agent: id }))
+const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
+const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (): Opening => opening = openOpening({
-  waits, isUrgent: (id) => urgent.has(id), around: () => around, begun: () => begun as Begun,
+  waits, isUrgent: (id) => urgent.has(id), around: () => around, begun: () => begun,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
-    begun = { ...begun, asked: new Set([...begun.asked, ...ids]), at: Date.now(), times: begun.times + 1 }
+    for (const id of ids) { const times = (begun.raised.get(id)?.times ?? 0) + 1; begun.raised.set(id, { times, at: Date.now(), due: Date.now() + restMs(times), isMissed: true }) }
+    begun = { ...begun, at: Date.now(), times: begun.times + 1 }
     return ids
   },
   held: (id, why) => { held.push(`${id}: ${why}`) },
 })
 const opens = (id: string): void => { open.push(id); opening.changed() }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+/** They said something to it: it was no empty room. */
+const answered = (id: string, more: Partial<Raised> = {}): void => { begun.raised.set(id, { ...begun.raised.get(id)!, isMissed: undefined, ...more }) }
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   open = []
   around = { pro: true, quiet: false, locked: false, there: true, isTalking: false, endedAt: 0 }
-  begun = { asked: new Set(), at: 0, busyUntil: 0, times: 0 }
+  begun = { raised: new Map(), at: 0, until: 0, times: 0 }
   urgent = new Set()
   said = []
   held = []
@@ -33,30 +37,70 @@ beforeEach(() => {
 afterEach(() => { opening.close(); vi.useRealTimers() })
 
 describe('Chief begins a talk', () => {
-  it('as a decision opens, once for all that open within twenty seconds, and never again for those', async () => {
+  it('as a decision opens, once for all that open within twenty seconds', async () => {
     opens('a')
     await pass(15_000)
     expect(said).toEqual([])
     opens('b')
     await pass(5_100)
     expect(said).toEqual([{ ids: ['a', 'b'] }])
-    await pass(60 * 60_000)
+    await pass(59 * MINUTE)
     opening.poke()
-    await pass(60 * 60_000)
+    await pass(30_000)
     expect(said).toHaveLength(1)
   })
 
-  it('for none that was there as Chief started, and for none that was over before', async () => {
-    opening.close()
-    open = ['a']
-    start()
+  it('again for what still waits, after an hour, then two, then four, and not when it is settled', async () => {
+    opens('a')
+    await pass(20_100)
+    answered('a')
+    const times = [Date.now()]
+    for (let i = 0; i < 8 * 60; i++) { await pass(MINUTE); if (said.length > times.length) times.push(Date.now()) }
+    expect(times.slice(1).map((at, i) => Math.round((at - times[i]) / HOUR))).toEqual([1, 2, 4])
+    open = []
     opening.changed()
+    await pass(48 * HOUR)
+    expect(said).toHaveLength(4)
+  })
+
+  it('with what waited as Chief started and was never brought, and not with what was', async () => {
+    opening.close()
+    open = ['a', 'b']
+    begun.raised.set('b', { times: 1, at: Date.now() - MINUTE, due: Date.now() + 59 * MINUTE })
+    start()
+    await pass(20_100)
+    expect(said).toEqual([{ ids: ['a'] }])
+    await pass(59 * MINUTE)
+    expect(said).toEqual([{ ids: ['a'] }, { ids: ['b'] }])
+  })
+
+  it('not for one that was over before', async () => {
     opens('b')
     await pass(10_000)
-    open = ['a']
+    open = []
     opening.changed()
-    await pass(60_000)
+    await pass(MINUTE)
     expect(said).toEqual([])
+  })
+
+  it('at the time they said, also when that is sooner than ten minutes, and anew with one that was put off and is back', async () => {
+    opens('a')
+    await pass(20_100)
+    answered('a', { due: Date.now() + 2 * MINUTE, isTheirs: true })
+    begun.until = Date.now() + 2 * MINUTE
+    around.endedAt = Date.now()
+    opening.poke()
+    await pass(2 * MINUTE - 1_000)
+    expect(said).toHaveLength(1)
+    await pass(2_000)
+    expect(said).toHaveLength(2)
+    answered('a')
+    open = []
+    opening.changed()
+    await pass(3 * HOUR)
+    opens('a')
+    await pass(20_100)
+    expect(said).toHaveLength(3)
   })
 
   it.each([
@@ -76,7 +120,7 @@ describe('Chief begins a talk', () => {
     expect(said).toEqual([{ ids: ['a'] }])
   })
 
-  it('not within a minute of a talk, nor twice in ten minutes unless it is urgent, nor for an hour after "later"', async () => {
+  it('not within a minute of a talk, nor twice in ten minutes unless it is urgent, nor before they want one', async () => {
     around.endedAt = Date.now()
     opens('a')
     await pass(59_000)
@@ -84,21 +128,21 @@ describe('Chief begins a talk', () => {
     await pass(1_100)
     expect(said).toHaveLength(1)
     opens('b')
-    await pass(9 * 60_000)
+    await pass(9 * MINUTE)
     expect(said).toHaveLength(1)
     expect(held.at(-1)).toBe('b: Chief began a talk less than ten minutes ago')
-    await pass(60_000)
+    await pass(MINUTE)
     expect(said).toHaveLength(2)
     urgent.add('c')
     opens('c')
     await pass(20_100)
     expect(said).toHaveLength(3)
-    begun.busyUntil = Date.now() + BUSY_MS
-    topics.d = 'Launch mail'
+    begun.until = Date.now() + 30 * MINUTE
     urgent.add('d')
     opens('d')
-    await pass(BUSY_MS - 1_000)
+    await pass(30 * MINUTE - 1_000)
     expect(said).toHaveLength(3)
+    expect(held.at(-1)).toBe('d: they said not now')
     await pass(2_000)
     expect(said).toHaveLength(4)
   })
@@ -113,22 +157,31 @@ describe('Chief begins a talk', () => {
     expect(said).toEqual([{ ids: ['a'] }])
   })
 
-  it('as they come back to something new, at once, and not when nothing came up', async () => {
-    opening.back([], 0)
+  it('as they come back: at once, with what is new and what nobody had answered, and not when nothing waits', async () => {
+    opening.back(0)
     await pass(1_000)
     expect(said).toEqual([])
-    around.pro = false
     opens('a')
+    await pass(20_100)
     opens('b')
-    await pass(30_000)
-    around.pro = true
-    opening.back(['a', 'b'], 1)
+    await pass(5 * MINUTE)
+    opening.back(1)
     await pass(10)
-    expect(said).toEqual([{ ids: ['a', 'b'], back: { finished: 1 } }])
-    begun.at = 0
-    opening.back(['a'], 2)
+    expect(said).toEqual([{ ids: ['a'] }, { ids: ['a', 'b'], back: { finished: 1 } }])
+    // What they had heard waits for its hour: they know of it.
+    answered('a')
+    answered('b')
+    opening.back(0)
+    await pass(MINUTE)
+    expect(said).toHaveLength(2)
+    opening.back(2)
     await pass(10)
-    expect(said[1]).toEqual({ ids: [], back: { finished: 2 } })
+    expect(said[2]).toEqual({ ids: [], back: { finished: 2 } })
+  })
+
+  it('to somebody who did something at a computer of theirs within the hour, whatever else they do since', () => {
+    const at = Date.now(), ago = (ms: number) => ({ there: false, lastWord: new Date(at - ms).toISOString() })
+    expect([ago(11 * MINUTE), ago(59 * MINUTE), ago(61 * MINUTE), { there: false, lastWord: '' }, { there: true, lastWord: '' }].map((one) => isNear(one, at))).toEqual([true, true, false, false, true])
   })
 })
 

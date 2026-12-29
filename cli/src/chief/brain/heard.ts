@@ -42,6 +42,8 @@ const HUM_NO = /^\W*(?:n?uh+-uh+|unh+-unh+|mm+-mm+)\W*$/iu
 const IS_HUM = whole(HUM_YES)
 /** It says yes or no with no word: an answer after a question, and nothing at all after anything else. */
 export const isHum = (text: string): boolean => IS_HUM.test(plain(text)) || HUM_NO.test(text)
+/** One with no word in it at all, which may be anybody's in the room: "Mhmm.", "uh-huh", "uh-uh". "Ừ" and "dạ" are words. */
+export const isBareHum = (text: string): boolean => isHum(text) && !/^(?:ừ+|ừa|dạ)$/u.test(plain(text))
 /** A sound, not a turn: nobody expects an answer to it. */
 export const isNoise = (text: string): boolean => !isHum(text) && plain(text).split(' ').every((word) => !word || SOUNDS.has(word))
 
@@ -611,10 +613,22 @@ export const asksStuck = (text: string): boolean => isQuestion(text) && STUCK.te
 
 /** "Did you see the match?": of what a person saw or did, which Chief never did. */
 export const asksAPerson = (words: string): boolean => /^(?:(?:hey|so|and|oh|well|ok|okay) )*(?:did|have|were|had) you (?:(?:ever|also|even|already|guys) )*(?:see|seen|hear|heard|watch|watched|eat|eaten|sleep|slept|go|gone|been|get home|meet|met|bring|brought|buy|bought|drive|driven|have (?:lunch|dinner|breakfast))(?= |$)/u.test(plain(words))
+const STOPS = /(?:^| )(?:the|a|an|my|your|our|their|his|its|this one is|and|or|but|if|that s|because|so that|than|as|which|is|are|was|were|can you|could you|can i|can we|i|we|i want|i want to|i need|i need to|i would like|i d like|let s|tell|ask|what about|how about|what s|thằng|cái|con|cái vụ|cái con|vụ|mấy|những|các|và|nhưng|hoặc|nếu|thì là|vì|bởi vì|của|với|về|cho|bảo|nhắn|hỏi|nói với|hỏi thằng|bảo con|anh muốn|tôi muốn)$/u
+/** A word that goes before another, after a thing: "the score on". By itself it may end a sentence: "what's going on", "who is it for". */
+const HANGS = /(?:^| )(?:the|a|an|my|our|your|this|that|any|some) \p{L}+(?: \p{L}+)? (?:on|of|for|with|from|in|at|by|into|about)$/u
+const GOES_TOGETHER = /(?:ing|^go|^gone|^carry|^come|^hold|^hang|^keep|^log|^sign|^turn|^switch|^bring|^send|^check|^look|^wait|^count|^drop|^plug|^move|^put|^leave|^stay|^get|^let)$/u
+/** What they say stops in the middle, as a pause cut it: "What is the state of", "tell Docs to". What comes next belongs to it. */
+export function stopsShort(words: string): boolean {
+  const said = plain(words), all = said.split(' ')
+  if (/[.?!…]\s*$/.test(words) || all.length < 2) return false
+  if (/ to$/u.test(said)) return !/(?:^| )(?:up|used|listen|listening|talk|talking|go|going|come|have|got) to$/u.test(said) && !/^(?:who|what|where) .*(?:it|that|this|you|they) /u.test(said)
+  if (STOPS.test(said)) return !/(?:^| )(?:so|think|hope|guess) i$/u.test(said) && !/^(?:yes|no|ok|okay) (?:it is|they are|i was|it was)$/u.test(said)
+  return HANGS.test(said) && !all.slice(-3, -1).some((word) => GOES_TOGETHER.test(word))
+}
 const LET_BE = /(?:^| )(?:(?:let s |let us |can we |we can |could we |just |i d |i would |please )*(?:skip|leave|park) (?:this|that|it|this one|that one)(?: (?:one|for now|for later|here|for today|then|be|there|open))*|not (?:this|that)(?: one)? (?:now|today|yet)|bỏ qua(?: (?:cái này|cái đó|đi|đã))*|để (?:đó|cái này lại)(?: (?:đã|đi))*)$/u
-/** They want what is before them left as it is, whatever they say before that: "I'm not really sure. Let's skip this for now." */
+/** They want what is before them left as it is, whatever they say before that: "Hm, hard to say. Skip that one for now." */
 export const letsItBe = (words: string): boolean => !isQuestion(words) && LET_BE.test(plain(words)) && !/^(?:please |chief )?(?:tell|ask|have|get|make|bảo|nhắn)(?= )/u.test(plain(words))
-/** They want the last thing said again, in as many ways as they ask for it: "What was said? What did you say?" */
+/** They want the last thing said again, in as many ways as they ask for it: "Come again? What was that?" */
 export const asksAgain = (words: string): boolean => { const all = parted(words); return all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one))) }
 const AGAIN = /^(?:(?:sorry|excuse me|wait|oh|chief|and|but) )*(?:what (?:was|did) (?:said|that|it|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|before))*|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$/u
 

@@ -268,8 +268,8 @@ def add(t, ident, at, ms, last=True):   # that much more of it
 def played(): return [(m["id"], m["ok"]) for m in sent("chief.played")]
 
 
-TOPICS = ["Phone prices", "Button corner edge", "Mac 5 login", "Refund for March", "Release 1.4", "Hotel in Da Nang", "Kitchen quote", "Logo colours",
-          "Test phone", "New API key", "Data for training", "Contract"]
+TOPICS = ["Open the beta", "Old or new video", "Price in Europe", "Refund for March", "Release 1.4", "Printer contract", "Name of the app", "Blue or green",
+          "Old backups", "Answer a review", "Free plan limits", "Who gets access"]
 
 
 def rows_of(n, first=0):   # n decisions, as Chief lists them
@@ -913,7 +913,7 @@ def rows(): return [(r["id"], r["y"]) for r in sim.screen()["rows"]]
 def row(t, i, ms=80):   # a tap on the i-th place of the list
     sim.cmd({"at": t + ms, "touch": [[1, 300, 84 + 126 * i + 50, t], [0, 300, 84 + 126 * i + 50, t + ms]]})
 check(rows() == [("d0", 0), ("d1", 126), ("d2", 252)], "three rows, the most pressing first")
-check(texts(sim.screen()) == ["Phone prices", "Agent 0", "Button corner edge", "Agent 1", "Mac 5 login", "Agent 2"], "each its topic and its agent, and no other word")
+check(texts(sim.screen()) == [w for i in range(3) for w in (TOPICS[i], f"Agent {i}")], "each its topic and its agent, and no other word")
 check([(h["id"], h["w"]) for h in sim.screen()["hits"] if h["action"] == "decision"] == [("d0", 672), ("d1", 672), ("d2", 672)], "wide enough for a thumb")
 capture("05-decisions")
 row(1200, 1)

@@ -42,11 +42,16 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
     } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
   })
 
-  it('takes a hum for a yes to what was just asked', async () => {
+  it('asks once more after a hum, and sends nothing for it', async () => {
     tellIfFailed()
     await asks(site, 'The poster is laid out. Shall I print it?', { ...BETA, question: 'Print the poster?', options: ['Yes', 'Not yet'], spoken: 'The poster is laid out. Print it?' })
     await tapped()
-    world.tell('Mhmm.')
+    const given = world.allGiven(site).length
+    const { text } = await answered('Mhmm.')
+    expect(text).toMatch(/\?/)
+    await nothingSent(site, given)
+    expect(world.pro.waiting).toBe(1)
+    world.tell('Yes.')
     expect(await world.given(site, 'Yes')).toMatch(/^Yes/)
     await world.pro.light(0)
   })

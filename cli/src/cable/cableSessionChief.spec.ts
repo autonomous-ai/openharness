@@ -432,27 +432,29 @@ describe('a note to Chief that is only the room', () => {
     expect(transcribe).not.toHaveBeenCalled()
   }
 
-  // The backend says no last word here, so what is waited for shows.
   it.each<[string, Buffer]>([['with nobody heard in it', unspoken(1_500, 110)], ['that the judge takes for somebody', spoken('two syllables', { rms: 2_000, room: 110 })]])(
     '%s opens the microphone again within half a second', async (_name, clip) => {
       const one = await streamed()
       await one.sound(clip)
       const at = performance.now()
       one.over()
+      setTimeout(() => one.say({ type: 'done', text: '' }), 280)
       await isNothing(one)
       expect(performance.now() - at).toBeLessThan(500)
     })
 
-  it('is asked of the second transcriber where somebody was clearly heard, and what that makes of it is theirs', async () => {
-    const { sound, over, say, notes, transcribe } = await streamed()
-    await sound(Buffer.concat(heardClip()))
+  // Loud enough for the computer's gate, or heard by the Pro's own ear, which tells a pause only after a voice.
+  it.each([['loud', Buffer.concat(heardClip()), false], ['low', unspoken(1_500, 110), true]] as const)('is asked of the second transcriber where somebody was heard, %s, and what that makes of it is theirs', async (_name, clip, pauses) => {
+    const { port, sound, over, say, notes, transcribe } = await streamed()
+    await sound(clip)
+    if (pauses) port.say({ t: 'chief.control', op: 'pause' })
     over()
     say({ type: 'done', text: '' })
     await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
     expect(transcribe.mock.calls.map(([, , , , options]) => options)).toEqual([{ fallback: true }])
   })
 
-  it('is no letter and no hum, not in a pause either; one that somebody said is', async () => {
+  it('is no letter, not in a pause either; one that somebody said is, and a hum, which Chief knows what to make of', async () => {
     const quiet = await streamed()
     await quiet.sound(unspoken(1_500, 110))
     quiet.say({ type: 'partial', text: 'I', final: true, start: 0, end: 1.4 })
@@ -468,6 +470,14 @@ describe('a note to Chief that is only the room', () => {
     loud.over()
     loud.say({ type: 'done', text: 'B.' })
     await vi.waitFor(() => expect(loud.notes()).toEqual(['B.']))
+
+    const hummed = await streamed()
+    await hummed.sound(unspoken(1_500, 110))
+    hummed.say({ type: 'partial', text: 'Mm-hmm', final: true, start: 0, end: 1.4 })
+    await settle()
+    hummed.over()
+    hummed.say({ type: 'done', text: 'Mm-hmm.' })
+    await vi.waitFor(() => expect(hummed.notes()).toEqual(['Mm-hmm.']))
   })
 })
 
