@@ -63,6 +63,6 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     await new Promise((done) => setTimeout(done, 8_000))
     later(90_000)
     const told = await world.pro.says(since, 60_000, 'Chief to tell what came of it')
-    expect(told.text).toMatch(/^price page is done(?:\. It says: | with this: ).*shorter names/i)
+    expect(told.text).toMatch(/^price page says: .*shorter names/i)
   })
 })

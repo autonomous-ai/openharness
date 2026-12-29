@@ -67,6 +67,7 @@ describe('what came of an order', () => {
 
   it('is told of an answer to its question too, and of a yes to what Chief had offered', async () => {
     const [porch, kettle, brush] = ['Porch', 'Kettle', 'Brush'].map((name) => reader.add(name))
+    mind = () => done('the new list is on the page')
     tell({ t: iso(), heard: 'the thick one', sent: [{ agent: porch.id, ok: true }] })
     reader.write(porch, 'person', 'Print it on thick paper\n\nThat is my answer to "Thick paper, or the thin one?" What I said aloud to Chief: "the thick one"', { state: 'working' })
     // "Yes" to "Shall I ask Kettle?": it was given their question of before, and nothing of the yes.
@@ -76,7 +77,7 @@ describe('what came of an order', () => {
     tell({ t: iso(), heard: 'the second one', sent: [{ agent: brush.id, ok: true }] })
     reader.write(brush, 'person', 'Keep the old ones', { state: 'working' })
     await pass(MINUTE)
-    for (const agent of [porch, kettle, brush]) ends(agent, 'All of it is there now.')
+    for (const agent of [porch, kettle, brush]) ends(agent, 'The new list is on the page now.')
     await pass(10_000)
     expect(reports.rows().map((row) => row.agent).sort()).toEqual([porch.id, kettle.id, brush.id].sort())
     // "Yes" and "the second one" are no order: what they stood for is.
@@ -112,12 +113,12 @@ describe('whoever watches', () => {
     order(shelf, 'tell Shelf to use the photo of the garden')
     ends(shelf, 'The garden photo is on the first page now.')
     await pass(10_000)
-    expect(steps.get('s2')).toMatchObject({ title: 'What came of it: Shelf is done. It says: The garden photo is on the first page now.', code: ["it says 9, which is in none of the agent's words: so it is said in the agent's own"] })
+    expect(steps.get('s2')).toMatchObject({ title: 'What came of it: Shelf says: The garden photo is on the first page now.', code: ["it says 9, which is in none of the agent's words: so the agent's own are said"] })
     mind = () => { throw new LookFailed('unreachable') }
     order(shelf, 'tell Shelf to use the photo of the beach')
     ends(shelf, 'The beach photo is on the first page now.')
     await pass(10_000)
-    expect(steps.get('s3')).toMatchObject({ code: ["the model gave none (unreachable): so it is said in the agent's own words"], runs: [{ out: '', failed: 'unreachable' }] })
+    expect(steps.get('s3')).toMatchObject({ code: ["the model gave none (unreachable): so the agent's own words are said"], runs: [{ out: '', failed: 'unreachable' }] })
   })
 })
 
@@ -301,9 +302,10 @@ describe('several', () => {
     const names = new Map(['Shelf', 'Porch', 'Kettle', 'Brush', 'Ember'].map((name) => [name, name]))
     const say = (all: Array<[string, News['how'], string]>, tongue: 'en' | 'vi' = 'en'): string => reportSaid(all.map(([agent, how, what]) => ({ agent, news: { how, what } })), names, tongue)
     expect(say([['Shelf', 'done', 'the new photo is up']])).toBe('Shelf is done: the new photo is up.')
-    expect(say([['Shelf', 'done', 'the new photo is up'], ['Porch', 'says', 'All six letters are out']])).toBe('Two are done. Shelf: the new photo is up. Porch: all six letters are out.')
-    expect(say([['Shelf', 'done', 'hình mới đã lên'], ['Porch', 'with', 'dọn danh sách']], 'vi')).toBe('Hai việc xong rồi. Shelf: hình mới đã lên. Porch: dọn danh sách.')
-    // Where one is not done, each says how it ended.
+    expect(say([['Shelf', 'done', 'the new photo is up'], ['Porch', 'done', 'all six letters are out']])).toBe('Two are done. Shelf: the new photo is up. Porch: all six letters are out.')
+    expect(say([['Shelf', 'done', 'hình mới đã lên'], ['Porch', 'done', 'danh sách sạch rồi']], 'vi')).toBe('Hai việc xong rồi. Shelf: hình mới đã lên. Porch: danh sách sạch rồi.')
+    // Where one is not done, or nobody can tell, each says how it ended.
+    expect(say([['Shelf', 'done', 'the new photo is up'], ['Porch', 'says', 'All six letters are out']])).toBe('Shelf is done: the new photo is up. Porch says: All six letters are out.')
     expect(say([['Shelf', 'done', 'the new photo is up'], ['Porch', 'cannot', 'none of the sizes fits']])).toBe('Shelf is done: the new photo is up. Porch could not do it: none of the sizes fits.')
     const all = ['Shelf', 'Porch', 'Kettle', 'Brush', 'Ember'].map((name): [string, News['how'], string] => [name, 'done', 'the new photo is up on every page of it'])
     expect(say(all)).toBe('Five are done. Shelf: the new photo is up on every page of it. Porch: the new photo is up on every page of it. Kettle: the new photo is up on every page of it. And two more.')
@@ -342,7 +344,7 @@ describe('the sentence', () => {
     expect(read(done('all 31 checks pass'), { words: 'All 31 checks pass, 0 failed, and nothing was skipped.' })).toEqual({ said: 'Shelf is done: all 31 checks pass.' })
   })
 
-  it('is code\'s own when the model is slow, fails or writes what cannot be said', async () => {
+  it('is the agent\'s own when the model is slow, fails or writes what cannot be said: and never that it is done', async () => {
     const shelf = reader.add('Shelf'), say = async (text: string, heard = 'tell Shelf to use the photo from the launch'): Promise<string[]> => {
       order(shelf, heard)
       ends(shelf, text)
@@ -350,29 +352,56 @@ describe('the sentence', () => {
       return said()
     }
     mind = () => new Promise(() => {})
-    expect(await say('# Done\n\nThe launch photo is on the first page now. It loads in 2 seconds.')).toEqual(['Shelf is done. It says: The launch photo is on the first page now.'])
+    expect(await say('# Done\n\nThe launch photo is on the first page now. It loads in 2 seconds.')).toEqual(['Shelf says: The launch photo is on the first page now.'])
     mind = () => { throw new LookFailed('unreachable') }
-    expect(await say('Merged the branch.\n\nThe launch photo is on the first page now.')).toEqual(['Shelf is done. It says: The launch photo is on the first page now.'])
+    expect(await say('Merged the branch.\n\nThe launch photo is on the first page now.')).toEqual(['Shelf says: The launch photo is on the first page now.'])
     mind = () => done('the photo loads in 9 seconds')
     // The first that is about what they asked for, as it can be heard: no file, nothing in brackets, and not whatever comes first.
-    expect(await say('Error rate unchanged. All six letters (template B) are out.', 'ask Shelf to write to the six customers')).toEqual(['Shelf is done. It says: All six letters are out.'])
-    expect(await say('Replaced the photo with `launch-07.jpg` (1.2 MB). Deployed.')).toEqual(['Shelf is done with this: use the photo from the launch.'])
-    expect(await say('Of 2,310 letters sent this morning, 41 bounced: 37 at one provider that blocks new senders, 4 with a wrong address.', 'ask Shelf how many letters bounced')).toEqual(['Shelf is done. It says: Of 2,310 letters sent this morning, 41 bounced: 37 at one provider that blocks new senders, 4 with a wrong address.'])
-    expect(await say('## Findings\n\nThe export sorts everything in memory first. I did not change anything yet.', 'tell Shelf to find out why the export is slow')).toEqual(['Shelf is done. It says: The export sorts everything in memory first.'])
-    expect(await say('**Title updated**\n\nLive on the preview.', 'tell Shelf to make the title shorter')).toEqual(['Shelf is done with this: make the title shorter.'])
-    // Nothing in it can be said: what they had asked for is.
-    expect(await say('Merged the branch, PR 212, `src/hero.ts`.')).toEqual(['Shelf is done with this: use the photo from the launch.'])
-    expect(await say('The launch photo is on the first page now.', 'bảo Shelf dùng hình hôm ra mắt')).toEqual(['Shelf xong việc này: dùng hình hôm ra mắt.'])
-    // Where its words leave a doubt whether that is done, what they say of it is told.
-    expect(await say('The page is in the new colours. I could not change it on the phone.')).toEqual(['Shelf has stopped. It says: I could not change it on the phone.'])
+    expect(await say('Error rate unchanged. All six letters (template B) are out.', 'ask Shelf to write to the six customers')).toEqual(['Shelf says: All six letters are out.'])
+    expect(await say('Of 2,310 letters sent this morning, 41 bounced: 37 at one provider that blocks new senders, 4 with a wrong address.', 'ask Shelf how many letters bounced')).toEqual(['Shelf says: Of 2,310 letters sent this morning, 41 bounced: 37 at one provider that blocks new senders, 4 with a wrong address.'])
+    expect(await say('Đã đổi hình ra mắt ở trang đầu.', 'bảo Shelf dùng hình hôm ra mắt')).toEqual(['Shelf báo: Đã đổi hình ra mắt ở trang đầu.'])
+    // Nothing in it that can be said: then nothing is. Only the model can tell whether it is done.
+    for (const text of ['Replaced the photo with `launch-07.jpg` (1.2 MB). Deployed.', 'Merged the branch, PR 212, `src/hero.ts`.', '**Title updated**\n\nLive on the preview.']) expect(await say(text), text).toEqual([])
+    expect(await say('The launch photo is on the first page now.', 'bảo Shelf dùng hình hôm ra mắt')).toEqual([])
+  })
+
+  it.each([
+    'I have started on the launch photo and look at it again in an hour.', 'The launch photo is next on my list.', 'The launch photo needs a bigger size first.', 'I looked for the launch photo and found three.', 'I did not touch the launch photo.', 'The launch photo failed to load.', 'I could not find the launch photo.', 'The launch photo is missing.', 'I will use the launch photo once the page is up.',
+    'The launch photo is not on the page yet.', 'Putting the launch photo in breaks the header, so I stopped.', 'Half of it: the launch photo is in, the caption is not.', 'Chưa dùng được hình ra mắt.', 'Đang tìm hình ra mắt.',
+  ])('without the model nothing is done: "%s" (chief-review)', async (text) => {
+    const shelf = reader.add('Shelf')
+    mind = () => { throw new LookFailed('timeout') }
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    ends(shelf, text)
+    await pass(30_000)
+    for (const one of said()) expect(one).toMatch(/^Shelf (?:says|báo): /)
+  })
+
+  it('is asked of the model again in a minute when it gave none and the agent\'s words cannot be said', async () => {
+    const shelf = reader.add('Shelf')
+    mind = () => { throw new LookFailed('unreachable') }
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    ends(shelf, 'Replaced it with `launch-07.jpg`. Deployed.')
+    await pass(30_000)
+    expect(reports.rows()).toEqual([])
+    mind = () => done('the launch photo is up')
+    await pass(MINUTE)
+    expect(said()).toEqual(['Shelf is done: the launch photo is up.'])
+    // Not for ever.
+    mind = () => { throw new LookFailed('unreachable') }
+    const before = asked.length
+    order(shelf, 'tell Shelf to use the photo of the garden')
+    ends(shelf, 'Replaced it with `garden.jpg`. Deployed.')
+    await pass(60 * MINUTE)
+    expect(asked.length - before).toBe(3)
   })
 })
 
 describe('a made-up day, far busier than a real one', () => {
   it('has news of each order that is done, and of nothing else', async () => {
     const team = Object.fromEntries(['Shelf', 'Porch', 'Kettle', 'Brush', 'Canvas', 'Ember', 'Steps', 'Gentle', 'Pumps', 'Timetable'].map((name) => [name, reader.add(name)]))
-    mind = () => done('it is all there now')
-    const DONE = 'It is all there now.'
+    mind = () => done('the new list is on the page')
+    const DONE = 'The new list is on the page now.'
     /** At this minute of the day from nine: an order through Chief, one they typed, one of another agent's, or an end. */
     const day: Array<[number, string, 'chief' | 'typed' | 'other' | 'ends', string?, Partial<ChiefAgent>?]> = [
       [2, 'Shelf', 'chief'], [3, 'Porch', 'chief'], [4, 'Kettle', 'typed'], [9, 'Shelf', 'ends', DONE], [12, 'Porch', 'ends', DONE], [14, 'Kettle', 'ends', DONE], [15, 'Brush', 'chief'], [16, 'Canvas', 'chief'], [17, 'Ember', 'chief'], [21, 'Brush', 'ends', 'Which brush, the wide one or the thin one?', { state: 'asking' }], [22, 'Brush', 'chief'],
