@@ -87,6 +87,7 @@ export const DROPPED_ON_PURPOSE: Readonly<Record<string, string>> = {
   GIT_CONFIG_SYSTEM: 'git\'s own move of its system config; without it the daemon watches /etc/gitconfig, as under launchd and systemd',
   UV_THREADPOOL_SIZE: 'Node\'s thread pool size; the daemon runs on Node\'s default of 4',
   VITEST: 'the test runner\'s mark, so a unit test never runs the real gh; no daemon is given it',
+  CHIEF_SCORE_CALLS: 'read by a score of Chief\'s prompts that is run by hand (chief/brain/lookScore.ts), never by a daemon',
   ComSpec: WINDOWS_ONLY,
   LOCALAPPDATA: WINDOWS_ONLY,
   ProgramFiles: WINDOWS_ONLY,
