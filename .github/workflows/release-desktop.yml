@@ -64,7 +64,7 @@ on:
         description: 'Release or candidate version (X.Y.Z)'
         required: true
       metadata_path:
-        description: 'Manifest to write. Leave as-is for a real release; metadata-test.json for a dry run.'
+        description: 'Manifest to write. Leave as-is for a real release; harness/desktop/metadata-test.json for a dry run.'
         required: false
         default: harness/desktop/metadata.json
       test_publication:

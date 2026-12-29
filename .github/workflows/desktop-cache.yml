@@ -1,6 +1,6 @@
 name: Prepare desktop caches
 
-# For CI and the update pair, which restore them; a signed build restores none.
+# For CI and the update pair (its SDK); a signed build restores none.
 # Prepared once when dependencies/toolchain change.
 on:
   push:
