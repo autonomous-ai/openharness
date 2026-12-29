@@ -29,7 +29,7 @@ describe('what it reads', () => {
     let text = ''
     const notes = await openNotes({ folder: folder(), log: () => {} })
     notes.addRule('nothing goes out on a Friday')
-    const second = openSecond({ reader, notes, say: async () => true, log: () => {}, reason: async (given) => { text = given.text; return wrote('nothing') } })
+    const second = openSecond({ reader, notes, say: async () => true, log: () => {}, reason: async (given) => { text = given.text; return { text: wrote('nothing'), ms: 1 } } })
     second.after(one)
     while (!text) await new Promise((done) => setImmediate(done))
     return text

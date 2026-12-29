@@ -29,7 +29,7 @@ const session: Session = {
 let thoughts: Array<{ system: string; text: string; signal: AbortSignal; found: (written: string) => void; failed: (error: Error) => void }>
 const start = (): Talk => talk = openTalk({
   folder: dir, reader, decisions, notes, delivery, devices, session, log: () => {},
-  reason: (given) => new Promise((found, failed) => { thoughts.push({ ...given, found, failed }) }),
+  reason: (given) => new Promise((found, failed) => { thoughts.push({ ...given, found: (text) => found({ text, ms: 1 }), failed }) }),
 })
 const hear = (text: string): string => {
   const id = `v${++voices}`

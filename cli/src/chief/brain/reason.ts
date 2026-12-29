@@ -30,8 +30,11 @@ export interface Reasoned {
   first?: boolean
 }
 
-/** What it wrote, without its thoughts. Rejects with LookFailed. */
-export function reason(asked: Reasoned): Promise<string> {
+/** What it wrote, and what it thought before that, whole. */
+export interface Reasoning { text: string; thought?: string; ms: number; tokens?: number }
+
+/** One call. Rejects with LookFailed. */
+export function reason(asked: Reasoned): Promise<Reasoning> {
   return inLine(asked.first ?? false, () => {
     if (asked.signal?.aborted) throw new LookFailed('cancelled')
     const limit = AbortSignal.timeout(asked.timeoutMs)
@@ -39,7 +42,8 @@ export function reason(asked: Reasoned): Promise<string> {
   })
 }
 
-async function once({ system, text, access, thinking, maxTokens }: Reasoned, signal: AbortSignal): Promise<string> {
+async function once({ system, text, access, thinking, maxTokens }: Reasoned, signal: AbortSignal): Promise<Reasoning> {
+  const since = Date.now()
   const ask = async (key: string) => fetch(`${access.baseUrl}/v1/messages`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
@@ -65,8 +69,11 @@ async function once({ system, text, access, thinking, maxTokens }: Reasoned, sig
       await response.body?.cancel()
       throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model')
     }
-    const body = await response.json() as { content?: Array<{ type: string; text?: string }> }
-    return (body.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('')
+    const body = await response.json() as { content?: Array<{ type: string; text?: string; thinking?: string }>; usage?: { input_tokens?: number; output_tokens?: number } }
+    const parts = body.content ?? []
+    const thought = parts.filter((c) => c.type === 'thinking').map((c) => c.thinking ?? '').join('\n')
+    const tokens = (body.usage?.input_tokens ?? 0) + (body.usage?.output_tokens ?? 0)
+    return { text: parts.filter((c) => c.type === 'text').map((c) => c.text ?? '').join(''), ...(thought && { thought }), ms: Date.now() - since, ...(tokens && { tokens }) }
   } catch (error) {
     if (error instanceof LookFailed) throw error
     throw new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')

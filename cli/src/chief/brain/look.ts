@@ -50,7 +50,7 @@ export function readAnswer(text: string): Answer | undefined {
 
 /** One look: one call, one answer. */
 async function once(text: string, access: LookAccess, first: boolean, signal?: AbortSignal): Promise<Answer> {
-  const answer = readAnswer(await reason({ system: prompt('think-look'), text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: LOOK_MS, signal, first }))
+  const answer = readAnswer((await reason({ system: prompt('think-look'), text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: LOOK_MS, signal, first })).text)
   if (!answer) throw new LookFailed('unreadable')
   return answer
 }

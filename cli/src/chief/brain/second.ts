@@ -13,7 +13,7 @@ import { handles, mentioned } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, stamp } from './page.js'
 import { prompt } from './prompts.js'
-import { LookFailed } from './reason.js'
+import { LookFailed, type Reasoning } from './reason.js'
 import { sayable, withoutClaims } from './speech.js'
 
 /** From the quick answer on: later than this they are at something else. */
@@ -67,7 +67,7 @@ export function readSecond(written: string, { answer, tongue, source }: { answer
 }
 
 /** One call to the model, with room to think. */
-export type Reason = (options: { system: string; text: string; signal: AbortSignal }) => Promise<string>
+export type Reason = (options: { system: string; text: string; signal: AbortSignal }) => Promise<Reasoning>
 /** What it may think and write: half of its time, at the speed our server writes. */
 export const SECOND_TOKENS = { thinking: 1_500, maxTokens: 2_200 }
 
@@ -81,6 +81,8 @@ export function openSecond({ reader, notes, reason, say, log, now = Date.now }: 
   now?: () => number
 }): Second {
   let current: { stop: AbortController; clip: number; over: (whole: boolean) => void } | undefined
+  /** The last clip that ended: a short one may before this has begun. */
+  let ended: { clip: number; whole: boolean } | undefined
 
   /** The agents this is about: those they were asked for, those they or Chief named, and where its words were written. */
   const about = async ({ heard, answer, asked }: Answered): Promise<ChiefAgent[]> => {
@@ -133,7 +135,8 @@ export function openSecond({ reader, notes, reason, say, log, now = Date.now }: 
   const think = async (answered: Answered, stop: AbortController, whole: Promise<boolean>): Promise<void> => {
     const since = now()
     const text = await compose(answered)
-    const read = readSecond(await reason({ system: prompt('second'), text, signal: stop.signal }), { ...answered, source: `${text} ${answered.heard}` })
+    const thought = await reason({ system: prompt('second'), text, signal: stop.signal })
+    const read = readSecond(thought.text, { ...answered, source: `${text} ${answered.heard}` })
     const took = now() - since
     if ('not' in read) return log(`second: ${read.not}, in ${took} ms`)
     // Never over the answer it follows, and not at all when they cut that off.
@@ -156,6 +159,7 @@ export function openSecond({ reader, notes, reason, say, log, now = Date.now }: 
       let over: (whole: boolean) => void = () => {}
       const whole = new Promise<boolean>((done) => { over = done })
       const mine = current = { stop, clip: answered.clip, over }
+      if (ended?.clip === answered.clip) over(ended.whole)
       const late = setTimeout(() => { if (current === mine) drop() }, SECOND_MS)
       think(answered, stop, whole)
         .catch((error) => { if (!stop.signal.aborted) log(`second: none came: ${error instanceof LookFailed ? error.kind : errorKind(error)}`) })
@@ -164,7 +168,10 @@ export function openSecond({ reader, notes, reason, say, log, now = Date.now }: 
           if (current === mine) current = undefined
         })
     },
-    played(clip, whole) { if (current?.clip === clip) current.over(whole) },
+    played(clip, whole) {
+      ended = { clip, whole }
+      if (current?.clip === clip) current.over(whole)
+    },
     drop,
   }
 }
