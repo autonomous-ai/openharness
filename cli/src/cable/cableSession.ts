@@ -3642,9 +3642,9 @@ export class CableSession {
       if (!current()) return
     }
     if (!transcript) {
-      // Speech by the dial's own gate with no word in the transcript is the transcriber's miss (language, noise,
-      // clipping), not a press with nothing said. Counted by the gate alone, though the retry asks `speech` (#6372).
-      decide({ outcome: 'failed', code: level.heard ? 'no_words' : 'no_speech', agentId: turn.agentId })
+      // Speech with no word in the transcript is the transcriber's miss (language, noise, clipping), not a press with
+      // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).
+      decide({ outcome: 'failed', code: level.speech ? 'speech_no_words' : seconds < 1 ? 'too_short' : 'silent', agentId: turn.agentId })
       this.cancelFormVoice()
       this.cancelSearchVoice()
       await reply({ t: 'voice.error', message: "Didn't catch that" })
