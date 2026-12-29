@@ -69,34 +69,13 @@ class CustomTextEdit extends StatefulWidget {
 class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   TextInputConnection? _connection;
 
-  /// The pane that kept the input when the keyboard moved away with a word marked, until the word
-  /// ends. The platform has one input method and it goes on with the word whatever pane the app
-  /// has: a new input took the rest of the word as the new pane's typing, a hidden one committed it
-  /// half typed ("Vieẹt") (#6298).
+  /// The pane that kept the input when the keyboard moved away with letters on their way, until
+  /// they come ([_keepOwedLetters]) (#6298).
   static CustomTextEditState? _keeping;
 
-  /// Where the word kept starts, and the pane that took the keyboard. Any action on the
-  /// platform's Return while kept is this pane's own ([_leftReturn]).
+  /// Where the next pane's typing starts in the input kept, and the pane that took the keyboard.
   int _keptFrom = 0;
   CustomTextEditState? _keptFor;
-
-  static final _modifiers = {
-    LogicalKeyboardKey.shiftLeft,
-    LogicalKeyboardKey.shiftRight,
-    LogicalKeyboardKey.controlLeft,
-    LogicalKeyboardKey.controlRight,
-    LogicalKeyboardKey.altLeft,
-    LogicalKeyboardKey.altRight,
-    LogicalKeyboardKey.metaLeft,
-    LogicalKeyboardKey.metaRight,
-    LogicalKeyboardKey.capsLock,
-  };
-
-  /// The text as the input method's last bare commit left it: the mark ended and nothing else
-  /// changed. An input method does that when the move's modifier reaches it, so a word it marks
-  /// right after was typed for the next pane. [_heardSince] are the keys heard after it.
-  String? _bareCommit;
-  final _heardSince = <LogicalKeyboardKey>{};
 
   /// The press times of the letters this pane left to the platform that have not come back. At a
   /// click the platform may type them after the app moved the keyboard, for an input 1.5.1 had
@@ -114,9 +93,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   /// letters' and the first ones counted are stale.
   final _early = <TextEditingValue>[];
   int _keptAtStart = 0;
-
-  /// Whether the input is kept for a marked word ([_keepMarkedWord]) rather than letters.
-  bool _keptWord = false;
 
   /// The questions asked of the platform while letters are kept, and the end if it never answers.
   int _asked = 0;
@@ -156,7 +132,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   void dispose() {
     widget.focusNode.removeListener(_onFocusChange);
     _closeInputConnectionIfNeeded();
-    _returnsLeft.removeWhere((pane) => identical(pane, this));
     _semanticEditingState.dispose();
     super.dispose();
   }
@@ -402,48 +377,20 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   KeyEventResult _onKeyEvent(FocusNode focusNode, KeyEvent event) {
-    if (event is KeyDownEvent) _heardSince.add(event.logicalKey);
-    final result = _currentEditingState.composing.isCollapsed
-        ? widget.onKeyEvent(focusNode, event)
-        : KeyEventResult.skipRemainingHandlers;
-    // Each press counts, a held key's repeats too: the platform acts on every one left to it.
-    if (_actionsFollowTheirKey &&
-        event is! KeyUpEvent &&
-        (event.logicalKey == LogicalKeyboardKey.enter ||
-            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-      if (result == KeyEventResult.handled) {
-        // One the app answered comes after every action this pane left before it.
-        _returnsLeft.removeWhere((pane) => identical(pane, this));
-      } else {
-        // Full, the oldest goes: likely one an input method took to confirm a word.
-        if (_returnsLeft.length >= _maxKeptLetters) _returnsLeft.removeAt(0);
-        _returnsLeft.add(this);
-      }
+    if (_currentEditingState.composing.isCollapsed) {
+      return widget.onKeyEvent(focusNode, event);
     }
-    return result;
-  }
 
-  /// The panes that left the platform a Return to act on, in order. Linux's engine acts on Return
-  /// only for a key the app heard first, so an action on a Return this pane never heard while
-  /// another pane's is on its way is that one's, and acts nowhere (#6298). An action with no
-  /// Return on its way had no key (an assistive tool's): it acts, as it always has.
-  static final _returnsLeft = <CustomTextEditState>[];
-  bool get _leftReturn => _returnsLeft.any((pane) => identical(pane, this));
+    return KeyEventResult.skipRemainingHandlers;
+  }
 
   /// The furthest a letter on its way and the click after it can be apart.
   static const _oneClock = Duration(seconds: 5);
 
-  /// Linux hands the app a key as it is pressed and its input method types it later, for the
-  /// input the app has then. macOS answers a key before the app's next event, so its Return acts
-  /// on the input that heard it.
-  static bool get _actionsFollowTheirKey => _onLinux;
-
-  /// Where the keyboard's move to another pane keeps typing whole (#6298): on Linux a word marked
-  /// at the move, on macOS letters on their way at a click. Windows types it whole as it is: its
-  /// engine hands the app a key only once the one before is typed, and stamps a key and a click
-  /// as it handles them, so no time there says more than the order heard.
-  static bool get _onLinux =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
+  /// Where the keyboard's move to another pane keeps letters on their way at a click (#6298).
+  /// Windows types them whole as it is: its engine hands the app a key only once the one before
+  /// is typed, and stamps a key and a click as it handles them, so no time there says more than
+  /// the order heard. Linux types as Desktop 1.5.2 did.
   static bool get _onMacOS =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
 
@@ -451,7 +398,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     if (widget.focusNode.hasFocus && widget.focusNode.consumeKeyboardToken()) {
       _openInputConnection();
     } else if (!widget.focusNode.hasFocus) {
-      if (!_keepMarkedWord() && !_keepOwedLetters()) {
+      if (!_keepOwedLetters()) {
         _closeInputConnectionIfNeeded();
       }
     }
@@ -470,8 +417,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     if (!_shouldCreateInputConnection) {
       return;
     }
-    // Another pane keeps the input for a word marked: this one takes it once the word ends. Back
-    // on that pane, or with the input taken by another field, nothing is kept any more.
+    // Another pane keeps the input for letters on their way: this one takes it once they come.
+    // Back on that pane, or with the input taken by another field, nothing is kept any more.
     final keeping = _keeping;
     if (keeping != null &&
         keeping.hasInputConnection &&
@@ -539,7 +486,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   void _closeInputConnectionIfNeeded() {
-    // A pane that kept the input hands it on as it closes, the word ended or not.
+    // A pane that kept the input hands it on as it closes, the letters come or not.
     final to = identical(_keeping, this) ? _keptFor : null;
     if (identical(_keeping, this)) _keeping = null;
     _keptFor = null;
@@ -610,48 +557,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   @override
   void updateEditingValue(TextEditingValue value) {
     if (identical(_keeping, this)) return _passOn(value);
-    _noteBareCommit(value);
     _updateEditingValue(value);
     _arrived();
-  }
-
-  void _noteBareCommit(TextEditingValue value) {
-    final before = _currentEditingState;
-    if (!before.composing.isCollapsed &&
-        value.composing.isCollapsed &&
-        value.text == before.text) {
-      _bareCommit = value.text;
-      _heardSince.clear();
-    }
-  }
-
-  /// Keeps the input with a word marked as the keyboard moves away, when the word is the next
-  /// pane's: it began right after a bare commit, a key other than a modifier is held (the move's,
-  /// so never at a click) and every key heard since is still held. Any other word ends here,
-  /// hidden while this pane still has the input, so what the input method commits of it comes
-  /// for this pane's input once gone and goes nowhere; the keys after the move start afresh.
-  bool _keepMarkedWord() {
-    final composing = _currentEditingState.composing;
-    if (!_onLinux || composing.isCollapsed || !hasInputConnection) {
-      return false;
-    }
-    final commit = _bareCommit;
-    final held = HardwareKeyboard.instance.logicalKeysPressed;
-    final forNext = commit != null &&
-        commit.length == composing.start &&
-        _currentEditingState.text.startsWith(commit) &&
-        held.any((key) => !_modifiers.contains(key)) &&
-        _heardSince.every(held.contains);
-    if (!forNext) {
-      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-      return false;
-    }
-    _keptFrom = composing.start;
-    _keptFor = null;
-    _keptWord = true;
-    _keeping = this;
-    widget.onComposing(null, 0);
-    return true;
   }
 
   /// Keeps the input while letters this pane left to the platform are on their way. Each comes
@@ -669,7 +576,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     _early.clear();
     _keptFrom = _currentEditingState.text.length;
     _keptFor = null;
-    _keptWord = false;
     _keeping = this;
     _keptUntil?.cancel();
     _keptUntil = Timer(const Duration(seconds: 1), () {
@@ -684,8 +590,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   bool leftToPlatform(Duration at) {
     final keeping = _keeping;
     if (keeping != null && identical(keeping._keptFor, this)) {
-      // The input method types it into the word kept, which passes it on.
-      if (keeping._keptWord) return true;
       // macOS hands the app a key only once the one before it is typed: the letters kept have
       // come. This one, a letter or a Backspace, is typed for this pane's own input, open before
       // the platform has the app's answer to its key.
@@ -722,7 +626,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   /// The pane that took the keyboard waits for the input kept here.
   void _handOver(CustomTextEditState to) {
     _keptFor = to;
-    if (_keptWord) return;
     final press = identical(_pressedFor, to) ? _pressedAt : null;
     if (press == null) return;
     for (var index = 0;
@@ -747,7 +650,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   void _askPlatform() {
     final asked = ++_asked;
     void answered() {
-      if (identical(_keeping, this) && !_keptWord && asked == _asked) {
+      if (identical(_keeping, this) && asked == _asked) {
         _endKeep();
       }
     }
@@ -757,31 +660,10 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
         .then((_) => answered(), onError: (Object _) => answered());
   }
 
-  /// A value for the word kept: the next pane's typing from where the word starts; once the word
-  /// ends, the input is that pane's.
+  /// A value for the input kept: each letter goes to the pane it was pressed for, once the
+  /// platform's answer says which values are the letters'.
   void _passOn(TextEditingValue value) {
-    if (!_keptWord) {
-      // Letters: each to the pane it was pressed for, once the platform's answer says which
-      // values are the letters'.
-      if (_early.length < _maxKeptLetters) _early.add(value);
-      return;
-    }
-    _passOnValue(value);
-    if (!value.composing.isCollapsed) return;
-    final to = _keptFor;
-    if (to != null && to._leftReturn) {
-      // The Return that finished the word: the platform acts on it right behind the commit, for
-      // this input. Its answer to a question asked now comes after that action, if any.
-      void end() {
-        if (identical(_keeping, this)) _closeInputConnectionIfNeeded();
-      }
-
-      SystemChannels.textInput
-          .invokeMethod<void>(_heardMethod)
-          .then((_) => end(), onError: (Object _) => end());
-      return;
-    }
-    _closeInputConnectionIfNeeded();
+    if (_early.length < _maxKeptLetters) _early.add(value);
   }
 
   /// The next pane's typing in [value], from where its part starts.
@@ -945,19 +827,6 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void performAction(TextInputAction action) {
-    // On the input kept for a word, a Return the next pane left goes there, after the word.
-    if (identical(_keeping, this)) {
-      final to = _keptFor;
-      if (_keptWord) _closeInputConnectionIfNeeded();
-      if (to != null && to.mounted && to._leftReturn) {
-        return to.performAction(action);
-      }
-    }
-    if (!_returnsLeft.remove(this) && _returnsLeft.isNotEmpty) {
-      // Another pane's Return, acted on for this input after the keyboard moved.
-      _returnsLeft.removeAt(0);
-      return;
-    }
     // Captured before the handler runs: it is what the pty has been sent, and
     // what iOS is about to append its newline to. See [_pendingActionEcho].
     _pendingActionEcho = _currentEditingState.text;
