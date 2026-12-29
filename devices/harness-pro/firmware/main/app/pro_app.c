@@ -681,7 +681,11 @@ void pro_app_chief_disconnect(void)
 // What the touch or the clock tells the computer, sent after the lock.
 static void chief_control(const char *op, const char *what)
 {
-    if (!strcmp(op, "over")) {
+    if (!strcmp(op, "next") || !strcmp(op, "talk")) {   // the last talk ended just now: told after this, that would end the new one
+        pro_app_lock();
+        s_over = s_untold.over = NULL;
+        pro_app_unlock();
+    } else if (!strcmp(op, "over")) {
         pro_app_lock();
         const int at = atomic_load(&s_clip_at);
         const char *by = !strcmp(what, "tap") ? "tap" : "silence";

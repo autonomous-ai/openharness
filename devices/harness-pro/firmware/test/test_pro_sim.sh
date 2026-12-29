@@ -1476,6 +1476,26 @@ for state in ("speaking", "listening", "thinking", "resting"):
     check(played() == ([] if state == "resting" else [(130, state != "speaking")]) and count("voice.abort") == (state == "listening"), "and what was going on ended with it")
     ends("over elsewhere")
 
+# They look at DECISIONS while he says goodbye, and tap a row just as he ends. That one goes on: no word of the last talk's end comes after it.
+boot("a row at his goodbye", listing(rows_of(3)))
+for k, late in enumerate(range(-60, 260, 20)):
+    t = 1000 + 6000 * k
+    sim.rx(t, [dict(t="ping")])
+    check(say(t, 300 + k, ends=True, ms=1500), "a goodbye")
+    slide(t + 700, False)
+    before = len(sim.sent)
+    row(t + 1420 + late, 1)
+    sim.cmd({"at": t + 1950})
+    said = [m.get("op", m["t"]) for m in sim.sent[before:] if m["t"] in ("chief.control", "chief.played")]
+    check("next" in said and "over" not in said[said.index("next"):] and light() == "thinks", f"a tap {late} ms on: {said} {light()}")
+    sim.rx(t + 2000, [dict(t="chief.end")])
+    sim.cmd({"at": t + 2100})
+    if talk(): press(t + 2600)
+    sim.rx(t + 4000, [dict(t="ping")])
+    sim.cmd({"at": t + 5000})
+    check(not talk(), f"{late}: over")
+ends("a row at his goodbye")
+
 # What belongs to a session ends with it: a clip, a recording, a think, and what waited.
 for change in ("another computer", "a replug", "a restart"):
     for state in ("recording", "thinking", "speaking"):
