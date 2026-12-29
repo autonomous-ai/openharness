@@ -7,10 +7,10 @@
  * that may answer the question they were just asked: "the first one", with two options open, is the option.
  */
 import { LATER_MS } from './decisions.js'
-import { asksBackground, asksDecided, asksOptions, asksPicture, asksStatus, content, doubts, isNo, isPlainYes, misheard, plain, shortOf, understood, tongueOf, type Tongue } from './heard.js'
-import { soundsNear } from './names.js'
+import { askedBehindYes, asksBackground, asksDecided, asksElse, asksOptions, asksPicture, asksStatus, content, doubts, isNo, isPlainYes, misheard, plain, shortOf, understood, tongueOf, type Tongue } from './heard.js'
+import { mentioned, NAMED as NAMES_ONE, soundsNear } from './names.js'
 import { thenSaid, timeIn, whenSaid } from './when.js'
-import type { Decision } from '../types.js'
+import type { ChiefAgent, Decision } from '../types.js'
 
 /** One that waits, as DECISIONS has it, in its order. */
 export interface Waits { id: string; topic: string; agent: string; question?: string; options?: string[] }
@@ -501,4 +501,11 @@ export function whichTopicSaid(topics: readonly string[], tongue: Tongue): strin
   const some = topics.slice(0, NAMED).map((topic) => inWords(topic, tongue)), or = tongue === 'vi' ? 'hay' : 'or'
   if (topics.length > NAMED) return tongue === 'vi' ? `Có ${countSaid(topics.length, 'vi')} cái như vậy: ${list(some, 'và')}… Cái nào?` : `${upper(countSaid(topics.length, 'en'))} fit that: ${list(some, 'and')} among them. Which one?`
   return `${upper(some.slice(0, -1).join(', '))}, ${or} ${some.at(-1)}?`
+}
+
+/** Their yes to [d] asks something first, "yes, but is it tested?": that is answered, and [d] put to them again. The yes had gone before they knew. What names another
+ *  agent, or asks what else waits, is of something else. */
+export function asksFirst(heard: string, d: Pick<Decision, 'agent'>, agents: ChiefAgent[]): boolean {
+  const then = askedBehindYes(heard)
+  return then !== undefined && !asksElse(then) && !(asksWhatWaits(then) && !/(?:^| )you(?= |$)/u.test(plain(then))) && !mentioned(agents, then).some((one) => one.score >= NAMES_ONE && one.agent.id !== d.agent)
 }

@@ -7,7 +7,7 @@ import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { isGreeting } from '../opening.js'
-import { inWords, stuckSaid, wantsTopic } from '../picking.js'
+import { asksFirst, inWords, stuckSaid, wantsTopic } from '../picking.js'
 import { othersNamed } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { questionOf } from '../sound.js'
@@ -109,7 +109,7 @@ export function openByModel(talk: Talking): ByModel {
     // They answered what they were asked, or gave an order. With no tool called for it, nothing was done.
     const { acting, maybe } = turn
     // With a decision before them, whatever is no question may be taken for an answer: "Okay, opening it now" is a claim then.
-    const strict = acting || maybe || (asked !== undefined && !isQuestion(heard))
+    const strict = acting || maybe || (asked !== undefined && (!isQuestion(heard) || asksFirst(heard, asked, talk.reader.agents())))
     // What an agent will do is only so once it was sent something. "Docs will add the overview" was said to "the docs one, use
     // topics", and nothing went. To who asks what comes next it may be news.
     const isStated = !isQuestion(heard) && !isForChief(heard) && !asksStatus(heard) && !asksPicture(heard) && !wantsMore(heard) && !asksBackground(heard)

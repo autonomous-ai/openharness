@@ -65,6 +65,8 @@ describe('sends nothing, whatever a model tries', () => {
     "hmm I don't know", "I don't know", "I don't know yet", 'not sure', "I'm not sure about that", 'maybe', 'maybe tonight', 'hmm', 'let me think', 'let me think about it', 'what do you think', 'I guess so', 'hard to say', 'hold on', 'wait a second', 'give me a minute', 'it depends', "I can't decide",
     'chưa biết', 'để coi', 'để anh nghĩ đã', 'không chắc', 'không chắc lắm', 'khoan đã', 'đợi chút', 'có lẽ', 'chắc vậy', 'em nghĩ sao',
     // They ask, or say how something is. The same words without that mark are an answer.
+    // A yes that asks something first, and one that is to Chief.
+    'Yes, but is it tested?', 'Yes but is it tested?', 'Okay, but what does it cost?', 'Yes, but how long does it take?', 'Yes, is that a problem?', 'Yes, are the euros tested?', 'Yes, does everybody know?', 'Sure, when?', 'Sure, but who pays for it?', 'Fine, but how many pages are there?', 'Of course, but when?', 'Yes. Is it ready?', 'Có, nhưng test chưa?', 'Yes, I heard you.', 'Yes, I can hear you.', 'Yes, I am listening.', "Yeah, I'm here.", 'Ừ, nghe rồi.',
     'Yes?', 'No?', 'Okay?', 'Go ahead?', 'Do it?', 'Yes, open it?', 'Keep it closed?', 'Có?', 'Làm đi?',
     'why tonight', 'what about the euros', 'how many checks passed', 'the page looks broken', 'I love the new logo', 'sao lại tối nay', 'trang đó nhìn lạ quá',
     // Nobody can follow them.

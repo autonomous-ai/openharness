@@ -805,6 +805,17 @@ export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' 
 }
 /** They speak of [d], or of what may be it: "can we take them back?" */
 export const maybeOfIt = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => asksOfIt(words, d) || OF_IT.test(plain(words)) || shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)
+const ASKS_A_FACT = /^(?:how|what|why|when|who|whom|where|which|whose|is|are|was|were|does|did|do|has|have|will (?:it|that|this|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
+const PUTS_FORWARD = /^(?:how about|what about|what if|why (?:not|don t|can t|shouldn t)|sao không)(?= |$)/u
+/** The question behind a yes, that wants an answer before it: "is it tested?" of "yes, but is it tested?". "Yes, and can you change the title?" is more of what
+ *  they want, and "yes, how about Friday?" another way to have it. */
+export function askedBehindYes(words: string): string | undefined {
+  const [, first = '', then = ''] = /^\s*(.+?)(?:\s*[.,;!…–-]+\s*|\s+(?=(?:but|nhưng)\s))(?:(?:but|and|so|though|nhưng|mà|và)\s+)?(\S[^]*)$/iu.exec(words) ?? [], said = plain(then)
+  return isYes(first) && isQuestion(then) && !PUTS_FORWARD.test(said) && (ASKS_A_FACT.test(said) || ENDS_ASKING.test(` ${said}`)) ? then : undefined
+}
+const THERE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no'])}(?:i (?:can |do |did |still )*(?:hear|heard) (?:you|that|it|chief)(?: (?:fine|now|well|clearly|loud and clear|the first time|already|too))*|(?:i m|i am) (?:still |right |all )*(?:listening|here|there|ears|with you)(?: now)?|(?:(?:anh|chị|tôi|mình|em) )?(?:vẫn |đang )*nghe(?: (?:rồi|đây|nè|thấy|được|rõ|mà))+)$`, 'u')
+/** "Yes, I can hear you.": that is to Chief, and no yes to what it had asked. */
+export const saysThere = (words: string): boolean => THERE.test(plain(words))
 /** They asked for more than the sentence or two that an answer is. */
 export const wantsMore = (text: string): boolean => asksMore(text) || LONG.test(text.normalize('NFC'))
 /** What only those who build it say. */
