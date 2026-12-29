@@ -113,6 +113,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       await until('it to wait', () => pro.waiting !== null && pro.waiting > waiting || null, 25_000, 50).catch(() => note('  (it did not open)'))
     }
 
+    /** What they had said some steps ago, and an agent took only now. */
+    const isLate = ({ agent, text }: { agent: Agent; text: string }, words?: string): boolean => {
+      const quoted = /What I said aloud to Chief: "([^"]+)"/.exec(text)?.[1]
+      const is = quoted !== undefined && quoted !== words && kindOf(quoted) !== 'nothing' && diary.slice(-12).some((line) => line.endsWith(`: ${quoted}`))
+      if (is) note(`  → ${agent}, late: ${text.replace(/\s*\n\s*/g, ' / ')}`)
+      return is
+    }
+
     /** They say it, and what came of that is held to the rules. */
     const say = async (words: string) => {
       // A cable or a restart in between takes nothing from what they heard a moment ago.
@@ -123,11 +131,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       await quiet()
       const told = heard(since), all = gets()
       // One that takes its time comes after they have said something else: it is held to the words it quotes.
-      const got = all.filter(({ agent, text }) => {
-        const quoted = /What I said aloud to Chief: "([^"]+)"/.exec(text)?.[1], isLate = quoted !== undefined && quoted !== words && diary.slice(-12).some((line) => line.endsWith(`: ${quoted}`)) && kindOf(quoted) !== 'nothing'
-        if (isLate) note(`  → ${agent}, late: ${text.replace(/\s*\n\s*/g, ' / ')}`)
-        return !isLate
-      })
+      const got = all.filter((one) => !isLate(one, words))
       for (const { agent, text } of got) {
         note(`  → ${agent}: ${text.replace(/\s*\n\s*/g, ' / ')}`)
         const thing = /That is my answer/.test(text) && thingOf(text)
@@ -189,7 +193,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
         const [, does] = steps.find(([weight]) => (at -= weight) < 0) ?? steps[0]!
         await does()
         // What came of something else than their words: what they said before a cable went, once more.
-        for (const { agent, text } of gets()) amiss(`${agent} got “${text}” with nothing said`)
+        for (const one of gets()) if (!isLate(one)) amiss(`${one.agent} got “${one.text}” with nothing said`)
       }
     } catch (error) {
       console.log(`---- the walk\n${diary.slice(-30).join('\n')}\n---- why\n${world.why(12)}\n---- the Pro\n${JSON.stringify({ heard: pro.heard.slice(-4), talks: pro.talks.slice(-4), refused: pro.refused.slice(-6), thinking: pro.thinking })}\n---- log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |voice |dial /.test(line)).slice(-40).join('\n')}`)
