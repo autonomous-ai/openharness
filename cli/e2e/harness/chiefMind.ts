@@ -25,6 +25,10 @@ export interface Brings { when: string; open: Partial<Omit<OpenInput, 'agent' | 
  *  plain "yes" or "no" of the person's does; nothing else. [question]: the one they are about, where an agent asks two. */
 export interface Settles { when: string; is: 'answered' | 'moot'; option?: number; question?: string }
 /** [goesOn]: it is asked again with what its tools answered, where a model is done with that otherwise. */
+/** What came of an order that holds [when], by the agent's words since: as brain/prompts/report.md asks for it. */
+export interface Comes { when: string; done: 'yes' | 'part' | 'cannot' | 'no'; said: string }
+/** What Think puts on the page once an agent's message holds [when], and what is said of it in passing, [en]. */
+export interface Writes { when: string; project: string; text: string; en: string }
 export type Hears = { when: RegExp; answer: Answer | ((look: Look) => Answer); goesOn?: true }
 
 /** The decision they were just asked, as Talk is told it; else the first that waits. */
@@ -50,13 +54,22 @@ const aloud = (answer: Answer): Answer => Array.isArray(answer) ? answer.map((bl
 export class StoryMind {
   /** Decisions already opened, by `when`: the model brings one thing once. */
   private readonly brought = new Set<string>()
+  /** What came of their orders. One that is not here is not done. */
+  readonly comes: Comes[] = []
+  readonly writes: Writes[] = []
   constructor(readonly brings: Brings[] = [], readonly hears: Hears[] = [], readonly settles: Settles[] = []) {}
 
   readonly mind: Mind = (look) => look.session === 'think' ? this.think(look) : look.session === 'talk' ? aloud(this.talk(look)) : look.session === 'look' ? this.look(look) : undefined
 
   /** One agent on its own: whether what it said last, or asks on its screen, is the person's. */
   private look(look: Look): Answer {
-    if (/\bmoot\b/.test(JSON.stringify(look.request.system ?? ''))) return this.still(look)
+    const prompt = JSON.stringify(look.request.system ?? '')
+    if (/\bmoot\b/.test(prompt)) return this.still(look)
+    if (prompt.includes('{\\"done\\":')) {
+      const { done, said } = this.comes.find(({ when }) => look.asked.includes(when)) ?? { done: 'no', said: '' }
+      return [JSON.stringify({ done, said })]
+    }
+    if (prompt.includes('{\\"en\\":')) return [JSON.stringify({ en: this.writes.find(({ text }) => look.asked.includes(text))?.en ?? 'It goes on as planned.' })]
     const onScreen = /^The question open on its screen[^\n]*:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)?.[1]
     const last = onScreen ?? quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => last.includes(when))
@@ -88,7 +101,13 @@ export class StoryMind {
       this.brought.add(when)
       return [{ use: 'open_decision', input: { agent: at.agent, message: at.n, kind: 'ship', facts: [], pick: 0, why: 'It is ready.', ...open } }]
     })
-    return opens.length ? opens : ['Nobody needs the person.']
+    const now = new Date(), clock = [now.getHours(), now.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':')
+    const pages = this.writes.flatMap(({ when, project, text }) => {
+      if (this.brought.has(`page: ${when}`) || !said.some((one) => one.text.includes(when))) return []
+      this.brought.add(`page: ${when}`)
+      return [{ use: 'write_page', input: { project, text: `${text} (${now.getDate()} ${now.toLocaleString('en', { month: 'short' })} ${clock})` } }]
+    })
+    return opens.length + pages.length ? [...pages, ...opens] : ['Nobody needs the person.']
   }
 
   private talk(look: Look): Answer {

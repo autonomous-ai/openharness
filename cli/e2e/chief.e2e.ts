@@ -46,7 +46,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     world.relay.pace = { firstMs: 500, lettersMs: 400 }
     try {
       const { text, after, began } = await answered('How is the page?')
-      expect(text).toBe(words)
+      // On a loaded computer the first word is late, and Chief says first that it looks.
+      expect(text.replace(/^Let me look\. /, '')).toBe(words)
       const left = world.relay.wroteAt - began
       console.log(`first sound ${after} ms after the end of speech, ${left} ms before the model had written all of it`)
       expect(left).toBeGreaterThan(500)

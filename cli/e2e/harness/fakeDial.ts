@@ -11,8 +11,10 @@
  * (src/cable/__fixtures__/fakeHarnessSerial.mjs, `FAKE_SERIAL_OPEN=bridge:<endpoint>`).
  */
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { TestRunner } from 'vitest'
@@ -149,7 +151,7 @@ export class FakeDial {
       throw new Error(SCREEN_IS_ANOTHERS)
     }
     const bridge = spawn('python3', [join(here, 'ptyBridge.py')], { stdio: ['pipe', 'pipe', 'pipe'] })
-    const path = await new Promise<string>((resolve, reject) => {
+    const terminal = await new Promise<string>((resolve, reject) => {
       let said = ''
       const timer = setTimeout(() => reject(new Error(`the pseudo-terminal did not open: ${said}`)), 10_000)
       bridge.stderr!.on('data', (chunk: Buffer) => {
@@ -159,10 +161,15 @@ export class FakeDial {
       })
       bridge.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the pseudo-terminal bridge exited (${code}): ${said}`)) })
     })
+    // A name that is this dial's alone. The terminal's own is free once it closes, and goes to the next one made on this
+    // computer: a daemon that still looked for this dial would open that one, whatever test it is in, and greet it too.
+    const path = join(tmpdir(), `e2e-dial-${randomUUID()}`)
+    symlinkSync(terminal, path)
     const dial = new FakeDial({
       // A frame heard while close() lets the bridge go is still answered (a ping's pong); its ended input takes nothing.
       write: (bytes) => { if (bridge.stdin!.writable) bridge.stdin!.write(bytes) },
       close: async () => {
+        rmSync(path, { force: true })
         if (bridge.exitCode !== null) return
         const exited = new Promise<void>((done) => bridge.once('exit', () => done()))
         bridge.stdin!.end()

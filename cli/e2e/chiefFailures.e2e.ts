@@ -162,6 +162,33 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await once(it, site)
   })
 
+  story('the model is gone: how everything goes, and how one of them stands, is said all the same', async (it, mind) => {
+    const ids = [await it.agent('shop'), await it.agent('garden')]
+    await it.plug()
+    mind.writes.push(
+      { when: 'menu page', project: 'Shop', text: 'The new menu page is live', en: 'The menu page is live.' },
+      { when: 'plant list', project: 'Garden', text: 'The plant list is in order again', en: 'The plant list is in order.' },
+    )
+    await it.says(ids[0], 'The new menu page is live.')
+    await it.says(ids[1], 'The plant list is in order again.')
+    const passing = () => it.relay.looks.filter(({ asked, request }) => JSON.stringify(request.system ?? '').includes('{\\"en\\":') && /menu page|plant list/.test(asked)).length
+    await until('both to be on the page', () => passing() >= 2 || null, 90_000, 100)
+    await new Promise((done) => setTimeout(done, 2_000))
+    it.relay.mind = () => ({ status: 503 })
+    const ask = async (words: string): Promise<string> => {
+      const since = it.pro.heard.length
+      it.tell(words)
+      return (await it.pro.says(since, 20_000)).text
+    }
+    const all = await ask('How is everything going?')
+    expect(all).toMatch(/nothing waits/i)
+    expect(all).toContain('enu page is live')
+    expect(all).toContain('lant list is in order')
+    const one = await ask('And the garden?')
+    expect(one).toContain('lant list is in order')
+    expect(one).not.toMatch(/menu page/i)
+  })
+
   story('the key is refused: the light stops thinking, no key is in the log, and a good one is taken with no restart', async (it, mind) => {
     const site = await brought(it)
     it.relay.isKeyRefused = true
