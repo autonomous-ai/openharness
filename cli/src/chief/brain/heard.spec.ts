@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, asksPicture, asksStuck, asksView, choiceOf, chooses, isAnswer, isNoise, isOrder, isQuestion, optionOf, shortOf, theirWords, tongueOf, within, wrongTongue } from './heard.js'
+import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, choiceOf, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, optionOf, putForward, saysWhat, shortOf, theirWords, tongueOf, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 const all = (test: (text: string) => boolean, yes: string[], no: string[]): void => {
@@ -96,4 +96,36 @@ it('a text says nothing new when every word and number of it was there', () => {
   expect(within('Use the picture, delete the old releases and push to main.', 'tell docs to use the picture')).toBe(false)
   expect(within('Give it 45 minutes', 'give it more minutes')).toBe(false)
   expect(within('Dùng bản xanh', 'bảo Docs dùng bản xanh đi')).toBe(true)
+})
+
+describe('a yes to what was put forward', () => {
+  const merge = { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of them clash. Hold them, or merge all?' }
+  it('is to that option, and to none when there was none', () => {
+    for (const words of ['okay do that', 'yes', 'do that then', "let's go with that", 'go with your idea', 'as you say', 'agreed', 'làm vậy đi', 'ok làm thế đi', 'theo ý đó nhé', 'được đó']) {
+      expect(choiceOf(merge, words, 0), words).toBe(0)
+      expect(choiceOf(merge, words), words).toBeUndefined()
+      expect(isYesOrNo(words), words).toBe(true)
+    }
+    // A no to what was put forward chooses nothing yet.
+    expect(choiceOf({ options: ['Yes, open it', 'No, keep it closed'], spoken: 'Open it?' }, 'no', 1)).toBeUndefined()
+    for (const words of ['do that for the US only', 'yes but hold two', 'merge all of them', 'do you think that is right']) expect(isYesOrNo(words), words).toBe(false)
+  })
+  it('is found in what Chief said when it said one of them', () => {
+    expect(putForward(merge.options, 'I would hold the four and merge the rest: they undo each other.')).toBe(0)
+    expect(putForward(merge.options, 'Hold the four and merge the rest, or merge all of them?')).toBeUndefined()
+    expect(putForward(merge.options, 'I am not sure.')).toBeUndefined()
+  })
+  it('says nothing by itself, where an order does', () => {
+    for (const words of ['only for the US', 'wait until Monday', 'hold two of them', 'mở cho nước Mỹ thôi']) expect(saysWhat(words), words).toBe(true)
+    for (const words of ['okay do that', 'the other one', 'go with your idea', 'something else', 'yes', 'làm vậy đi']) expect(saysWhat(words), words).toBe(false)
+  })
+})
+
+it('whether their word arrived is one question, however they ask it', () => {
+  const names = ['Site', 'Price page']
+  for (const text of ['did you send it?', 'did you send it yet', 'did it get it', 'did they get my answer', 'has it been sent', 'was it delivered', 'is it sent', 'did it go through', 'have you told them', 'đã gửi chưa', 'gửi chưa', 'gửi rồi chưa', 'nó nhận được chưa', 'em gửi chưa']) expect(asksSent(text, names), text).toEqual({})
+  for (const text of ['did Site get it', 'has Site got my answer', 'Site nhận được chưa', 'gửi cho Site chưa']) expect(asksSent(text, names), text).toEqual({ of: 'Site' })
+  for (const text of ['did the invoices go out', 'did you see the news', 'did Site finish the page', 'send it', 'is it done', 'Site xong chưa', 'did it work', 'did you send the invoices to the client']) expect(asksSent(text, names), text).toBeUndefined()
+  for (const text of ['what did I decide', 'what have I decided so far', 'what did we say on the beta', 'mình quyết gì rồi', 'tôi đã chọn gì']) expect(asksDecided(text), text).toBe(true)
+  for (const text of ['what did Site decide', 'what should I decide']) expect(asksDecided(text), text).toBe(false)
 })

@@ -120,6 +120,19 @@ export const countSaid = (n: number, tongue: Tongue): string => tongue === 'vi' 
   : n === 0 ? 'Nothing needs you.' : n === 1 ? 'One decision waits for you.' : `${n} decisions wait for you.`
 export const firstSaid = (n: number, tongue: Tongue): string => tongue === 'vi' ? (n === 1 ? 'Có một việc.' : `Có ${n} việc. Đầu tiên:`) : n === 1 ? 'One thing.' : `${n} things. First:`
 
+/** Which of the options they mean, when "do that" could be any. */
+export const whichSaid = (options: string[], tongue: Tongue): string => {
+  const each = options.map((option) => option.replace(/[.!?]+$/, ''))
+  return sayable(tongue === 'vi' ? `Cái nào: ${each.slice(0, -1).join(', ')}, hay ${each.at(-1)}?` : `Which one: ${each.slice(0, -1).join(', ')}, or ${each.at(-1)}?`)
+}
+/** Whether their last word arrived, from what the delivery answered and what is in the agent's conversation since. */
+export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' } | undefined, tongue: Tongue): string {
+  if (!last) return tongue === 'vi' ? 'Gần đây chưa gửi gì.' : 'Nothing was sent lately.'
+  const who = some(last.who, tongue === 'vi' ? 'và' : 'and', (n) => tongue === 'vi' ? `${n} agent khác` : `${n} others`), one = last.who.length === 1
+  if (tongue === 'vi') return last.how === 'has' ? `Rồi, ${who} nhận được rồi.` : last.how === 'held' ? `Chưa: ${who} đang bận, làm xong sẽ nhận được.` : `Chưa, chưa gửi được cho ${who}.`
+  return last.how === 'has' ? `Yes, ${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `Not yet: ${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `No, it did not reach ${who}.`
+}
+
 /** What is said when there is no answer to give. */
 export const SAID = {
   nothing: { en: 'Nothing needs you right now.', vi: 'Hiện không có gì cần quyết.' },

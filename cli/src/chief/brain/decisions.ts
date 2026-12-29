@@ -30,6 +30,11 @@ export interface Decisions {
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
   /** It no longer waits. `call`: which option it was, when that is known; also for one closed as typed before it was. */
   close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until'>): Decision | undefined
+  /** One more agent waits on the same answer: the same decision, with new words that say so, and nothing is announced again.
+   *  Undefined when it is not open, they are answering it now, or it has that agent already. */
+  join(id: string, side: { agent: string; message: number }, spoken: string): Decision | undefined
+  /** It was just put to the person: until they had time to answer, its words and its agents stay as they heard them. */
+  put(id: string): void
   /** What came of it. */
   setOutcome(id: string, outcome: string): Decision | undefined
   /** Told each time what waits has changed. */
@@ -48,6 +53,8 @@ const AWAY_MS = 24 * 60 * 60_000
 /** How long after Chief sent words they may turn up in the agent's conversation: a turn can hold them that long. */
 const OURS_MS = 6 * 60 * 60_000
 const WORDS_CHARS = 500
+/** What they were just asked is being answered for this long. */
+const ANSWERING_MS = 2 * 60_000
 
 function lines(text: string): { decisions: Map<string, Decision>; broken: number } {
   const decisions = new Map<string, Decision>()
@@ -85,6 +92,7 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
 
   const followers = new Set<(open: Decision[]) => void>()
   const answering = new Set<string>()
+  let put: { id: string; at: number } | undefined
   const ours: Array<{ agent: string; text: string; at: number }> = []
   const timers = new Set<NodeJS.Timeout>()
   let told = ''
@@ -239,6 +247,15 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
       return made
     },
     close,
+    join(id, side, spoken) {
+      const d = decisions.get(id)
+      if (!d || !isOpen(d) || answering.has(id) || (put?.id === id && now() - put.at < ANSWERING_MS)) return undefined
+      if (d.agent === side.agent || d.also?.some((one) => one.agent === side.agent)) return undefined
+      const joined = save({ ...d, also: [...d.also ?? [], { agent: side.agent, message: side.message }], spoken })
+      tell()
+      return joined
+    },
+    put(id) { put = { id, at: now() } },
     setOutcome(id, outcome) {
       const d = decisions.get(id)
       return d && save({ ...d, outcome })

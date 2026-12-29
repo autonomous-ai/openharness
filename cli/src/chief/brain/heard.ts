@@ -38,7 +38,7 @@ export const isNoise = (text: string): boolean => !/^(?:uh|mm|m) ?h[mu]/.test(pl
 
 const COMMON = set('to of in on at for from by with and or but is are was were be been being am i me my we us our you your they them their he she his her it its what which who whom when '
   + 'how why can could will would should may might must now then there here not all any some so if as about up out let get got have has had do does did want need think guess know '
-  + 'see say said mean like really very also too more much many well just still even than that this these those the a an one ones thing things please okay maybe kind sort lets s t re ve ll d m '
+  + 'see say said mean like really very also too more much many well just still even than that this these those the a an one ones thing things something anything nothing everything someone anyone please okay maybe kind sort lets s t re ve ll d m '
   + 'cho là và của với một các những thì mà ở để tôi em anh chị bạn mình nó họ gì sao nào khi nếu đã đang sẽ rồi còn cũng thôi nữa lại ra vào lên xuống cái con chiếc việc hãy xin cứ giúp '
   + 'cần phải nên đó này kia đây ấy vậy nghĩ biết thấy muốn')
 const BARE = set('yes yeah yep yup no nope nah sure go ahead first second third last option right correct exactly fine good approve approved có không ừ được đúng đồng ý duyệt làm đầu tiên thứ nhất hai ba chọn lấy')
@@ -62,7 +62,7 @@ export function isQuestion(text: string): boolean {
 }
 
 const YES = 'yes|yeah|yep|yup|sure|sure thing|ok|okay|oke|absolutely|definitely|please do|do it|do that|go|go ahead|go for it|approve|approved|approve it|agreed|sounds good|let s do it|let s go|uh huh|uh hmm|mm hmm|mhm|m hm|có|có chứ|ừ|được|được rồi|đồng ý|duyệt|duyệt đi|chốt|làm đi|làm luôn|ok đi'
-const NO = 'no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|đừng|đừng làm|chưa|chưa được|khoan|khoan đã|hold off|not yet|not now'
+const NO = 'no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|đừng|đừng làm|chưa|chưa được|khoan|khoan đã|hold off|not yet'
 const SAID_YES = new RegExp(`^(?:(?:${YES}) ?)+$`, 'u')
 const SAID_NO = whole(NO)
 const HAS_YES = has(YES)
@@ -70,6 +70,9 @@ const HAS_NO = has(`${NO}|not|never`)
 const NOT_NO = /(?:^| )(?:no (?:problem|worries|doubt|issue|objection)|không (?:sao|vấn đề|có vấn đề))(?= |$)/u
 const YES_OPTION = /^(?:yes|có|đồng ý)(?= |$)/u
 const NO_OPTION = /^(?:no|không|đừng)(?= |$)/u
+/** "Okay, do that": whatever was just put forward. */
+const ASSENT = whole(`(?:(?:ok|okay|yes|yeah|alright|all right|fine|great|sure|right|then|good|perfect) )*(?:(?:do|let s do|go with|let s go with|take|go for) (?:that|it|this|so|the same|yours|that one|your (?:pick|idea|choice|suggestion|advice|way|plan|recommendation)|what you (?:said|say|suggest|suggested|think|would do|d do))|as you (?:say|said|suggest|think)|i agree|agree|agreed|works for me|makes sense|you re right|that works|that one|exactly|do as you (?:say|said|suggest))(?: then| please| now)?`
+  + '|(?:(?:ok|ừ|được|vâng|rồi|thì) )*(?:làm (?:vậy|thế|như vậy|như thế|theo vậy|theo ý đó|cái đó)|theo (?:ý )?(?:đó|vậy|thế|em|chief)|như (?:vậy|thế)|vậy đi|thế đi|chốt (?:vậy|thế|cái đó)|được đó|hợp lý|chuẩn|đúng rồi|cái đó)(?: đi| nhé| luôn| nha)*')
 const NTH = [
   whole('(?:the )?(?:first|1st|number one)(?: one| option)?|(?:cái |phương án )?(?:đầu tiên|đầu|thứ nhất|số một|số 1)'),
   whole('(?:the )?(?:second|2nd|number two)(?: one| option)?|(?:cái |phương án )?(?:thứ hai|thứ 2|số hai|số 2)'),
@@ -86,22 +89,40 @@ const only = (options: string[], is: (option: string) => boolean): number | unde
 /** The option [words] are, when they are exactly one. */
 export const optionOf = (options: string[], words: string): number | undefined => { const said = plain(words); return only(options, (option) => said !== '' && option === said) }
 
+const forms = (words: string): string[] => { const said = plain(words), bare = said.replace(BEFORE, ''); return [said, bare, bare.replace(AFTER, '')] }
+const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.test(form) || ASSENT.test(form))
+const isNo = (words: string): boolean => forms(words).some((form) => SAID_NO.test(form))
+/** Nothing but a yes or a no: it is about what was just put to them, and says nothing by itself. */
+export const isYesOrNo = (words: string): boolean => !isQuestion(words) && (isYes(words) || isNo(words))
+/** The one option [text] puts forward, by most of its words. A question that names two puts none forward; "I would hold the four
+ *  and merge the rest" is not "merge all". */
+export function putForward(options: string[], text: string): number | undefined {
+  const said = new Set(content(text))
+  const found = options.flatMap((option, index) => {
+    const words = content(option), there = words.filter((word) => said.has(word)).length
+    return words.length && there / words.length >= 0.6 ? [{ index, there }] : []
+  }).sort((a, b) => b.there - a.there)
+  return found.length === 1 || (found.length > 1 && !text.includes('?') && found[0].there > found[1].there) ? found[0].index : undefined
+}
+/** Words about the talk itself: "your idea", "the other one". Who did not hear it cannot follow them. */
+const TALK = new Set(content('idea pick choice suggestion suggested advice view plan way option other others same else instead recommendation recommend opinion ý kiến gợi khác kia').concat(['other', 'same', 'else']))
+/** The words say what is wanted by themselves, to one who knows only the question. */
+export const saysWhat = (words: string): boolean => content(words).some((word) => !TALK.has(word))
+
 /**
  * The option they chose of a decision they were just asked, when code can tell: its own words, a yes or a no where one option
- * begins so, "the second one" where they heard the options in that order. Anything more is for the model.
+ * begins so, "the second one" where they heard the options in that order. [forward] is the one Chief put forward last, its own
+ * view among them: a yes is to that, and a no is then no answer. Anything more is for the model.
  */
-export function choiceOf(d: Pick<Decision, 'options' | 'spoken'>, words: string): number | undefined {
-  const said = plain(words), bare = said.replace(BEFORE, ''), least = bare.replace(AFTER, '')
-  const forms = [said, bare, least]
-  for (const form of forms) {
+export function choiceOf(d: Pick<Decision, 'options' | 'spoken'>, words: string, forward?: number): number | undefined {
+  for (const form of forms(words)) {
     const exact = optionOf(d.options, form)
     if (exact !== undefined) return exact
   }
   if (isQuestion(words)) return undefined
-  const is = (one: RegExp): boolean => forms.some((form) => one.test(form))
-  if (is(SAID_YES)) return only(d.options, (option) => YES_OPTION.test(option))
-  if (is(SAID_NO)) return only(d.options, (option) => NO_OPTION.test(option))
-  const nth = NTH.findIndex(is)
+  if (isYes(words)) return forward ?? only(d.options, (option) => YES_OPTION.test(option))
+  if (isNo(words)) return forward === undefined ? only(d.options, (option) => NO_OPTION.test(option)) : undefined
+  const nth = NTH.findIndex((one) => forms(words).some((form) => one.test(form)))
   const heard = d.options.map((option) => plain(d.spoken).indexOf(plain(option)))
   return nth >= 0 && nth < d.options.length && heard.every((at, i) => at >= 0 && (i === 0 || at > heard[i - 1])) ? nth : undefined
 }
@@ -112,9 +133,9 @@ export function choiceOf(d: Pick<Decision, 'options' | 'spoken'>, words: string)
  */
 export function chooses(d: Pick<Decision, 'options' | 'spoken'>, picked: number | null, words: string): boolean {
   if (isQuestion(words)) return false
+  if (picked === null) return saysWhat(words)
   const said = plain(words)
   if (HAS_YES.test(said) || HAS_NO.test(said) || HAS_NTH.test(said)) return true
-  if (picked === null) return content(words).length > 0
   const first = content(words)[0]
   return shares(words, d.options[picked]) || (first !== undefined && !STATES.test(said) && content(d.spoken).includes(first))
 }
@@ -185,6 +206,27 @@ export function asksPicture(text: string): boolean {
   // "What's new with Docs" is about Docs.
   return found !== null && content(said.replace(found[0], ' ')).length === 0
 }
+const SENT = new RegExp(`^(?:so |and |ok |okay )*(?:${[
+  '(?:did|have) (?:you|u) (?:send|sent|pass|passed|tell|told|deliver|delivered)(?: (?:it|that|this|them|my (?:answer|message|decision|word)|the (?:answer|message|decision)|him|her|on))*(?: (?:yet|already|on|along))*',
+  '(?:did|has|have) (?:it|that|this|they|he|she|my (?:answer|message|decision)|the (?:answer|message|decision)) (?:get|got|gone|go|been|reach|reached|arrive|arrived|receive|received|have)(?: (?:sent|there|it|that|out|through|delivered|my (?:answer|message|decision)|the (?:answer|message)|them|him|her))*(?: (?:yet|already))?',
+  '(?:is|was) (?:it|that|this|my (?:answer|message|decision)) (?:sent|delivered|there|through|out)(?: yet| already)?', 'sent(?: it| that)?(?: yet| already)?',
+  '(?:(?:nó|em|chief) )?(?:(?:đã|có) )?(?:gửi|báo|nhắn|chuyển|nói)(?: (?:nó|cho nó|đi|được|rồi))* (?:chưa|không)', '(?:(?:nó|bên đó) )?(?:(?:đã|có) )?(?:nhận|tới|đến)(?: (?:được|nơi|rồi))* (?:chưa|không)',
+].join('|')})$`, 'u')
+/** They ask whether their own last word arrived. [names]: the agents' names, for "did Site get it". */
+export function asksSent(text: string, names: string[]): { of?: string } | undefined {
+  const said = plain(text)
+  if (SENT.test(said)) return {}
+  for (const name of names) {
+    const its = plain(name)
+    if (!its || !` ${said} `.includes(` ${its} `)) continue
+    const without = ` ${said} `.replace(` ${its} `, ' it ').replace(/ (?:the|to|cho) it /, ' it ').trim()
+    if (SENT.test(without) || SENT.test(without.replace(/^it /, 'nó ')) || SENT.test(said.replace(its, 'nó'))) return { of: name }
+  }
+  return undefined
+}
+const DECIDED = /\bwhat (?:did|have) (?:i|we) (?:decide|decided|say|said|choose|chosen|chose|pick|picked|order|ordered|answer|answered|tell|told)\b|\bmy (?:last|latest) (?:decision|answer|order)s?\b|(?:tôi|mình|anh|em|chị)?\s*(?:đã )?(?:quyết|chọn|trả lời|dặn|bảo)(?: định)? (?:gì|cái gì|sao|thế nào)/iu
+/** They ask what they decided or ordered themselves. */
+export const asksDecided = (text: string): boolean => DECIDED.test(text.normalize('NFC'))
 const STUCK = /\b(?:stuck|blocked|waiting|waits|failing|failed|in trouble|having (?:trouble|problems))\b|(?:kẹt|bị chặn|đang chờ|đang đợi|bị lỗi|gặp vấn đề|mắc)/iu
 /** They ask which agents cannot go on. */
 export const asksStuck = (text: string): boolean => isQuestion(text) && STUCK.test(text.normalize('NFC')) && /\b(?:who|anyone|anybody|any|which|what|everyone)\b|(?:^|\s)(?:ai|agent nào|cái nào|có ai|đứa nào|con nào)(?:\s|$)/iu.test(text.normalize('NFC'))

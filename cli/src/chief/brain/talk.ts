@@ -15,11 +15,11 @@ import type { ChiefAgent, ChiefLine, Decision, Devices, Log, Reader } from '../t
 import { handles, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
-import { asksPicture, asksStuck, asksView, choiceOf, isAnswer, isNoise, isOrder, isQuestion, isRetry, meant, plain, shortOf, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { asksDecided, asksPicture, asksSent, asksStuck, asksView, choiceOf, isAnswer, isNoise, isOrder, isQuestion, isRetry, isYesOrNo, meant, plain, putForward, shortOf, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Notes } from './notes.js'
 import { freshPage, stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
-import { countSaid, firstSaid, outcomeSaid, questionsIn, sayable, withoutClaims, SAID } from './speech.js'
+import { arrivedSaid, countSaid, firstSaid, outcomeSaid, questionsIn, sayable, whichSaid, withoutClaims, SAID } from './speech.js'
 
 export interface Talk {
   line(line: ChiefLine): void
@@ -55,8 +55,10 @@ const LATELY_MS = 24 * 60 * 60_000
 const PAUSE_MS = 10 * 60_000
 const NEWS = 8
 
-/** [to]: the agents that took their words. [view]: they had heard what Chief would do. */
-interface Exchange { t: string; heard: string; said: string; table?: string; to?: string[]; ms?: number; view?: true }
+/** [sent]: what the delivery to each agent answered. [view]: they had heard what Chief would do. */
+interface Exchange { t: string; heard: string; said: string; table?: string; sent?: Array<{ agent: string; ok: boolean; held?: boolean }>; ms?: number; view?: true }
+/** The agents that took their words. */
+const took = (one: Exchange): string[] => [...new Set(one.sent?.filter((to) => to.ok).map((to) => to.agent))]
 
 /** Parts of what the model is told, each by its name: only what is new since the last turn goes in. */
 class Told {
@@ -95,7 +97,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   let unheard: Exchange[] = past.slice(-EXCHANGES)
   let tongue: Tongue = past.reduce<Tongue>((before, one) => tongueOf(one.heard, before), 'en')
   let table: { id: string; at: number } | undefined
-  let before: { text: string; at: number; listen: boolean } | undefined
+  /** What Chief said last. [forward]: the option of the decision on the table that it put forward with that. */
+  let before: { text: string; at: number; listen: boolean; forward?: number } | undefined
   let current: (Turn & { abort: AbortController; spoken: boolean }) | undefined
   let clip = Math.floor(Date.now() / 1000) % 2_000_000_000
   let closed = false
@@ -130,8 +133,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     } catch (error) { log(`talk: an exchange was not kept: ${errorKind(error)}`) }
   }
 
-  const speak = async (text: string, listen: boolean, answers?: string): Promise<void> => {
-    before = { text, at: now(), listen }
+  const speak = async (text: string, listen: boolean, answers?: string, forward?: number): Promise<void> => {
+    before = { text, at: now(), listen, ...(forward !== undefined && { forward }) }
     clip = (clip % 2_147_483_647) + 1
     const taken = await devices.say({ id: clip, text, listen, ...(answers !== undefined && { answers }) })
     if (taken) return
@@ -174,8 +177,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       const came = d.outcome ? `What came of it: ${oneLine(d.outcome, 160)}` : held ? 'It gets this when its turn ends.' : since(sides(d), d.called!)
       return [d.called!, d.id, `${d.id} · ${sides(d).map(nameOf).join(' and ')}: ${d.question} ${d.how === 'later' ? `Put off until ${stamp(d.until ?? at)}.` : `${call} ${came}`}`]
     })
-    const orders = past.filter((one) => one.to?.length && !one.table && at - Date.parse(one.t) < LATELY_MS)
-      .map((one): [string, string, string] => [one.t, `the order of ${stamp(one.t)}`, `${stamp(one.t)} · they told ${one.to!.map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(one.to!, one.t)}`])
+    const orders = past.filter((one) => took(one).length && !one.table && at - Date.parse(one.t) < LATELY_MS)
+      .map((one): [string, string, string] => [one.t, `the order of ${stamp(one.t)}`, `${stamp(one.t)} · they told ${took(one).map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(took(one), one.t)}`])
     const done = [...made, ...orders].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-DONE_SHOWN)
 
     const agentLine = (agent: ChiefAgent): string => {
@@ -215,8 +218,21 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       const order = { failed: 0, asking: 1, idle: 2 } as Record<string, number>
       const news = agents.filter((agent) => Date.parse(agent.at) > from && agent.state in order).sort((a, b) => order[a.state] - order[b.state]).slice(0, NEWS)
       text += `They ask for the whole picture, not about one agent. They are told by someone else how many decisions wait, so do not count them. In one sentence, say the one thing that matters most of what is new since you last talked, ${stamp(from)}:\n${news.map((agent) => `- ${nameOf(agent.id)} ${{ failed: 'failed', asking: 'asks', idle: 'finished' }[agent.state as 'failed']} at ${stamp(agent.at)}: "${lastWords.get(agent.id)?.text ?? ''}"`).join('\n') || '- No agent has finished or failed since.'}\n`
-    } else if (asksStuck(turn.heard)) text += 'They ask which agents cannot go on: only those in <stuck>, each by name, and on what. Work that is slow, or a test or a pull request that fails, is not an agent that is stuck.\n'
+    } else if (asksDecided(turn.heard)) text += `They ask what they decided or ordered themselves: it is in <done>. The last: ${done.at(-1)?.[2] ?? 'nothing in the last day'}\n`
+    else if (asksStuck(turn.heard)) text += 'They ask which agents cannot go on: only those in <stuck>, each by name, and on what. Work that is slow, or a test or a pull request that fails, is not an agent that is stuck.\n'
     return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`, ...(viewed.length && { view: true as const }) }
+  }
+
+  /** What became of the last words that went to an agent, or to the one they name. */
+  const arrived = (of?: string): string => {
+    const names = handles(reader.agents())
+    const last = past.findLast((one) => one.sent?.some((to) => !of || names.get(to.agent) === of) && now() - Date.parse(one.t) < LATELY_MS)
+    if (!last) return arrivedSaid(undefined, tongue)
+    const to = last.sent!.filter((one) => !of || names.get(one.agent) === of)
+    // Held then, it may have been taken since: the person's words are in the agent's conversation.
+    const how = (one: { agent: string; ok: boolean; held?: boolean }): 'has' | 'held' | 'not' => !one.ok ? 'not' : one.held && !((reader.agent(one.agent)?.personAt ?? '') > last.t) ? 'held' : 'has'
+    const worst = (['not', 'held', 'has'] as const).find((state) => to.some((one) => how(one) === state))!
+    return arrivedSaid({ how: worst, who: [...new Set(to.filter((one) => how(one) === worst).map((one) => names.get(one.agent) ?? 'it'))] }, tongue)
   }
 
   const answer = async (id: string, heard: string): Promise<void> => {
@@ -224,7 +240,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     const abort = new AbortController()
     const asked = onTable()
     const turn: Turn & { abort: AbortController; spoken: boolean } = {
-      heard, before: recent(), ...(asked && { table: asked.id }), signal: abort.signal, abort, sent: [], done: new Map(), spoken: false,
+      heard, before: recent(), ...(asked && { table: asked.id }), ...(asked && recent() && before?.forward !== undefined && { forward: before.forward }),
+      signal: abort.signal, abort, sent: [], done: new Map(), spoken: false,
     }
     current = turn
     tongue = tongueOf(heard, tongue)
@@ -232,22 +249,27 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     let view: true | undefined
 
     const outcome = (): string => outcomeSaid(turn.sent.map((one) => ({ ...one, who: handles(reader.agents()).get(one.agent) ?? 'it' })), tongue)
-    const took = (): string[] => [...new Set(turn.sent.filter((one) => one.ok).map((one) => one.agent))]
-    const finish = async (words: string, heardBySession: boolean): Promise<void> => {
+    const sent = (): Pick<Exchange, 'sent'> => turn.sent.length ? { sent: turn.sent.map(({ agent, ok, held }) => ({ agent, ok, ...(held && { held }) })) } : {}
+    const finish = async (words: string, heardBySession: boolean, forward?: number): Promise<void> => {
       if (turn.spoken || abort.signal.aborted) return
       turn.spoken = true
       const text = sayable([outcome(), words].filter(Boolean).join(' '))
       // What was put to them is what they answer next.
       const put = decisions.open().find((d) => plain(text).includes(plain(d.spoken)))
-      if (put) table = { id: put.id, at: now() }
-      keep({ t: new Date(since).toISOString(), heard, said: text, ...(asked && { table: asked.id }), ...(took().length && { to: took() }), ms: now() - since, ...(view && { view }) }, heardBySession)
-      if (text) await speak(text, text.endsWith('?'), id)
+      if (put) lay(put)
+      keep({ t: new Date(since).toISOString(), heard, said: text, ...(asked && { table: asked.id }), ...sent(), ms: now() - since, ...(view && { view }) }, heardBySession)
+      // After its own view the choice is still theirs.
+      if (text) await speak(text, text.endsWith('?') || forward !== undefined, id, forward)
       else await devices.end()
     }
 
     try {
       // One of the options, or a plain yes or no to it: it is sent before a model could have read it.
-      if (asked && (choiceOf(asked, heard) !== undefined || (asked.sent && isRetry(heard))) && (await delivery.decide(turn, { decision: asked.id, words: heard })).ok) return await finish('', false)
+      if (asked && (choiceOf(asked, heard, turn.forward) !== undefined || (asked.sent && isRetry(heard))) && (await delivery.decide(turn, { decision: asked.id, words: heard })).ok) return await finish('', false)
+      // A yes to "this, or that?" says neither.
+      if (asked && !turn.sent.length && isYesOrNo(heard)) return await finish(whichSaid(asked.options, tongue), false)
+      const about = asksSent(heard, listed().map((agent) => handles(reader.agents()).get(agent.id) ?? agent.name))
+      if (about) return await finish(arrived(about.of), false)
       const short = shortOf(heard)
       if (short === 'next' || short === 'needs') {
         turn.spoken = true
@@ -276,7 +298,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       }
       // They answered what they were asked, or gave an order. With no tool called for it, nothing was done.
       const acting = (asked !== undefined && isAnswer(asked, heard)) || isOrder(heard)
-      const sentBefore = isQuestion(heard) && past.some((one) => one.to?.length && since - Date.parse(one.t) < LATELY_MS)
+      const sentBefore = isQuestion(heard) && past.some((one) => took(one).length && since - Date.parse(one.t) < LATELY_MS)
       const own = (text: string): { text: string; claimed: boolean } => {
         const said = withoutClaims(sayable(text, 1_000), { acting: acting || turn.sent.length > 0, sentBefore })
         return { ...said, text: /^[\s.–—-]*$/.test(said.text) ? '' : said.text }
@@ -309,9 +331,12 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
         log('talk: the answer was in the other language')
         reply = await again(tongue === 'vi' ? 'Nói lại đúng câu đó bằng tiếng Việt.' : 'Say exactly that again, in English.')
       }
+      // Its own view is what a "do that" is to: no question comes after it that a "yes" could be to instead.
+      const forward = view && asked && !turn.sent.length ? putForward(asked.options, reply.text) ?? asked.pick : undefined
+      if (forward !== undefined) reply.text = reply.text.replace(questionsIn(reply.text), '').trim() || reply.text
       // How many wait for them comes first, and from what is there: the model spoke of other things with five waiting.
       if (picture && !turn.sent.length) reply.text = [countSaid(decisions.open().length, tongue), reply.text].filter(Boolean).join(' ')
-      await finish(reply.text || (turn.sent.length ? '' : turn.did ? SAID.okay[tongue] : SAID.sorry[tongue]), true)
+      await finish(reply.text || (turn.sent.length ? '' : turn.did ? SAID.okay[tongue] : SAID.sorry[tongue]), true, reply.text ? forward : undefined)
     } catch (error) {
       if (!(error instanceof SessionFailed)) throw error
       // Cut off before it was read: what it would have told the session is told again.
@@ -322,15 +347,20 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     } finally {
       if (!turn.spoken && turn.done.size) {
         // Cut off while it was on its way: the next turn knows what became of it.
-        void Promise.allSettled(turn.done.values()).then(() => { if (!turn.spoken && turn.sent.length) keep({ t: new Date(since).toISOString(), heard, said: outcome(), ...(asked && { table: asked.id }), ...(took().length && { to: took() }) }, false) })
+        void Promise.allSettled(turn.done.values()).then(() => { if (!turn.spoken && turn.sent.length) keep({ t: new Date(since).toISOString(), heard, said: outcome(), ...(asked && { table: asked.id }), ...sent() }, false) })
       }
       if (current === turn) current = undefined
     }
   }
 
+  /** They have heard this one: a "yes" is about it. */
+  const lay = (d: Decision): void => {
+    table = { id: d.id, at: now() }
+    decisions.put(d.id)
+  }
   /** Puts a decision to them: the one at that light, the one of that agent, or the one after the last. */
   const bring = async (d: Decision | undefined, none: string, answers?: string, first = ''): Promise<void> => {
-    if (d) table = { id: d.id, at: now() }
+    if (d) lay(d)
     const text = d ? `${first}${d.spoken}` : none
     keep({ t: new Date(now()).toISOString(), heard: '', said: text, ...(d && { table: d.id }) }, false)
     await speak(text, d !== undefined, answers)

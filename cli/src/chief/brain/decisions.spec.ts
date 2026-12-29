@@ -199,6 +199,33 @@ describe('an answer through Chief', () => {
   })
 })
 
+describe('one more agent that waits on the same answer', () => {
+  it('joins the decision that is there, with new words, and nothing is announced again', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'] })
+    const { n } = reader.write(docs, 'agent', 'Which logo, blue or white?')
+    const spoken = 'Two agents wait on this. Blue or white?'
+    expect(decisions.join(both.id, { agent: docs.id, message: n }, spoken)).toMatchObject({ id: both.id, spoken, also: [{ agent: docs.id, message: n }] })
+    expect(lights).toEqual([1])
+    expect(written().at(-1)).toMatchObject({ id: both.id, spoken })
+    expect(decisions.join(both.id, { agent: docs.id, message: n }, spoken)).toBeUndefined()
+    expect(decisions.join(both.id, { agent: site.id, message: n }, spoken)).toBeUndefined()
+  })
+
+  it('does not change what they are answering now, or have answered', async () => {
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'] })
+    const side = { agent: docs.id, message: reader.write(docs, 'agent', 'Which logo?').n }
+    decisions.put(both.id)
+    expect(decisions.join(both.id, side, 'Two wait.')).toBeUndefined()
+    vi.advanceTimersByTime(3 * 60_000)
+    const over = decisions.answering(both.id)
+    expect(decisions.join(both.id, side, 'Two wait.')).toBeUndefined()
+    over()
+    expect(decisions.join(both.id, side, 'Two wait.')).toBeDefined()
+    decisions.close(both.id, 'moved_on')
+    expect(decisions.join(both.id, { agent: 'another', message: 1 }, 'Three wait.')).toBeUndefined()
+  })
+})
+
 describe('put off', () => {
   it('comes back when it is time, after a restart too', async () => {
     const beta = ask(site, 'Open the beta?')

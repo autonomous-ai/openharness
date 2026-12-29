@@ -6,7 +6,8 @@
 import type { ChiefAgent, Decision, Devices, Reader } from '../types.js'
 import { findAgent, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { against, choiceOf, chooses, isBare, isRetry, optionOf, plain, shares, theirWords, within } from './heard.js'
+import { against, choiceOf, chooses, isBare, isRetry, isYesOrNo, optionOf, plain, saysWhat, shares, theirWords, within } from './heard.js'
+import { whichSaid } from './speech.js'
 
 export interface Sent {
   agent: string
@@ -25,6 +26,8 @@ export interface Turn {
   before: string
   /** The decision Chief had just put to them. */
   table?: string
+  /** The option of it that Chief put forward last, its own view when they had asked for that. */
+  forward?: number
   /** Aborted by a cut-in: nothing more is sent. */
   signal: AbortSignal
   /** What the deliveries of this turn answered, in order. */
@@ -54,13 +57,11 @@ const no = (why: string): Delivered => ({ ok: false, why })
 const MANY = /(?:^| )(?:them|both|all|every|everyone|everybody|each|others?|they|rest|team|two|three|four|five|cả|tất cả|mọi|hết|hai|ba|các|những|tụi|bọn)(?= |$)/u
 
 /**
- * What an agent reads as the answer to its question: the question as the person heard it, and no word they neither heard nor
- * said. The choice alone is the first line, so a question on a screen can be answered by it. All they said comes after,
- * whatever part of it the model took: "only for the US" had lost its "not Europe yet".
+ * What an agent reads as the answer to its question. It heard nothing of the talk, so it gets the choice in full, the question
+ * as the person heard it, and all they said, whatever part of that the model took ("only for the US" had lost its "not Europe
+ * yet"; "okay do that" told it nothing). [first] is the option, or their own words when those say it.
  */
-export function answerText(d: Pick<Decision, 'spoken' | 'options'>, call: number | null, words: string, heard: string): string {
-  const option = call === null ? undefined : d.options[call]
-  const first = option !== undefined && within(option, `${d.spoken} ${heard}`) ? option : words
+export function answerText(d: Pick<Decision, 'spoken'>, first: string, heard: string): string {
   return `${first}\n\nThat is my answer to "${d.spoken}"${plain(first) === plain(heard) ? '' : ` What I said aloud to Chief: "${heard}"`}`
 }
 
@@ -108,19 +109,31 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
       // "Try again" is about what they answered before, when no agent took it.
       const retry = asked && isRetry(words) && d.words !== undefined && d.sent !== undefined
       // Their very words for one of the options stand over what the model made of them.
-      const exact = asked ? choiceOf(d, words) : optionOf(d.options, words)
+      const exact = asked ? choiceOf(d, words, said.turn.forward) : optionOf(d.options, words)
       const given = input.option
       const picked = retry ? d.call ?? null : exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
+      const which = `ask them: "${whichSaid(d.options, 'en')}"`
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
-      if (!retry && exact === undefined && !chooses(d, picked, words)) return no(`"${words}" does not choose anything, so nothing was sent. Answer what they said, or ask them which they want.`)
-      if (!retry && picked !== null && against(d.options[picked], words)) return no(`They said "${words}", which is not "${d.options[picked]}". Nothing was sent. If you are not sure what they want, ask.`)
+      if (!retry && exact === undefined) {
+        // "Okay, do that" is to what was put forward. With nothing put forward, which one the model thinks it was is a guess.
+        if (isYesOrNo(words)) return no(`"${words}" does not say which, so nothing was sent. In their language, ${which}`)
+        if (!chooses(d, picked, words)) return no(`"${words}" does not choose anything, so nothing was sent. Answer what they said, or ${which}`)
+        if (picked !== null && against(d.options[picked], words)) return no(`They said "${words}", which is not "${d.options[picked]}". Nothing was sent. If you are not sure what they want, ${which}`)
+      }
       const heard = retry ? d.words! : said.turn.heard
+      // An option may say more than they were told ("Yes, and drop the old tables"). Then a yes or a no goes as the word it
+      // is, which answers the question by itself, and other words go when they say what is wanted.
+      const option = picked === null ? undefined : d.options[picked]
+      const own = retry ? heard : words
+      const first = option !== undefined && within(option, `${d.spoken} ${said.turn.before} ${heard} ${retry ? option : ''}`) ? option
+        : (option !== undefined && isYesOrNo(own) && /^(?:yes|no|có|không|đồng ý|đừng)(?= |$)/u.test(plain(option))) || saysWhat(own) ? own : undefined
+      if (first === undefined) return no(`"${words}" would tell the agent nothing, so nothing was sent. In their language, ${which}`)
 
       return once(said.turn, `decide ${id}`, async () => {
         const release = decisions.answering(d.id)
         try {
-          const text = answerText(d, picked, retry ? heard : words, heard)
+          const text = answerText(d, first, heard)
           const sent = await Promise.all([d.agent, ...d.also?.map((side) => side.agent) ?? []].map((agent) => send(said.turn, agent, text, asked ? undefined : true)))
           const reason = input.reason ? theirWords(said.turn.heard, input.reason) : undefined
           decisions.called(d.id, { call: picked, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, ...one }) => one) })
@@ -153,6 +166,7 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
       const message = input.message.trim()
       const asked = said.turn.table ? decisions.get(said.turn.table) : undefined
       const faithful = message !== '' && message.length <= 2_000 && within(message, `${said.turn.heard} ${said.turn.before} ${asked?.spoken ?? ''} ${to.map((agent) => agent.name).join(' ')}`)
+      if (!faithful && !saysWhat(words)) return no(`message says what they did not, and "${words}" alone would tell the agent nothing. Nothing was sent. Say it back in their words, or ask what they want sent.`)
       const text = plain(faithful ? message : words) === heard ? said.turn.heard : `${faithful ? message : words}\n\nWhat I said aloud to Chief: "${said.turn.heard}"`
       const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, text, true)] }))))
       said.turn.onSent?.(words)

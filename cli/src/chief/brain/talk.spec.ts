@@ -144,6 +144,36 @@ describe('a decision', () => {
     expect(asked[1]).toContain(`On ${beta.id} your own view is "Keep it closed": Euros are untested.`)
   })
 
+  it('takes "okay do that" for what Chief put forward last, and gives the agent that in full', async () => {
+    const merge = open(site, 'Hold the four, or merge all?', { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of the changes clash. Hold them, or merge all?', pick: 0, why: 'They undo each other.' })
+    await tap()
+    mind = () => 'I would hold the four and merge the rest: they undo each other. Hold them, or merge all?'
+    // Its view is the last thing said, with no question after it that a yes could be to.
+    expect(await say('what do you think?')).toMatchObject({ text: 'I would hold the four and merge the rest: they undo each other.', listen: true })
+    expect(await say('okay do that')).toMatchObject({ text: 'Sent.' })
+    expect(asked).toHaveLength(1)
+    expect(devices.sends).toEqual([{ agentId: site.id, text: 'Hold the four and merge the rest\n\nThat is my answer to "Four of the changes clash. Hold them, or merge all?" What I said aloud to Chief: "okay do that"' }])
+    expect(decisions.get(merge.id)).toMatchObject({ call: 0, words: 'okay do that', how: 'said' })
+  })
+
+  it('asks which when nothing was put forward, and sends nothing', async () => {
+    open(site, 'Hold the four, or merge all?', { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of the changes clash. Hold them, or merge all?', pick: 0, why: 'They undo each other.' })
+    for (const words of ['okay do that', 'yes', 'no', 'làm vậy đi']) {
+      await tap()
+      const which = await say(words)
+      expect(which, words).toMatchObject({ text: expect.stringMatching(/Hold the four and merge the rest.*Merge all of them\?$/), listen: true })
+    }
+    // Nor does the model get to guess which.
+    await tap()
+    mind = async () => {
+      const answer = await decide(decisions.open()[0].id, 'go with your idea', 'Merge all of them')
+      return answer.ok ? '-' : 'Hold them, or merge all?'
+    }
+    expect((await say('well go with your idea I think')).text).toBe('Hold them, or merge all?')
+    expect(devices.sends).toEqual([])
+    expect(await say('hold the four and merge the rest')).toMatchObject({ text: 'Sent.' })
+  })
+
   it('is put off by a touch or a word, and nothing else happens', async () => {
     const beta = open(site, 'Open the beta to everyone tonight?')
     const video = open(docs, 'Drop the video?')
@@ -254,8 +284,9 @@ describe('what the person says', () => {
     took()
     while (decisions.get(beta.id)!.how !== 'said') await new Promise((done) => setImmediate(done))
     await new Promise((done) => setImmediate(done))
-    mind = () => 'Site has it.'
-    await say('did Site get my answer')
+    expect((await say('did Site get my answer')).text).toBe('Yes, Site has it.')
+    mind = () => 'Fine.'
+    await say('how is Docs')
     expect(asked[0]).toContain('They: "Yes" You: "Sent."')
     expect(devices.clips.filter((clip) => clip.text === 'Sent.')).toEqual([])
   })
@@ -367,6 +398,31 @@ describe('the questions a chief of staff is asked', () => {
     reader.write(site, 'agent', 'I stopped the cleaning.')
     await say('and now, did Site stop it')
     expect(asked[2]).toContain('Since then Site said: "I stopped the cleaning."')
+  })
+
+  it('"did you send it" is answered from what the delivery answered', async () => {
+    for (const words of ['did you send it?', 'did it get it', 'đã gửi chưa']) expect((await say(words)).text, words).toBe(/đã/.test(words) ? 'Gần đây chưa gửi gì.' : 'Nothing was sent lately.')
+    open(site, 'Open the beta to everyone tonight?')
+    await tap()
+    await say('yes')
+    for (const words of ['did you send it?', 'did you send it yet', 'did it get it', 'has it been sent', 'did Site get it', 'was it delivered']) expect((await say(words)).text, words).toBe('Yes, Site has it.')
+    for (const words of ['đã gửi chưa', 'gửi chưa', 'Site nhận được chưa']) expect((await say(words)).text, words).toBe('Rồi, Site nhận được rồi.')
+    expect((await say('did Docs get it')).text).toBe('Nothing was sent lately.')
+    // Held, it has it only once it is in its conversation.
+    devices.taking = async () => ({ ok: true, held: true })
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait.', words: 'tell Docs to wait' }); return '-' }
+    await say('tell Docs to wait')
+    expect((await say('did you send it')).text).toBe('Not yet: Docs is busy, and gets it when it finishes.')
+    await new Promise((done) => setTimeout(done, 2))
+    reader.write(docs, 'person', 'Wait.')
+    expect((await say('did you send it')).text).toBe('Yes, Docs has it.')
+    devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
+    await say('tell Docs to wait')
+    expect((await say('did you send it')).text).toBe('No, it did not reach Docs.')
+    // What it is about is still the model's.
+    mind = () => 'You told Site to open the beta.'
+    expect((await say('what did I decide')).text).toBe('You told Site to open the beta.')
+    expect(asked.at(-1)).toMatch(/it is in <done>\. The last: .*they told Docs|it is in <done>\. The last: /)
   })
 
   it('are answered in the language of what was just said, every turn', async () => {
