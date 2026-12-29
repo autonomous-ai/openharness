@@ -175,12 +175,9 @@ async function call({ name, arguments: args = {}, _harness }) {
   }
 }
 
-/** Chrome's window takes the panel's size, through a CDP session of its own that ends with the call. */
+/** Chrome's window takes the panel's size, through the tab's kept CDP session. */
 async function window({ width, height }) {
-  return windowWithin(async () => {
-    const p = await page()
-    return p.context().newCDPSession(p)
-  }, { width, height }, TOOL_MS)
+  return windowWithin(async () => sessionOf(await page()), { width, height }, TOOL_MS)
 }
 
 /**
