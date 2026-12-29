@@ -29,9 +29,11 @@ import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.
 
 /** Six words at most, and none that gives an order: "make it five minutes" is about when. */
 const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
-/** Where an order begins after an answer, and an answer after an order. */
-const ORDER_NEXT = /(?:[,.;!]+\s*|\s+)(?:(?:and|then|also|but|please|và|rồi|còn|nhưng)\s+)*(?=(?:tell|ask|have|bảo|nhắn|nói với|kêu|dặn)\s)/iu
-const ANSWER_LAST = /(?:[,.;!]+\s*(?:(?:and|but|và)\s+)?|\s+(?:and|và)\s+)(yes|yeah|yep|no|nope|okay|ok|sure|ừ|có|không|được)\s*[.!]*\s*$/iu
+/** Where an order begins after an answer, and an answer after an order: with a word that joins the two, or after a full stop. */
+const ORDER_NEXT = /(?:[,;]?\s+(?:and|then|also|but|và|rồi|còn|nhưng)\s+|[.!]+\s+)(?:(?:and|then|also|but|please|và|rồi|còn|nhưng)\s+)*(?=(?:tell|ask|have|bảo|nhắn|nói với|kêu|dặn)\s)/iu
+const ANSWER_LAST = /[,;]?\s+(?:and|but|và|nhưng)\s+(yes|yeah|yep|no|nope|có|không)\s*[.!]*\s*$/iu
+/** A yes or a no that is one. "Okay, tell Shelf to wait" begins as any sentence does, and had sent the yes to what was asked before it. */
+const PLAIN_ANSWER = /^(?:yes|yeah|yep|yup|no|nope|nah|có|không)(?: please)?$/u
 /** Whom, or what, instead of what was said back. A reason is none: "no, it is fine as it is". */
 const INSTEAD = /^(?:(?:it s|that s|this is) )?(?:to|for|with) (?!me(?= |$)|us(?= |$)|now(?= |$)|today)\S|^(?:the other|i (?:mean|meant|said)|not (?:that|this) one)(?= )|^(?:cho|với|bên|ý (?:anh|em|tôi|mình) là) \S/u
 const AFTER_NO = /^\s*(?:no|nope|nah|không|thôi)\s*[,.!–-]\s*(?=\S)/iu
@@ -113,7 +115,7 @@ export function openByCode(talk: Talking): ByCode {
     const last = ANSWER_LAST.exec(heard), at = last ?? ORDER_NEXT.exec(heard)
     if (!at || isQuestion(heard)) return undefined
     const [answer, rest] = last ? [last[1]!, heard.slice(0, last.index)] : [heard.slice(0, at.index), heard.slice(at.index + at[0].length)]
-    const its = order(rest, talk.reader.agents()), choice = plain(answer) === '' ? undefined : understood(d, answer)
+    const its = order(rest, talk.reader.agents()), said = plain(answer), choice = said === '' || ((isYes(answer) || isNo(answer)) && !PLAIN_ANSWER.test(said)) ? undefined : understood(d, answer)
     return its?.agents && !its.besides && !its.agents.includes(d.agent) && typeof choice === 'object' && choice.sure ? { answer, order: rest, agents: its.agents, message: its.message } : undefined
   }
   /** What [d] asks is what the talk is at: 'said', Chief said it last; 'near', they asked something, and nothing else came in between: an
@@ -179,7 +181,11 @@ export function openByCode(talk: Talking): ByCode {
     // To each its own: that agent had "Yes, tell the other to wait" as its answer.
     const both = asked && !turn.question && isAt(turn, asked) === 'said' && !turn.stands.offer && !turn.put ? bothIn(heard, asked) : undefined
     if (both && !isShaky(heard, turn.unsure)) {
+      // It hears its own part alone: "keep it closed" was for the one that asks.
+      turn.whole ??= heard
+      turn.heard = both.order
       const given = await talk.delivery.tell(turn, { agents: both.agents, message: both.message, words: both.order })
+      turn.heard = heard
       if (given.ok) return sentThen(turn, 'an answer, and an order for another agent beside it: each gets its own', both.answer, did)
       turn.isRefused = false
     }
