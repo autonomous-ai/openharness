@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { CASES } from './cases.js'
 import { EDGES } from './casesEdges.js'
 import type { Answer, Looks } from './look.js'
-import { limited, lookText, TELLING, twelve } from './lookScore.js'
+import { limited, lookText, stillScore, TELLING, twelve } from './lookScore.js'
+import { STILL } from './stillCases.js'
 
 const all = [...CASES, ...EDGES]
 const needs = (moment: string) => !!all.find((c) => c.name === moment)!.brings
@@ -41,5 +42,17 @@ describe('the score of the looks alone', () => {
       await Promise.all(Array.from({ length: 5 }, () => ask.look('', {})))
       expect(most).toBe(looks)
     }
+  })
+
+  it('counts a question that is called over and still waits by itself', async () => {
+    expect(STILL).toHaveLength(12)
+    const printed: string[] = []
+    const say = (answers: (text: string) => string) => stillScore(async (text) => answers(text), { runs: 1, atOnce: 4, print: (line) => printed.push(line) })
+    // Seven of the twelve are open.
+    expect(await say(() => '{"is": "open"}')).toMatch(/^7 of 12 right, 0 questions lost that still wait\. 12 calls, 4 at once, \d+ s\.$/)
+    printed.length = 0
+    expect(await say(() => '{"is": "answered", "message": 11, "option": 0, "why": "they wrote to it"}')).toMatch(/^3 of 12 right, 5 questions lost that still wait/)
+    expect(printed).toContain('LOST  they ask about something else: answered with option 0, not open. they wrote to it')
+    expect(printed).toContain('WRONG said in other words: answered with option 0, not answered with option 1. they wrote to it')
   })
 })

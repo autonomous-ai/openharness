@@ -2,11 +2,13 @@
  * The looks alone on the made-up moments, with no session of Think's: whether their prompt got better or worse, for few
  * enough calls to run beside a person who talks to Chief.
  *
- *   npx tsx src/chief/brain/lookScore.ts [--runs 1] [--all] [--prompt <file>]
+ *   npx tsx src/chief/brain/lookScore.ts [--runs 1] [--all | --still] [--prompt <file>]
  *
  * One look at each of the 12 agents in TELLING, those on which prompts and models have differed most: 12 calls. That tells a
  * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 46
  * moments, of which two must agree, with what code makes of them. --prompt: another file in place of prompts/think-look.md.
+ *
+ * --still: the other call, whether a question still waits after more was said, on its 12 moments (stillCases.ts).
  *
  * CHIEF_SCORE_CALLS: at most so many calls at once, 4 unless it says another number.
  */
@@ -16,10 +18,13 @@ import { CASE_NOW, CASES, caseId, scene, type Case } from './cases.js'
 import { EDGES } from './casesEdges.js'
 import { asking, lookOnce, type Answer, type Asking } from './look.js'
 import { handles } from './names.js'
+import type { ChiefMessage } from '../types.js'
 import type { LookAccess } from './reason.js'
 import { command, rehearsalModel, rehearse, type Rehearsal } from './rehearse.js'
 import { each, score } from './score.js'
 import type { Session } from './session.js'
+import { readStill, stillText } from './still.js'
+import { STILL } from './stillCases.js'
 
 const MINUTE = 60_000
 const ALL = [...CASES, ...EDGES]
@@ -73,6 +78,24 @@ export async function twelve(look: (text: string) => Promise<Answer | undefined>
   return `${right.needs + right.silent} of ${calls.length} right: ${right.needs} of ${half} that need the person, ${right.silent} of ${half} that do not.${right.none ? ` ${right.none} gave no answer.` : ''} ${calls.length} calls, ${atOnce} at once, ${Math.round((Date.now() - began) / 1000)} s.`
 }
 
+/** The call that says whether a question still waits, on each of its moments, [runs] times. A question that is called
+ *  answered or moot and is not is lost to the person, so those are counted by themselves. */
+export async function stillScore(ask: (text: string) => Promise<string>, { runs, atOnce, print }: { runs: number; atOnce: number; print: (line: string) => void }): Promise<string> {
+  const began = Date.now()
+  const at = (minute: number) => new Date(CASE_NOW - 60 * MINUTE + minute * MINUTE).toISOString()
+  let right = 0, lost = 0
+  const calls = STILL.flatMap((one) => Array.from({ length: runs }, () => one))
+  await each(calls, atOnce, async (c) => {
+    const since = c.since.map(([from, text], i): ChiefMessage => ({ n: i + 11, at: at(i + 2), from, text }))
+    const read = readStill(await ask(stillText({ name: 'Lead', decision: { id: 'd1', question: c.question, options: c.options }, asked: { n: 10, at: at(0), from: 'agent', text: c.asked }, since })), since, c.options)
+    const still = read?.still
+    if (still?.is === c.is && (still.is !== 'answered' || still.option === c.option)) return void right++
+    if (c.is === 'open' && still && still.is !== 'open') lost++
+    print(`${c.is === 'open' && still && still.is !== 'open' ? 'LOST ' : 'WRONG'} ${c.name}: ${still ? `${still.is}${still.is === 'answered' ? ` with option ${still.option ?? 'none'}` : ''}` : 'no answer'}, not ${c.is}${c.option === undefined ? '' : ` with option ${c.option}`}. ${read?.why ?? ''}`)
+  })
+  return `${right} of ${calls.length} right, ${lost} questions lost that still wait. ${calls.length} calls, ${atOnce} at once, ${Math.round((Date.now() - began) / 1000)} s.`
+}
+
 /** [ask] with at most [calls] at once: a look is three, and a check goes beside them. */
 export function limited(ask: Asking, calls: number): Asking {
   let free = Math.max(1, Math.floor((calls - 1) / 3))
@@ -89,12 +112,13 @@ export function limited(ask: Asking, calls: number): Asking {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, runs: { type: 'string', default: '1' }, prompt: { type: 'string' } } })
+  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, runs: { type: 'string', default: '1' }, prompt: { type: 'string' }, still: { type: 'boolean', default: false } } })
   const atOnce = Math.max(1, Number(process.env.CHIEF_SCORE_CALLS) || 4)
   const system = values.prompt === undefined ? undefined : readFileSync(values.prompt, 'utf8').trim()
   const model = await rehearsalModel()
   const access: LookAccess = model
   const print = (line: string) => console.log(line)
+  if (values.still) return print(await stillScore(async (text) => (await asking(access).still(text, new AbortController().signal)).text, { runs: Number(values.runs), atOnce, print }))
   if (!values.all) return print(await twelve(async (text) => (await lookOnce(text, access, { system })).answer, { runs: Number(values.runs), atOnce, print }))
   const base = asking(access)
   const ask = limited({ ...base, look: (text, options) => base.look(text, { ...options, system }) }, atOnce)
