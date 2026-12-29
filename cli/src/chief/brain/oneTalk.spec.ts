@@ -1534,6 +1534,19 @@ describe('an answer, and something else behind it in the same breath', () => {
     expect(asked.at(-1)).toContain('They said: "Maybe. How is Docs?"')
     expect(asked.at(-1)).toMatch(/They were just asked/)
   })
+  // The one that they have just answered was asked again: "Sent! Nothing else. Only this one: print it?"
+  it.each(['Do it. What else?', 'Go ahead. What else is there?', 'Yes. What else?', 'Yes. And what else?', 'Yes. Anything else?', 'Yes. What waits?'])('"%s", and nothing else waits: that is said', async (words) => {
+    const d = await asks()
+    const said = await say(words)
+    expect(said).toMatch(/^(?:Sent!|Done|Your|They).*Nothing needs you right now\.$/)
+    expect(said).not.toContain('Shall we take them?')
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([['Site: Yes, do it'], 'said'])
+  })
+  it('an order for another leaves the question before them', async () => {
+    await asks()
+    expect(await say('Tell Docs to use euros. What else?')).toBe('Sent to Docs! Nothing else. Only this one: shall we take them?')
+    expect(sent()).toEqual(['Docs: Use euros.'])
+  })
   it('an order behind it goes to the one it names', async () => {
     const d = await asks()
     expect(await say('Later. Tell Docs to use euros.')).toBe("I'll remind you. Sent to Docs!")
@@ -2219,6 +2232,15 @@ it('and "What do you say?" is that', async () => {
 
 // To the one that asks, by Chief: "Tell him no." went there in these very words, and "Say yes." was asked back.
 describe('a yes or a no that they have passed on', () => {
+  // Its mark was lost on the way: "Yes?" was said back, and "tell him yes?" sent (2026-12-30).
+  it.each([['Tell him yes?', /^Do it, yes\?$/], ['Tell them yes?', /^Do it, yes\?$/], ['Answer yes?', /^Do it, yes\?$/], ['Tell him no?', /^Leave it, yes\?$/]])('"%s" is asked rather than said: it is said back, and sends nothing', async (words, back) => {
+    const [d] = await there('Beta')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    expect(await say(words)).toMatch(back)
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(decisions.get(d!.id)!.how).toBe('said')
+  })
   it.each([['Tell him no.', 1], ['Tell them yes.', 0], ['Tell her not yet.', 1], ['Answer yes.', 0], ['Say no.', 1], ['Just say yes.', 0], ['Tell it to go ahead.', 0], ['Bảo nó là có.', 0], ['Trả lời là không.', 1]])('"%s" is that, to what they were just asked', async (words, call) => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     await say(words as string)

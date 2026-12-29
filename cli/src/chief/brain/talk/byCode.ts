@@ -127,8 +127,10 @@ export function openByCode(talk: Talking): ByCode {
     turn.told = turn.sent.length
     talk.begin(turn, became)
     turn.whole ??= turn.heard
-    if (turn.rest) turn.goesOn = true
-    Object.assign(turn, { heard: besides, left: besides, rest: '', stands: {}, earlier: undefined, isOffered: undefined }, talk.looksLike(besides, turn.asked, undefined))
+    // What they have just answered is before them no more: "Print it. What else?" had it asked again.
+    const asked = turn.asked && isOpen(talk.decisions.get(turn.asked.id) ?? turn.asked) ? turn.asked : undefined
+    if (turn.rest || (turn.asked && !asked)) turn.goesOn = true
+    Object.assign(turn, { heard: besides, left: besides, rest: '', asked, stands: {}, earlier: undefined, isOffered: undefined }, talk.looksLike(besides, asked, undefined))
     return await byCode(turn)
   }
 
@@ -270,7 +272,9 @@ export function openByCode(talk: Talking): ByCode {
     if (relayed !== undefined && (isYesOrNo(relayed) || holdsBack(relayed))) {
       turn.whole ??= heard
       turn.code.push('they have a yes or a no said to the one that asks: that is their answer')
-      Object.assign(turn, { heard: relayed }, talk.looksLike(relayed, asked, undefined))
+      // "Tell him yes?" is no clear yes either, and its mark goes with it.
+      const words = endsAsking(heard) ? `${relayed}?` : relayed
+      Object.assign(turn, { heard: words }, talk.looksLike(words, asked, undefined))
       return await byCode(turn)
     }
     // "Yes. Enough for now.": the answer is heard by itself, and nothing comes after it. "Enough for now" alone, to the first of several, came back as
