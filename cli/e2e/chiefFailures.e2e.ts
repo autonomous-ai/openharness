@@ -3,7 +3,7 @@
  * an answer is never sent twice nor said to be sent when it was not, every agent works on, and it comes back by itself.
  * The same world as chief.e2e.ts, one of its own for each story, as each breaks something.
  */
-import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { asked, said, StoryMind } from './harness/chiefMind.js'
 import type { Answer, Mind } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
@@ -14,23 +14,18 @@ const BETA = { question: 'Open the beta to everyone tonight?', options: ['Yes', 
 const YES = 'Yes, but keep the old one too.'
 
 describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
-  let world: ChiefWorld | undefined
-  afterEach(async () => {
-    const broken = world?.pro.broken
-    await world?.close()
-    world = undefined
-    expect(broken, 'the contract on the cable').toEqual([])
-  })
-  const start = async (options: WorldOptions = {}): Promise<{ world: ChiefWorld; story: StoryMind }> => {
-    const it = world = await ChiefWorld.start(options)
+  /** A story in a world of its own, beside others: most of it is waiting. */
+  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, options: WorldOptions & { ms?: number } = {}) => it.concurrent(name, async ({ onTestFailed }) => {
+    const world = await ChiefWorld.start(options)
     onTestFailed(() => {
-      console.log(`---- the Pro heard ${JSON.stringify(it.pro.heard)} · frames ${it.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
-      console.log(`---- daemon log\n${it.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen/i.test(line)).slice(-80).join('\n')}`)
+      console.log(`---- the Pro heard ${JSON.stringify(world.pro.heard)} · frames ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
+      console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen/i.test(line)).slice(-80).join('\n')}`)
     })
-    const story = new StoryMind([{ when: WORDS, open: BETA }], [{ when: /^yes/i, answer: decides }])
-    it.relay.mind = story.mind
-    return { world: it, story }
-  }
+    const mind = new StoryMind([{ when: WORDS, open: BETA }], [{ when: /^yes/i, answer: decides }])
+    world.relay.mind = mind.mind
+    try { await tell(world, mind) } finally { await world.close() }
+    expect(world.pro.broken, 'the contract on the cable').toEqual([])
+  }, options.ms ?? 240_000)
   const decides = (look: Parameters<Mind>[0]): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]
   /** An agent waits for a decision, and the person has just heard it. */
   const brought = async (it: ChiefWorld, name = 'site'): Promise<string> => {
@@ -56,8 +51,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   /** The light thinks no more: it spoke, or was told there is nothing to say. */
   const rested = (it: ChiefWorld, ms: number) => until('the light to stop thinking', () => it.pro.thinking === null || null, ms, 50)
 
-  it('the Pro is on the cable before Harness: the light is Chief\'s within ten seconds of the start', async () => {
-    const { world: it } = await start()
+  story('the Pro is on the cable before Harness: the light is Chief\'s within ten seconds of the start', async (it) => {
     await it.agent('site')
     await it.plug()
     await it.daemon.stop()
@@ -70,8 +64,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     expect(took).toBeLessThan(10_000)
   })
 
-  it('the agent cannot take it: no green light, the person hears so, and it still waits', async () => {
-    const { world: it } = await start()
+  story('the agent cannot take it: no green light, the person hears so, and it still waits', async (it) => {
     const site = await brought(it)
     // Its engine is gone from its pane: nothing there takes words.
     await it.desk.window.request('agent_stop', { agentId: site }, 30_000)
@@ -84,26 +77,27 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     expect(it.decisions().at(-1)?.how).not.toBe('said')
   })
 
-  it.each([
+  const wrong: Array<[string, Answer]> = [
     ['is down', { status: 529 }], ['says nothing', { hang: true }], ['answers nonsense', { raw: 'event: nonsense\ndata: {{{\n\n' }],
     ['calls a tool there is not', [{ use: 'mcp__chief__delete_everything', input: { all: true } }]], ['calls a tool with nothing in it', [{ use: 'decide', input: {} }]],
-  ] as Array<[string, Answer]>)('the model %s: the light stops thinking, nothing is sent, agents work on, and the next word is answered', async (_what, answer) => {
-    const { world: it, story } = await start()
-    const site = await brought(it)
-    it.relay.mind = (look) => look.session === 'talk' && !look.results.length ? answer : story.mind(look)
-    it.tell(YES)
-    await rested(it, 70_000)
-    expect(it.pro.greens).toBe(0)
-    expect(it.pro.waiting).toBe(1)
-    await it.desk.window.turn(site === '' ? site : await it.agent('other'), 'work goes on')
-    it.relay.mind = story.mind
-    await hear(it)
-    it.tell(YES)
-    await once(it, site)
-  }, 240_000)
+  ]
+  for (const [what, answer] of wrong) {
+    story(`the model ${what}: the light stops thinking, nothing is sent, agents work on, and the next word is answered`, async (it, mind) => {
+      const site = await brought(it)
+      it.relay.mind = (look) => look.session === 'talk' && !look.results.length ? answer : mind.mind(look)
+      it.tell(YES)
+      await rested(it, 70_000)
+      expect(it.pro.greens).toBe(0)
+      expect(it.pro.waiting).toBe(1)
+      await it.desk.window.turn(await it.agent('other'), 'work goes on')
+      it.relay.mind = mind.mind
+      await hear(it)
+      it.tell(YES)
+      await once(it, site)
+    })
+  }
 
-  it('the relay is gone, voice and all: the light stops thinking, and it works again once it is back', async () => {
-    const { world: it, story } = await start()
+  story('the relay is gone, voice and all: the light stops thinking, and it works again once it is back', async (it, mind) => {
     const site = await brought(it)
     it.relay.mind = () => ({ status: 503 })
     it.relay.voice.status = 503
@@ -113,15 +107,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await rested(it, 30_000)
     expect(it.pro.greens).toBe(0)
     expect(it.pro.waiting).toBe(1)
-    it.relay.mind = story.mind
+    it.relay.mind = mind.mind
     it.relay.voice.status = 200
     await hear(it)
     it.tell(YES)
     await once(it, site)
-  }, 240_000)
+  })
 
-  it('the key is refused: the light stops thinking, no key is in the log, and a good one is taken with no restart', async () => {
-    const { world: it } = await start()
+  story('the key is refused: the light stops thinking, no key is in the log, and a good one is taken with no restart', async (it) => {
     const site = await brought(it)
     it.relay.isKeyRefused = true
     it.tell(YES)
@@ -132,10 +125,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     it.tell(YES)
     await once(it, site)
     expect(it.log).not.toContain('Lamp_')
-  }, 240_000)
+  })
 
-  it('Chief dies: it is back by itself, with what waited, and nothing is sent twice', async () => {
-    const { world: it } = await start()
+  story('Chief dies: it is back by itself, with what waited, and nothing is sent twice', async (it) => {
     const site = await brought(it)
     const [before] = it.chiefPids().chief
     expect(before, 'Chief\'s own process').toBeGreaterThan(0)
@@ -147,10 +139,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await hear(it)
     it.tell(YES)
     await once(it, site)
-  }, 240_000)
+  })
 
-  it('Chief dies as the answer is on its way: the agent has it once, and it no longer waits', async () => {
-    const { world: it } = await start()
+  story('Chief dies as the answer is on its way: the agent has it once, and it no longer waits', async (it) => {
     const site = await brought(it)
     it.tell(YES)
     await it.given(site, YES)
@@ -161,10 +152,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await new Promise((done) => setTimeout(done, 3_000))
     expect(it.pro.waiting).toBe(0)
     expect(it.allGiven(site).filter((text) => text.includes(YES))).toHaveLength(1)
-  }, 240_000)
+  })
 
-  it('Harness starts again in the middle of a decision: it still waits, and is answered once', async () => {
-    const { world: it } = await start()
+  story('Harness starts again in the middle of a decision: it still waits, and is answered once', async (it) => {
     const site = await brought(it)
     const since = it.pro.dial.messages.length
     await it.daemon.stop()
@@ -175,10 +165,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await hear(it)
     it.tell(YES)
     await once(it, site)
-  }, 240_000)
+  })
 
-  it('the cable is pulled in the middle of an answer: it is back with what waits, and nothing is sent twice', async () => {
-    const { world: it } = await start()
+  story('the cable is pulled in the middle of an answer: it is back with what waits, and nothing is sent twice', async (it) => {
     const site = await brought(it)
     it.pro.hold = true
     it.pro.tap()
@@ -194,10 +183,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await it.unplug()
     await it.plug()
     await once(it, site)
-  }, 240_000)
+  })
 
-  it('the cable is pulled while the person speaks: nothing is sent of what was cut', async () => {
-    const { world: it } = await start()
+  story('the cable is pulled while the person speaks: nothing is sent of what was cut', async (it) => {
     const site = await brought(it)
     it.backend.speech = 'Yes'
     it.pro.press()
@@ -207,20 +195,19 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await new Promise((done) => setTimeout(done, 2_000))
     expect(it.allGiven(site).filter((text) => text.startsWith('Yes'))).toEqual([])
     expect(it.pro.greens).toBe(0)
-  }, 240_000)
-
-  it('has no key file: every agent works, the Pro shows its light, and the log says why once', async () => {
-    const { world: it } = await start({ key: null })
-    const site = await it.agent('site')
-    await it.plug()
-    await it.desk.window.turn(site, 'work goes on')
-    it.tell('What is going on?')
-    await rested(it, 30_000)
-    expect(it.log.split('\n').filter((line) => /\[chief\] no (?:model|voice)/.test(line)).length).toBeLessThanOrEqual(2)
   })
 
-  it('two computers, one asleep: its decision is brought, not said to be sent, and sent once when it is awake', async () => {
-    const { world: it } = await start({ second: true })
+  story('has no key file: the light stays dim, every agent works, and the log says why once', async (it) => {
+    const site = await it.agent('site')
+    await it.plug({ dim: true })
+    await it.desk.window.turn(site, 'work goes on')
+    await new Promise((done) => setTimeout(done, 5_000))
+    expect(it.pro.waiting).toBeNull()
+    expect(it.pro.dial.messages.some((m) => m.t === 'chief.ready')).toBe(false)
+    expect(it.log.split('\n').filter((line) => /\[chief\] no model/.test(line))).toHaveLength(1)
+  }, { key: null })
+
+  story('two computers, one asleep: its decision is brought, not said to be sent, and sent once when it is awake', async (it) => {
     const second = it.second!
     const far = await it.agent('far', second)
     await it.plug()
@@ -246,5 +233,5 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await it.pro.light(0, 90_000)
     await new Promise((done) => setTimeout(done, 3_000))
     expect(it.allGiven(far, second).filter((words) => words.includes(YES))).toHaveLength(1)
-  }, 400_000)
+  }, { second: true, ms: 400_000 })
 })

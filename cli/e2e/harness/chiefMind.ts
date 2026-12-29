@@ -20,6 +20,9 @@ export function quoted(batch: string): Quoted[] {
   return found
 }
 
+/** What the agents said themselves. The fake engine answers what it is given with it, `answer 3: …`: no question of its own. */
+const theirs = (batch: string): Quoted[] => quoted(batch).filter(({ who, text }) => who === 'the agent' && !/^answer \d+: /.test(text))
+
 /** A decision the model sees in the first message of an agent's that holds [when]. */
 export interface Brings { when: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
 export type Hears = { when: RegExp; answer: Answer | ((look: Look) => Answer) }
@@ -31,7 +34,7 @@ export function asked(look: Look): string {
   return id
 }
 /** What the person said, as Talk is told it. */
-export const said = (look: Look): string => /They said: "([^]*)"$/.exec(look.asked)?.[1] ?? ''
+export const said = (look: Look): string => [...look.asked.matchAll(/^They said: "(.*)"$/gm)].at(-1)?.[1] ?? ''
 /** What an agent said last, as Talk is told it: its newest line. */
 export const lastWords = (look: Look, agent: string): string =>
   [...look.text.matchAll(new RegExp(`^${agent} · .* · said: "(.*)"$`, 'gm'))].at(-1)?.[1] ?? 'Nobody has said.'
@@ -45,7 +48,7 @@ export class StoryMind {
 
   /** One agent on its own: whether what it said last is the person's. */
   private look(look: Look): Answer {
-    const last = [...look.asked.matchAll(/^\|.*$/gm)].map(([line]) => line).join('\n')
+    const last = theirs(look.asked).at(-1)?.text ?? ''
     const it = this.brings.find(({ when }) => last.includes(when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
     const { question, options, spoken, facts = [], pick = 0, why = 'It is ready.' } = it.open
@@ -55,7 +58,7 @@ export class StoryMind {
   private think(look: Look): Answer {
     // What its tools answered is the end of this look: nothing is tried again.
     if (look.results.length) return ['Done.']
-    const said = quoted(look.asked).filter(({ who }) => who === 'the agent')
+    const said = theirs(look.asked)
     const opens = this.brings.flatMap(({ when, open }) => {
       const at = this.brought.has(when) ? undefined : said.find(({ text }) => text.includes(when))
       if (!at) return []

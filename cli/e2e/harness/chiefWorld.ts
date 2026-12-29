@@ -112,13 +112,14 @@ export class ChiefWorld {
   get daemon(): IsolatedDaemon { return this.desk.daemon }
   get log(): string { return this.daemon.log() }
 
-  /** The Pro goes on the cable, and Chief is there: the light. */
-  async plug(): Promise<void> {
+  /** The Pro goes on the cable, and Chief is there: the light. `dim`: it is not to be, as there is no Chief. */
+  async plug({ dim = false } = {}): Promise<void> {
     if (this.unplugged) await this.pro.plugIn()
     this.unplugged = false
     writeFileSync(this.dials, JSON.stringify([{ serial: 'E2E-PRO', path: this.pro.path }]))
     this.pro.dial.keepGreeting()
-    try { await this.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready') } catch (error) {
+    const first = dim ? 'agents.end' : 'chief.ready'
+    try { await this.pro.dial.next((m) => m.t === first, 60_000, first) } catch (error) {
       console.log(`---- daemon log\n${this.log.split('\n').filter((line) => /chief|devices|cable: dial/i.test(line)).slice(-40).join('\n')}`)
       throw error
     }

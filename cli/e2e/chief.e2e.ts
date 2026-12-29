@@ -73,7 +73,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     world.pro.tap()
     const told = await world.pro.says(since)
     expect(told).toMatchObject({ text: BETA.spoken, listen: true })
-    expect(told.seconds).toBeLessThan(12)
+    expect(told.bytes / 32_000).toBeLessThan(12)
 
     story.hears.push({ when: /how many checks/i, answer: ['All 31 passed. Open it tonight?'] })
     expect(await answered('How many checks did it pass?')).toMatchObject({ text: 'All 31 passed. Open it tonight?', listen: true })

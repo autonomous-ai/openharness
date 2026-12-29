@@ -29,8 +29,8 @@ export interface Heard {
   text: string
   answer: boolean
   listen: boolean
-  /** How long it takes to say. */
-  seconds: number
+  /** 32,000 a second. */
+  bytes: number
   /** When its first sound landed (ms since the epoch): a speaker could start there. */
   began: number
 }
@@ -256,7 +256,7 @@ export class ChiefPro {
   }
 
   private play(clip: NonNullable<ChiefPro['clip']>): void {
-    this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer: clip.answer, listen: clip.listen, seconds: clip.total / 32_000, began: clip.began })
+    this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer: clip.answer, listen: clip.listen, bytes: clip.total, began: clip.began })
     this.dial.send({ t: 'chief.played', id: clip.id, ok: true })
   }
 }
