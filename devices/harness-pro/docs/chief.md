@@ -473,6 +473,10 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `run.lock`: whose the folder is, for as long as Chief runs; `book.lock`: one write at a time | by whoever has it | 200 bytes | as it is let go |
 | `claude/`: the two sessions' own files | by Claude Code | 100 MB | 7 days |
 
+Beside it, in `<data folder>/chief-voice/`, a 0700 folder of 0600 files, is the sound of the few sentences Chief says with no voice
+service ([Behind the sign-in](#behind-the-sign-in)): none of the person's words, 100 KB each at most, made anew once a week. One
+whose words are others goes as the new ones are made.
+
 What leaves the computer, where it goes and how long it is kept: [Behind the sign-in](#behind-the-sign-in). A release needs
 the person told so before Chief first reads.
 
@@ -634,6 +638,11 @@ server has it until a release.
 - **The server chooses** the model and the voice, and alone holds the relay's address and key (`CHIEF_RELAY_URL`,
   `CHIEF_RELAY_KEY`). The voice is one of ElevenLabs', with a key file too. A feeling is a tag in the words
   (`[cheerful]`): she plays it and does not say it.
+
+- **With no voice service** (`cli/src/cable/chiefKept.ts`): the relay refused every request for hours on 2026-12-29, and a person who
+  tapped the light got no word and no sign. The sentences for such an hour (`cli/src/chief/standby.ts`, in the language they have) are
+  made once, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as sound on this computer. A piece
+  of a clip that is just one of them is said from there, at once, and so it is when the service works.
 
 **What leaves the computer, where it goes, how long it is kept**
 

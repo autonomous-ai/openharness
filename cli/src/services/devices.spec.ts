@@ -1376,7 +1376,7 @@ describe('the devices, as the core starts them', () => {
 describe('Chief at the devices', () => {
   type Told = (event: TurnDelivery) => void
   /** The devices with one agent in a pane, a Pro on Chief's desk, and Chief's process and its lines stood in for. */
-  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; voice?: NonNullable<DevicesDeps['chief']>['voice']; faults?: string[] } = {}) => {
+  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; voice?: NonNullable<DevicesDeps['chief']>['voice']; standby?: string[]; faults?: string[] } = {}) => {
     const listener = fakeListener(), stopped = vi.fn(), began = vi.fn(() => ({ stop: stopped })), heard = new Set<Told>()
     const agent = { agentId: 'a1', registeredAt: 1, engine: 'claude', sessionId: 's1', active: true, runtimes: [{}] }
     const core = fakeCore({
@@ -1386,7 +1386,7 @@ describe('Chief at the devices', () => {
         activity: processCoreApi(dataDir, 'devices').agents.activity },
       turns: { onDelivery: vi.fn((hear: Told) => { heard.add(hear); return () => { heard.delete(hear) } }) },
     })
-    const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), ...(over.line && { line: over.line }) } }) })
+    const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), standby: over.standby ?? [], ...(over.line && { line: over.line }) } }) })
     const [{ handlers }] = listener.given
     const desk = seen.host.chief!, frames: Array<Record<string, unknown>> = [], lines: unknown[] = []
     const pro = desk.connect({ mac: 'pro-1', send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, asleep: false, over: () => {}, lang: () => 'en', log: () => {} })
@@ -1579,6 +1579,18 @@ describe('Chief at the devices', () => {
     // The model's own word on itself does the same.
     tell('chiefModel', { out: true })
     await eventually(() => expect(frames.at(-1)).toEqual({ t: 'chief.gone' }))
+  })
+
+  it('says the sentences for an hour without a voice from this computer, once they were made', async () => {
+    let works = true
+    const { frames, open, tell } = begin({ standby: ['[cheerful] Sent!'], voice: async () => works ? { async *speak() { yield Buffer.from(Int16Array.from({ length: 4_000 }, (_, i) => (i % 50) * 60).buffer) } } : null })
+    await eventually(() => expect(logs).toContain('[chief] kept sentences · 1 of 1'))
+    open()
+    await eventually(() => expect(frames.map(({ t }) => t)).toContain('chief.keys'))
+    works = false
+    expect(tell('chiefSay', { id: 1, text: '[cheerful] Sent!' })).toEqual({ ok: true })
+    await eventually(() => expect(frames.map(({ t }) => t)).toContain('chief.say'))
+    expect(frames.map(({ t }) => t)).not.toContain('chief.gone')
   })
 
   it('is started from its own files, and reaches another computer the way every tool of this one does', async () => {

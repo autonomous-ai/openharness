@@ -43,7 +43,7 @@ const NEXT_MS = 25_000
 const BACK_MS = 15_000
 /** What it says then, by a number that none of Chief's own clips has: Chief knows of no such clip, and keeps the talk as it was. */
 const BACK_ID = 0x7fffffff
-const backSaid = (lang: string): string => lang === 'vi' ? 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.' : 'Sorry, I dropped out for a second. Go on.'
+export const backSaid = (lang: string): string => lang === 'vi' ? 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.' : 'Sorry, I dropped out for a second. Go on.'
 /** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
 const QUIET_SAID_MS = 2_000
 /** The most decisions a Pro holds, and how many go in a frame, which takes 8 KB. */

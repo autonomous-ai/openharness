@@ -30,11 +30,12 @@ import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { newestWrite } from '../engines/kit/runningSubagents.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
-import { ChiefDesk } from '../cable/chiefPro.js'
+import { backSaid, ChiefDesk } from '../cable/chiefPro.js'
 import { createChiefLine, type ChiefLineDeps } from '../cable/chiefLine.js'
 import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { LEVEL_MAX } from '../cable/chiefVolume.js'
 import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
+import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
 import { createChiefSend } from '../cable/chiefSend.js'
 import { createChiefSharing } from './devicesChief.js'
@@ -264,7 +265,7 @@ export interface DevicesDeps {
   watchStore?: (folders: readonly string[], changed: (file?: string) => void) => () => void
   /** For this service's tests: Chief's process, its voice, and the line to another computer (chief/host.ts, chief/model.ts,
    *  agentClient/daemon.ts by default). */
-  chief?: { start(log: (line: string) => void): { stop(): void }; voice(): Promise<VoiceAccess | null>; line?: ChiefLineDeps['open'] }
+  chief?: { start(log: (line: string) => void): { stop(): void }; voice(): Promise<VoiceAccess | null>; standby?: readonly string[]; line?: ChiefLineDeps['open'] }
   /** For this service's tests: the transcriber of a dial's speech, handed to the dial's host in place of the backend's. */
   transcribe?: CableHostWiring['transcribe']
   /** For this service's tests: an app bundle's id from its Info.plist; `readBundleId` (cable/hosts/scannedApp.ts) by
@@ -1853,9 +1854,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     voice: deps.chief?.voice ?? (async () => (await import('../chief/model.js')).voiceAccess(log, (options) => core.account.accessToken(options))),
     changed: (isOut) => part.call('chief', () => chief.isOut('voice', isOut)), wanted: () => chief.hasPro, log,
   })
+  // What Chief says while the service of its voice is away.
+  const keptVoice = new KeptVoice({
+    folder: join(core.dataDir, CHIEF_VOICE_FOLDER), log, voice: () => voiceWatch.access(),
+    texts: async () => {
+      const tongue = cableHost.voiceLang() === 'vi' ? 'vi' : 'en'
+      return deps.chief?.standby ?? [...(await import('../chief/standby.js')).STANDBY[tongue], backSaid(tongue)]
+    },
+  })
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,
-    voice: () => voiceWatch.access(),
+    voice: async () => keptVoice.voice,
     start: () => {
       if (deps.chief) return deps.chief.start(log)
       const running = (async () => {
@@ -1868,6 +1877,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     connected: () => part.call('chief', () => {
       chiefSharing.proCame()
       voiceWatch.look()
+      void keptVoice.prepare()
     }),
     left: () => part.call('chief', () => chiefSharing.proWent()),
     here: () => part.call('chief', () => chiefSharing.acted()),

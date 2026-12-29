@@ -82,6 +82,7 @@ const STATE_MODULES: readonly string[] = [
   'cable/accountUsage.ts',
   'cable/notifyMode.ts',
   'cable/chiefHeld.ts',
+  'cable/chiefKept.ts',
   'cable/dialPortVerdicts.ts',
   'cable/pets/store.ts',
   'engines/cursor/pendingTasks.ts',
