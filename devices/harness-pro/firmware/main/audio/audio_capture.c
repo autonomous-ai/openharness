@@ -44,8 +44,27 @@ uint32_t audio_capture_overruns(void) { return atomic_load(&s_rx_overruns); }
 static bool rx_overrun(i2s_chan_handle_t channel, i2s_event_data_t *event, void *ctx)
 {
     (void)channel; (void)event; (void)ctx;
-    atomic_fetch_add_explicit(&s_rx_overruns, 1, memory_order_relaxed);
+    if (atomic_load_explicit(&s_open, memory_order_relaxed)) atomic_fetch_add_explicit(&s_rx_overruns, 1, memory_order_relaxed);   // else nobody listens
     return false;
+}
+
+// Each codec is opened once and stays open. Opening and closing one stops and sets the I2S clocks, and in that very millisecond the
+// USB block lost packets of the computer's frames, or did not answer at all, which resets the Pro (#4851; 2026-12-29: three of three
+// resets, and 18 of 27 lost frames of Chief's voice). It was done at each turn of a talk. Both are opened before the cable starts
+// (app_main); one that could not be is tried again as it is needed.
+static bool s_mic_on, s_spk_on;
+static bool codec_on(esp_codec_dev_handle_t dev, bool *on)
+{
+    if (*on) return true;
+    esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
+    *on = esp_codec_dev_open(dev, &fs) == ESP_CODEC_DEV_OK;
+    if (*on && dev == s_mic) {
+        // esp_codec_dev_open may leave the I2S RX clock disabled.
+        const esp_err_t en = i2s_channel_enable(s_rx);
+        if (en != ESP_OK && en != ESP_ERR_INVALID_STATE) ESP_LOGW(TAG, "i2s enable: %s", esp_err_to_name(en));
+        esp_codec_dev_set_in_gain(s_mic, 37.5);   // higher analog mic gain
+    }
+    return *on;
 }
 
 static bool capture_init_failed(const char *why)
@@ -117,6 +136,7 @@ bool audio_capture_init(void)
     };
     s_mic = esp_codec_dev_new(&dev_cfg);
     if (!s_mic) return capture_init_failed("device allocation");
+    if (!codec_on(s_mic, &s_mic_on)) ESP_LOGW(TAG, "mic (ES7210) does not open yet");
     ESP_LOGI(TAG, "mic (ES7210) ready");
     return true;
 }
@@ -147,8 +167,8 @@ static unsigned speech_volume(void)
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
 
 // The amplifier is ours, not the codec driver's (#4851: the first beep after a new image once hung the V3 Pro inside
-// esp_codec_dev_open, which also raised it; the bench, driving it by hand in this order, never hung): on only between
-// open and close.
+// esp_codec_dev_open, which also raised it; the bench, driving it by hand in this order, never hung): on only while something
+// plays.
 // Each step's crumb goes to RTC memory before the step runs (a few stores, no log line), so the next boot after a
 // hang names the step that never finished; "beep.done" afterwards keeps a later reset from being blamed on the beep.
 static const int16_t *s_clip;
@@ -226,13 +246,12 @@ static bool supply_falls(supply_low_t *low, unsigned ms)
     return (limited && !low->limited_first) || vbus + VBUS_FALL_MV < low->vbus_first || vsys + VSYS_FALL_MV < low->vsys_first;
 }
 
-// The codec open at this volume, then the amplifier on. False: the codec did not open and there is nothing to turn off; `ok`
-// false: it did, and must be. `low`: read where the supply stands before the amplifier draws.
+// The codec at this volume, then the amplifier on. False: the codec is not open and there is nothing to turn off; `ok` false: it
+// is, and must be. `low`: read where the supply stands before the amplifier draws.
 static bool speaker_on(unsigned volume, supply_low_t *low, bool *ok)
 {
-    esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
-    last_words_phase(LW_VOICE, "beep.open");   // the I2S and ES8311 bring-up, and the volume
-    if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) {
+    last_words_phase(LW_VOICE, "beep.open");
+    if (!codec_on(s_spk, &s_spk_on)) {
         ESP_LOGW(TAG, "spk open failed");
         last_words_phase(LW_VOICE, "beep.done");
         return false;
@@ -255,9 +274,7 @@ static bool speaker_write(size_t count)
 static bool speaker_off(void)
 {
     last_words_phase(LW_VOICE, "beep.pa_off");
-    bool ok = gpio_set_level(BSP_PA_IO, 0) == ESP_OK;
-    last_words_phase(LW_VOICE, "beep.close");
-    if (esp_codec_dev_close(s_spk) != ESP_CODEC_DEV_OK) ok = false;
+    const bool ok = gpio_set_level(BSP_PA_IO, 0) == ESP_OK;
     last_words_phase(LW_VOICE, "beep.done");
     return ok;
 }
@@ -423,6 +440,7 @@ void audio_beep_init(void)
         speaker_init_failed("task allocation");
         return;
     }
+    if (!codec_on(s_spk, &s_spk_on)) ESP_LOGW(TAG, "speaker (ES8311) does not open yet");
     ESP_LOGI(TAG, "speaker (ES8311) ready");
 }
 
@@ -440,16 +458,12 @@ bool audio_capture_start(void)
 {
     if (!s_mic && !audio_capture_init()) return false;
     if (s_open) return true;
-    esp_codec_dev_sample_info_t fs = {
-        .sample_rate = AUDIO_SAMPLE_RATE,
-        .channel = 1,
-        .bits_per_sample = 16,
-    };
-    if (esp_codec_dev_open(s_mic, &fs) != ESP_OK) { ESP_LOGE(TAG, "codec open"); return false; }
-    // esp_codec_dev_open may leave the I2S RX clock disabled.
-    esp_err_t en = i2s_channel_enable(s_rx);
-    if (en != ESP_OK && en != ESP_ERR_INVALID_STATE) ESP_LOGW(TAG, "i2s enable: %s", esp_err_to_name(en));
-    esp_codec_dev_set_in_gain(s_mic, 37.5);   // higher analog mic gain
+    if (!codec_on(s_mic, &s_mic_on)) { ESP_LOGE(TAG, "codec open"); return false; }
+    // The microphone runs all the time, and what it heard while nobody listened is not the recording's: at most the 120 ms that the
+    // ring holds.
+    int16_t old[DMA_FRAMES];
+    size_t bytes;
+    for (int i = 0; i < DMA_DESCRIPTORS && i2s_channel_read(s_rx, old, sizeof old, &bytes, 0) == ESP_OK; i++) {}
     atomic_store(&s_rx_overruns, 0);
     s_open = true;
     ESP_LOGI(TAG, "mic stream open (%d Hz mono)", AUDIO_SAMPLE_RATE);
@@ -463,7 +477,4 @@ int audio_capture_read(uint8_t *buf, int len)
     return (r == ESP_CODEC_DEV_OK) ? len : -1;
 }
 
-void audio_capture_stop(void)
-{
-    if (s_open) { esp_codec_dev_close(s_mic); s_open = false; }
-}
+void audio_capture_stop(void) { s_open = false; }

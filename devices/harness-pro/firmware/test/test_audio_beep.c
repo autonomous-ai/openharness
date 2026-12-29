@@ -1,9 +1,8 @@
-// audio_capture.c's speaker path (#4851): the NS4150B enable (GPIO54) is driven low before it becomes an output, the
-// ES8311 gets no amplifier pin and no GPIO interface, and play_beep raises the pin only between esp_codec_dev_open and
-// esp_codec_dev_close on every path (a failed open, a failed write, a recording that opens mid-beep), with each step's
-// crumb written before the step. And Chief's words: their own volume, the fade they start with, and what is said of them
-// and of the supply while they play. The source is included so its static play_beep can be driven; every IDF call is a
-// recording stub.
+// audio_capture.c (#4851): both codecs are opened once and never closed. The NS4150B enable (GPIO54) is driven low before it
+// becomes an output, the ES8311 gets no amplifier pin and no GPIO interface, and play_beep raises the pin only while something
+// plays, on every path (a codec that does not open, a failed write, a recording that begins mid-beep), with each step's crumb
+// written before the step. And Chief's words: their own volume, the fade they start with, and what is said of them and of the
+// supply while they play. The source is included so its static play_beep can be driven; every IDF call is a recording stub.
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -15,8 +14,8 @@
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
 
-// What the speaker path did, in order, as words: "pa=0", "pa=1", "pa:out", "open", "vol", "write" (once for a run of
-// blocks), "close", "crumb:<phase>".
+// What the speaker path did, in order, as words: "pa=0", "pa=1", "pa:out", "open", "mic", "vol", "write" (once for a run of
+// blocks), "crumb:<phase>".
 static char s_log[1024];
 static int s_writes;          // blocks written since the log was cleared
 static int s_fail_write_at;   // the block whose write fails (1-based; 0: none)
@@ -28,7 +27,8 @@ static int s_waited_ms, s_level_dry;
 static int s_more_at;   // the block during whose write more of the clip comes (1-based; 0: none), and how much there is then
 static unsigned s_more_have;
 static bool s_more_whole;
-static bool s_fail_open, s_fail_close;
+static bool s_fail_open;
+static int s_stale;   // blocks that wait in the microphone's queue
 static int s_turned_at;   // the block after which a clip was turned down (0: it was not)
 static int s_falls_to = -1;   // what it is turned down to
 static int s_volume = SPEECH_VOLUME;   // what the next clip must play at; a beep always at its own
@@ -90,7 +90,7 @@ static void clear(void)
     s_supply_reads = s_nlines = s_turned_at = 0;
     s_waited_ms = s_more_at = 0;
     memset(&s_then, 0, sizeof s_then);
-    s_fail_open = s_fail_close = false;
+    s_fail_open = false;
     s_open = false;
     s_codec_calls = s_codec_calls_idle = 0;
 }
@@ -126,6 +126,12 @@ esp_err_t i2s_channel_register_event_callback(i2s_chan_handle_t h, const i2s_eve
     return ESP_OK;
 }
 esp_err_t i2s_channel_enable(i2s_chan_handle_t h) { (void)h; return ESP_OK; }
+esp_err_t i2s_channel_read(i2s_chan_handle_t h, void *data, size_t len, size_t *got, uint32_t timeout_ms)
+{
+    CHECK(h == (i2s_chan_handle_t)(void *)&s_rx_tok && data && len == DMA_FRAMES * 2 && !timeout_ms && !s_open);
+    *got = s_stale ? len : 0;
+    return s_stale-- > 0 ? ESP_OK : ESP_FAIL;
+}
 esp_err_t i2s_channel_disable(i2s_chan_handle_t h) { (void)h; return ESP_OK; }
 esp_err_t i2s_del_channel(i2s_chan_handle_t h) { (void)h; return ESP_OK; }
 i2c_master_bus_handle_t board_i2c_get(void) { return (i2c_master_bus_handle_t)(void *)&s_bus_tok; }
@@ -160,9 +166,8 @@ esp_codec_dev_handle_t esp_codec_dev_new(esp_codec_dev_cfg_t *cfg)
 }
 int esp_codec_dev_open(esp_codec_dev_handle_t dev, esp_codec_dev_sample_info_t *fs)
 {
-    (void)fs;
-    CHECK(dev == &s_spk_tok);
-    note("open");
+    CHECK(fs->sample_rate == AUDIO_SAMPLE_RATE && fs->channel == 1 && fs->bits_per_sample == 16);
+    note(dev == &s_spk_tok ? "open" : "mic");
     codec_call();
     return s_fail_open ? -1 : ESP_CODEC_DEV_OK;
 }
@@ -202,14 +207,6 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
     return s_writes == s_fail_write_at ? -1 : ESP_CODEC_DEV_OK;
 }
 int esp_codec_dev_read(esp_codec_dev_handle_t dev, void *data, int len) { (void)dev; (void)data; (void)len; return 0; }
-int esp_codec_dev_close(esp_codec_dev_handle_t dev)
-{
-    CHECK(dev == &s_spk_tok);
-    if (audio_speaking()) CHECK(!audio_played());
-    note("close");
-    codec_call();
-    return s_fail_close ? -1 : ESP_CODEC_DEV_OK;
-}
 void esp_codec_dev_delete(esp_codec_dev_handle_t dev) { (void)dev; }
 
 void last_words_phase(lw_task_t task, const char *phase)
@@ -245,12 +242,10 @@ void vTaskDelay(TickType_t ticks)
 }
 const char *esp_err_to_name(esp_err_t code) { (void)code; return "err"; }
 
-// A whole beep: each crumb before its step, the amplifier on only between the open and the close, and off at the end.
-static const char *const BEEP = "crumb:beep.open open vol crumb:beep.pa_on pa=1 crumb:beep.write write "
-                                "crumb:beep.pa_off pa=0 crumb:beep.close close crumb:beep.done";
+// A whole beep: each crumb before its step, the amplifier on only while it sounds. The codec is neither opened nor closed.
+static const char *const BEEP = "crumb:beep.open vol crumb:beep.pa_on pa=1 crumb:beep.write write crumb:beep.pa_off pa=0 crumb:beep.done";
 // Chief's words: the same, with their volume in the crumb.
-static const char *const WORDS = "crumb:beep.open open vol crumb:beep.pa_on pa=1 crumb:say.v60 write "
-                                 "crumb:beep.pa_off pa=0 crumb:beep.close close crumb:beep.done";
+static const char *const WORDS = "crumb:beep.open vol crumb:beep.pa_on pa=1 crumb:say.v60 write crumb:beep.pa_off pa=0 crumb:beep.done";
 
 // A clip at each volume the computer may set: the codec gets it, the chime after it keeps its own. None passes the most the
 // board has always stood.
@@ -445,7 +440,7 @@ static void words_that_run_dry(void)
     talk(4000);
     play_beep();
     CHECK(!audio_speaking() && !audio_played() && s_waited_ms == SPEECH_DRY_MS && !audio_speech_level() && !audio_speech_waits() && log_ends_with("crumb:beep.done"));
-    CHECK(strstr(s_log, "crumb:beep.pa_off pa=0 crumb:beep.close close") && strstr(s_lines[s_nlines - 1], "played=3840 total=4000 ok=0 "));
+    CHECK(strstr(s_log, "crumb:beep.pa_off pa=0 crumb:beep.done") && strstr(s_lines[s_nlines - 1], "played=3840 total=4000 ok=0 "));
     CHECK(s_supply_reads == 1 + 12);   // the chip is asked before and after each block, not while nothing plays
     talk(4000);
     s_then.after_ms = SPEECH_DRY_MS - 10; s_then.have = 8000; s_then.whole = false;   // more, in time: as long again from there
@@ -503,10 +498,19 @@ int main(void)
     const int blocks = (int)((beep_tone_samples() + TONE_BLOCK_SAMPLES - 1) / TONE_BLOCK_SAMPLES);
     CHECK(blocks > 3);
 
-    // Init: the pin is low before it is an output, and nothing else touches it; the codec can drive no pin.
+    // Init: the pin is low before it is an output, and nothing else touches it; the codec can drive no pin. Both codecs are opened.
+    // A speaker that does not open then is tried again as it is needed, and the amplifier is never raised without it.
     clear();
+    s_fail_open = true;
     audio_beep_init();
-    CHECK(!strcmp(s_log, "pa=0 pa:out"));
+    CHECK(!strcmp(s_log, "pa=0 pa:out mic open") && s_mic && !s_mic_on && !s_spk_on);
+    clear();
+    s_fail_open = true;
+    play_beep();
+    CHECK(!strcmp(s_log, "crumb:beep.open open crumb:beep.done") && s_codec_calls == 1 && s_codec_calls_idle == 0 && !audio_beep_active());
+    clear();
+    play_beep();
+    CHECK(!strncmp(s_log, "crumb:beep.open open vol ", 25) && s_spk_on);
     CHECK(s_es8311_cfg.pa_pin == -1 && s_es8311_cfg.gpio_if == NULL);
     CHECK(s_es8311_cfg.codec_mode == ESP_CODEC_DEV_WORK_MODE_DAC);
     CHECK(s_task_fn == beep_task && s_beep_task);
@@ -514,29 +518,37 @@ int main(void)
     audio_beep_init();   // once only: a second call leaves the pin alone
     CHECK(!s_log[0]);
 
-    // An ordinary beep: every block written. audio_beep_active() holds from the open to the close, so the supply's
+    // An ordinary beep: every block written. audio_beep_active() holds from its first step to its last, so the supply's
     // minute read keeps off the bus, and is false again after (#5474).
     clear();
     CHECK(!audio_beep_active());
     play_beep();
     CHECK(!strcmp(s_log, BEEP) && s_writes == blocks);
-    CHECK(s_codec_calls == blocks + 3 && s_codec_calls_idle == 0 && !audio_beep_active());
+    CHECK(s_codec_calls == blocks + 1 && s_codec_calls_idle == 0 && !audio_beep_active());
 
-    // The open fails: the amplifier is never raised, and the crumb says the beep is over.
+    // The microphone: opened when it could not be at the start, and once. What it heard while nobody listened is dropped, and an
+    // overflow counts only while somebody does.
     clear();
-    s_fail_open = true;
-    play_beep();
-    CHECK(!strcmp(s_log, "crumb:beep.open open crumb:beep.done"));
-    CHECK(s_codec_calls == 1 && s_codec_calls_idle == 0 && !audio_beep_active());
+    s_stale = 11;
+    CHECK(audio_capture_start() && !strcmp(s_log, "mic") && s_mic_on && s_stale == -1 && s_open);
+    clear();
+    s_open = true;
+    CHECK(!audio_capture_overruns() && !rx_overrun(NULL, NULL, NULL) && audio_capture_overruns() == 1);
+    audio_capture_stop();
+    (void)rx_overrun(NULL, NULL, NULL);
+    CHECK(audio_capture_overruns() == 1);
+    s_stale = 0;
+    CHECK(audio_capture_start() && !s_log[0] && !audio_capture_overruns());
+    audio_capture_stop();
 
-    // A write fails: the amplifier goes off and the codec closes, as after a whole beep.
+    // A write fails: the amplifier goes off, as after a whole beep.
     clear();
     s_fail_write_at = 3;
     play_beep();
     CHECK(!strcmp(s_log, BEEP) && s_writes == 3);
     CHECK(s_codec_calls_idle == 0 && !audio_beep_active());
 
-    // A recording opens during the second block: the beep stops at the next block, the amplifier off, the codec closed.
+    // A recording begins during the second block: the beep stops at the next block, the amplifier off.
     clear();
     s_record_at = 2;
     play_beep();
@@ -560,6 +572,7 @@ int main(void)
     CHECK(!audio_speaking() && audio_played());   // a chime cannot overwrite the speech outcome
     clear();
     CHECK(audio_speak(spoken, 700, true) && !audio_played());
+    s_spk_on = false;   // a codec that never opened
     s_fail_open = true;
     play_beep();
     CHECK(!audio_speaking() && !audio_played() && !s_writes);
@@ -578,11 +591,6 @@ int main(void)
     clear();
     CHECK(audio_speak(spoken, 700, true));
     s_record_at = last;
-    play_beep();
-    CHECK(!audio_speaking() && !audio_played());
-    clear();
-    CHECK(audio_speak(spoken, 700, true));
-    s_fail_close = true;
     play_beep();
     CHECK(!audio_speaking() && !audio_played());
     clear();

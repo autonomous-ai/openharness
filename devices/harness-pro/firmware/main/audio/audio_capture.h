@@ -8,16 +8,17 @@
 // `sr`), so the daemon writes the right WAV header.
 #define AUDIO_SAMPLE_RATE 16000
 
-// One-time init of I2S (TX and RX, which share BCLK/WS) and the ES7210. False: no microphone. Safe to repeat.
+// One-time init of I2S (TX and RX, which share BCLK/WS) and the ES7210, which runs from then on. False: no microphone. Safe to
+// repeat.
 bool audio_capture_init(void);
 
-// Open the mic stream (16k/mono/16-bit) before reading. Returns true on success.
+// Listen from now on (16k/mono/16-bit), before reading. Returns true on success.
 bool audio_capture_start(void);
 
 // Blocking read of exactly `len` PCM bytes. Returns `len`, or <= 0 on error.
 int audio_capture_read(uint8_t *buf, int len);
 
-// Close the mic stream.
+// Listen no more.
 void audio_capture_stop(void);
 
 // DMA queue overflows since the current capture opened; a count above zero means lost samples.
