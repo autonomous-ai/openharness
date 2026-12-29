@@ -64,7 +64,7 @@ export interface Heard {
   still: number
 }
 /** A row of DECISIONS. */
-export interface Row { id: string; topic: string; agent: string; urgent?: boolean }
+export interface Row { id: string; topic: string; agent: string; /** When it opened, in seconds since 1970. */ since: number; urgent?: boolean }
 export type Over = 'silence' | 'tap' | 'end'
 /** A talk, from its first moment: who began it, and what ended it, when. */
 export interface Talk { by: 'tap' | 'row' | 'chief'; at: number; over?: Over | 'lost' | 'elsewhere'; overAt?: number }
@@ -422,6 +422,8 @@ export class ChiefPro {
   }
   /** The note ends. [last]: when their last word was. */
   release(uploadId = this.mic?.uploadId, last = Date.now()): void {
+    // Ended by the computer a moment before.
+    if (this.isTalker && !this.mic) return
     this.recording = false
     this.thinking = 'voice'
     this.asked = last
@@ -506,7 +508,14 @@ export class ChiefPro {
       if (isDue && by) this.ends(by)
       else if (isDue) this.goesOn(message.renews === true && this.hasWords ? TALK_MS : this.until - Date.now())
     }
-    if (message.t === 'chief.heard') this.hasWords = true
+    if (message.t === 'chief.heard') {
+      this.hasWords = true
+      // In a loud room its own ear hears a voice all the time: the computer says when they are done.
+      if (message.over === true && this.mic?.isHeard) {
+        this.paused = Date.now()
+        this.release()
+      }
+    }
     if (message.t !== 'chief.say') return
     const { id, answer } = message
     const listen = this.isTalker ? message.ends !== true : message.listen
@@ -547,7 +556,7 @@ export class ChiefPro {
     const rows = items as Row[], fits = (text: unknown, most: number) => typeof text === 'string' && text !== '' && Buffer.byteLength(text) <= most
     if (at === 0) this.pages = []
     if (!Array.isArray(rows) || rows.length > ROWS.page || (total as number) > ROWS.most || at !== this.pages.length || this.pages.length + rows.length > (total as number)
-      || !rows.every((row) => fits(row.id, ROWS.id) && fits(row.topic, ROWS.words) && fits(row.agent, ROWS.words))) {
+      || !rows.every((row) => fits(row.id, ROWS.id) && fits(row.topic, ROWS.words) && fits(row.agent, ROWS.words) && Number.isInteger(row.since))) {
       this.broken.push(`chief.list ${JSON.stringify({ total, at, items })}`)
       return
     }

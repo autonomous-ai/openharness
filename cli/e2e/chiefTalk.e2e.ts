@@ -276,6 +276,27 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(begun(it), 'begun in ten minutes').toBe(2)
   }, { clock: true, ms: 420_000 })
 
+  // The owner had asked why a new one lay there unsaid. And with many agents at work, one that is said as it comes, each time, had been
+  // "Got a minute?" twenty times in half an hour (2026-12-29).
+  story('says a new question as it comes while they take up what it begins with, and not before ten minutes where nobody does', async (it) => {
+    const agents = [await it.agent('site'), await it.agent('shop'), await it.agent('docs')]
+    await it.plug()
+    it.pro.swipe('light')
+    await it.says(agents[0], PHONE.words)
+    await until('Chief to begin', () => it.pro.talks.length === 1 || null, 60_000, 50)
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+    expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
+    await until('the talk to be over', () => it.pro.talk === null || null, 40_000, 50)
+    await it.says(agents[1], BUTTON.words)
+    await until('Chief to begin with the new one', () => it.pro.talks.length === 2 || null, 110_000, 50)
+    // Nobody says a word to that one.
+    await until('the talk to be over', () => it.pro.talk === null || null, 40_000, 50)
+    await it.says(agents[2], MAC.words)
+    await it.pro.light(2)
+    await sleep(110_000)
+    expect(it.pro.talks.map(({ by, over }) => `${by}: ${over}`)).toEqual(['chief: silence', 'chief: silence'])
+  }, { ms: 500_000 })
+
   story('Chief begins nothing over their words, nor for a minute after a talk in which something was sent', async (it, mind) => {
     const [site, shop] = [await it.agent('site'), await it.agent('shop')]
     await it.plug()
@@ -298,6 +319,22 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.talks.at(-1)!.at - over, 'after the talk').toBeGreaterThan(59_000)
     expect(it.pro.talks.at(-1)!.at - sent).toBeGreaterThan(60_000)
   }, { ms: 420_000 })
+
+  story('a loud room, in which its own ear hears no pause: their words end what they say, and they are answered', async (it) => {
+    const site = await it.agent('site')
+    await it.plug()
+    await it.says(site, PHONE.words)
+    await it.pro.light(1)
+    await hears(it, () => it.pro.tap())
+    const since = it.pro.heard.length, at = Date.now()
+    it.backend.speech = 'Yes, put them up.'
+    // Nobody lets go of it, and there is no pause.
+    it.pro.press()
+    expect((await it.pro.says(since, 20_000)).text).toMatch(SAYS_SENT)
+    expect(Date.now() - at).toBeLessThan(10_000)
+    await it.given(site, 'put them up')
+    await it.pro.light(0)
+  })
 
   story('an office: two people talk near the open microphone; no answer, nothing sent, and the twenty seconds run on', async (it, mind) => {
     const site = await it.agent('site')
