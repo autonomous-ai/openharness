@@ -63,7 +63,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     /** Those an agent has its answer to: nobody is asked about them again. */
     const settled = new Set<string>()
     const note = (line: string) => { diary.push(line) }
-    const amiss = (what: string) => { wrong.push(`${what}\n    ${diary.slice(-9).join('\n    ')}`) }
+    const amiss = (what: string) => { wrong.push(`${what}\n    ${diary.slice(-9).join('\n    ')}\n    why:\n    ${world.why(7).replace(/\n/g, '\n    ')}`) }
 
     const good = (look: Look): Answer => {
       const words = said(look), kind = kindOf(words), d = world.decisions().find(({ id }) => id === asked(look)), its = d && things.get(thingOf(d.question)!)

@@ -4,7 +4,7 @@
  * after an order the person hears who got it. The world of chief.e2e.ts, with a model that is no help: whatever is right here is code's.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
-import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
@@ -144,6 +144,32 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     const told = await say(words), gets = await got(before)
     expect(gets.map((line) => line.split('\n')[0]), `heard “${told}”`).toEqual(isHanded ? [`price page: ${words}`] : [])
     if (!isHanded) world.desk.window.send('message', { agentId: price, content: 'No, wait with it' })
+    await pro.light(0)
+  })
+
+  // Chief asked something else since: whether they say it once more (chiefWalk.e2e.ts, seed 42).
+  it.each(['Okay.', 'Sure.'])('has to be to what Chief asked last, not to the question before that: %s', async (words) => {
+    failure()
+    const { pro } = world, price = ids.get('price page')!, banner = `banner ${++banners}`
+    story.brings.push({ when: `The old ${banner}`, open: { kind: 'delete', question: `Delete the old ${banner}?`, options: ['Yes, delete it', 'No, keep it'], spoken: `The old ${banner} is still there. Delete it?` } })
+    await world.says(price, `The old ${banner} is still there. Should I delete it?`)
+    await pro.light(1)
+    const before = given(), since = pro.heard.length
+    pro.tap()
+    expect((await pro.says(since)).text).toMatch(/delete it\?/i)
+    // The model takes that for a yes, which code does not let through: so they are asked to say it once more.
+    story.hears.push({ when: /which one is that|^okay|^sure/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes, delete it', words: said(look) } }] })
+    const between = await say('Which one is that again?')
+    expect(await got(before)).toEqual([])
+    // Where the question itself is said once more, a yes is to that.
+    const isAsked = /delete/i.test(between), told = await say(words), gets = await got(before)
+    if (!isAsked) expect(gets, `heard “${between}” “${told}”`).toEqual([])
+    if (pro.waiting) {
+      const from = pro.heard.length
+      pro.pick(pro.rows[0]!.id)
+      await pro.says(from)
+      await say('No, keep it.')
+    }
     await pro.light(0)
   })
 

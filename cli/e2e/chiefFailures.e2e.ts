@@ -34,6 +34,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       tellOf()
       throw error
     } finally { await world.close() }
+    if (world.pro.broken.length) console.log(`---- the cable\n${world.log.split('\n').filter((line) => /cable: (?!voice|chief)|\[devices\]|core started/.test(line)).slice(-50).join('\n')}`)
     expect(world.pro.broken, 'the contract on the cable').toEqual([])
   }, options.ms ?? 240_000)
   const decides = (look: Parameters<Mind>[0]): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]
