@@ -487,7 +487,12 @@ int main(int argc, char **argv)
     if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
     (void)pro_app_chief_ready();
     if (C.quiet) contact(360, 350, 360, 350, 700);
-    for (int i = 0; i < 3; i++) pro_app_button_press();   // from wherever they are to the light, and a talk is over
+    // From wherever they are to the light; a talk is over by it, and then the glass may go back to where that began.
+    for (int i = 0; i < 6; i++) {
+        pro_app_button_press();
+        for (int k = 0; k < 700; k++) { (void)pro_app_render_pass(); nap(1000); }
+        if (rests()) break;
+    }
     CHECK(until(rests, "the light does not rest"));
     tap();
     CHECK(until(listens, "a tap does not open the microphone"));

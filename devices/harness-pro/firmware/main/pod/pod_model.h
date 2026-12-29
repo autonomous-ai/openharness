@@ -153,14 +153,14 @@ typedef struct {
         uint32_t thinks_from;            // when the think did: a note may be recorded meanwhile
         uint32_t first_sound, last_sound;   // of the sound there is; 0 again once it was noise and is over
         uint32_t heard_at;               // since when a voice is in this recording, 0 none: its pause ends it, as no noise does
-        bool worded;                     // … and the computer made out a word in it: it lasts as long as they speak
+        uint32_t word_at;                // when the computer last made out a word in it, 0 never: the 20 s run from here then
         bool noise;                      // there was a sound in it at least: a tap sends it
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t said_at;                // when what they said ended, by a pause or a tap
-        const char *doubted;             // a tap or the silence ended it, with a sound in it but no voice: no words, no talk
+        uint32_t spoke_at;               // when Chief's words did, or were stopped
+        const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
-        uint32_t turn_at;                // when the last turn was: the 20 s run from here
-        bool spared;                     // … and were stretched once, for words that were not made out
+        uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the green fades from here
         uint32_t sent_until;             // Live: the note's tile says Sent until then

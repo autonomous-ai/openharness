@@ -534,9 +534,11 @@ ends("quiet")
 
 # Nothing said to what he heard: 20 s anew for words that were for him, else what is left of them.
 boot("nothing")
-def turn(t, ms=400):   # they say something, and a pause ends it; when that is
+def turn(t, ms=400, words=True):   # they say something, and a pause ends it; when that is. `words`: the computer makes them out
     sound(t, t + ms, 4000)
-    sound(t + ms, t + ms + 1190, 0)
+    if words:
+        sim.rx(t + ms, [dict(t="chief.heard")])
+    sound(t + ms + 10, t + ms + 1190, 0)
     heard(t + ms + 1200)
     return t + ms + 1200
 press(1000)
@@ -564,18 +566,40 @@ wait(end + 400, t + 19900)
 check(mic() and overs() == ["silence"], "what was left of the twenty goes on")
 wait(t + 19900, t + 20500)
 check(not mic() and overs() == ["silence"] * 2, "and no more")
-t += 21000
-press(t)
-wait(t + 200, t + 18000)
-end = turn(t + 18000)
-sim.rx(end + 100, [dict(t="chief.end")])
-wait(end + 200, end + 4800)
-check(mic(), "words that were not made out so late have five seconds to be said again")
-end = turn(end + 4800)
-sim.rx(end + 100, [dict(t="chief.end")])
-sim.cmd({"at": end + 400})
-check(not mic() and overs() == ["silence"] * 3, "once")
 ends("nothing said")
+
+# A full office: something hums in every recording, and nobody talks to Chief. That holds no talk open, whatever the computer
+# answers: he listens for twenty seconds in all, and to what begins in the last of them until it could be a word.
+def office(name, hums, renews=False, words=()):
+    boot(name)
+    press(1000)
+    at, listened, answered, words = 1100, 0, 0, list(words)
+    while talk() and at < 301000:
+        sim.rx(at, [dict(t="ping")])
+        sound(at, at + 100, 4000 if hums(at - 1000) else 0)
+        at += 100
+        listened += 100 * mic()
+        if words and at - 1000 >= words[0]:
+            words.pop(0)
+            sim.rx(at, [dict(t="chief.heard")])
+        if count("voice.end") > answered:
+            answered += 1
+            heard(at)
+            sim.rx(at + 300, [dict(t="chief.end", renews=renews)])
+            at += 300
+    recordings = count("voice.begin")
+    wait(at, 301000)
+    check(overs() == ["silence"] and not mic() and count("voice.begin") == recordings, f"{name}: over, and five minutes later it is: {overs()}")
+    ends(name)
+    return listened
+for name, hums in (("sentences", lambda ms: ms % 3100 < 1700), ("one long murmur", lambda ms: True), ("a word here and there", lambda ms: ms % 900 < 200)):
+    for renews in (False, True):
+        listened = office(name, hums, renews)
+        check(12000 < listened <= 22700, f"{name}: it listened for {listened} ms")
+listened = office("a word for somebody else", lambda ms: True, words=[3000])
+check(22000 < listened <= 23400, f"twenty seconds from the last word made out: {listened} ms")
+listened = office("sentences for somebody else", lambda ms: ms % 3100 < 1700, words=range(500, 300000, 3100))
+check(12000 < listened <= 23400, f"nor do words for somebody else begin them anew: {listened} ms")
 
 # Noise: a desk is as loud as who sits at it. It ends no recording, as nobody is heard while the microphone is shut for it.
 boot("noise")
@@ -656,6 +680,7 @@ check(mic() and talk(), "and the talk goes on")
 check([m["heard"] for m in sent("voice.end")] == [True, False, False, False, False, False], f"the computer has the word of the Pro's own ear: {[m['heard'] for m in sent('voice.end')]}")
 # Keys right after their words are no words of theirs.
 sound(77000, 77600, 3000)
+sim.rx(77600, [dict(t="chief.heard")])
 rattle(77600, 79100, 3000)
 check(light() == "thinks" and count("voice.end") == 7 and sent("voice.end")[-1]["heard"], "their pause is one, whatever the desk does")
 heard(79200)
@@ -682,12 +707,59 @@ check(light() == "thinks" and count("voice.end") == 9, "and has done so after a 
 heard(132600)
 sim.rx(132700, [dict(t="chief.end")])
 sim.cmd({"at": 132800})
-check(mic(), "what is left of the twenty")
-wait(132900, 134000)
-rattle(134000, 136500, 60)
-sound(136500, 138500, 700)   # a voice at the very end of them
-check(mic(), "a voice that began in the last of them has five seconds for its first word")
+check(not mic() and not talk() and overs()[-1] == "silence", "it was for somebody else: their twenty seconds are long over")
+press(134000)
+wait(134100, 153500)
+sound(153500, 155500, 700)   # a voice at the very end of them
+check(mic(), "a voice that began in the last of them has a moment for its first word")
+sim.rx(155500, [dict(t="chief.heard")])
+sound(155500, 158000, 700)
+check(mic(), "with which it is let finish")
 ends("noise")
+
+# One tap stops the listening for good in such an office, at whatever moment the finger comes down: while they talk, as a pause
+# ends that, while the computer looks for a word, and as the microphone is about to open again.
+boot("a tap stops it")
+t = 1000
+for after in (*range(300, 2100, 200), *range(2100, 2800, 20), *range(2800, 4400, 200)):
+    press(t)
+    sim.rx(t + 90, [dict(t="ping")])
+    done, last, answered, due, at = len(overs()), ops().count("last"), count("voice.end"), None, t + 100
+    while at < t + 7000:
+        if at <= t + after < at + 20:
+            press(t + after)
+            at = t + after + 100
+            opened, thought = count("voice.begin"), light() == "thinks"
+        sound(at, at + 20, 4000 if (at - t) % 2600 < 1000 else 0)
+        at += 20
+        if count("voice.end") > answered:
+            answered += 1
+            heard(at)
+            due = at + 300
+        if due and at >= due:   # the computer opens the microphone again, as it made out no word
+            sim.rx(at, [dict(t="chief.end")])
+            due = None
+    check(overs()[done:] == ["tap"] and count("voice.begin") == opened and not mic(), f"a tap {after} ms into it: {overs()[done:]}, {count('voice.begin') - opened} more recordings")
+    check(ops().count("last") == last + thought, f"a tap {after} ms into it: the computer knows that no microphone waits for it")
+    if after < 2000:
+        said = [m.get("op", m["t"]) for m in sim.sent if m["t"] == "voice.end" or m.get("op") == "last"]
+        check(said[-2:] == ["last", "voice.end"], f"a tap {after} ms into it: and does before that recording's end")
+    t += 8000
+# What was said until then is answered, and after an answer it listens as ever.
+press(t)
+sound(t + 200, t + 900, 4000)
+press(t + 1000)
+check(not mic() and light() == "thinks" and sent("voice.end")[-1]["heard"], "what they said is on its way")
+heard(t + 1300)
+check(say(t + 1500, 240, answer=True, ms=400), "an answer")
+sim.cmd({"at": t + 2500})
+done = len(overs())
+check(mic() and talk(), "and it listens")
+end = turn(t + 2600)
+sim.rx(end + 200, [dict(t="chief.end")])
+sim.cmd({"at": end + 600})
+check(mic() and talk() and len(overs()) == done, "that tap is forgotten")
+ends("a tap stops it")
 
 # A think nobody answers, and the longest one that somebody does.
 boot("think")
@@ -832,7 +904,7 @@ heard(84500)
 sim.rx(84600, [dict(t="chief.say", id=96, answer=True, ends=False)])
 check(add(84610, 96, 0, 100, last=False) and light() == "thinks", "an answer that never comes")
 wait(84700, 110000)
-check(played()[-1] == (96, False) and mic(), "is not waited for either: they may ask again")
+check(played()[-1] == (96, False) and not mic() and overs()[-1] == "tap", "is not waited for either: they had closed the microphone")
 wordless("dry")
 ends("dry")
 
@@ -1212,8 +1284,10 @@ for change in ("another computer", "a replug", "a restart"):
         check(say(3300, 90), case + "a clip of the new one, under the same number")
         sim.cmd({"at": 3700})
         check(played() == [(90, True)], case + "is heard")
-        press(3900)
-        check(mic() and sent("voice.begin")[-1]["agentId"] == "@chief", case + "and the next tap talks")
+        press(3800)
+        check(mic() and sent("voice.begin")[-1]["agentId"] == "@chief", case + "and it listens: that tap was on its way to stop him")
+        press(4100)
+        check(not mic() and overs()[-1:] == ["tap"], case + "a later one ends the talk")
         ends(case)
 
 # The computer locks: the glass goes dark, Chief is silent, and what waits still waits at the unlock, on the screen they

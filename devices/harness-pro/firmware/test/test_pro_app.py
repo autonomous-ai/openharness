@@ -2370,15 +2370,23 @@ static void a_tick_before_chiefs_words_go(void) {
     CHECK(!U.model.chief.thinking && !U.model.chief.talk);
 }
 
-// The computer takes the words with an error, or they never left: the light is as it was, and shows no words.
+// The computer takes the words with an error, or they never left: the light shows no words. After a pause they may say them again;
+// after a tap the microphone stays shut.
 static void words_chief_did_not_get(void) {
     to_chief();
     they_spoke();
-    expect(tap_at(360, 360), POD_FX_VOICE_END, "@chief");
+    now += 1050;
+    pro_app_tick();
+    CHECK(V.waiting && U.model.chief.thinking);
     pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed", V.upload);
     CHECK(!V.open && !U.model.chief.thinking && !U.notice_on && U.model.chief.talk);
     pro_app_tick();
-    CHECK(V.open && pod_ui_talking(&U));   // they may say it again
+    CHECK(V.open && pod_ui_talking(&U));
+    they_spoke();
+    expect(tap_at(360, 360), POD_FX_VOICE_END, "@chief");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed", V.upload);
+    pro_app_tick();
+    CHECK(!V.open && !U.model.chief.thinking && !U.notice_on && !U.model.chief.talk);
     to_chief();
     V.hold_pending = V.pending = true;
     (void)tap_at(360, 360);
