@@ -138,8 +138,25 @@ export interface Decision {
   outcome?: string
 }
 
-/** Where the model is, from the person's own key file. */
-export interface ModelAccess { baseUrl: string; key: string; model: string }
+/** Chief's model, as a Claude Code session is pointed at it (chief/model.ts `modelAccess`). */
+export interface ModelAccess {
+  /** `ANTHROPIC_BASE_URL`. */
+  baseUrl: string
+  /** Its name there: for every tier of the session, and `by` in a decision. */
+  model: string
+  /**
+   * `apiKeyHelper` in the session's settings: the command that prints the key that is good now. Claude Code runs it again
+   * every KEY_HELPER_TTL_MS and whenever the key is refused, so a session outlives every key. There is no key here to put
+   * in the environment: one there wins over the helper, and the session would die with it.
+   */
+  keyHelper: string
+}
+
+/** Chief's voice (chief/model.ts `voiceAccess`). */
+export interface VoiceAccess {
+  /** [text] said: 16 kHz mono PCM16, each piece as the voice makes it. Throws `VoiceFailed`, whose words are safe to log. */
+  speak(text: string, signal: AbortSignal): AsyncIterable<Buffer>
+}
 
 export interface Brain {
   line(line: ChiefLine): void
