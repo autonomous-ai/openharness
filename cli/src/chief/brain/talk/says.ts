@@ -29,7 +29,8 @@ export interface Says {
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
   finish(turn: Answering, said_: string, more?: { heardBySession?: boolean; view?: boolean; goesOn?: true; /** How what comes next stands was told already: only what is asked is said. */ isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number } & Stands): Promise<void>
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
-  bring(all: Decision[], none: string, more: { answers?: string; from: string; first?: string }): Promise<void>
+  /** [first]: said before it. [heard]: their words that it answers, where nothing else writes them down. [began]: what of its own Chief says with it. */
+  bring(all: Decision[], none: string, more: { answers?: string; from: string; first?: string; heard?: string; began?: string[] }): Promise<void>
   /** What waits after the one before them: first what they picked. */
   next(turn: Answering): Promise<void>
   /** What they were not told of yet. */
@@ -214,7 +215,7 @@ export function openSays(talk: Talking): Says {
   }
 
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
-  const bring = async (all: Decision[], none: string, { answers, from, first }: { answers?: string; from: string; first?: string }): Promise<void> => {
+  const bring = async (all: Decision[], none: string, { answers, from, first, heard = '', began }: { answers?: string; from: string; first?: string; heard?: string; began?: string[] }): Promise<void> => {
     let d: Decision | undefined
     for (const one of all) if (!d && await talk.still(one.id, STILL_MS)) d = one
     // They want to hear it.
@@ -223,7 +224,7 @@ export function openSays(talk: Talking): Says {
     if (d) talk.lay(d)
     const text = talk.feelings.words([first, d ? words(d) : untold ? hardToSay(talk.nameOf(untold.agent), talk.tongue) : none].filter(Boolean).join(' '))
     const its: Stands = standsOf(heardOf({ asks: d?.id, ...(talk.queue.length && { queue: talk.queue }) }))
-    talk.keep({ t: talk.iso(talk.now()), heard: '', said: text, ...(d && !isUntold(d) && { table: d.id }), stands: its }, false)
+    talk.keep({ t: talk.iso(talk.now()), heard, said: text, ...(d && !isUntold(d) && { table: d.id }), ...(began && { began }), stands: its }, false)
     const opened = d && talk.about(d.id)
     await speak({ text, answers, ...its, from: opened ? [from, opened] : [from], decision: d?.id, code: d ? ['its own words, written when it was opened'] : [] })
   }

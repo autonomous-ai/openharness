@@ -48,7 +48,7 @@ import { openByList } from './talk/byList.js'
 import { openByCode } from './talk/byCode.js'
 import { openByModel } from './talk/byModel.js'
 import { openEarly } from './talk/early.js'
-import { openSelf } from './talk/self.js'
+import { FIRST, openSelf } from './talk/self.js'
 import { openLost } from './talk/lost.js'
 import { LIMITS, standsOf, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
 
@@ -461,7 +461,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     await talk.findTongue()
     const open = talk.decisions.open(), intro = talk.intro()
     if (!open.length && !intro) return
-    await talk.bring(open, intro ?? '', { from: talk.trace({ kind: 'touch', title: `They began, and said nothing: ${intro ? 'who has never spoken with Chief hears who it is' : 'the first that waits is brought'}` }), ...(open.length && intro && { first: intro }) })
+    await talk.bring(open, intro ?? '', { from: talk.trace({ kind: 'touch', title: `They began, and said nothing: ${intro ? 'who has never spoken with Chief hears who it is' : 'the first that waits is brought'}` }), ...(intro && { began: [FIRST], ...(open.length && { first: intro }) }) })
   }
 
   const cut = (): void => {
@@ -506,7 +506,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // What it has to say of itself comes first, by itself.
       await talk.findTongue()
       const own = talk.own()
-      if (own && all.includes(own.id)) {
+      if (own && (all.includes(own.id) || own.isFirst)) {
         const { clip, taken } = talk.voice.say({ text: own.text, from: [] })
         if (!await taken) return undefined
         talkBegins('chief', 'it has something to say of itself')

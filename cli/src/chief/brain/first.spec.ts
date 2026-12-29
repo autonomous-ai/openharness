@@ -102,6 +102,35 @@ describe('Chief says who it is, once', () => {
     await pass(61 * 60_000)
     for (const { text } of devices.clips.slice(1)) expect(text).not.toMatch(/I'm Chief/)
   })
+  it('once more as they come back, where nobody had said a word to it, and no third time', async () => {
+    const intros = (): number => devices.clips.filter(({ text }) => /I'm Chief/.test(text)).length
+    waits('Phone prices')
+    await pass(21_000)
+    expect(intros()).toBe(1)
+    talk.line({ over: 'silence' })
+    for (const n of [2, 2]) {
+      const at = Date.now(), away = { there: false, since: new Date(at).toISOString(), lastWord: new Date(at).toISOString() } as ReturnType<typeof reader.presence>
+      reader.goes(away)
+      await pass(15 * 60_000)
+      reader.goes({ ...away, there: true, since: new Date().toISOString(), wentAt: new Date(at).toISOString() } as ReturnType<typeof reader.presence>)
+      await pass(5_000)
+      expect(intros()).toBe(n)
+      talk.line({ over: 'silence' })
+      await pass(2 * 60_000)
+    }
+  })
+  it('nor once more where they had answered it', async () => {
+    waits('Phone prices')
+    await pass(21_000)
+    await say('not now')
+    talk.line({ over: 'silence' })
+    const at = Date.now()
+    reader.goes({ there: false, since: new Date(at).toISOString(), lastWord: new Date(at).toISOString() } as ReturnType<typeof reader.presence>)
+    await pass(90 * 60_000)
+    reader.goes({ there: true, since: new Date().toISOString(), lastWord: new Date(at).toISOString(), wentAt: new Date(at).toISOString() } as ReturnType<typeof reader.presence>)
+    await pass(5_000)
+    expect(devices.clips.filter(({ text }) => /I'm Chief/.test(text))).toHaveLength(1)
+  })
   it('to who writes to their agents in Vietnamese, in that', async () => {
     for (const agent of agents.slice(0, 9)) reader.write(agent, 'person', 'cho cái nút to lên một chút nhé')
     waits('Phone prices')
@@ -128,6 +157,19 @@ describe('and where they come first', () => {
   it.each(['hello?', 'Hi.', 'hey there', 'Chief?', 'anyone there?', 'Can you hear me?', 'are you there?'])('"%s"', async (words) => {
     talk.line({ touch: 'talk' })
     expect(await say(words)).toBe("Hi, I'm Chief. I've read your 30 agents, and nothing needs you right now. I speak up when something does.")
+  })
+  it.each([['a tap', undefined], ['hello', 'hello?']])('and after %s it is not said again by itself, nor after a start', async (_, words) => {
+    talk.line({ touch: 'talk' })
+    if (words) await say(words)
+    else talk.line({ nothing: true })
+    await pass(100)
+    talk.line({ over: 'silence' })
+    waits('Phone prices')
+    await pass(61 * 60_000)
+    await talk.close()
+    await start()
+    await pass(2 * 60 * 60_000)
+    expect(devices.clips.filter(({ text }) => /I'm Chief/.test(text))).toHaveLength(words ? 1 : 2)
   })
   it('and who asks something at once gets the answer to that, and is not told later who it was', async () => {
     talk.line({ touch: 'talk' })

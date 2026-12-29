@@ -321,7 +321,7 @@ export function openByCode(talk: Talking): ByCode {
     if (intro) {
       const open = talk.decisions.open()
       turn.spoken = true
-      return did('they greet, and have never spoken with Chief: it says who it is, and what waits', () => talk.bring(open, intro, { answers: turn.id, from: turn.step, ...(open.length && { first: intro }) }))
+      return did('they greet, and have never spoken with Chief: it says who it is, and what waits', () => talk.bring(open, intro, { answers: turn.id, from: turn.step, heard: turn.whole ?? heard, ...(open.length && { first: intro }) }))
     }
     if (isGreeting(heard) && !turn.stands.opens && (turn.isFresh || /(?:^| )chief(?= |$)/u.test(plain(heard)))) {
       const open = talk.decisions.open(), rows = talk.waits()
