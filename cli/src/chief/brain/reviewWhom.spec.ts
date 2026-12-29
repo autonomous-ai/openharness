@@ -92,8 +92,12 @@ describe('a judge that is wrong as it can be', () => {
     talk.line({ touch: 'stop' })
     expect(await say('and then he fell off his bike')).toBe('')
   })
-  // What the room says right after a question, with a word of its options in it or a yes at its head.
   const office = async (): Promise<void> => { await say('how is Site'); odds = -6; for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train']) await say(words) }
+  it.each(['Right.', 'true', "That's right.", 'Correct.', 'phải rồi', 'why?', 'what?'])('A4 "%s" to a question of Chief\'s own is that, in a full office too', async (words) => {
+    await office(); odds = 6; mind = '<say>[curious] So no sign is needed?</say>'; await say('how is Shelf'); mind = '<say>[calm] I see.</say>'; odds = -6
+    const of = overheard.length; expect(await say(words)).not.toBe(''); expect(overheard.length - of).toBe(0)
+  })
+  // What the room says right after a question, with a word of its options in it or a yes at its head.
   const MIXED = ['hold that door', 'keep that chair', 'no the other table', 'the second floor is locked', 'I will bring it down later', 'no, she told me yesterday', 'yes we had that last week', 'open the window please', 'wait for me downstairs', 'leave the keys with Tom', 'open that window for me', 'just leave the cups there', 'how is it going', 'bye', 'okay put the kettle on', 'is this seat free']
   it.each(MIXED)('A1 "%s" in a full office: the model is asked, and nothing is said or sent where it gives it to the room', async (words) => {
     await office(); await puts()

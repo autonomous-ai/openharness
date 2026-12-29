@@ -12,13 +12,13 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string
-let voices: number
+let voices: number, whom: (() => Promise<number>) | undefined
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   const notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
+  talk = openTalk({ ...(whom && { whom }), book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -50,6 +50,7 @@ beforeEach(async () => {
   steps = new Map()
   asked = []
   voices = 0
+  whom = undefined
   mind = () => '<say>[calm] It is fine.</say>'
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   await start()
@@ -98,4 +99,9 @@ it.each(['tell Docs to stop', 'yes'])('M5 after silence to it, a new talk is not
   await say(words)
   expect(sentTo().filter((one) => one.startsWith('Site'))).toEqual([])
   expect(decisions.open().map(({ id }) => id)).toEqual(expect.arrayContaining(all.map(({ id }) => id)))
+})
+it.each(['yes', 'hey', 'what is it', 'busy', 'I am busy', 'hold on', 'wait', 'five minutes', 'in ten minutes', 'not today', 'I am in a meeting', 'bận rồi', 'đang họp', 'chờ chút', 'mười phút nữa', 'not now, later'])('M6 at home no model is asked whether that was for Chief: "%s"', async (words) => {
+  let n = 0
+  await talk.close(); whom = async () => { n++; return -6 }; await start(); await minute()
+  expect([await say(words) || 'silence', n]).not.toContain('silence'); expect(n).toBe(0)
 })
