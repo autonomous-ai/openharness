@@ -405,7 +405,7 @@ describe('typeWithin', () => {
     c.tabs[1]!.gate = new Promise(() => {})
     const typed = type(c, IN_PAGE, 'chào', 1_000)
     let outcome: string | undefined
-    void typed.then((value) => { outcome = value })
+    void typed.then((value: string) => { outcome = value })
     await vi.advanceTimersByTimeAsync(199)
     expect(outcome).toBeUndefined()
     await vi.advanceTimersByTimeAsync(1)
@@ -424,7 +424,7 @@ describe('typeWithin', () => {
     vi.useFakeTimers()
     const c = chrome(['a'])
     let answer!: () => void
-    c.tabs[0]!.gate = new Promise((done) => { answer = done })
+    c.tabs[0]!.gate = new Promise<void>((done) => { answer = done })
     const typed = type(c, IN_PAGE, 'chào', 150)
     await vi.advanceTimersByTimeAsync(150)
     await expect(typed).resolves.toBe('refused')
