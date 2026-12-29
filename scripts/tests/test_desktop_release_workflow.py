@@ -930,39 +930,59 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                     self.assertEqual(done.returncode, 0, done.stderr)
                     self.assertIn(f"\nmetadata_path={written}\n", output)
 
-    def test_cleanup_removes_only_its_own_runs_scratch(self):
-        job = self.job("cleanup")
-        step = steps(job)[self.step(job, "name: Remove the scratch manifests")]
-        for prefix, removed in (("harness/desktop/.ci/7-1", True), ("harness/desktop/.ci/7-12", True),
-                                ("harness/desktop/.ci/8-1", False), ("harness/desktop/.ci/7-1/..", False),
-                                ("harness/desktop", False), ("", False)):
-            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as folder:
-                tool, calls = Path(folder, "gcloud"), Path(folder, "calls")
-                tool.write_text('#!/bin/bash\necho "$*" >> "$CALLS"\n')
-                tool.chmod(0o755)
-                calls.write_text("")
-                done, _ = run_step(step, folder, SCRATCH_PREFIX=prefix, CALLS=str(calls), GCS_BUCKET="bucket",
-                                   GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="2",
-                                   PATH=f"{folder}{os.pathsep}{os.environ['PATH']}")
-                self.assertEqual(done.returncode == 0, removed, done.stderr)
-                self.assertEqual(calls.read_text(), f"storage rm -r gs://bucket/{prefix}\n" if removed else "")
+    def test_cleanup_removes_only_its_own_runs_objects(self):
+        internal = jobs((ROOT / ".github/workflows/desktop-internal-build.yml").read_text())["build-macos"]
+        cleanup, token = self.job("cleanup"), "a" * 32
+        scratch, check, unlisted = "harness/desktop/.ci/", "harness/desktop/.candidate-check/", "harness/desktop-internal/"
+        for job, name, variable, command, own, others in (
+                (cleanup, "Remove the scratch manifests", "SCRATCH_PREFIX", "rm -r gs://bucket/{}",
+                 (f"{scratch}7-1", f"{scratch}7-12"), (f"{scratch}8-1", f"{scratch}7-1/..", "harness/desktop", "")),
+                (cleanup, "Remove failed or consumed candidate packages", "TEST_PREFIX", "rm --recursive gs://bucket/{}/",
+                 (f"{check}7-1", f"{check}7-12"), (f"{check}8-1", f"{check}7-1/..", "harness/desktop")),
+                (internal, "Remove this test build's disposable objects", "PREFIX", "rm --recursive gs://bucket/{}/",
+                 (unlisted + token,), (f"{unlisted}{token}/..", "harness/desktop", ""))):
+            step = steps(job)[self.step(job, f"name: {name}")]
+            for prefix in own + others:
+                with self.subTest(step=name, prefix=prefix), tempfile.TemporaryDirectory() as folder:
+                    tool, calls = Path(folder, "gcloud"), Path(folder, "calls")
+                    tool.write_text('#!/bin/bash\necho "$*" >> "$CALLS"\n')
+                    tool.chmod(0o755)
+                    calls.write_text("")
+                    given = {"OWN_CANDIDATE": "", "REUSED_CANDIDATE": "", "CANDIDATE_RESULT": "", "PUBLISH_RESULT": "",
+                             "METADATA_PATH": "", "BUILD_OUTCOME": "success", variable: prefix}
+                    # The second attempt: a rerun of the failed jobs alone keeps the first one's prefix.
+                    done, _ = run_step(step, folder, **given, CALLS=str(calls), GCS_BUCKET="bucket", GITHUB_RUN_ID="7",
+                                       GITHUB_RUN_ATTEMPT="2", PATH=f"{folder}{os.pathsep}{os.environ['PATH']}")
+                    self.assertEqual(done.returncode == 0, prefix in own, done.stderr)
+                    self.assertEqual("::error::" in done.stdout, prefix in others)
+                    self.assertEqual(calls.read_text(),
+                                     f"storage {command.format(prefix)}\n" if prefix in own else "")
 
-    def test_a_release_builds_with_nothing_an_earlier_run_kept(self):
+    def test_a_signed_build_uses_nothing_an_earlier_run_kept(self):
         # Reuse compares a candidate's source, not what its build restored.
-        found = 0
-        for name, job in self.jobs.items():
-            self.assertNotIn("actions/cache", job, name)
-            for step in steps(job) if "\n    steps:\n" in job else ():
-                if "uses: ./.github/actions/desktop-flutter" in step:
-                    found += 1
-                    self.assertIn("\n          restore-cache: 'false'", step, name)
-        self.assertEqual(found, 3)
-        for name in ("desktop-flutter", "desktop-flutter-arm64"):
+        used = set()
+        for workflow, builds in (("release-desktop.yml", 3), ("desktop-internal-build.yml", 1)):
+            text = code((ROOT / ".github/workflows" / workflow).read_text())
+            self.assertNotIn("actions/cache", text, workflow)
+            used.update(re.findall(r"uses: \./\.github/actions/([\w-]+)", text))
+            setups = [step for job in jobs(text).values() if "\n    steps:\n" in job for step in steps(job)
+                      if "uses: ./.github/actions/desktop-flutter" in step]
+            self.assertEqual(len(setups), builds, workflow)
+            for step in setups:
+                self.assertIn("\n          restore-cache: 'false'", step, workflow)
+        self.assertLessEqual({"desktop-flutter", "desktop-flutter-arm64", "windows-signing"}, used)
+        for name in used:
             action = code((ROOT / ".github/actions" / name / "action.yml").read_text())
-            restores = [step for step in re.split(r"(?m)^    - ", action) if "uses: actions/cache/restore@" in step]
-            self.assertEqual(len(restores), 2, name)
-            for step in restores:
-                self.assertIn("\n      if: inputs.restore-cache == 'true'\n", step, name)
+            for step in re.split(r"(?m)^    - ", action):
+                with self.subTest(action=name, step=step.split("\n", 1)[0]):
+                    if "uses: actions/cache/restore@" in step:
+                        self.assertIn("\n      if: inputs.restore-cache == 'true'\n", step)
+                    elif "uses: actions/cache/save@" in step:
+                        self.assertIn("\n      if: inputs.save-cache == 'true' && ", step)
+                    else:
+                        self.assertNotIn("actions/cache", step)
+                    if "uses: azure/artifact-signing-action@" in step:   # it caches what it signs with, unless told not to
+                        self.assertIn("\n        cache-dependencies: false\n", step)
 
     def test_only_a_release_removes_the_candidate_it_reused(self):
         job = self.job("cleanup")
