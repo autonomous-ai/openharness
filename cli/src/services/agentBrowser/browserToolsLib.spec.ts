@@ -563,12 +563,12 @@ describe('typeWithin', () => {
     const inserting = texts()
     let settle!: (outcome: string) => void
     let cancelled!: () => boolean
-    const typed = inserting.type(4, (asked) => {
+    const typed = inserting.type(4, (asked: () => boolean) => {
       cancelled = asked
       return new Promise(done => { settle = done })
     })
     let answered: unknown
-    void inserting.cancel(4).then((value) => { answered = value })
+    void inserting.cancel(4).then((value: unknown) => { answered = value })
     expect(cancelled()).toBe(true)
     await new Promise(done => setImmediate(done))
     expect(answered).toBeUndefined()
@@ -587,7 +587,7 @@ describe('typeWithin', () => {
     const looked = new Promise<void>(done => { look = done })
     const targets = a.targets
     a.targets = async () => { await looked; return targets() }
-    const first = inserting.type(4, cancelled => typeWithin({ ...a, cancelled }, 'chào', IN_PAGE, 1_000))
+    const first = inserting.type(4, (cancelled: () => boolean) => typeWithin({ ...a, cancelled }, 'chào', IN_PAGE, 1_000))
     void inserting.cancel(4)
     const second = inserting.type(6, () => new Promise(() => {}))
     void inserting.cancel(6)
@@ -597,7 +597,7 @@ describe('typeWithin', () => {
     void second
     // A text not cancelled still goes in.
     const c = chrome(['a'])
-    await expect(inserting.type(7, cancelled => typeWithin({ ...c, cancelled }, 'chào', IN_PAGE, 1_000))).resolves.toBe('typed')
+    await expect(inserting.type(7, (cancelled: () => boolean) => typeWithin({ ...c, cancelled }, 'chào', IN_PAGE, 1_000))).resolves.toBe('typed')
   })
 
   // Sent, the insert may have happened before its answer: the keys must not type it again.
