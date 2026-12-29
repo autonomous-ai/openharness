@@ -23,6 +23,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const world = await ChiefWorld.start(options)
     onTestFailed(() => {
       console.log(`---- the Pro heard ${JSON.stringify(world.pro.heard)} · frames ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
+      console.log(`---- what Chief did, and why\n${world.why()}`)
       console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-80).join('\n')}`)
     })
     const mind = new StoryMind([{ when: WORDS, open: BETA }], [{ when: /^yes/i, answer: decides }])
@@ -218,7 +219,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   }
 
   let lamp: BusyEngine
-  story('Harness starts again while a busy agent\'s word is held: the agent has it once, when it is done', async (it, mind) => {
+  story('Harness starts again while a busy agent\'s word is held: the agent has it once in the end, or they hear that it never came and send it again', async (it, mind) => {
     await it.agent('site')
     await lamp.open(it.desk.window)
     await it.plug()
@@ -240,7 +241,16 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await it.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready', seen)
     expect(lamp.lines, 'typed into its turn').toEqual([])
     await lamp.rests()
-    await until('the word to reach it', () => lamp.lines.some((line) => line.includes('old banner')) || null, 60_000, 100)
+    // Never silence, over a word that is lost (the owner's, 2026-12-29, 11:19): it comes by itself, or Chief says that it did not.
+    const has = () => lamp.lines.some((line) => line.includes('old banner'))
+    const later = () => it.pro.heard.slice(since).map(({ text }) => text).join(' ').replace(told, '')
+    await until('the word to reach it, or the person to hear that it did not', () => has() || /lamp/i.test(later()) || null, 60_000, 100)
+    if (!has()) {
+      expect(later()).toMatch(/did not|never|not (?:arrive|reach|get)/i)
+      expect(later(), 'asked whether to send it again').toMatch(/\?/)
+      it.tell('Yes, send it again.')
+      await until('the word to reach it', () => has() || null, 45_000, 100)
+    }
     await new Promise((done) => setTimeout(done, 3_000))
     expect(lamp.lines.filter((line) => line.includes('old banner'))).toHaveLength(1)
   }, { before: (daemon) => { lamp = new BusyEngine(daemon, 'lamp') } })
@@ -301,14 +311,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       expect(text).not.toMatch(SAYS_SENT)
       expect(it.pro.greens).toBe(0)
     } finally { for (const pid of asleep) signal(pid, 'SIGCONT') }
-    // Awake again, it takes a moment to be reached. The person says it until it is said to be sent, and no more.
-    for (let tries = 0; !it.pro.greens; tries++) {
-      expect(tries, 'times it was said to a computer that is awake').toBeLessThan(12)
-      await new Promise((done) => setTimeout(done, 5_000))
+    // Awake again: what was on its way arrives, or they hear that it did not and say it again. Until it is sent, and no more.
+    for (let tries = 0; ; tries++) {
+      expect(tries, 'times it was said to a computer that is awake').toBeLessThan(6)
+      const told = () => it.pro.heard.slice(since).map(({ text }) => text).join(' ')
+      if (await until(`what became of it (heard: ${told()})`, () => it.pro.greens ? 'sent' : /did not reach|not sent|no answer/i.test(told()) ? 'not' : null, 60_000, 100) === 'sent') break
       await hear(it)
       since = it.pro.heard.length
       it.tell(YES)
-      await it.pro.says(since, 60_000)
     }
     await it.pro.light(0, 90_000)
     await new Promise((done) => setTimeout(done, 3_000))

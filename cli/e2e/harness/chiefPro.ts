@@ -26,6 +26,8 @@ const PRO = {
   board: 'pro', swarms: 'members-v1', recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1', player: 'library-v1', appFilter: 'v1',
   questionTier: 'v1', appCards: 'v1', needs: 'v1', clock: 'v1', wake: 'v1', glass: 'v1', chief: 'v5',
 }
+/** Whether this Pro holds one talk (v5): the stories of it wait for a daemon that does too. */
+export const HAS_TALKS = !['v3', 'v4'].includes(PRO.chief)
 /** The longest clip the board has room for: 16 s of 16 kHz mono PCM16. */
 const MAX_CLIP = 16 * 32_000
 /** Sound in hand from which the speaker begins, a quarter of a second, and how long it stands still for more before the clip is over. */
@@ -60,7 +62,7 @@ export interface Heard {
 export interface Row { id: string; topic: string; agent: string; urgent?: boolean }
 export type Over = 'silence' | 'tap' | 'end'
 /** A talk, from its first moment: who began it, and what ended it, when. */
-export interface Talk { by: 'tap' | 'row' | 'chief'; at: number; over?: Over | 'lost'; overAt?: number }
+export interface Talk { by: 'tap' | 'row' | 'chief'; at: number; over?: Over | 'lost' | 'elsewhere'; overAt?: number }
 
 interface Clip {
   id: number
@@ -269,9 +271,10 @@ export class ChiefPro {
   }
 
   private begins(by: Talk['by']): void { this.talks.push({ by, at: Date.now() }) }
-  /** The talk is over; [by] is told, but for one that is lost, as the computer knows of that itself. */
-  private ends(by: Over | 'lost'): void {
+  /** The talk is over; [by] is told, but for one that is lost or went on at another Pro, as the computer knows of that itself. */
+  private ends(by: Over | 'lost' | 'elsewhere'): void {
     const { talk } = this
+    if (by === 'elsewhere' && this.clip?.began) this.dial.send({ t: 'chief.played', id: this.clip.id, ok: false })
     this.shut('voice.abort')
     clearTimeout(this.silence)
     this.thinking = this.lit = null
@@ -279,7 +282,7 @@ export class ChiefPro {
     if (!talk) return
     talk.over = by
     talk.overAt = Date.now()
-    if (by !== 'lost') this.dial.send({ t: 'chief.control', op: 'over', id: 0, by })
+    if (by !== 'lost' && by !== 'elsewhere') this.dial.send({ t: 'chief.control', op: 'over', id: 0, by })
   }
   /** The microphone opens, for [ms] with nobody speaking, and sends the room. */
   private open(ms: number): void {
@@ -434,6 +437,7 @@ export class ChiefPro {
     // Words for the glass are in no frame of Chief's but DECISIONS.
     if (typeof message.t === 'string' && message.t.startsWith('chief.') && ['text', 'say', 'question'].some((key) => key in message)) this.broken.push(`${message.t} carries text`)
     if (message.t === 'chief.list') this.listed(message)
+    if (message.t === 'chief.over' && this.talk) this.ends('elsewhere')
     if (message.t === 'chief.sent' && this.isTalker && typeof message.id === 'string') {
       this.decided.push(message.id)
       this.draw(this.rows.filter(({ id }) => id !== message.id))

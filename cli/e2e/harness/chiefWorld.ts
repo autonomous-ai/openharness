@@ -14,10 +14,11 @@ import { b64e, newIdentity } from '../../src/lib/e2ee/core.js'
 import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
 import { outweighs } from '../../src/chief/brain/decisions.js'
 import type { Decision } from '../../src/chief/types.js'
+import { tellDevices } from '../../src/devices/listenerClient.js'
 import { ChiefPro } from './chiefPro.js'
 import { ChiefRelay } from './chiefRelay.js'
 import { LocalClient, type Frame } from './client.js'
-import { until, type DaemonOptions, type IsolatedDaemon } from './daemon.js'
+import { CLI_ROOT, until, type DaemonOptions, type IsolatedDaemon } from './daemon.js'
 import { FakeBackend } from './fakeBackend.js'
 import { signedInDaemon, startFleet, writeE2ee, type Fleet } from './fleet.js'
 
@@ -36,6 +37,10 @@ export interface WorldOptions {
   /** The tester's key file, in place of the fake relay's: null for none. */
   key?: string | null
   env?: DaemonOptions['env']
+  /** The computer's clock can be moved on (`later`): what takes Chief an hour is seen in a minute. */
+  clock?: true
+  /** The computer runs this build, an installed cli.js, in place of the checkout's. */
+  build?: string
   /** Run before the computer's daemon first starts: what its home holds already. */
   before?(daemon: IsolatedDaemon): Promise<void> | void
 }
@@ -79,7 +84,12 @@ export class ChiefWorld {
     const dials = ['dials.json', 'dials-second.json'].map((name) => join(folder, name))
     for (const list of dials) writeFileSync(list, '[]')
     const relay = await ChiefRelay.start()
-    const [env, envB] = dials.map((list): Record<string, string> => ({ CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: list, ...options.env as Record<string, string> }))
+    const clock = join(folder, 'clock')
+    writeFileSync(clock, '0')
+    const [env, envB] = dials.map((list): Record<string, string> => ({
+      CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: list,
+      ...(options.clock && { NODE_OPTIONS: `--import ${join(CLI_ROOT, 'e2e/harness/clockShift.mjs')}`, E2E_CLOCK_SHIFT_FILE: clock }), ...options.env as Record<string, string>,
+    }))
     const keep = (daemon: IsolatedDaemon) => {
       realForChief(daemon)
       if (options.key === null) return
@@ -101,6 +111,7 @@ export class ChiefWorld {
         const daemon = await signIn(backend, MACHINE, env)
         daemons.push(daemon)
         keep(daemon)
+        if (options.build) Object.assign(daemon['options'], { scriptPath: options.build })
         await options.before?.(daemon)
         await daemon.start()
         desks = [{ daemon, machineId: MACHINE.machineId }]
@@ -214,6 +225,16 @@ export class ChiefWorld {
   tell(words: string, pro = this.pro): string {
     this.backend.speech = words
     return pro.speak()
+  }
+
+  /** So much later on this computer: its clock is moved on, and [ms] of it pass in no time. */
+  later(ms: number): void {
+    const file = join(this.own, 'clock')
+    writeFileSync(file, String(Number(readFileSync(file, 'utf8')) + ms))
+  }
+  /** The computer is locked, or unlocked, as Harness Desktop tells the devices. */
+  async lock(on: boolean): Promise<void> {
+    if (!await tellDevices(this.daemon.dataDir, { type: on ? 'lock' : 'unlock' }, { timeoutMs: 10_000 })) throw new Error(`the devices took no ${on ? 'lock' : 'unlock'}`)
   }
 
   /** Chief's own folder, whatever the account's is called. */

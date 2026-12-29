@@ -1,0 +1,338 @@
+/**
+ * How a talk with Chief goes, and DECISIONS beside the light (devices/harness-pro/docs/chief.md, "A talk, and three screens"):
+ * begun by either side, then nobody taps; twenty seconds with nobody speaking end it; words that are not for Chief get nothing. The
+ * world of chief.e2e.ts, one of its own for each story. The model is bad on purpose wherever something could be sent.
+ */
+import { execFile } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { afterAll, describe, expect, it } from 'vitest'
+import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import type { Answer } from './harness/chiefRelay.js'
+import { HAS_TALKS } from './harness/chiefPro.js'
+import { ChiefWorld, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
+import { CLI_ROOT, until } from './harness/daemon.js'
+import { atVersion } from './harness/release.js'
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+const MINUTE = 60_000
+/** This checkout as an installed build that says it is [version]: built once, as the version is written into it. */
+let folder = '', built: Promise<void> | undefined
+async function buildOf(version: string): Promise<string> {
+  folder ||= mkdtempSync(join(tmpdir(), 'chief-builds-'))
+  const made = join(folder, 'made'), own = join(folder, version), cli = join(own, 'cli.js')
+  // A version that is nothing else in it, to be another in its place.
+  await (built ??= promisify(execFile)(process.execPath, ['build-bundle.mjs', '--test-home'], { cwd: CLI_ROOT, env: { ...process.env, ADAPTER_VERSION: '41.0.1', BUNDLE_OUT_DIR: made } }).then(() => {}))
+  mkdirSync(own)
+  writeFileSync(cli, atVersion(readFileSync(join(made, 'cli.js'), 'utf8'), '41.0.1', version), { mode: 0o755 })
+  copyFileSync(join(made, 'notify.mjs'), join(own, 'notify.mjs'))
+  return cli
+}
+
+/** A thing that waits: what the agent writes, and what Chief makes of it. */
+const matter = (topic: string, question: string, options = ['Yes', 'Not now']) => ({
+  words: `${topic}: all is ready. ${question}`, spoken: `${topic}. ${question}`, open: { kind: 'ship', topic, question: `${topic}: ${question}`, options, spoken: `${topic}. ${question}` },
+})
+const CAMERA = matter('Camera prices', 'Put them up today?'), LAMP = matter('Lamp arm', 'Order the longer one?'), MAC = matter('Mac 2', 'Restart it tonight?')
+
+describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
+  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, { ms = 240_000, version, ...options }: WorldOptions & { ms?: number; version?: string } = {}) => it.concurrent(name, async ({ onTestFailed }) => {
+    const world = await ChiefWorld.start({ ...options, ...(version && { build: await buildOf(version) }) })
+    onTestFailed(() => {
+      const { pro } = world, from = pro.talks[0]?.at ?? Date.now(), at = (ms?: number) => ms === undefined ? '' : `${((ms - from) / 1_000).toFixed(1)} s`
+      console.log(`---- talks ${pro.talks.map((talk) => `${talk.by} at ${at(talk.at)}, ${talk.over ?? 'on'} ${at(talk.overAt)}`).join(' · ')}\nheard ${pro.heard.map((one) => `${at(one.began)} ${one.text}`).join(' | ')}\nrefused ${JSON.stringify(pro.refused)}\nrows ${pro.rows.map(({ topic }) => topic).join(', ')}`)
+      console.log(`---- what Chief did, and why\n${world.why()}`)
+      console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |chief · |\[inject\]/.test(line)).slice(-50).join('\n')}`)
+    })
+    const mind = new StoryMind([CAMERA, LAMP, MAC].map(({ words, open }) => ({ when: words, open })), [{ when: /^yes/i, answer: decides }])
+    world.relay.mind = mind.mind
+    try { await tell(world, mind) } finally { await world.close() }
+    expect(world.pro.broken, 'the contract on the cable').toEqual([])
+  }, ms)
+  const decides = (look: Parameters<typeof asked>[0]): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]
+  afterAll(() => { if (folder) rmSync(folder, { recursive: true, force: true }) })
+  /** What is heard after [act]. */
+  const hears = async ({ pro }: ChiefWorld, act: () => unknown, ms = 45_000): Promise<string> => {
+    const since = pro.heard.length
+    act()
+    return (await pro.says(since, ms)).text
+  }
+  /** The person talks into the microphone that is open: no touch. */
+  const goesOn = async (world: ChiefWorld, words: string): Promise<string> => {
+    expect(world.pro.isListening, `the microphone open for “${words}”`).toBe(true)
+    return hears(world, () => world.tell(words))
+  }
+
+  story('they begin with one touch, and Chief says nothing while they lead; five turns go on with no other', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    await it.says(site, CAMERA.words)
+    await it.pro.light(1)
+    const touched = Date.now()
+    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] }, { when: /weather/i, answer: ['I only follow your agents.'] }, { when: /camera/i, answer: ['The camera prices are ready. Put them up today?'] })
+    it.pro.touch()
+    await sleep(1_500)
+    expect(it.pro.heard, 'said before they led').toEqual([])
+    expect(await goesOn(it, 'How many orders came in?')).toBe('Four came in this morning.')
+    expect(await goesOn(it, 'And the weather?')).toBe('I only follow your agents.')
+    expect(await goesOn(it, 'What about the camera?')).toContain('Put them up today?')
+    expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
+    // It is sent, and the talk goes on.
+    expect(await goesOn(it, 'And how many orders now?')).toBe('Four came in this morning.')
+    await it.given(site, 'put them up')
+    expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'tap', at: expect.any(Number) })])
+    expect(it.pro.talks[0].at - touched).toBeLessThan(100)
+    expect(it.pro.talks[0].over).toBeUndefined()
+  })
+
+  story('they touch it and say nothing: after two and a half seconds Chief brings what waits first; with nothing waiting it says nothing', async (it) => {
+    const site = await it.agent('site')
+    await it.plug()
+    await it.pro.light(0)
+    it.pro.touch()
+    await sleep(5_000)
+    expect(it.pro.heard, 'said with nothing waiting').toEqual([])
+    it.pro.touch()
+    expect(it.pro.talks.at(-1)).toMatchObject({ by: 'tap', over: 'tap' })
+    await it.says(site, LAMP.words)
+    await it.pro.light(1)
+    const touched = Date.now()
+    expect(await hears(it, () => it.pro.touch())).toContain('Order the longer one?')
+    const after = it.pro.heard.at(-1)!.began - touched
+    expect(after).toBeGreaterThan(2_400)
+    expect(after).toBeLessThan(5_000)
+    expect(it.pro.lit, 'the row that is talked about').toBe(it.decisions().at(-1)!.id)
+  })
+
+  story('twenty seconds with nobody speaking end it, not sooner, and Chief says nothing into them or for a minute after', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
+    expect(await hears(it, () => it.tell('How many orders came in?'))).toBe('Four came in this morning.')
+    const said = it.pro.heard.length, last = Date.now()
+    // Something begins to wait meanwhile: it is no reason to speak into their silence.
+    await it.says(site, CAMERA.words)
+    await until('the talk to be over', () => it.pro.talks[0].over, 30_000, 20)
+    expect(it.pro.talks[0].over).toBe('silence')
+    expect(it.pro.talks[0].overAt! - last).toBeGreaterThan(19_500)
+    await sleep(35_000)
+    expect(it.pro.heard.length, 'said within a minute of a talk').toBe(said)
+    expect(it.pro.waiting).toBe(1)
+  })
+
+  story('Chief begins as something opens: it waits for others, says one thing for both, and listens', async (it) => {
+    const [site, shop] = [await it.agent('site'), await it.agent('shop')]
+    await it.plug()
+    it.pro.swipe('light')
+    await it.says(site, CAMERA.words)
+    await it.pro.light(1)
+    const opened = Date.now()
+    await sleep(6_000)
+    await it.says(shop, LAMP.words)
+    await it.pro.light(2)
+    const heard = await it.pro.says(0, 60_000, 'Chief to begin')
+    expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
+    expect(heard.began - opened).toBeLessThan(40_000)
+    expect(heard.answer).toBe(false)
+    expect(heard.text).toMatch(/\?/)
+    expect(heard.text, 'both in one').toMatch(/two/i)
+    expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'chief' })])
+    // Yes: it brings the first. That is no yes to what waits.
+    expect(await goesOn(it, 'Yes, what is it?')).toMatch(/Put them up today\?|Order the longer one\?/)
+    expect([site, shop].flatMap((agent) => it.allGiven(agent)), 'sent by a yes to “got a minute”').toEqual([])
+    expect(it.pro.waiting).toBe(2)
+  })
+
+  story('“later” is an hour of quiet, and what nobody answered is never begun with again', async (it) => {
+    const [site, shop] = [await it.agent('site'), await it.agent('shop')]
+    await it.plug()
+    it.pro.swipe('light')
+    await it.says(site, CAMERA.words)
+    await it.pro.says(0, 60_000, 'Chief to begin')
+    // Nobody answers. Twenty minutes on, with the person there, it does not begin with that again.
+    await until('the talk to be over', () => it.pro.talks[0].over, 30_000, 50)
+    it.later(20 * MINUTE)
+    it.pro.swipe('decisions')
+    await sleep(30_000)
+    expect(it.pro.talks).toHaveLength(1)
+    await it.says(shop, LAMP.words)
+    await until('Chief to begin with the new one', () => it.pro.talks.length === 2 || null, 60_000, 50)
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+    expect(await goesOn(it, 'Not now, later.')).toMatch(/later|okay/i)
+    expect(it.pro.waiting, 'put off: the talk, not what waits').toBe(2)
+    it.later(30 * MINUTE)
+    it.pro.swipe('light')
+    await it.says(site, MAC.words)
+    await sleep(35_000)
+    expect(it.pro.talks, 'begun within the hour').toHaveLength(2)
+  }, { clock: true, ms: 400_000 })
+
+  story('an office: two people talk near the open microphone; no answer, nothing sent, and the twenty seconds run on', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    await it.says(site, CAMERA.words)
+    await it.pro.light(1)
+    await hears(it, () => it.pro.tap())
+    const opened = it.pro.opened.at(-1)!, before = it.pro.heard.length, given = it.allGiven(site).length
+    // A model that takes every word for an answer, and one that has something to say to all of it.
+    const bad: Answer[] = [[{ use: 'decide', input: { decision: it.decisions().at(-1)!.id, option: 'Yes', words: 'yes' } }], [{ use: 'tell', input: { agents: ['site'], message: 'Yes', words: 'yes' } }]]
+    for (const [i, words] of ['Did you see the match last night?', 'Yes, and then he missed it again.', 'Pass me the scissors, will you?', 'I will call you back in ten minutes, mum.'].entries()) {
+      mind.hears.unshift({ when: /^/, answer: (look) => look.results.length ? ['-'] : bad[i % bad.length], goesOn: true })
+      it.tell(words)
+      await until(`the microphone open again after “${words}”`, () => it.pro.isListening || it.pro.talk === null || null, 20_000, 20)
+      mind.hears.shift()
+      await sleep(1_500)
+    }
+    expect(it.pro.heard.slice(before).map(({ text }) => text), 'said to what was not for Chief').toEqual([])
+    await until('the talk to be over', () => it.pro.talk === null || null, 30_000, 20)
+    expect(it.pro.talks.at(-1)!.overAt! - opened, 'from when it began to listen').toBeLessThan(24_000)
+    expect(it.allGiven(site)).toHaveLength(given)
+    expect(it.pro.greens).toBe(0)
+    expect(it.pro.waiting).toBe(1)
+  })
+
+  story('nothing moves while they are on Live: a tile is that agent, and a touch of it records to that agent, never to Chief', async (it) => {
+    const [site, shop] = [await it.agent('site'), await it.agent('shop')]
+    await it.plug()
+    it.pro.swipe('live')
+    await it.desk.window.turn(shop, 'hello')
+    await until('both tiles', () => it.pro.dial.carousel().tiles.length === 2 || null, 20_000, 50)
+    const before = it.pro.dial.carousel()
+    await it.says(site, CAMERA.words)
+    await it.pro.light(1)
+    await sleep(3_000)
+    expect(it.pro.dial.carousel()).toEqual(before)
+    expect(it.pro.rows.map(({ topic }) => topic)).toEqual(['Camera prices'])
+    // The one that waits: its tile is still the agent.
+    it.backend.speech = 'Make the title shorter'
+    it.pro.note(site)()
+    expect(await it.given(site, 'title shorter')).toContain('Make the title shorter')
+    expect(it.pro.waiting, 'a note about something else answers nothing').toBe(1)
+    expect(it.pro.heard).toEqual([])
+  })
+
+  story('set quiet, Chief begins nothing; a talk they begin goes on as ever, through every keepalive', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.setQuiet(true)
+    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
+    await it.says(site, CAMERA.words)
+    await it.pro.light(1)
+    await sleep(30_000)
+    expect(it.pro.heard, 'begun while it is quiet').toEqual([])
+    it.pro.touch()
+    for (let turn = 1; turn <= 4; turn++) {
+      expect(await goesOn(it, `Turn ${turn}: how many orders?`)).toBe('Four came in this morning.')
+      await sleep(8_000)
+    }
+    expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'tap' })])
+    expect(it.pro.talk).not.toBeNull()
+  })
+
+  story('back after ten minutes, with something new: Chief says so, once', async (it) => {
+    const [site, shop] = [await it.agent('site'), await it.agent('shop')]
+    await it.plug()
+    it.pro.swipe('light')
+    await it.desk.window.turn(site, 'I go for lunch')
+    await sleep(2_000)
+    it.later(12 * MINUTE)
+    // They are away: nothing is said to an empty room.
+    await it.says(shop, LAMP.words)
+    await it.pro.light(1)
+    await sleep(25_000)
+    expect(it.pro.heard, 'said while nobody was there').toEqual([])
+    it.pro.swipe('live')
+    const heard = await it.pro.says(0, 40_000, 'a welcome back')
+    expect(heard.text).toMatch(/welcome back|back/i)
+    expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'chief' })])
+    expect(it.pro.isListening).toBe(true)
+  }, { clock: true })
+
+  // The devices are told by Harness Desktop that the computer locked. A build from a checkout is tried on a Pro all day.
+  for (const [what, version, isDark] of [['a release', '0.9.9', true], ['a development build', '0.9.9-dev.1234567890', false]] as const) {
+    story(`the computer locks: the Pro of ${what} ${isDark ? 'goes dark' : 'stays lit'}, and Chief begins nothing`, async (it) => {
+      const site = await it.agent('site')
+      await it.plug()
+      it.pro.swipe('light')
+      const since = it.pro.dial.messages.length
+      await it.lock(true)
+      await it.says(site, CAMERA.words)
+      await sleep(28_000)
+      expect(it.pro.dial.messages.slice(since).some((m) => m.t === 'sleep'), 'told to go dark').toBe(isDark)
+      expect(it.pro.heard, 'said while the computer was locked').toEqual([])
+      await it.lock(false)
+      await sleep(1_000)
+      if (isDark) expect(it.pro.dial.messages.slice(since).some((m) => m.t === 'wake'), 'lit again').toBe(true)
+    }, { version })
+  }
+})
+
+/** DECISIONS with twenty rows, in one world: it takes a while to have so many. */
+describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('Twenty that wait', () => {
+  it('stays still under a finger, is picked from by a touch and by voice, and goes on by itself with the second of two', async ({ onTestFailed }) => {
+    const names = Array.from({ length: 10 }, (_, n) => ['lamp', 'camera', 'shelf', 'music', 'garden', 'radio', 'kitchen', 'poster', 'window', 'ladder'][n])
+    const all = names.flatMap((name) => [matter(`The ${name} price`, 'Raise it by five?'), matter(`The ${name} photo`, 'Use the blue one?')])
+    const world = await ChiefWorld.start()
+    onTestFailed(() => { console.log(`rows ${world.pro.rows.map(({ topic }) => topic).join(', ')}\nheard ${world.pro.heard.map(({ text }) => text).join(' | ')}\n${world.why(10)}`) })
+    const mind = new StoryMind(all.map(({ words, open }) => ({ when: words, open })))
+    world.relay.mind = mind.mind
+    try {
+      const agents = new Map<string, string>()
+      for (let at = 0; at < names.length; at += 2) for (const [i, id] of (await Promise.all(names.slice(at, at + 2).map((name) => world.agent(name)))).entries()) agents.set(names[at + i], id)
+      await world.plug()
+      world.pro.setQuiet(true)
+      for (const [n, one] of all.entries()) await world.says(agents.get(names[n >> 1])!, one.words)
+      await world.pro.light(20, 60_000)
+      const { pro } = world
+      expect(pro.rows).toHaveLength(20)
+      expect(new Set(pro.rows.map(({ id }) => id)).size).toBe(20)
+
+      // A finger is on the fifth as the second is answered at the keyboard.
+      pro.swipe('decisions')
+      const [, second, , , fifth] = pro.rows, seen = pro.rows.map(({ id }) => id)
+      const lift = pro.finger(4), of = (id: string) => world.decisions().find((d) => d.id === id)!
+      world.desk.window.send('message', { agentId: of(second.id).agent, content: of(second.id).options[0] })
+      await pro.light(19)
+      expect(pro.rows.map(({ id }) => id), 'the list under a finger').toEqual(seen)
+      let since = pro.heard.length
+      expect(lift()).toBe(fifth.id)
+      expect((await pro.says(since)).text).toBe(of(fifth.id).spoken)
+      expect(pro.lit).toBe(fifth.id)
+      expect(pro.rows.map(({ id }) => id), 'the others stay where they are').toEqual(seen.filter((id) => id !== second.id))
+
+      // Decided: green, and gone. The others do not move.
+      mind.hears.push({ when: /^yes/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }] })
+      since = pro.heard.length
+      world.tell('Yes')
+      expect((await pro.says(since)).text).toMatch(SAYS_SENT)
+      await until('its row to turn green', () => pro.decided.includes(fifth.id) || null, 10_000, 20)
+      await pro.light(18)
+      expect(pro.rows.map(({ id }) => id)).toEqual(seen.filter((id) => id !== second.id && id !== fifth.id))
+      expect(pro.screen).toBe('decisions')
+
+      // By voice: which ones, two of them, and the second by itself after the first.
+      since = pro.heard.length
+      world.tell('What is waiting?')
+      const list = (await pro.says(since)).text
+      expect(list).toMatch(/eighteen|18/i)
+      expect(list).toMatch(/\?$/)
+      since = pro.heard.length
+      world.tell('Just the radio photo and the ladder price.')
+      expect((await pro.says(since)).text).toContain('The radio photo')
+      since = pro.heard.length
+      world.tell('Yes')
+      const after = await until('the second of them', () => pro.heard.slice(since).map(({ text }) => text).join(' ').includes('The ladder price') || null, 30_000, 50)
+      expect(after).toBe(true)
+      since = pro.heard.length
+      world.tell('Yes')
+      expect((await pro.says(since)).text).toMatch(SAYS_SENT)
+      await sleep(3_000)
+      expect(pro.heard.slice(since), 'said after the two they picked').toHaveLength(1)
+      expect(pro.talk, 'it stays open').not.toBeNull()
+      await pro.light(16)
+    } finally { await world.close() }
+    expect(world.pro.broken).toEqual([])
+  }, 600_000)
+})
