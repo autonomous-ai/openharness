@@ -236,6 +236,55 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     expect(it.pro.heard.slice(since + 1).filter(({ text }) => text.includes("I'm back"))).toHaveLength(1)
   })
 
+  // What stands before a server may refuse a text for what is in it, and agents write a lot of code. The key is good all the while.
+  for (const [what, status] of [['once, for the key', 401], ['each time, for what it says', 403]] as const) {
+    story(`one agent's words are refused ${what}, and all else is answered: Chief stays, and so does the talk they are in`, async (it, mind) => {
+      const [site, docs] = [await it.agent('site'), await it.agent('docs')]
+      await it.plug()
+      await it.says(site, 'Two new pages are live.')
+      await until('its words to be looked at', () => it.relay.looks.some(({ session }) => session === 'look') || null, 60_000, 100)
+      mind.hears.push({ when: /new on the site/i, answer: ['Two new pages are live.'] })
+      const ask = async (): Promise<string> => {
+        const since = it.pro.heard.length
+        it.tell('What is new on the site?')
+        return (await it.pro.says(since, 25_000)).text
+      }
+      expect(await ask()).toContain('Two new pages are live.')
+      await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+      const frames = it.pro.dial.messages.length
+      let refused = 0
+      it.relay.mind = (look) => look.asked.includes('drop table orders') && (status === 403 || refused === 0) && ++refused ? { status } : mind.mind(look)
+      await it.says(docs, 'The old rows went with drop table orders, and the guide is done.')
+      await until('them to be refused', () => refused || null, 60_000, 50)
+      // The talk goes on over all the times it is tried.
+      for (let n = 0; n < 4; n++) {
+        await new Promise((done) => setTimeout(done, 7_000))
+        expect(await ask()).toContain('Two new pages are live.')
+      }
+      expect(it.pro.dial.messages.slice(frames).filter(({ t }) => t === 'chief.gone'), `the light went out, with ${refused} refused`).toEqual([])
+    })
+  }
+
+  story('its voice is refused for a while: the Pro shows no Chief, and it is back by itself with what waits', async (it) => {
+    const site = await brought(it), frames = it.pro.dial.messages.length
+    it.relay.voice.status = 401
+    it.pro.tap()
+    await it.pro.dial.next((m) => m.t === 'chief.gone', 30_000, 'chief.gone', frames)
+    await rested(it, 5_000)
+    // They touch it all the same: nothing thinks, and nothing is sent.
+    const later = it.pro.dial.messages.length
+    it.pro.swipe('live')
+    await new Promise((done) => setTimeout(done, 12_000))
+    expect(it.pro.dial.messages.slice(later).filter(({ t }) => t === 'chief.ready'), 'there, with no voice').toEqual([])
+    it.relay.voice.status = 200
+    await it.pro.dial.next((m) => m.t === 'chief.ready', 45_000, 'chief.ready', later)
+    await it.pro.light(1)
+    await new Promise((done) => setTimeout(done, 1_000))
+    await hear(it)
+    it.tell(YES)
+    await once(it, site)
+  })
+
   story('Chief dies: it is back by itself, with what waited, and nothing is sent twice', async (it) => {
     const site = await brought(it)
     const [before] = it.chiefPids().chief
