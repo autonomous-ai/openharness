@@ -1,5 +1,7 @@
 # Chief watches the work
 
+[Read the 29 December engineering handoff](chief-handoff.md) for the installed versions, current gaps, source map and reproduction steps. This roadmap describes the goal. The handoff records what reached the device.
+
 ## Architecture
 
 **Agreed design, 29 December 2026.** One Chief runs on the Mac connected to the Pro. It watches the work while you sleep. When it needs you, a card goes straight to **Decisions**. No one needs to open Talk.
