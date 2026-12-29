@@ -151,7 +151,15 @@ describe.skipIf(!path)('the page', () => {
     await page.until("document.activeElement?.placeholder === 'Why?'")
     await page.type('docs links wrote that they go live on Thursday')
     await page.key('Enter')
-    await page.click('.causes button', 'Too late')
+    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('docs links wrote')
+    // News of it comes while they press the button: their click stands.
+    const late = "[...document.querySelectorAll('.causes button')].find((one) => one.textContent === 'Too late')"
+    await page.until(`${late} && document.querySelector('.judge [role=status]').textContent === 'Kept'`)
+    const { x, y } = await page.run<{ x: number; y: number }>(`(() => { const one = ${late}; one.scrollIntoView({ block: 'center' }); const at = one.getBoundingClientRect(); return { x: at.x + at.width / 2, y: at.y + at.height / 2 } })()`)
+    const mouse = (type: string): Promise<unknown> => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+    await mouse('mousePressed')
+    await page.run('(async () => { told([{ ...events.get(opened).event }]); await fill(opened) })()')
+    await mouse('mouseReleased')
     await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').at(-1), { timeout: 8_000 }).toMatch(/"note":"docs links wrote[^}]*"cause":\{[^}]*"what":"late","by":"person"|"what":"late"[^}]*"by":"person"/)
     await page.click(`${is(id)} .button.right`)
     await page.until("document.querySelector('.button.right[aria-pressed=true]') && !document.querySelector('.causes button')")

@@ -173,8 +173,12 @@ function stand(event) {
 }
 
 /** Puts events where their time has them, keeping what the person reads where it is. */
-/** News came of these while the person wrote a note in them. */
+/** News came of these while the person wrote a note in them, or pressed something there. */
 const unread = new Set()
+/** A button that is drawn anew under the mouse loses its click. */
+let pressed
+addEventListener('pointerdown', ({ target }) => { pressed = target }, true)
+for (const over of ['pointerup', 'pointercancel']) addEventListener(over, () => { setTimeout(() => { pressed = undefined; drawUnread() }) }, true)
 function drawUnread() {
   const all = [...unread].flatMap((id) => events.get(id)?.event ?? [])
   unread.clear()
@@ -193,7 +197,7 @@ function put(told, isNews) {
     // With the person in the note, what comes meanwhile does not take it from them: a field that is moved loses the cursor, and what is
     // typed then is lost.
     const note = had?.element.querySelector('.whole input')
-    if (note && note === document.activeElement) { had.event = event; unread.add(event.id); continue }
+    if (had && ((note && note === document.activeElement) || had.element.contains(pressed))) { had.event = event; unread.add(event.id); continue }
     const element = draw(event, isNews && !had)
     if (had) {
       const whole = had.element.querySelector('.whole')
@@ -461,6 +465,7 @@ async function fill(id) {
   if (opened !== id || !place) return
   const { element } = events.get(id)
   if (element.querySelector('.whole input') === document.activeElement && document.activeElement !== null) return
+  if (element.contains(pressed)) return void unread.add(id)
   const steps = answer.steps ?? []
   element.querySelector('.whole')?.remove()
   element.querySelector('.row').after(h('.whole', h('div'), answer.error ? h('div', h('p.soft', answer.error)) : [h('div', wentIn(steps)), h('div', wasThought(steps)), h('div', wasDone(answer.event, steps, answer.decision))]))
@@ -521,7 +526,9 @@ function judge(step) {
   const show = () => {
     const { mark } = step, is = mark?.cause?.what
     yes.setAttribute('aria-pressed', mark?.right === true); no.setAttribute('aria-pressed', mark?.right === false)
-    causes.replaceChildren(...(mark?.right === false ? Object.entries(CAUSES).map(([what, name]) => h('button.button', { 'aria-pressed': what === is, onclick: () => say(false, what) }, name)) : []))
+    // The same buttons for as long as they are there: one that is put in the place of another under the mouse loses its click.
+    if ((mark?.right === false) !== causes.childElementCount > 0) causes.replaceChildren(...(mark?.right === false ? Object.entries(CAUSES).map(([what, name]) => h('button.button', { value: what, onclick: () => say(false, what) }, name)) : []))
+    for (const one of causes.children) one.setAttribute('aria-pressed', one.value === is)
   }
   const say = async (right, cause) => {
     if (note.hidden) { note.hidden = false; note.focus() }
