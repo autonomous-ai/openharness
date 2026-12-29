@@ -285,7 +285,7 @@ function chrome(ids: string[], front = ids[0]!) {
       /** Holds every answer of its session until it settles. */
       gate: Promise.resolve() as Promise<unknown>,
       /** Playwright's page: it says 'close' once, when the tab closes. */
-      page: Object.assign(new EventEmitter(), { id, isClosed: () => false }),
+      page: Object.assign(new EventEmitter(), { id }),
       session: {
         send: async (method: string, params: Record<string, unknown> = {}) => {
           tab.sent.push(method)

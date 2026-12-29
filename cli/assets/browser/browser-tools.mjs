@@ -5,7 +5,7 @@
 // over CDP, with public playwright-core API only.
 import { createInterface } from 'node:readline'
 import { chromium } from 'playwright-core'
-import { answer, connectWithRetry, texts, navigable, roleSnapshot, typeWithin, windowWithin, withTimeout } from './browser-tools-lib.mjs'
+import { answer, connectWithRetry, keptSessions, texts, navigable, roleSnapshot, typeWithin, windowWithin, withTimeout } from './browser-tools-lib.mjs'
 import { CHALLENGE_ELEMENTS, detectChallenge, frameKind, withChallenge } from './challenge.mjs'
 import { humanInput, modeOf } from './human-input.mjs'
 
@@ -24,6 +24,8 @@ const CHECKED = new Set(['browser_navigate', 'browser_click', 'browser_type', 'b
 
 let browser = null
 let current = null
+// Each tab's one CDP session, for the connection's pages: a new connection has new pages, and starts anew.
+let sessionOf = null
 // Refs of the last snapshot, per page: a ref from another tab or an older snapshot is never resolved against this one.
 const refsOf = new WeakMap()
 const sleep = ms => new Promise(done => setTimeout(done, ms))
@@ -35,6 +37,7 @@ async function connect(timeout) {
   // Chrome restarted or the socket dropped: the next call connects again.
   connected.on('disconnected', () => { if (browser === connected) { browser = null; current = null } })
   browser = connected
+  sessionOf = keptSessions(p => p.context().newCDPSession(p))
   return connected
 }
 
@@ -192,7 +195,7 @@ async function typeText({ text: value, x, y, tabbed, findOpen, previous }, id) {
   return inserting.type(id, cancelled => typeWithin({
     targets: async () => (await fetch(`${CDP}/json/list`, { signal: AbortSignal.timeout(TEXT_MS) })).json(),
     pages: async () => (await connected()).contexts().flatMap(context => context.pages()),
-    open: p => p.context().newCDPSession(p),
+    open: p => sessionOf(p),
     cancelled,
   }, value, { x, y, tabbed: tabbed === true, findOpen: findOpen === true, previous: previous && { x: previous.x, y: previous.y } }, TEXT_MS))
 }

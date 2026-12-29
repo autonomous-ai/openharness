@@ -120,6 +120,27 @@ export function texts() {
 }
 
 /**
+ * One CDP session per tab, kept as long as the tool server lives (#6424): after the find box closed with Escape, a
+ * session to a tab that is opened and then detached makes Chrome drop every plain letter typed after it until a reload
+ * (measured in Chrome 159). `open(page)` makes a page's session on first need; every later ask shares it, and with it
+ * its isolated world. A tab that closes takes its session along: it leaves the cache, detached by nobody here. One
+ * that did not open is tried again on the next ask.
+ */
+export function keptSessions(open) {
+  const kept = new Map()
+  return (page) => {
+    if (!kept.has(page)) page.once('close', () => kept.delete(page))
+    let session = kept.get(page)
+    if (!session) {
+      session = (async () => open(page))()
+      kept.set(page, session)
+      session.catch(() => { if (kept.get(page) === session) kept.set(page, null) })
+    }
+    return session
+  }
+}
+
+/**
  * Chrome's window at 0,0 with this size, not maximized, through CDP rather than the window manager. Chrome keeps the
  * window inside the screen, so the answer is the size Chrome reports after, not the one asked for. `send(method,
  * params)` is the page's CDP session.
@@ -231,14 +252,14 @@ const LOOK = `(() => {
  * say every tab is focused and seen. It is refused unless every page of the list is a tab of one window: on Linux
  * nothing marks a tab active when its window is raised over another, and Playwright's attach marks a shown tab active
  * (its capture is an activity), so with two windows the first may be behind the one the person sees; DevTools, in no
- * tab strip, has no window. `pages()` are Playwright's, `open(page)` gives a page's CDP session. Every look is
+ * tab strip, has no window. `pages()` are Playwright's, `open(page)` gives a page's CDP session, which is kept
+ * (keptSessions): nothing here detaches it. Every look is
  * bounded by LOOK_MS, all of it by `ms`; past `ms` nothing more is sent, and no session is waited on but an insert
  * already sent, until Chrome answers it or INSERT_MS more. `cancelled()` says the daemon gave the text up: checked
  * after each step and just before the insert, it is then 'unknown' and nothing more is sent. Its words are never said.
  */
 export function typeWithin({ targets, pages, open, cancelled }, text, at, ms) {
   let state = 'looking'
-  const sessions = []
   const look = work => withTimeout(work, LOOK_MS, 'look')
   const send = (session, method, params) => state === 'over' ? Promise.reject(new Error('over')) : session.send(method, params)
   return new Promise((resolve) => {
@@ -246,7 +267,6 @@ export function typeWithin({ targets, pages, open, cancelled }, text, at, ms) {
       if (state === 'over') return
       clearTimeout(timer)
       state = 'over'
-      for (const session of sessions) session.detach().catch(() => {})
       resolve(outcome)
     }
     let timer = setTimeout(() => {
@@ -255,8 +275,6 @@ export function typeWithin({ targets, pages, open, cancelled }, text, at, ms) {
     }, ms)
     const tabOf = (id, page) => look((async () => {
       const session = await open(page)
-      sessions.push(session)
-      if (state === 'over') session.detach().catch(() => {})
       const { targetInfo } = await send(session, 'Target.getTargetInfo')
       return targetInfo.targetId === id ? session : null
     })()).catch(() => null)
