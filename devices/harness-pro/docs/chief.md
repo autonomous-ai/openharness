@@ -403,6 +403,13 @@ give their call: a LoRA adapter per person, never mixed ([how](../training/READM
 
 ## Trying it
 
+On a tester's own Mac, from a checkout of this branch, with a firmware image they were given:
+
+- `devices/harness-pro/scripts/chief-try.sh --firmware harness_pro.bin` checks everything first and says in a line what is
+  missing, builds this Harness in place of theirs, and has it update the Pro over the cable. Their agents keep running.
+  Until 0.2.0 the Pro takes no other update.
+- `devices/harness-pro/scripts/chief-leave.sh` puts the released Harness and firmware back.
+
 A test computer needs its own Pro, Claude Code, and its own relay key in `~/.config/harness/pro-relay.key`
 (`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs` and the model under
 `/qwen`; no code holds it, as this repository is public. With no such file Chief asks through the sign-in, which needs a
