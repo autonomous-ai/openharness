@@ -30,17 +30,23 @@ const paired: Found = {
     return (await accountMachines()).filter((one) => !one.local && one.state !== 'offline' && isLinked(one.machineId)).map((one) => ({ id: one.machineId, name: one.name }))
   },
   async open(id) {
-    let line = await openDaemon(whereFor(undefined), id)
+    const open = (): ReturnType<typeof openDaemon> => openDaemon(whereFor(undefined), id)
+    let line = open()
+    await line
     return {
       async ask(payload, timeoutMs) {
-        try { return await line.request('notice_post', payload, timeoutMs) } catch (error) {
-          // The line is gone, not only this answer: the next question has a new one.
-          line.close()
-          line = await openDaemon(whereFor(undefined), id)
+        const mine = line
+        try { return await (await mine).request('notice_post', payload, timeoutMs) } catch (error) {
+          // Harness started again, here or there, or the way broke: whoever asks next has a new line, one for all of them.
+          if (line === mine) {
+            line = open()
+            line.catch(() => { /* told by the next question, which opens another */ })
+            mine.then((old) => old.close(), () => {})
+          }
           throw error
         }
       },
-      close: () => line.close(),
+      close: () => { line.then((one) => one.close(), () => {}) },
     }
   },
 }

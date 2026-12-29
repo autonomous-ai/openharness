@@ -40,7 +40,7 @@ const FILTERS = [
 const WENT_IN = { message: 'What the agent wrote', heard: 'What was heard', said: 'What was said', sent: 'What was sent', page: 'What it wrote down' }
 const PERSON = new Set(['touch', 'heard', 'said', 'sent'])
 const MARKABLE = new Set(['look', 'check', 'think', 'decision', 'talk', 'said', 'sent'])
-const PROMPTS = { 'think-look': 'the look', 'think-check': 'the check', think: 'Think', talk: 'Talk', second: 'the second thought' }
+const PROMPTS = { 'think-look': 'the look', 'think-check': 'the check', 'think-still': 'the check of what still waits', think: 'Think', talk: 'Talk', second: 'the second thought' }
 
 const two = (n) => String(n).padStart(2, '0')
 const clock = (iso) => { const at = new Date(iso); return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}` }

@@ -80,11 +80,11 @@ export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decisio
   if (current && !current.runs) {
     return running ? { is: 'looking', text: 'Chief is looking at it now.', step } : { is: 'fault', text: 'Chief ended while it looked at this.', step }
   }
-  if (agent.state === 'working') return { is: 'working', text: 'It is at work. Chief looks when it stops.', step }
+  if (agent.state === 'working') return { is: 'working', text: 'It is at work. Chief looks when it asks or stops.', step }
   if (agent.state === 'stopped' || agent.state === 'gone') return { is: 'answered', text: 'It is closed, so it can take no answer.', step }
   if (!agent.last) return { is: 'unseen', text: 'It has written nothing yet.' }
   if (agent.last <= agent.answered) {
-    return { is: 'answered', text: agent.person === agent.answered ? 'You wrote to it last, so nothing waits.' : 'Another agent wrote to it last, so nothing waits.', step }
+    return { is: 'answered', text: agent.person === agent.answered ? 'You wrote to it last.' : 'Another agent wrote to it last.', step }
   }
   if (!current) return { is: 'unseen', text: look ? 'Chief has not looked since it last changed.' : 'Chief has not looked at it: it stopped before Chief started, or more than a day ago.', step }
   const said = current.runs!.filter((run) => run.bring !== undefined).length
@@ -307,7 +307,11 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   // --- What it answers ---
 
-  const waitsFor = (id: string): Decision | undefined => [...decisions.values()].find((d) => isOpen(d) && (d.agent === id || d.also?.some((one) => one.agent === id)))
+  /** An agent may have two open: the one that waits now goes before one put off. */
+  const waitsFor = (id: string): Decision | undefined => {
+    const its = [...decisions.values()].filter((d) => isOpen(d) && (d.agent === id || d.also?.some((one) => one.agent === id)))
+    return its.find((d) => !isPutOff(d)) ?? its[0]
+  }
   const nameOf = (id: string): string => agents.find((agent) => agent.id === id)?.name ?? 'an agent that is gone'
 
   const watchedAgent = (agent: ChiefAgent, running: boolean): WatchedAgent => ({
