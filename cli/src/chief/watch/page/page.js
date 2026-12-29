@@ -46,14 +46,16 @@ async function ask(question) {
 // --- Words ---
 
 const KINDS = {
-  message: 'Agent', look: 'Look', check: 'Check', think: 'Think', decision: 'Decision', touch: 'Touch', heard: 'You said', talk: 'Answer', said: 'Chief said', sent: 'Sent', page: 'Page', rule: 'Rule', fault: 'Fault',
+  message: 'Agent', look: 'Look', check: 'Check', think: 'Think', decision: 'Decision', touch: 'Touch', heard: 'You said', talk: 'Answer', said: 'Chief said', sent: 'Sent', page: 'Page', rule: 'Rule', fault: 'Fault', conversation: 'Talk', held: 'No talk',
 }
 const FILTERS = [
-  ['Decisions', ['decision']], ['Looks', ['look', 'check']], ['Agents', ['message']], ['Talk', ['touch', 'heard', 'talk', 'said']], ['Sent', ['sent']], ['Think', ['think', 'page', 'rule']], ['Faults', ['fault']],
+  ['Decisions', ['decision']], ['Looks', ['look', 'check']], ['Agents', ['message']], ['Talk', ['conversation', 'touch', 'heard', 'talk', 'said', 'held']], ['Sent', ['sent']], ['Think', ['think', 'page', 'rule']], ['Faults', ['fault']],
 ]
 const WENT_IN = { message: 'What the agent wrote', heard: 'What was heard', said: 'What was said', sent: 'What was sent', page: 'What it wrote down' }
 const EARLY = { begun: 'on a pause', stood: 'began early', dropped: 'dropped, they went on' }
 const CAUSES = { misheard: 'Misheard', 'not-told': 'Not told', thought: 'Thought wrong', code: 'Held by code', late: 'Late' }
+const ENDED = { goodbye: 'they said goodbye', silence: 'nobody spoke for 20 s', touch: 'they touched to end it', later: 'they said later', lost: 'the Pro went' }
+const long = (ms) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)}:${two(Math.round(ms % 60_000 / 1000))} min`)
 const PERSON = new Set(['touch', 'heard', 'said', 'sent'])
 const MARKABLE = new Set(['look', 'check', 'think', 'decision', 'talk', 'said', 'sent'])
 const PROMPTS = { 'think-look': 'the look', 'think-check': 'the check', 'think-still': 'the check of what still waits', think: 'Think', talk: 'Talk', second: 'the second thought' }
@@ -241,7 +243,7 @@ function drawMind() {
   const words = (step) => [step.tone && toneOf(step.tone), h('button.link', { onclick: () => go('step', step.id), style: { color: 'inherit' } }, `“${step.words ?? step.title}”`)]
   // A pause: these may be all their words, and it thinks on them already.
   const paused = listens?.title.startsWith('They paused: ') && listens.title.slice('They paused: '.length), begun = doing.some((step) => step.early === 'begun')
-  const right = h('div', h('h2', listens || answers || says ? 'Talking' : exchange ? `Last said, ${when((exchange.said ?? heard).at)}` : 'Talk'),
+  const right = h('div', h('h2', now.talk ? [now.talk.began === 'chief' ? 'In a talk Chief began ' : 'In a talk you began ', ago(now.talk.at)] : listens || answers || says ? 'Talking' : exchange ? `Last said, ${when((exchange.said ?? heard).at)}` : 'Talk'),
     listens || exchange ? h('dl.last',
       listens ? [h('dt', 'You'), h('dd.live', h('span.beat.speech'), paused ? `“${paused}” …` : 'Listening', ' ', ago(listens.at))] : heard && [h('dt', 'You'), h('dd', words(heard))],
       listens && begun && [h('dt', 'Chief'), h('dd.live', h('span.beat'), 'Thinks on it already')],
@@ -265,7 +267,7 @@ function row(step, { inside = false, date = false, open = () => go('step', step.
   return h(`button.row.${step.kind}${PERSON.has(step.kind) ? '.person' : ''}${leaves(step) ? '.quiet' : ''}${inside ? '.inside' : ''}${underWay(step) ? '.under-way' : ''}`,
     { onclick: open, 'data-step': step.id, 'aria-current': shown.step === step.id },
     h('time', { dateTime: step.at, title: new Date(step.at).toLocaleString() }, date ? when(step.at) : clock(step.at)), h('span.kind', KINDS[step.kind] ?? step.kind),
-    h('span.title', step.tone && toneOf(step.tone), title, name && !title.includes(name) && h('span.who', ` · ${name}`), step.again && h('span.who', ' · again'), step.early && h('span.who', ` · ${EARLY[step.early]}`)),
+    h('span.title', step.tone && toneOf(step.tone), title, name && !title.includes(name) && h('span.who', ` · ${name}`), step.kind === 'held' && step.code && h('span.who', ` · ${step.code}`), step.again && h('span.who', ' · again'), step.early && h('span.who', ` · ${EARLY[step.early]}`)),
     h('span.side', step.kind === 'look' && step.runs?.length ? pips(step.runs) : null, step.ms !== undefined && h('span', took(step.ms)), markOf(step)))
 }
 
@@ -280,20 +282,49 @@ function foldRow(group, key) {
     h('span.side', number(group.length)))
 }
 
+/** A talk is one line of the stream, where its newest step stands: its steps under it once it is opened. */
+function talkRow(id, its) {
+  const talk = known.get(id), turns = its.filter((step) => (step.kind === 'heard' || step.kind === 'said') && step.words), open = unfolded.has(id), newest = its[0] ?? talk
+  const first = turns.at(-1)
+  return h('button.row.conversation.person', { 'aria-expanded': open, 'data-fold': id, onclick: () => go('talk', id) },
+    h('time', clock((talk ?? its.at(-1)).at)), h('span.kind', 'Talk'),
+    h('span.title', talk ? (talk.began === 'chief' ? 'Chief began' : 'You began') : 'You talked', first && `: “${first.words}”`, h('span.who', ` · ${count(turns.length, 'turn')}`, talk?.ended && `, ${ENDED[talk.ended]}`)),
+    h('span.side', talk?.ms !== undefined ? long(talk.ms) : !talk?.ended && now?.talk?.id === id ? h('span.beat.speech') : null,
+      h('span.open', { role: 'button', title: open ? 'Fold its steps' : 'Show its steps', onclick: (event) => { event.stopPropagation(); if (open) unfolded.delete(id); else unfolded.add(id); drawRows() } }, open ? '▾' : '▸')))
+}
+/** The steps with each talk's taken together: `{ talk, its }` in the place of its newest. */
+function flowOf(all) {
+  const talks = new Map(), flow = []
+  for (const step of all) {
+    const id = step.kind === 'conversation' ? step.id : step.talk
+    if (!id) { flow.push(step); continue }
+    let block = talks.get(id)
+    if (!block) { block = { talk: id, its: [], at: step.at }; talks.set(id, block); flow.push(block) }
+    if (step.kind !== 'conversation') block.its.push(step)
+  }
+  return flow
+}
+
 function drawRows(state) {
   const rows = $('rows'), at = rows.scrollTop
   const focus = document.activeElement?.closest?.('#rows') ? document.activeElement.dataset : null
   if (!waiting || at <= 60) { waiting = 0; $('fresh').hidden = true }
   const out = []
   let day = ''
-  const fold = !filtered()
-  for (let i = 0; i < steps.length;) {
-    const step = steps[i]
+  const fold = !filtered(), flow = fold || filter.kinds.includes('conversation') ? flowOf(steps) : steps
+  for (let i = 0; i < flow.length;) {
+    const step = flow[i]
     if (dayOf(step.at) !== day) { day = dayOf(step.at); out.push(h('.day', dayName(step.at))) }
+    if (step.its) {
+      out.push(talkRow(step.talk, step.its))
+      if (unfolded.has(step.talk)) for (const one of step.its) out.push(row(one, { inside: true }))
+      i += 1
+      continue
+    }
     let end = i
-    while (fold && end < steps.length && leaves(steps[end]) && dayOf(steps[end].at) === day) end += 1
+    while (fold && end < flow.length && !flow[end].its && leaves(flow[end]) && dayOf(flow[end].at) === day) end += 1
     if (end - i > 1) {
-      const group = steps.slice(i, end), key = group.at(-1).id
+      const group = flow.slice(i, end), key = group.at(-1).id
       out.push(foldRow(group, key))
       if (unfolded.has(key)) for (const one of group) out.push(row(one, { inside: true }))
       i = end
@@ -535,11 +566,12 @@ function given(text) {
 async function stepView(id) {
   const [step, story] = await Promise.all([ask({ get: 'step', id }), ask({ get: 'story', of: id })])
   if (step.error) return [h('.empty', h('h2', step.error), h('p', 'Steps are kept for seven days.'))]
+  if (step.kind === 'conversation') return talkView(id)
   const others = story.steps?.filter((one) => one.id !== id) ?? []
   const marks = MARKABLE.has(step.kind) && marking(step)
   shown.ids = new Set([id])
   return [
-    head(step, marks && marks.acts, story.decision ? h('button.button', { onclick: () => go('story', story.decision.id) }, `Story of ${story.decision.id}`) : others.length > 0 && h('button.button', { onclick: () => go('story', id) }, 'Its story')),
+    head(step, marks && marks.acts, story.decision ? h('button.button', { onclick: () => go('story', story.decision.id) }, `Story of ${story.decision.id}`) : others.length > 0 && h('button.button', { onclick: () => go('story', id) }, 'Its story'), step.talk && h('button.button', { onclick: () => go('talk', step.talk) }, 'Its talk')),
     marks && marks.cause,
     step.again && h('p.began', 'It looks again. ', step.again.why, ' ', h('button.link', { onclick: () => go('step', step.again.step) }, 'The look before')),
     step.early && h('p.began', { begun: 'It thinks on a pause: these may be all their words.', stood: 'It began on a pause, before they were done. That was all they said, so it stands.', dropped: 'It began on a pause, and they went on: what it made of it is dropped.' }[step.early]),
@@ -582,6 +614,35 @@ async function storyView(of) {
   ]
 }
 
+// --- One talk ---
+
+async function talkView(id) {
+  const all = await ask({ get: 'talk', id })
+  if (all.error) return [h('.empty', h('h2', all.error), h('p', 'Steps are kept for seven days.'))]
+  const { talk, why, steps } = all
+  shown.ids = new Set([id, ...steps.map((step) => step.id)])
+  const isTurn = (step) => (step.kind === 'heard' || step.kind === 'said') && step.words !== undefined
+  const turns = steps.filter(isTurn)
+  const isOn = !talk.ended && now?.talk?.id === id
+  const turn = (step) => {
+    const mine = step.kind === 'said', answered = mine || steps.some((one) => one.from?.includes(step.id) && one.early !== 'dropped')
+    return h(`li.${step.kind}${mine ? '' : '.person'}`, h('time', clock(step.at)), h('span.dot'), h('.body',
+      h('.soft.small', mine ? 'Chief' : 'You', step.ms !== undefined && ` · ${took(step.ms)}`, step.took && ` · heard after ${took1(step.took.ms)}`, step.mark && ' · ', markOf(step)),
+      h('p.turn', step.tone && toneOf(step.tone), h('button.link', { onclick: () => go('step', step.id), style: { color: 'inherit' } }, step.words)),
+      !answered && step.code && h('ul.code', h('li', inline(step.code)))))
+  }
+  // What else came of it, between the turns: what was sent, decided, put off or went wrong.
+  const other = (step) => h(`li.${step.kind}`, h('time', clock(step.at)), h('span.dot'), h('.body', h('.soft.small', KINDS[step.kind] ?? step.kind), h('button.link', { onclick: () => go('step', step.id) }, step.title)))
+  const slow = turns.filter((step) => step.took).sort((a, b) => b.took.ms - a.took.ms)[0]
+  return [
+    h('.head', h('.meta', h('span', 'Talk'), h('span', when(talk.at)), talk.ms !== undefined && h('span', long(talk.ms)), h('span', count(turns.length, 'turn')), slow && h('span', `slowest answer ${took1(slow.took.ms)}`)),
+      h('h2', talk.began === 'chief' ? 'Chief began a talk' : 'You began a talk')),
+    why.length > 0 && part('Why it began', null, h('.card', codeLines(why))),
+    h('ol.story', steps.filter((step) => isTurn(step) || ['sent', 'decision', 'touch', 'rule', 'fault'].includes(step.kind)).map((step) => (isTurn(step) ? turn(step) : other(step))),
+      h('li.this', talk.ms !== undefined && h('time', clock(new Date(Date.parse(talk.at) + talk.ms).toISOString())), h('span.dot'), h('.body', h('b', talk.ended ? `Over: ${ENDED[talk.ended]}.` : isOn ? 'It is on. The microphone is open.' : 'Its end was not written down: Chief ended in it.')))),
+  ]
+}
+
 // --- Why not ---
 
 async function agentView(id) {
@@ -618,9 +679,10 @@ function allView() {
   }
   draw()
   const put = now.waiting.filter(isPutOff), waits = now.waiting.filter((one) => !isPutOff(one))
-  const line = (d, is, said, at) => h('li', h(`button.${is}`, { onclick: () => go('story', d.id) }, h('span.name', d.agent), h('span.is', said), h('span.faint.small', at)))
+  // As the Pro has them: its topic, its agent, and why it stands there and no talk was begun about it.
+  const line = (d, is, said, at) => h('li', h(`button.${is}`, { onclick: () => go('story', d.id) }, h('span.name', d.topic ?? d.agent, d.topic && h('span.of', d.agent)), h('span.is', said, d.why && h('span.reason', d.why), d.held && is === 'waits' && h('span.reason', `No talk begun: ${d.held.why}`)), h('span.faint.small', at)))
   return [
-    waits.length > 0 && h('section.part.first', h('h3', 'Waits for you'), h('ul.agents', waits.map((d) => line(d, 'waits', d.question, since(d.t))))),
+    waits.length > 0 && h('section.part.first', h('h3', 'Waits for you', now.listed && h('span.soft', `in the Pro's order, sent at ${when(now.listed)}`)), h('ul.agents', waits.map((d) => line(d, 'waits', d.question, since(d.t))))),
     put.length > 0 && h('section.part', { className: waits.length ? 'part' : 'part first' }, h('h3', 'Put off'), h('ul.agents', put.map((d) => line(d, 'later', d.question, `until ${minute(d.until)}`)))),
     h('section.part', { className: now.waiting.length ? 'part' : 'part first' }, h('header', h('h3', 'What Chief made of each agent'), now.agents.length > 8 && h('input.find', { id: 'find', type: 'search', placeholder: 'Find an agent', 'aria-label': 'Find an agent', value: finding, oninput: (event) => { finding = event.target.value; draw() } })),
       now.agents.length ? list : h('p.soft', 'Chief knows of no agent yet.')),
@@ -651,7 +713,7 @@ async function drawDetail(again = false) {
   const turn = ++drawing, at = again ? detail.scrollTop : 0
   let inside
   try {
-    inside = await ({ step: stepView, story: storyView, agent: agentView, marks: marksView }[shown.view] ?? allView)(shown.id)
+    inside = await ({ step: stepView, story: storyView, talk: talkView, agent: agentView, marks: marksView }[shown.view] ?? allView)(shown.id)
   } catch (error) { inside = [h('.empty', h('h2', 'This could not be read'), h('p', error.message), h('button.button', { onclick: () => drawDetail() }, 'Try again'))] }
   if (turn !== drawing || isHeld()) return
   detail.replaceChildren(h('button.button.back', { onclick: () => { location.hash = '' } }, 'Back'), ...inside.flat(Infinity).filter(Boolean))
@@ -659,7 +721,7 @@ async function drawDetail(again = false) {
 }
 function arrive() {
   const [view, id = ''] = location.hash.slice(1).split('/')
-  shown.view = ['step', 'story', 'agent', 'marks'].includes(view) ? view : 'all'
+  shown.view = ['step', 'story', 'talk', 'agent', 'marks'].includes(view) ? view : 'all'
   shown.id = decodeURIComponent(id)
   shown.step = shown.view === 'step' ? shown.id : ''
   shown.ids = null

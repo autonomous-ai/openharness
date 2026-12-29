@@ -23,6 +23,9 @@ export interface Brief {
   words?: string
   tone?: string
   early?: Step['early']
+  talk?: string
+  began?: Step['began']
+  ended?: Step['ended']
   /** A look at the same words of an agent as an earlier one, which this names. */
   again?: string
   spent?: Step['spent']
@@ -90,8 +93,13 @@ export interface Now {
   exchange?: Exchange
   /** The middle and the slowest of the last hour's model calls, in ms. */
   model?: { middle: number; slowest: number; calls: number; failed: number }
-  /** What Chief knows of each decision that waits, the oldest first. */
-  waiting: Array<{ id: string; question: string; agent: string; t: string; until?: string }>
+  /** Each decision that waits: as the Pro lists them where that is known, and else the oldest first. [topic] and [why] it
+   *  stands there are the list's; [held]: why Chief began no talk about it. */
+  waiting: Array<{ id: string; question: string; agent: string; t: string; until?: string; topic?: string; why?: string; held?: { step: string; why: string } }>
+  /** When the Pro was last sent its list. */
+  listed?: string
+  /** The talk that is on. */
+  talk?: Brief
   /** Since midnight here. */
   today: { looks: number; opened: number; faults: number }
   page: string
@@ -132,6 +140,7 @@ export type Ask =
   /** A decision's id, or a step's. */
   | { get: 'story'; of: string }
   | { get: 'why'; agent: string }
+  | { get: 'talk'; id: string }
   | { get: 'marks' }
   | { get: 'cases' }
   /** [cause]: the person says where it went wrong. */
@@ -143,13 +152,15 @@ export interface Answers {
   step: Step & { mark?: Brief['mark']; took?: Took; again?: { step: string; why: string }; causes?: Cause[] }
   story: { decision?: Decision; steps: Brief[] }
   why: { agent: WatchedAgent; message?: { at: string; text: string }; look?: Answers['step'] }
+  /** One talk from its start to its end: [why] it began, and every step in it by time. */
+  talk: { talk: Brief; why: string[]; steps: Array<Brief & { took?: Took }> }
   marks: MarkedStep[]
   cases: MarkedCase[]
   mark: { ok: true }
 }
 export type Answer = Answers[keyof Answers] | { error: string }
 
-const KINDS = ['message', 'look', 'check', 'think', 'decision', 'touch', 'heard', 'talk', 'said', 'sent', 'page', 'rule', 'fault'] as const satisfies readonly StepKind[]
+const KINDS = ['message', 'look', 'check', 'think', 'decision', 'touch', 'heard', 'talk', 'said', 'sent', 'page', 'rule', 'fault', 'conversation', 'held'] as const satisfies readonly StepKind[]
 const CAUSES: readonly CauseKind[] = ['misheard', 'not-told', 'thought', 'code', 'late']
 const WORDS = 500
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -168,6 +179,7 @@ export function askIn(value: unknown): Ask | null {
   switch (get) {
     case 'now': case 'marks': case 'cases': return { get }
     case 'step': return short(value.id) ? { get, id: value.id } : null
+    case 'talk': return short(value.id) ? { get, id: value.id } : null
     case 'story': return short(value.of) ? { get, of: value.of } : null
     case 'why': return short(value.agent) ? { get, agent: value.agent } : null
     case 'steps': {

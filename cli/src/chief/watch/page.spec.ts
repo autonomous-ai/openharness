@@ -33,9 +33,9 @@ describe.skipIf(!path)('the page', () => {
   it('says how all stands, and folds the looks that left something alone', async () => {
     expect(await text('#now')).toMatch(/agents, 2 computers\n24/)
     // One is put off: it waits under its own name, and the head says the same.
-    expect(await text('#now')).toMatch(/Nothing waits for you\n+Chief has run since [\d:]+ · 1 put off/)
-    expect(await text('#detail')).toMatch(/^Put off\n[\s\S]*until (\w+ )?\d\d:\d\d/)
-    expect(await text('#detail')).not.toContain('Waits for you')
+    expect(await text('#now')).toMatch(/2 decisions wait for you\n+Delete the photos[^\n]* · 1 put off/)
+    // As the Pro has them, with why each stands there and why Chief began no talk about it.
+    expect(await text('#detail')).toMatch(/^Waits for you\s*in the Pro's order[^\n]*\n+Old photos\nphoto import\nDelete the photos[^\n]*\nthe agent stands still on it[^\n]*\nNo talk begun: they gave no answer when it was brought[\s\S]*Installer icon[\s\S]*Put off\n[\s\S]*until (\w+ )?\d\d:\d\d/)
     expect(await text('.row.fold')).toMatch(/Looked at \d+ agents?, nothing for you/)
     const count = (): Promise<number> => page.run("document.querySelectorAll('#rows .row').length")
     const folded = await count()
@@ -48,6 +48,7 @@ describe.skipIf(!path)('the page', () => {
   it('shows what was said apart from what was thought, its tone, what began on a pause, and why a look began again', async () => {
     expect(await text('.last')).toMatch(/You\n“What is going on with the French pages[\s\S]*Chief\nconcerned\n?“Nobody has said yet\./)
     await page.click('#kinds button', 'Talk')
+    await page.click('#rows .row.conversation .open')
     await page.click('#rows .row.talk', 'began early')
     await page.until("document.querySelector('.began')")
     const detail = await text('#detail')
@@ -60,6 +61,23 @@ describe.skipIf(!path)('the page', () => {
     await page.click('#rows .row.look', '· again')
     await page.until("/It looks again\\. More was said to the agent/.test(document.querySelector('.began')?.innerText)")
     await page.click('#kinds button', 'All')
+  })
+
+  it('shows a talk as one block: who began it and why, each turn with its times, and how it ended', async () => {
+    expect(await text('#rows .row.conversation')).toMatch(/You began: “Are you online\?”[\s\S]*4 turns, nobody spoke for 20 s[\s\S]*1:12 min/)
+    await page.click('#rows .row.conversation', 'Chief began')
+    await page.until("document.querySelector('.head h2')?.textContent === 'Chief began a talk'")
+    expect(await text('#detail')).toMatch(/9 s\s+3 turns[\s\S]*Why it began[\s\S]*20 s passed with no other[\s\S]*Hey, got a minute\?[\s\S]*You · 1\.1 s\n+not now[\s\S]*heard after \d\.\d s\n+Okay, later\.[\s\S]*Over: they said later\./)
+    // One that is on, and ends while it is watched.
+    append({ id: 'on', at: new Date().toISOString(), kind: 'conversation', title: 'They began to talk', began: 'person', code: ['One tap on the light.'] })
+    append({ id: 'on1', at: new Date().toISOString(), kind: 'heard', title: 'They said: hm', in: 'hm', ms: 400, talk: 'on', code: ['It was not meant for Chief: nothing is said.'] })
+    await page.until("/In a talk you began \\d/.test(document.querySelector('#mind').innerText)")
+    await page.run("document.querySelector('#rows').scrollTop = 0")
+    await page.click('#rows .row.conversation', 'hm')
+    await page.until("/It is on\\. The microphone is open/.test(document.querySelector('#detail').innerText) && /not meant for Chief/.test(document.querySelector('#detail').innerText)")
+    append({ id: 'on', ended: 'goodbye', ms: 5_000 })
+    await page.until("/Over: they said goodbye/.test(document.querySelector('#detail').innerText) && !/In a talk/.test(document.querySelector('#mind').innerText)")
+    await home()
   })
 
   it('leads from "that was wrong" to the step where it went wrong, and takes the person\'s word for it', async () => {

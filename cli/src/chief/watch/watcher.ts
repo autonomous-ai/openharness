@@ -6,7 +6,7 @@
 import { appendFile, open, readFile, stat, type FileHandle } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ChiefAgent, ChiefMessage, Decision, Log, Mark, Step } from '../types.js'
+import type { ChiefAgent, ChiefList, ChiefMessage, Decision, Log, Mark, Step } from '../types.js'
 import { isOpen } from '../brain/check.js'
 import { readAnswer } from '../brain/look.js'
 import { isFileName } from '../listen/kept.js'
@@ -33,6 +33,8 @@ const WORDS_CHARS = 1_000
 /** How far back the last exchange is looked for. */
 const EXCHANGE_STEPS = 3_000
 const THOUGHTS = 3
+/** A talk ends 20 s after its last turn: one whose last step is older was cut by a Chief that ended. */
+const TALK_OVER_MS = 3 * 60_000
 /** What is read to find where something went wrong. */
 const CAUSE_STEPS = 24
 const CAUSE_MESSAGES = 600
@@ -58,8 +60,8 @@ const jsonl = async <T>(path: string): Promise<T[]> =>
 
 /** What the stream needs of a step, or of a line that adds to one. */
 export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & { id: string } {
-  const { id, at, ms, kind, title, from, agent, decision, runs, code, spent, early } = step
-  const brief: Partial<Brief> & { id: string } = { id, at, ms, kind, title, from, agent, decision, spent, early }
+  const { id, at, ms, kind, title, from, agent, decision, runs, code, spent, early, talk, began, ended } = step
+  const brief: Partial<Brief> & { id: string } = { id, at, ms, kind, title, from, agent, decision, spent, early, talk, began, ended }
   if (kind === 'heard' || kind === 'said' || step.in !== undefined && kind === undefined) brief.words = step.in?.slice(0, WORDS_CHARS)
   // The tone it is said in is for the voice, and is shown as that.
   const tone = TONE.exec(brief.words ?? '')
@@ -128,6 +130,9 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   const marks = new Map<string, Mark>()
   const lastLook = new Map<string, Brief>()
   const lastDecision = new Map<string, Brief>()
+  /** By decision, why Chief began no talk about it, as last said. */
+  const lastHeld = new Map<string, Brief>()
+  let list: ChiefList | null = null
   /** The last look at what each step told of. */
   const lookFrom = new Map<string, string>()
   let decisions = new Map<string, Decision>()
@@ -176,6 +181,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     }
     if (now.kind === 'look' && now.agent && !(lastLook.get(now.agent)?.at! > now.at)) lastLook.set(now.agent, now)
     if (now.kind === 'decision' && now.agent && !(lastDecision.get(now.agent)?.at! > now.at)) lastDecision.set(now.agent, now)
+    if (now.kind === 'held' && now.decision && !(lastHeld.get(now.decision)?.at! > now.at)) lastHeld.set(now.decision, now)
     fresh.add(step.id)
   }
 
@@ -239,6 +245,10 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       const next = new Map<string, Decision>()
       for (const line of await jsonl<Decision>(join(folder, 'decisions.jsonl'))) if (next.get(line.id)?.how !== 'said' || line.how === 'said') next.set(line.id, line)
       decisions = next
+    },
+    'list.json': async () => {
+      const read = parse<ChiefList>(await readFile(join(folder, 'list.json'), 'utf8').catch(() => ''))
+      list = Array.isArray(read?.rows) ? read : null
     },
     'page.md': async () => { page = await readFile(join(folder, 'page.md'), 'utf8').catch(() => '') },
     'marks.jsonl': async () => {
@@ -332,9 +342,9 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   /** `harness chief forget`: all this holds goes too. */
   const forgotten = (): void => {
-    for (const map of [entries, read, marks, lastLook, lastDecision, lookFrom, decisions, seen]) map.clear()
+    for (const map of [entries, read, marks, lastLook, lastDecision, lastHeld, lookFrom, decisions, seen]) map.clear()
     fresh.clear()
-    order = []; agents = []; computers = []; page = ''; stepFiles = []
+    order = []; agents = []; computers = []; page = ''; list = null; stepFiles = []
     for (const one of followers) one({ now: now(), again: true })
   }
 
@@ -427,9 +437,37 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
         const { heard } = answerOf(brief)
         return { exchange: { ...(heard ? { heard } : {}), said: brief, ...tookFor(brief) } }
       }
-      if (brief.kind === 'heard' && brief.words !== undefined) return { exchange: { heard: brief, ...(talk ? { talk } : {}) } }
+      // With a line of code's and nothing asked, it gets no answer: a noise, or words that were not meant for Chief.
+      if (brief.kind === 'heard' && brief.words !== undefined && (talk || !brief.code)) return { exchange: { heard: brief, ...(talk ? { talk } : {}) } }
     }
     return {}
+  }
+
+  /** As the Pro has them, then those it was not sent. */
+  function waiting(): Now['waiting'] {
+    const rows = new Map(list?.rows.map((row, i) => [row.id, { ...row, i }] as const))
+    const place = (id: string): number => rows.get(id)?.i ?? Infinity
+    return [...decisions.values()].filter(isOpen).sort((a, b) => (place(a.id) === place(b.id) ? a.t.localeCompare(b.t) : place(a.id) - place(b.id))).map(({ id, question, agent, t, until }) => {
+      const row = rows.get(id), held = lastHeld.get(id)
+      return { id, question, agent: nameOf(agent), t, ...(until ? { until } : {}), ...(row ? { topic: row.topic, why: row.why } : {}), ...(held?.code ? { held: { step: held.id, why: held.code } } : {}) }
+    })
+  }
+  /** One that has not ended, of the Chief that runs: every turn renews it, so one long silent is over. */
+  function talkNow(since: string | undefined, at: number): { talk?: Brief } {
+    if (!since) return {}
+    for (let i = order.length - 1; i >= 0 && order[i]!.brief.at >= since && at - Date.parse(order[i]!.brief.at) < TALK_OVER_MS; i -= 1) {
+      const { brief } = order[i]!, id = brief.kind === 'conversation' ? brief.id : brief.talk
+      const talk = id === undefined ? undefined : entries.get(id)?.brief
+      if (talk) return talk.ended ? {} : { talk }
+    }
+    return {}
+  }
+
+  async function talkOf(id: string): Promise<Answer> {
+    const entry = entries.get(id), talk = entry?.brief.kind === 'conversation' ? entry.brief : undefined
+    if (!entry || !talk) return { error: 'That talk is no longer kept.' }
+    const steps = order.slice(Math.max(0, place(order, talk.at) - 1)).filter(({ brief }) => brief.talk === id).map(({ brief }) => ({ ...brief, ...(brief.kind === 'said' ? tookFor(brief) : {}) }))
+    return { talk, why: (await whole(entry)).code ?? [], steps }
   }
 
   function now(): Now {
@@ -456,8 +494,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       chief: running?.doing ?? 'off', ...(running ? { since: running.since } : {}), computers,
       agents: agents.filter((agent) => agent.state !== 'gone').map((agent) => watchedAgent(agent, !!running)),
       looking: doing.filter((brief) => brief.kind === 'look').length, doing, thoughts: thoughts(), ...exchangeOf(), ...(calls.length || failed ? { model: { middle: calls.length ? middle(calls) : 0, slowest: calls.at(-1) ?? 0, calls: calls.length, failed } } : {}),
-      waiting: [...decisions.values()].filter(isOpen).sort((a, b) => a.t.localeCompare(b.t))
-        .map(({ id, question, agent, t, until }) => ({ id, question, agent: nameOf(agent), t, ...(until ? { until } : {}) })),
+      waiting: waiting(), ...(list ? { listed: list.at } : {}), ...talkNow(running?.since, at),
       today, page, steps: order.length, ...(loading ? { loading } : {}),
     }
   }
@@ -646,6 +683,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       case 'steps': return steps(it)
       case 'step': return await stepAnswer(it.id) ?? { error: 'That step is no longer kept.' }
       case 'story': return story(it.of)
+      case 'talk': return talkOf(it.id)
       case 'why': {
         const agent = agents.find((one) => one.id === it.agent)
         if (!agent) return { error: 'That agent is gone.' }

@@ -145,6 +145,9 @@ describe('how it stands', () => {
     expect(stands.doing.map((step) => step.id)).toEqual(['l', 'm'])
     expect(stands.exchange).toMatchObject({ heard: { words: 'how is it' }, said: { words: 'Fine.' }, took: { ms: 4_000 } })
     for (const id of ['h', 't', 's']) expect((await ask<'step'>(one, { get: 'step', id })).took?.ms).toBe(4_000)
+    // What was not meant for Chief gets no answer, and is not the last thing said.
+    write({ id: 'x', at: at(1_500), kind: 'heard', title: '', in: 'pass the salt', code: ['not meant for Chief'] })
+    expect((await ask<'now'>(one, { get: 'now' })).exchange?.said?.words).toBe('Fine.')
     // They go on: the words are there, and no answer yet.
     write({ id: 'm', title: 'They said: and now', in: 'and now', ms: 900 })
     expect((await ask<'now'>(one, { get: 'now' })).exchange).toEqual({ heard: expect.objectContaining({ id: 'm', words: 'and now' }) })
@@ -153,6 +156,36 @@ describe('how it stands', () => {
   it('knows that a Chief that was killed runs no more', async () => {
     writeFileSync(join(folder, 'running.json'), JSON.stringify({ pid: 2 ** 22 + 12_345, since: now(), doing: 'ready' }))
     expect((await ask<'now'>(await watcher(), { get: 'now' })).chief).toBe('off')
+  })
+})
+
+describe('the list and the talk', () => {
+  it('has what waits in the Pro\'s order, then what it was not sent, with why no talk was begun', async () => {
+    writeFileSync(join(folder, 'decisions.jsonl'), ['d1', 'd2', 'd3'].map((id, i) => JSON.stringify({ id, t: `2026-12-29T10:00:0${i}.000Z`, agent: 'a1', question: `${id}?` })).join('\n'))
+    writeFileSync(join(folder, 'list.json'), JSON.stringify({ at: now(), rows: [{ id: 'd3', topic: 'Camera prices', agent: 'a1', why: 'a time is near' }, { id: 'gone', topic: 'x', agent: 'a1', why: '' }, { id: 'd2', topic: 'Lamp arm', agent: 'a1', why: 'newer' }] }))
+    write({ id: 'h', at: now(), kind: 'held', title: '', decision: 'd3', code: ['they were talking'] })
+    const one = await watcher()
+    expect((await ask<'now'>(one, { get: 'now' })).waiting.map(({ id, topic, why, held }) => [id, topic, why, held?.why])).toEqual([['d3', 'Camera prices', 'a time is near', 'they were talking'], ['d2', 'Lamp arm', 'newer', undefined], ['d1', undefined, undefined, undefined]])
+    write({ id: 'h', code: ['they were talking', 'within 60 s of a talk'] })
+    writeFileSync(join(folder, 'list.json'), 'not json')
+    const stands = await ask<'now'>(one, { get: 'now' })
+    expect(stands.waiting.map((each) => each.id)).toEqual(['d1', 'd2', 'd3'])
+    expect(stands.waiting[2]!.held?.why).toBe('within 60 s of a talk')
+  })
+
+  it('knows a talk that is on, not one a Chief before this left open', async () => {
+    const at = (back: number) => new Date(Date.now() - back).toISOString()
+    write({ id: 'c1', at: at(90_000), kind: 'conversation', title: '', began: 'person', code: ['One tap.'] }, { id: 's1', at: at(80_000), kind: 'said', title: '', in: 'Yes.', talk: 'c1' })
+    tellRunning(folder, { since: at(85_000), doing: 'ready' })
+    const one = await watcher()
+    expect((await ask<'now'>(one, { get: 'now' })).talk?.id).toBe('c1')
+    expect(await ask<'talk'>(one, { get: 'talk', id: 'c1' })).toMatchObject({ talk: { began: 'person' }, why: ['One tap.'], steps: [{ id: 's1', words: 'Yes.' }] })
+    expect(await one.ask({ get: 'talk', id: 's1' })).toHaveProperty('error')
+    write({ id: 'c1', ended: 'silence', ms: 30_000 })
+    expect((await ask<'now'>(one, { get: 'now' })).talk).toBeUndefined()
+    tellRunning(folder, { since: at(1_000), doing: 'ready' })
+    write({ id: 'c2', at: at(60_000), kind: 'conversation', title: '' })
+    expect((await ask<'now'>(one, { get: 'now' })).talk).toBeUndefined()
   })
 })
 

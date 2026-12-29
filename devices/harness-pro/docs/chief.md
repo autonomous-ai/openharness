@@ -256,7 +256,7 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   each time (`watch.json`), so a tab left open goes on by itself, and a second command opens the page of the first. It refuses every
   other host and site, and loads nothing from outside. Chief's process has no port for it and does not know whether anyone
   watches: it writes `running.json`, and the command looks at the files' sizes four times a second while the page is open.
-- **Why not.** For each agent, code says from the last look at it why it was not brought, in one line.
+- **Why not.** For each decision that waits, why Chief began no talk about it. For each agent, code says from the last look at it why it was not brought, in one line.
 - **From another computer** of the person's the same command finds the one whose Chief thinks and asks it, in the request
   their notices take (`notice_post` with `{"chief":{"watch":…}}`) over the paired relay of the `harness` verbs, sealed. Its
   devices process answers, reads the files while it is asked, and lets them go a minute after. What agents wrote is on no

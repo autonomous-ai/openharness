@@ -22,7 +22,7 @@ export function makeSteps({ count = 300, now = Date.now(), over = 10 * 3_600_000
     id: `agent-${i}`, machine: `machine-${i % 3}`, machineName: ['Studio', 'Laptop', 'Build box'][i % 3]!, name, engine: ['Claude Code', 'Codex', 'Cursor'][i % 3]!, folder: name.replace(/ /g, '-'),
     state: i % 6 === 5 ? 'working' : 'idle', last: 4, answered: 2, person: 2, personAt: new Date(now - 3_600_000).toISOString(), at: new Date(now - over).toISOString(),
   }))
-  const steps: Step[] = [], decisions: Decision[] = []
+  const steps: Step[] = [], decisions: Decision[] = [], waits: Decision[] = []
   let n = 0, clock = now - over
   const put = (step: Omit<Step, 'id' | 'at'>, after = 0): string => { const id = `s-${(n += 1).toString(36)}`; steps.push({ id, at: new Date(clock + after).toISOString(), ...step }); return id }
   const round = (): void => {
@@ -61,6 +61,7 @@ export function makeSteps({ count = 300, now = Date.now(), over = 10 * 3_600_000
   }
   /** A minute of talk: a pause that was one, one that was not, and an answer that missed what an agent wrote. */
   const talk = (): void => {
+    const talks = steps.length
     const agent = agents[4]!, spent = (spoke: number, made: number) => ({ ms: spoke + made, spent: [{ what: 'They spoke', ms: spoke }, { what: 'Their words made out', ms: made }] })
     const voice = { ms: 3_900, spent: [{ what: 'Its voice made', ms: 640 }, { what: 'Sent to the Pro', ms: 210 }], code: ['they heard it to its end'] }
     clock = now - 170_000
@@ -74,17 +75,34 @@ export function makeSteps({ count = 300, now = Date.now(), over = 10 * 3_600_000
     put({ kind: 'talk', title: 'Dropped: What is going on', early: 'dropped', from: [two], prompt: 'talk', in: 'They said: "What is going on"', ms: 900, runs: [{ out: '', ms: 900, failed: 'cancelled' }], code: ['They went on: "with the French pages, when do they go live?"'] }, 91_500)
     const slow = put({ kind: 'talk', title: 'Answered: <say>[concerned] Nobody has said yet. Shall I ask docs links?</say>', from: [two], prompt: 'talk', in: 'They said: "What is going on with the French pages, when do they go live?"\nAnswer in English, between <say> and </say>.', ms: 5_200, runs: [{ thought: 'No line of the page speaks of a date. I should say that nobody has said.', out: '<say>[concerned] Nobody has said yet. Shall I ask docs links?</say>', ms: 5_100, waited: 60, first: 4_300, tokens: 3_300 }] }, 94_850)
     put({ kind: 'said', title: 'Said: [concerned] Nobody has said yet. Shall I ask docs links?', in: '[concerned] Nobody has said yet. Shall I ask docs links?', from: [slow], ...voice }, 100_100)
+    const id = put({ kind: 'conversation', title: 'They began to talk', began: 'person', ended: 'silence', ms: 72_000, code: ['One tap on the light.'] }, 59_500)
+    for (const step of steps.slice(talks)) if (['heard', 'talk', 'said'].includes(step.kind)) step.talk = id
+    // Chief begins one, about the newest decision, and they say later.
+    const d = decisions.at(-1)
+    if (!d) return
+    const own = put({ kind: 'conversation', title: 'Chief began: got a minute?', began: 'chief', ended: 'later', ms: 9_400, decision: d.id, code: [`${d.question} opened, and 20 s passed with no other.`, 'Nobody spoke for 60 s, and no talk was begun in 10 minutes.'] }, -400_000)
+    const asks = put({ kind: 'said', title: "Said: [cheerful] Hey, got a minute? It's about the dark mode.", in: "[cheerful] Hey, got a minute? It's about the dark mode.", talk: own, from: [own], ...voice }, -399_500)
+    const no = put({ kind: 'heard', title: 'They said: not now', in: 'not now', talk: own, from: [asks], ...spent(700, 400), code: ['they say later: nothing for an hour'] }, -395_000)
+    put({ kind: 'said', title: 'Said: Okay, later.', in: 'Okay, later.', talk: own, from: [no], ...voice, ms: 900 }, -393_600)
+    // Two more wait, with no talk begun about them.
+    for (const [i, name, why] of [[7, 'Installer icon', 'they said later at 11:52: nothing for an hour'], [2, 'Old photos', 'they gave no answer when it was brought']] as const) {
+      const one: Decision = { ...d, id: `w${i}-k3f`, t: new Date(clock - 300_000).toISOString(), agent: agents[i]!.id, question: i === 7 ? 'Ship the installer with the old icon?' : 'Delete the photos that are in the archive too?', options: ['Yes', 'No'], spoken: name, how: undefined, call: undefined, words: undefined, until: undefined }
+      waits.push(one)
+      put({ kind: 'held', title: `No talk begun: ${one.question}`, agent: one.agent, decision: one.id, code: [why] }, -290_000)
+    }
   }
   while (n < count) { clock += over / (count / 2.9); if (clock > now - 20_000) clock = now - 20_000; round() }
   talk()
   // One is put off, so that the page has one to show.
   const later = decisions.at(-1)
   if (later) { decisions[decisions.length - 1] = { ...later, call: undefined, words: undefined, called: undefined, sent: undefined, outcome: undefined, how: 'later', until: new Date(now + 2 * 3_600_000).toISOString() } }
+  decisions.push(...waits)
   steps.sort((a, b) => a.at.localeCompare(b.at))
   mkdirSync(stepsFolder(folder), { recursive: true, mode: 0o700 })
   const lines = (all: unknown[]): string => all.map((one) => `${JSON.stringify(one)}\n`).join('')
   for (const day of new Set(steps.map((step) => step.at.slice(0, 10)))) writeFileSync(join(stepsFolder(folder), `${day}.jsonl`), lines(steps.filter((step) => step.at.startsWith(day))))
   writeFileSync(join(folder, 'decisions.jsonl'), lines(decisions))
+  if (waits.length) writeFileSync(join(folder, 'list.json'), JSON.stringify({ at: new Date(now - 20_000).toISOString(), rows: [{ id: 'w2-k3f', topic: 'Old photos', agent: 'agent-2', why: 'the agent stands still on it, and it cannot be undone' }, { id: 'w7-k3f', topic: 'Installer icon', agent: 'agent-7', why: 'the agent works on meanwhile' }] }))
   writeFileSync(join(folder, 'page.md'), '## shop\n- 14:02 checkout is done and waits for the sale\n- 13:40 billing asked for the price\n\n## photos\n- 12:15 the import runs again from batch 40\n')
   writeFileSync(join(folder, 'state.json'), JSON.stringify({ machines: [{ id: 'machine-0', name: 'Studio', reachable: true }, { id: 'machine-1', name: 'Laptop', reachable: true }, { id: 'machine-2', name: 'Build box', reachable: false }], agents }))
   for (const agent of agents) {
