@@ -89,6 +89,8 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"speaks":{"id":7,"voice":700,"began":900}}` | The Pro has the first of a clip: its sound was made 700 ms after the `chiefSay`, and got there at 900. |
 | `{"said":{"id":7,"ok":true}}` | What came of a `chiefSay`. |
 | `{"thinks":true,"from":"<ISO>"}` | Whether this computer's Chief is the one that thinks, and from when on: what is older was thought about elsewhere. |
+| `{"seen":true}` | They touched a Pro, in any way: a swipe, a tile, the side button. Once in 30 s at most. |
+| `{"locked":true}` | This computer is locked, or is not. Sent as the stream opens and on each change, also by a build that leaves the Pro unlocked. |
 | `{"shared":true}` | Another computer's lines were written in Chief's files. |
 | `{"taken":"d142-k3f"}` | It is being answered on another computer. |
 

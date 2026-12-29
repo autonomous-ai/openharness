@@ -83,6 +83,29 @@ export interface ChiefAccount {
   atLimit?: string
 }
 
+/** Whether the person is at it, from what they do and nothing else: no screen, camera or list of windows is looked at. */
+export interface Presence {
+  /** In the last ten minutes they wrote to an agent on any computer of theirs, spoke to Chief, touched a Pro or unlocked this
+   *  computer; and it is not locked. */
+  there: boolean
+  /** Since when that is so: as they came, or as they were last seen or locked it. ISO; empty when they were never seen. */
+  since: string
+  /** When they last did any of that, ISO; empty for never. */
+  lastWord: string
+  /** They came back, after ten minutes away or more: when they had gone, ISO. */
+  wentAt?: string
+}
+
+/** What is new since the person went (listen/presence.ts `newSince`). */
+export interface NewSince {
+  /** Decisions that opened since and wait for them, the first opened first. */
+  opened: Decision[]
+  /** Those that ended since without them: their agent moved on. */
+  decided: Decision[]
+  /** What they had asked an agent for themselves and it has finished since: their words, and its last. The newest first. */
+  finished: Array<{ agent: ChiefAgent; asked: ChiefMessage; said: ChiefMessage }>
+}
+
 /** Every agent of the person's, on every computer of theirs that answers. Another account's are never here. */
 export interface Reader {
   agents(): ChiefAgent[]
@@ -97,6 +120,11 @@ export interface Reader {
   /** The person's accounts, as last read: at the start, every five minutes, and once an agent stops at a limit. None before
    *  the first computer has answered. */
   accounts(): ChiefAccount[]
+  presence(): Presence
+  /** Told as they go and as they come, with `wentAt` where they were away. */
+  followPresence(changed: (presence: Presence) => void): () => void
+  /** Each line of the devices' stream, for what it says of the person (main.ts). */
+  line(line: ChiefLine): void
   close(): Promise<void>
 }
 
@@ -129,6 +157,10 @@ export type ChiefLine =
   | { shared: true }
   /** This decision is being answered on another computer. */
   | { taken: string }
+  /** They touched a Pro, in any way: a swipe, a tile, the side button. Once in thirty seconds at most. */
+  | { seen: true }
+  /** This computer is locked, or is not: said as the stream opens and on each change. */
+  | { locked: boolean }
 
 export interface ChiefClip {
   id: number
