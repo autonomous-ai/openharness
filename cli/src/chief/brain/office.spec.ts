@@ -131,6 +131,23 @@ describe('a bare yes or no answers a question only where that was the last thing
     await say('yes, do it')
     expect(devices.sends).toMatchObject([{ agentId: van.id, text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
   })
+  it('also where that answer shares no word with it; an "okay" may be to either, and is asked', async () => {
+    mind = () => '<say>[calm] Four of them.</say>'
+    await say('how many are they')
+    expect(await say('okay')).toBe('Yes to the gate note?')
+    expect(devices.sends).toEqual([])
+    await say('how many are they')
+    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have)/)
+    expect(devices.sends).toMatchObject([{ agentId: van.id, text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
+  })
+  it('and with no question before them "okay" and "great" say that they heard it: no model is asked, and nothing is said', async () => {
+    decisions.close(note.id, 'later', {}, 'x')
+    talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+    await say('Tell Shelf to use the oak.')
+    for (const words of ['okay', 'great', 'perfect, thanks', 'alright then']) await say(words)
+    expect(devices.clips.slice(2).map(({ text }) => text)).toEqual([])
+    expect(asked).toEqual([])
+  })
   it('but not after an answer about something else', async () => {
     mind = () => '<say>[calm] Shelf waits for the oak.</say>'
     await say('what does Shelf wait for')

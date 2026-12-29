@@ -12,7 +12,7 @@ import { everything, project } from '../going.js'
 import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, shares, shortOf, stopsShort, takenBack, tongueOf, understood, wantsAsked } from '../heard.js'
 import { agrees_, leaving, letsGo } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
-import { mentioned, named, namedIn, type Mention } from '../names.js'
+import { mentioned, NAMED, named, namedIn, type Mention } from '../names.js'
 import { nearTo } from '../near.js'
 import { greetSaid, isGreeting, quietSaid } from '../opening.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
@@ -98,13 +98,15 @@ export function openByCode(talk: Talking): ByCode {
     return await byCode(turn)
   }
 
-  /** What [d] asks is what the talk is at: Chief said it last, or what was said since is about it, and nobody else came in between. */
-  const isAt = (turn: Answering, d: Decision): boolean => {
-    const { before, stands } = turn, its = `${d.spoken} ${d.question} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`
-    if (!before || turn.put || turn.isBack || stands.offer || stands.crowd || stands.again || stands.leaves || stands.later || stands.opens || (before.endsWith('?') && plain(before).includes(plain(questionsIn(d.spoken) || d.spoken)))) return true
+  /** What [d] asks is what the talk is at: 'said', Chief said it last; 'near', they asked something, and nothing else came in between. */
+  const isAt = (turn: Answering, d: Decision): 'said' | 'near' | undefined => {
+    const { before, stands } = turn
+    if (!before || turn.put || turn.isBack || stands.offer || stands.crowd || stands.again || stands.leaves || stands.later || stands.opens || (before.endsWith('?') && plain(before).includes(plain(questionsIn(d.spoken) || d.spoken)))) return 'said'
     const last = talk.past.findLast((one) => one.heard !== '')
-    if (!last || last.sent?.some((to) => to.agent !== d.agent) || mentioned(talk.reader.agents(), last.heard).some((one) => one.agent.id !== d.agent)) return !last
-    return before.endsWith('?') || shares(before, its) || shares(last.heard, its)
+    if (!last) return 'said'
+    const topic = wantsTopic(talk.waits(), last.heard), isElse = last.sent?.some((to) => to.agent !== d.agent) || (topic !== undefined && topic !== d.id) || asksPicture(last.heard) || asksElse(last.heard)
+      || [last.heard, before].some((said) => mentioned(talk.reader.agents(), said).some((one) => one.score >= NAMED && one.agent.id !== d.agent))
+    return isElse ? undefined : before.endsWith('?') ? 'said' : 'near'
   }
   /** The question closes, whether or not its agent could be told: they want nothing of it any more. */
   const letGo = async (turn: Answering, id: string): Promise<void> => {
@@ -163,10 +165,13 @@ export function openByCode(talk: Talking): ByCode {
       talk.lean.add(left.id)
       return did('it sounds solved: they are asked once whether it is still needed', () => talk.askNeeded(turn, left))
     }
+    // "Okay", "great", with nothing asked: they heard it.
+    const isNote = TAKES_NOTE.test(plain(heard)), at = asked && isAt(turn, asked)
+    if (!asked && isNote && turn.before && !turn.before.includes('?') && !turn.stands.opens && !turn.stands.tells) { turn.spoken = true; return did('they take note of what Chief said: nothing is said to it', () => talk.devices.end(true)) }
     // A bare yes or no answers a question only where that was the last thing Chief said: "Okay." to "Sent" deleted the banner that had been
     // asked about before it. What only takes note gets nothing, and the rest is asked back by name.
-    if (asked && !turn.question && (isYesOrNo(heard) || agrees_(heard) || TAKES_NOTE.test(plain(heard))) && !isAt(turn, asked)) {
-      if (TAKES_NOTE.test(plain(heard))) { turn.spoken = true; return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.devices.end(true)) }
+    if (asked && !turn.question && (isYesOrNo(heard) || agrees_(heard) || isNote) && (!at || (at === 'near' && isNote && !/^(?:yes|yeah|yep|yup|ừ|có)(?= |$)/u.test(plain(heard))))) {
+      if (!at && isNote) { turn.spoken = true; return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.devices.end(true)) }
       return did('it may be to what Chief had asked before something else came in between: they are asked, by name', () => talk.askWhether(turn, asked))
     }
     // Yes and no in one breath: they are asked about the last.

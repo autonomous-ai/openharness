@@ -836,6 +836,14 @@ describe('the talk', () => {
     expect(asked).toHaveLength(models)
   })
 
+  it('to "got a minute?" leaving it is not now: "Hard to say. Let\'s skip that for now."', async () => {
+    waits('Phone prices')
+    await pass(20_100)
+    expect(last()).toMatch(/phone prices/i)
+    expect(await say("Hard to say. Let's skip that one for now.")).toBe('Okay, later.')
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true })
+  })
+
   it('takes "chào" for a goodbye once they have talked, and for a hello before that', async () => {
     talk.line({ touch: 'talk' })
     expect(await say('chào em')).not.toMatch(/^Chào nhé|^Bye/)

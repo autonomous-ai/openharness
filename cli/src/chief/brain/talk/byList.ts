@@ -1,6 +1,6 @@
 /** What waits, as they speak of it: which of it they want now, which not, and what is left as it is. */
 import { oneLine } from '../brief.js'
-import { asksElse, isNo } from '../heard.js'
+import { asksElse, isNo, letsItBe } from '../heard.js'
 import { BUSY_MS, busyUntil, isBusy, isWait, wantsIt } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
@@ -40,7 +40,7 @@ export function openByList(talk: Talking): ByList {
       await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step })
     })
     // "Not now, later" to the opening is about the talk: what waits stays. With a time of theirs it is about that.
-    const hush = opens && isBusy(heard) && !turn.acting && !turn.maybe
+    const hush = opens && (isBusy(heard) || letsItBe(heard)) && !turn.acting && !turn.maybe
     // "What else is waiting?" leaves out what they know of already, and is answered further down.
     if (!got || ('all' in got && asksElse(heard)) || (hush && busyUntil(heard, talk.now()) - talk.now() <= BUSY_MS)) {
       if (opens && !hush && wantsIt(heard)) return talk.openOf(opens).length ? go(talk.openOf(opens).map(({ id }) => id), 'they have a minute') : opens.length && all.length ? go([all[0].id], 'they have a minute, and what Chief came for is settled: what waits first is brought') : did('they want to hear what was answered', () => talk.finish(turn, tellAnswers()))
