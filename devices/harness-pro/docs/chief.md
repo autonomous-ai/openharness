@@ -89,14 +89,27 @@ Chief to devices:
 
 - **Listen** (no model). Follows every agent of the person's computers: told of changes here (`agents_watch`), looked at
   every 3 s elsewhere, over the paired relay. On a change it reads the new messages (`session_get`) and writes them down.
-- **Think.** A Claude Code session on Qwen4. It gets the new messages when an agent finishes, asks or fails, at most every
-  30 s. It keeps one page, and opens and closes decisions.
-- **Talk.** A second Claude Code session on Qwen4. It gets what the person said with the page, the open decisions and one
+- **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
+  side, each agent on its own, at most 24 calls at once. Each says what is left open, what happens if nobody answers, and
+  whether to bring it to the person, with the words and the facts they would ask for next.
+- **Think.** A Claude Code session on Qwen4, which reasons too. It hears of a look at once when any of the three would bring
+  something, and of the rest at most every 30 s. With its tools it checks what a look cannot see, opens and closes
+  decisions, and keeps one page.
+- **Talk.** A second Claude Code session on Qwen4, which does not reason: the person waits for it. It gets what the person said with the page, the open decisions and one
   line per agent, and answers in one or two sentences.
 - **Bringing a decision** needs no model: Think writes what Chief will say (`spoken`) as it opens one, so a tap is answered
   in the time speech takes.
 - **Tools.** An MCP server in Chief's process on 127.0.0.1 behind a token made at each start: the only way either session
   reads, writes or sends. Neither has a shell, files or the web.
+
+What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
+
+| | Caught, of 44 | Brought for nothing, of 55 |
+|---|---|---|
+| One call, no reasoning | 33 | 2 |
+| One reasoned call | 41 | 8 |
+| Three reasoned, all agree | 37 | 4 |
+| Three reasoned, at least one | 43 | 12 |
 
 | Tool | Think | Talk |
 |---|---|---|
