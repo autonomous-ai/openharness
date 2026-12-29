@@ -35,6 +35,7 @@ function lastFolder(path: string): string {
 
 export const tidy = kept((title: string): string => {
   let text = title.normalize('NFC').trim()
+  if (BEGUN.test(text)) return ''
   // A shell's title is who and where it is; only the folder says what for.
   text = /^[\w.-]+@[\w.-]+(?:\s*:\s*|\s+)(\S.*)$/.exec(text)?.[1] ?? text
   if (/^(?:~|\/|[a-z]:[\\/]|\.{1,2}[\\/])/i.test(text)) text = lastFolder(text).replace(/\.exe$/i, '')
@@ -85,21 +86,28 @@ function computer({ machineName }: ChiefAgent): string {
 const project = (agent: ChiefAgent): string => tidy(lastFolder(agent.folder))
 const runs = (agent: ChiefAgent): boolean => agent.state !== 'stopped' && agent.state !== 'gone'
 const ORDER = ['', 'the other ', 'the third ', 'the fourth ', 'the fifth ']
+/** "The other Claude Code one", and not "the other the Claude Code one". */
+const nth = (before: number, said: string): string => `${ORDER[before] ?? `number ${before + 1} of `}${before ? said.replace(/^the /, '') : said}`
+/** What Harness calls one until it has a title: "Claude Code harness 12-29 21:40". */
+const BEGUN = /^.+ harness \d{1,2}-\d{1,2} (\d{1,2}:\d{2})(?::\d{2})?$/
 
 /** Those of one name, told apart as a person would: the computer, the project, the kind. Never an id. */
 function apart(agents: ChiefAgent[], name: string): Map<string, string> {
   const ways: Array<(agent: ChiefAgent) => string> = [
     (agent) => ` on ${computer(agent)}`,
+    (agent) => { const at = BEGUN.exec(agent.name)?.[1]; return at ? ` from ${at}` : '' },
     (agent) => (project(agent) && letters(project(agent)) !== letters(name) ? ` in ${project(agent)}` : ''),
     (agent) => (project(agent) && letters(project(agent)) !== letters(name) ? ` in ${project(agent)} on ${computer(agent)}` : ` on ${computer(agent)}`),
     (agent) => `, the ${agent.engine} one`,
   ]
-  const way = ways.find((of) => new Set(agents.map(of)).size === agents.length) ?? ways[0]
+  // Where none tells them all apart: what tells the most, and nothing that is the same for each ("the other web on Mac 3").
+  const kinds = (of: (agent: ChiefAgent) => string): number => new Set(agents.map(of)).size
+  const way = [...ways].sort((a, b) => kinds(b) - kinds(a)).find((of) => kinds(of) > 1) ?? ((): string => '')
   const count = new Map<string, number>()
   return new Map(agents.toSorted((a, b) => (a.id < b.id ? -1 : 1)).map((agent) => {
     const said = `${name}${way(agent)}`, before = count.get(said) ?? 0
     count.set(said, before + 1)
-    return [agent.id, `${ORDER[before] ?? `number ${before + 1} of `}${said}`]
+    return [agent.id, nth(before, said)]
   }))
 }
 
@@ -113,7 +121,7 @@ export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
   const give = (agent: ChiefAgent, its: string): void => {
     const say = isEveryday(joined(its)) ? `agent ${its}` : its
     let name = say
-    for (let n = 1; taken.has(letters(name)); n++) name = `${ORDER[n] ?? `number ${n + 1} of `}${say}`
+    for (let n = 1; taken.has(letters(name)); n++) name = nth(n, say)
     taken.add(letters(name))
     names.set(agent.id, { say: name, full: full(agent) })
   }
@@ -276,7 +284,7 @@ const BESIDE = new Set('to do does did doing done is are was were has have had c
 const SURELY = 0.85
 const AN_AGENT = new Set('agent agents one session harness guy bot thread'.split(' '))
 const AN_AGENT_IS = new Set('agent con thằng đứa bên'.split(' '))
-const DETERMINERS = new Set('the my our that this'.split(' '))
+const DETERMINERS = new Set('the my our that this'.split(' ')), PLACES = new Set('in on at of from'.split(' '))
 /** "What is next?", "what about later?" */
 const WHEN = new Set('later now soon today tonight tomorrow yesterday morning evening night week month next last first second third then again sau mai nay'.split(' '))
 /** Right after these somebody is meant, whatever they are called, and before these somebody was. */
@@ -324,6 +332,19 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   }
   for (const agent of alive.filter(isWord)) for (const [at, word] of words.entries()) if (counted(word) === joined(names.get(agent.id)!.full) && isMeant(at)) take(agent, word, 1, true)
   const called = alive.filter((agent) => !isWord(agent))
+
+  // "Web in the bakery", "web on the laptop": as Chief says it, with what people put between.
+  for (const agent of called) {
+    const [, its, place] = /^(?:the (?:other|third|fourth|fifth) )?(.+?) (?:in|on) (.+)$/.exec(names.get(agent.id)!.say) ?? []
+    if (its === undefined || place === undefined) continue
+    const own = tokens(its), there = tokens(place), is = (some: string[], from: number): boolean => some.every((word, i) => words[from + i] === word)
+    for (const from of words.keys()) {
+      let at = from + own.length
+      if (!is(own, from) || !PLACES.has(words[at]!)) continue
+      if (DETERMINERS.has(words[++at]!)) at++
+      if (is(there, at)) take(agent, words.slice(from, at + there.length).join(' '), 1)
+    }
+  }
 
   // "The desk agent", "that bakery business one", "agent docs", "con docs": said to be an agent, whatever it is called.
   for (const [at, word] of words.entries()) {
@@ -394,4 +415,18 @@ export function named(agents: ChiefAgent[], text: string): { one: Mention[]; eit
   // Its very name is nobody else's: "Gardener 1" beside a Gardener 4.
   const all = [...groups.values()].map((group) => group.filter((one) => one.score === group[0].score || (group[0].score < 1 && group[0].score - one.score < CLEAR)))
   return { one: all.filter((group) => group.length === 1).map(([only]) => only), either: all.filter((group) => group.length > 1) }
+}
+
+const EACH = /^(?:all|both|every one|each|all (?:of (?:them|those)|two|three|four)|both of them|cả (?:hai|ba|bốn|đám)|tất cả|hết)$/u
+const NTH: Array<[RegExp, (n: number) => number]> = [[/^(?:first|number 1|1|đầu|đầu tiên|thứ nhất)$/u, () => 0], [/^(?:second|number 2|2|thứ hai|thứ 2)$/u, () => 1], [/^(?:third|number 3|3|thứ ba|thứ 3)$/u, () => 2], [/^(?:last|cuối|cuối cùng)$/u, (n) => n - 1]]
+/** Which of [some] they say: by its place, by what only its name has, or by where it stood as Chief named them. 'each': all. Undefined: they do not say. */
+export function whichOf(agents: ChiefAgent[], some: string[], heard: string): string | 'each' | undefined {
+  const names = namesOf(agents), of = some.flatMap((id) => { const name = names.get(id); return name ? [{ id, words: tokens(name.say).filter((word) => !FUNCTION.has(word)) }] : [] })
+  const said = tokens(heard).filter((word) => !FUNCTION.has(word) && !/^(?:uh+|um+|oh|ok|okay|please|thanks|one|agent|tell|cái|con|đi|nhé|bảo)$/.test(word)).map(counted), all = said.join(' ')
+  if (EACH.test(tokens(heard).join(' '))) return 'each'
+  const nth = NTH.find(([way]) => way.test(all))?.[1](of.length)
+  if (nth !== undefined) return of[nth]?.id
+  // Nothing but its name, or a part of it that no other has.
+  const own = of.filter(({ words }) => said.length > 0 && said.every((word) => words.some((one) => counted(one) === word)) && said.some((word) => of.filter((other) => other.words.some((one) => counted(one) === word)).length === 1))
+  return own.length === 1 ? own[0]!.id : undefined
 }

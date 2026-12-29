@@ -304,7 +304,7 @@ export const COUNTS: Record<Tongue, string[]> = {
 export function whichSaid(names: string[], tongue: Tongue): string {
   if (names.length < 2 || names.length > 3) return tongue === 'vi' ? 'Agent nào?' : 'Which one?'
   const all = list(names, tongue === 'vi' ? 'hay' : 'or')
-  return tongue === 'vi' ? `${all}?` : `Which one, ${all}?`
+  return tongue === 'vi' ? `${all.replace(/^\p{Ll}/u, (first) => first.toUpperCase())}?` : `Which one, ${all}?`
 }
 /** An order for many, said back once with how many get it. */
 export function crowdSaid(n: number, order: string, tongue: Tongue): string {

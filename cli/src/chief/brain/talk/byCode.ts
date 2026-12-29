@@ -14,14 +14,14 @@ import { answersIt, asksAgain, asksBackground, asksBeside, asksDecided, asksElse
 import { handedSaid, handsTo } from '../hands.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
-import { mentioned, NAMED, named, namedIn, type Mention } from '../names.js'
+import { type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
 import { nearTo } from '../near.js'
 import { asksWhoIsIt, greetSaid, isForSaid, isGreeting, quietSaid, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, moreWaits, offSaid, wantsTopic } from '../picking.js'
-import { order, sinceSaid, whetherDone } from '../plain.js'
-import { anotherSaid, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whySaid } from '../speech.js'
+import { order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
+import { anotherSaid, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
@@ -368,6 +368,13 @@ export function openByCode(talk: Talking): ByCode {
       turn.earlier = words
       if ((await talk.delivery.tell(turn, { agents, message, words: heard, isSure: true })).ok) return did(`they said yes to all ${agents.length}: it goes to each`, () => talk.finish(turn, ''))
     } else if (crowd && isNo(heard)) return did('they do not want it sent to all of them', () => talk.finish(turn, SAID.okay[talk.tongue]))
+    const { which } = turn.stands, theOne = which && whichOf(talk.reader.agents(), which.agents, heard)
+    if (which && theOne) {
+      turn.earlier = which.words
+      turn.isOffered = true
+      const given = await talk.delivery.tell(turn, { agents: (theOne === 'each' ? which.agents : [theOne]).map(talk.nameOf), message: which.message, words: heard, ...(theOne === 'each' && { isSure: true }) })
+      if (given.ok) return sentThen(turn, 'they say which of those they mean: it goes to that one, in their own words', which.besides, did)
+    } else if (which && (isNo(heard) || /^(?:none|neither|không cái nào)(?: |$)/u.test(plain(heard)) || beginsNo(heard))) return did('they want it told to none of them', () => talk.finish(turn, SAID.okay[talk.tongue], { asks: asked?.id }))
     if (offer && (wantsAsked(heard) || agrees_(heard) || turn.saidTwice || agreesTo(heard, offer.words))) {
       turn.earlier = offer.words
       turn.isOffered = true
@@ -521,6 +528,8 @@ export function openByCode(talk: Talking): ByCode {
       if (!others.length) return asked ? did('they ask what else waits: only what is before them', () => talk.finish(turn, onlyThisSaid(questionsIn(asked.spoken) || asked.spoken, talk.tongue), { asks: asked.id })) : did('they ask what else waits: nothing', () => talk.finish(turn, nothingSaid(talk.behind(), talk.tongue)))
       if (others.length === 1) { turn.spoken = true; return did('they ask what else waits: that is one, and it is brought', () => talk.bring(talk.openOf([others[0].id]), '', { answers: turn.id, from: turn.step })) }
     }
+    const some = ordered ? undefined : orderForOne(heard, talk.reader.agents())
+    if (some) return did(`${some.of.length} agents are called that: they are asked which, and nothing is sent`, () => talk.finish(turn, whichSaid(some.of.map(talk.nameOf), talk.tongue), { which: { agents: some.of, message: some.message, words: heard, ...(some.besides && { besides: some.besides }) } }))
     // An order with a clear name goes in their own words, and no model is waited for. Where that is not sure they are asked.
     if (ordered?.asks) {
       const { asks, message, besides } = ordered

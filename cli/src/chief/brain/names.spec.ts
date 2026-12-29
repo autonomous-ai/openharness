@@ -40,7 +40,8 @@ describe('the name of an agent', () => {
     expect(twins({ machineName: 'DESKTOP-0TFH0OJ' }, { machineName: 'LAPTOP-9QK2M1VB' })).toEqual(['Site on the desktop', 'Site on the laptop'])
     expect(twins({ folder: '/w/shop' }, { folder: '/w/blog' })).toEqual(['Site in shop', 'Site in blog'])
     expect(twins({}, { engine: 'Codex' })).toEqual(['Site, the Claude Code one', 'Site, the Codex one'])
-    expect(twins({}, {})).toEqual(['Site on Mac 1', 'the other Site on Mac 1'])
+    // The computer is the same for both, and tells nothing.
+    expect(twins({}, {})).toEqual(['Site', 'the other Site'])
     expect(twins({}, {}).join()).not.toMatch(/[0-9a-f]{4}/)
     expect(said(agent('High mountain bakery business model'), agent('Low mountain bakery business model'))).toEqual(['High mountain bakery business model', 'Low mountain bakery business model'])
   })
@@ -162,4 +163,23 @@ describe('an agent that is called as a word is that they say all day', () => {
     expect(whom('tell Docs to fix it later')).toEqual(['Docs'])
     expect(whom('ask Docs for the next one')).toEqual(['Docs'])
   })
+})
+
+describe('several that nobody gave a name of their own', () => {
+  const of = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => agent(name, more)
+  it('are told apart by when they were begun, as Harness calls them until they have a title', () => {
+    expect(said(of('Claude Code harness 12-29 21:40', { folder: '/h/claude-code-2026-12-29-21-40' }), of('Claude Code harness 12-29 9:05', { folder: '/h/claude-code-2026-12-29-09-05' }), of('Codex harness 12-28 10:11', { folder: '/h/codex-2026-12-28-10-11', engine: 'Codex' })))
+      .toEqual(['the Claude Code one from 21:40', 'the Claude Code one from 9:05', 'the Codex one'])
+  })
+  it('or as the second and the third, with nothing in it that tells nothing', () => {
+    expect(said(of('web', { folder: '/w/web' }), of('web', { folder: '/w/web' }), of('web', { folder: '/w/web' }))).toEqual(['web', 'the other web', 'the third web'])
+    expect(said(of('Claude Code', { folder: '/h/claude' }), of('Claude Code', { folder: '/h/claude' }))).toEqual(['the Claude Code one', 'the other Claude Code one'])
+  })
+})
+describe('one of several with one name', () => {
+  const all = ['shop', 'bakery', 'garden'].map((folder) => agent('web', { folder: `/w/${folder}` })), names = handles(all)
+  it.each([['tell web in bakery to stop', 'web in bakery'], ['tell web in the bakery to stop', 'web in bakery'], ['how is the web in the shop', 'web in shop'], ['ask web from the garden', 'web in garden'], ['the bakery web is stuck', 'web in bakery']])('is known by its place: "%s"', (words, name) => {
+    expect(named(all, words).one.map((one) => names.get(one.agent.id))).toEqual([name])
+  })
+  it('and without that it could be each of them', () => { expect(named(all, 'tell web to stop').either.map((group) => group.length)).toEqual([3]) })
 })

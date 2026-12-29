@@ -7,7 +7,7 @@
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
 import { content, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
-import { mentioned, NAMED, namesOf, SURE } from './names.js'
+import { mentioned, NAMED, named, namesOf, SURE } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 
 export type Order = {
@@ -78,15 +78,19 @@ function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: str
   const words = wordsOf(text), ids: string[] = []
   let isMaybe = false, areAgents = true
   for (let at = 0; ;) {
-    const isThing = words[at]?.text === 'the', begun = at
+    const begun = at
     while (words[at] && BESIDE.has(words[at].text)) at++
+    // "Agent 2", as Chief says it of one that is called "2".
+    const isSaidSo = words[at]?.text === 'agent' && words[at + 1] !== undefined
+    if (isSaidSo) at++
+    const isThing = !isSaidSo && words[begun]?.text === 'the'
     if (ONE_OF.has(words[at]?.text)) return undefined
     const next = words.slice(at, at + NAME_WORDS).map((word) => word.text).join(' ')
     // After "tell" a name stands, so one that sounds like it counts: clear of any other, as its very name always is.
     const [found, other] = mentioned(agents, `tell ${next}`).filter(({ heard, score }) => score >= SURE && `${next} `.startsWith(`${heard} `))
     if (!found || (other && found.score - other.score < (found.score === 1 ? 0.04 : 0.1))) return undefined
     // "Tell that one to wait", with an agent called "1".
-    if (found.isWord && at > begun && !AFTER.has(words[at + 1]?.text)) return undefined
+    if (found.isWord && at > begun && !isSaidSo && !AFTER.has(words[at + 1]?.text)) return undefined
     if (!ids.includes(found.agent.id)) ids.push(found.agent.id)
     // By code alone an order goes to a name as it is written, or to two words that are its alone (the lead, 2026-12-29).
     const isWhole = found.score === 1, part = isWhole ? 0 : partOf(found.agent, words.slice(at).map(({ text }) => text), agents)
@@ -241,6 +245,15 @@ export function order(heard: string, agents: ChiefAgent[]): Order | undefined {
   const isWish = !whom.areAgents && !TOLD.test(asked) && !/^let .* know /iu.test(asked) && !(isAsked || /(?<![\p{L}])(?:please|you to|làm ơn)(?![\p{L}])/iu.test(all))
   if (!whom.isMaybe && !isWish) return { agents: whom.ids, ...its }
   return whom.ids.length === 1 && !(whom.isMaybe && isWish) ? { asks: whom.ids[0], ...its } : undefined
+}
+
+/** Their order, where several are called what they said: "tell web to stop", with a web in the shop and one in the bakery. */
+export function orderForOne(heard: string, agents: ChiefAgent[]): { of: string[]; message: string; besides?: string } | undefined {
+  const of = named(agents, heard).either.find((group) => group.length > 1 && group.every(({ score }) => score === 1))?.map(({ agent }) => agent.id)
+  if (!of) return undefined
+  // As if there were the first of them alone.
+  const its = order(heard, agents.filter(({ id }) => id === of[0] || !of.includes(id)))
+  return its?.agents?.length === 1 && its.agents[0] === of[0] ? { of, message: its.message, ...(its.besides && { besides: its.besides }) } : undefined
 }
 
 // ── Whether it was done ───────────────────────────────────────────────────────────────────────────────

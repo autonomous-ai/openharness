@@ -75,6 +75,8 @@ export interface Stands {
   later?: string
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
+  /** Their order fits each of these by name, and it asked which. */
+  which?: { agents: string[]; message: string; words: string; besides?: string }
   /** What did not arrive, and is sent again with their yes. */
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */
