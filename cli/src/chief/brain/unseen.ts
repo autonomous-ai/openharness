@@ -68,12 +68,13 @@ export function openMemory(): Memory {
 }
 
 /** The question, with all there is to answer it from; undefined with nothing that could cover the choice. */
-export function checkText({ name, choice, open, said, names }: { name: string; choice: Answer; open: Decision[]; said: Said[]; names: Map<string, string> }): string | undefined {
-  if (!open.length && !said.length) return undefined
+export function checkText({ name, choice, open, answered = [], said, names }: { name: string; choice: Answer; open: Decision[]; /** What they answered a moment ago. */ answered?: Decision[]; said: Said[]; names: Map<string, string> }): string | undefined {
+  if (!open.length && !answered.length && !said.length) return undefined
   const called = (id: string) => names.get(id) ?? 'an agent that is gone'
   return [
     `The choice, of the agent ${name}:\n${quoted([choice.question, ...choice.options.map((o) => `- ${o}`), `Said aloud as: ${choice.spoken}`].join('\n'))}`,
     `Open already:\n${open.map((d) => `${d.id}, of ${[d.agent, ...(d.also ?? []).map((a) => a.agent)].map(called).join(' and ')}:\n${quoted([d.question, ...d.options.map((o) => `- ${o}`)].join('\n'))}`).join('\n') || 'nothing'}`,
+    ...(answered.length ? [`Answered by them in the last minutes:\n${answered.map((d) => `${d.id}, of ${[d.agent, ...(d.also ?? []).map((a) => a.agent)].map(called).join(' and ')}:\n${quoted([d.question, ...d.options.map((o) => `- ${o}`), `They said: ${flat(d.words || d.options[d.call!]!, 300)}`].join('\n'))}`).join('\n')}`] : []),
     `What was said elsewhere in the last day that shares words with it, the likeliest first:\n${said.map(({ agent, message }) => `${called(agent)} #${message.n} · ${stamp(message.at)} · ${message.from === 'person' ? 'THE PERSON' : 'the agent'}:\n${quoted(message.text.length > TEXT_CHARS ? `${flat(message.text, TEXT_CHARS)} …` : message.text)}`).join('\n') || 'nothing'}`,
   ].join('\n\n')
 }
@@ -95,6 +96,7 @@ export function readCover(text: string): { cover: Cover; why: string } | undefin
 }
 
 /** For whoever watches: what was there to check. */
-export const hadToCheck = (open: Decision[], said: Said[], agents: Map<string, ChiefAgent>): string =>
+export const hadToCheck = (open: Decision[], said: Said[], agents: Map<string, ChiefAgent>, answered: Decision[] = []): string =>
   `There was something no look could see: ${[open.length && `${open.length} open ${open.length === 1 ? 'decision' : 'decisions'}`,
+    answered.length && `${answered.length} that they answered a moment ago`,
     said.length && `${said.length} ${said.length === 1 ? 'message' : 'messages'} of ${new Set(said.map((s) => agents.get(s.agent)?.name ?? s.agent)).size} agents that share words with it`].filter(Boolean).join(' and ')}.`

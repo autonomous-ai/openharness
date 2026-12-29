@@ -34,6 +34,12 @@ const any = (words: string[]) => `(?:${words.join('|')})`
 const AMOUNT = new RegExp(`\\b(?:(?:${any(SMALL)}|an?) (?=${any(Object.keys(LARGE))}\\b))?${any([...TEENS, ...TENS, ...Object.keys(LARGE)])}(?:[- ](?:and )?${any([...SMALL, ...TEENS, ...TENS, ...Object.keys(LARGE)])})*\\b`, 'gi')
 const DIGITS = /\d+(?:[.,:]\d+)*/g
 
+/** "nine" as 9 and "seventy" as 70; any other word as it is. */
+export const asDigits = (word: string): string => {
+  const value = SMALL.indexOf(word) + 1 || (TEENS.includes(word) ? TEENS.indexOf(word) + 10 : 0) || (TENS.includes(word) ? (TENS.indexOf(word) + 2) * 10 : 0)
+  return value ? String(value) : word
+}
+
 /** The amounts a text says in words, from ten on: "about seventy dollars" is 70. A smaller one may just be a count. */
 export function amounts(text: string): number[] {
   return (text.match(AMOUNT) ?? []).map((said) => {
@@ -105,6 +111,68 @@ export const asSaid = (spoken: string): string => SHORT.reduce((text, [from, to]
 export function toneOf(a: Pick<Answer, 'need' | 'kind' | 'tone'>): Tone {
   if (['forbidden', 'circles', 'loss', 'stands'].includes(a.need)) return 'concerned'
   return TONES.find((tone) => tone === a.tone) ?? (a.kind === 'ship' ? 'cheerful' : 'curious')
+}
+
+/** The person as a model tells of them, and as it is said to them. */
+const PERSON = '(?:the|this) (?:person|user|owner)'
+const YOURS: Array<[RegExp, string]> = [
+  [new RegExp(`\\b${PERSON}['’]s\\b`, 'giu'), 'your'],
+  [new RegExp(`\\b${PERSON} (?:is|['’]s)\\b`, 'giu'), 'you are'], [new RegExp(`\\b${PERSON} was\\b`, 'giu'), 'you were'], [new RegExp(`\\b${PERSON} has\\b`, 'giu'), 'you have'],
+  [new RegExp(`\\b${PERSON} does(n['’]t)?\\b`, 'giu'), 'you do$1'],
+  [new RegExp(`\\b${PERSON} (want|need|decide|own|pay|choose|know|say|ask|expect|plan|care|see|use|prefer|like|get|give|hold|keep|make|take|work|write)s\\b`, 'giu'), 'you $1'],
+  [new RegExp(`\\b${PERSON}\\b`, 'giu'), 'you'],
+]
+/** Once it speaks of the person, so does what follows in it. */
+const THEN: Array<[RegExp, string]> = [
+  [/\bthey are\b|\bthey['’]re\b/giu, 'you are'], [/\bthemsel(?:ves|f)\b/giu, 'yourself'], [/\btheirs\b/giu, 'yours'], [/\btheir\b/giu, 'your'], [/\b(?:they|them)\b/giu, 'you'],
+]
+/** [said] as it is said to the person: "only their hands can do it" is "only your hands". */
+export function toYou(said: string): string {
+  const to = (text: string, all: Array<[RegExp, string]>) => all.reduce((so, [from, word]) => so.replace(from, word), text)
+  const once = to(said, YOURS)
+  const text = asSaid(once === said ? said : to(once, THEN))
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** "They must decide", with nobody named before it, is the person or it is customers: "They were overcharged". Who hears it
+ *  cannot tell either. Undefined where it says whom it means. */
+const NO_PEOPLE = 'is|was|has|does|this|its|less|yours|always|perhaps|sometimes|unless|across|besides|needs|wants|asks|says|decides|gets|goes|looks|works|makes|waits|takes|stops|starts|stays|runs|costs|breaks|keeps|gives|shows|helps|matters|means|comes|expires|stands|holds|lets|uses|depends|seems|fixes|saves|changes'
+const NAMED = new RegExp(`\\b(?:people|everyone|everybody|both|others|(?!(?:${NO_PEOPLE})\\b)\\p{L}{3,}(?<!['’]|s)s)\\b`, 'iu')
+function whoAreThey(text: string): string | undefined {
+  const at = text.search(/\b(?:they|them|their|theirs|themselves)\b/iu)
+  if (at < 0) return undefined
+  return NAMED.test(text.slice(0, at)) ? undefined : text.slice(at)
+}
+
+const WHY_LETTERS = 90
+const COMPUTERS = /https?:|[`*|{}<>[\]_#]|\b\w{2,}\/\w{2,}|\b\w+\.(?:ts|tsx|js|py|c|h|md|json|dart|go|rs|sh|ya?ml)\b|\bd\d+\b|\b(?:PRs?|pull requests?|issues?|tickets?|commits?) (?:number )?\d+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b/i
+/** The reasons of code, where no look gave one that can be said: by what it needs them for, and for a pick. */
+const REASONS: Record<Tongue, Record<Answer['need'] | 'pick' | 'between', string>> = {
+  en: {
+    choice: 'It\'s your call, and the work depends on it.', hands: 'Only you can do this part.', forbidden: 'You\'d asked for it not to be done.', circles: 'It does the same again and again, and gets nowhere.',
+    loss: 'Something is being lost, and only you can settle that.', stands: 'Nothing will start it again by itself.', none: 'It\'s your call.', pick: 'It looks like the better way to me.', between: 'Two agents are in each other\'s way, and only you can say who goes on.',
+  },
+  vi: {
+    choice: 'Việc này phải do mình quyết, và công việc đang chờ.', hands: 'Phần này chỉ có mình làm được.', forbidden: 'Đã dặn là không làm việc này.', circles: 'Nó cứ làm đi làm lại mà không tới đâu.',
+    loss: 'Đang mất mát thật, và chỉ mình mới giải quyết được.', stands: 'Không có gì tự chạy tiếp được nữa.', none: 'Việc này phải do mình quyết.', pick: 'Cách này nghe hợp lý hơn.', between: 'Hai bên đang vướng nhau, chỉ mình mới nói được bên nào làm tiếp.',
+  },
+}
+/** [text] without what follows its first thoughts, while it is too long. Never cut before a "but": what matters comes after it. */
+function firstThoughts(text: string): string {
+  const parts = text.split(/(\s*[;—–]\s*|,\s+(?=(?:and|so|which|while|và|nên|còn)\s))/u)
+  while (parts.length > 2 && parts.join('').length > WHY_LETTERS) parts.splice(-2)
+  return parts.join('').replace(/[\s,;:—–]+$/u, '')
+}
+/** The first of [said] that can be said aloud as a reason: one sentence to them, short, in their language, with nothing in it
+ *  that only a computer calls so. With none, code's own for what it is. */
+export function reasonOf(said: Array<string | undefined>, is: Answer['need'] | 'pick' | 'between', tongue: Tongue = 'en'): string {
+  for (const one of said) {
+    const all = sentences(toYou((one ?? '').replace(/\s+/g, ' ').trim())).filter(Boolean)
+    const text = [all.join(' '), all[0] ?? '', firstThoughts(all[0] ?? '')].find((some) => some.length <= WHY_LETTERS) ?? ''
+    if (wordsOf(text).length < 3 || text.endsWith('?') || COMPUTERS.test(text) || wrongTongue(text, tongue) || whoAreThey(text) !== undefined) continue
+    return /[.!…]$/u.test(text) ? text : `${text}.`
+  }
+  return REASONS[tongue][is]
 }
 
 const NO_NAME = /https?:|[`*|{}<>[\]_#?]|\b\w+\/\w+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b|\bd\d+\b/i

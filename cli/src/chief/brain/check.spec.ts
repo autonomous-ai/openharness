@@ -45,7 +45,7 @@ const why = async (done: Promise<{ ok: boolean; why?: string }>) => { const d = 
 describe('opening a decision', () => {
   it('keeps one that holds, with the message it is about as any other computer finds it', async () => {
     const is = shop(), [message] = (await world([is]).reader.read('shop-0000-id', { limit: 1 }))
-    expect(await checkOpen(input(), world([is]))).toEqual({ ok: true, replaces: [], decision: { ...input(), agent: 'shop-0000-id', saw: sawOf(message!), topic: 'Checkout', tone: 'cheerful' } })
+    expect(await checkOpen(input(), world([is]))).toEqual({ ok: true, replaces: [], decision: { ...input(), agent: 'shop-0000-id', saw: sawOf(message!), topic: 'Checkout', tone: 'cheerful', because: 'It\'s your call, and the work depends on it.' } })
   })
 
   it('needs a message that is there, is the agent\'s own, and has had no answer', async () => {

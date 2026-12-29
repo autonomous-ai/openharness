@@ -8,8 +8,8 @@ import { alike, checkOpen, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
-import { wrongTongue, type Tongue } from './heard.js'
-import { namesTwoWays, needsWays, questionOf, stiff, toneOf } from './sound.js'
+import { tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { namesTwoWays, needsWays, questionOf, reasonOf, stiff, toneOf } from './sound.js'
 import { findAgent, handles } from './names.js'
 
 /** The same choice in other words. */
@@ -43,6 +43,8 @@ export interface Seen {
   /** What the person wrote of it: words that are theirs to hear, and the language they use with this agent. */
   theirs?: string
   tongue?: Tongue
+  /** They answered the same for another agent a moment ago, and only have to say whether it goes for this one too. */
+  asks?: { spoken: string; yes: number; fact: string }
 }
 
 const choice = (d: { question: string; options: string[] }) => `${d.question} ${d.options.join(' ')}`
@@ -115,7 +117,9 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
     const [yes, never] = [a.yes, a.no].map((index) => (isItsOwn && index !== undefined && at(index) >= 0 ? at(index) : undefined))
     return {
       by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: Math.max(0, at(a.pick)), ...(yes !== undefined && { yes }), ...(never !== undefined && { no: never }),
-      why: a.pick_why || a.why || 'It is what the agent needs to go on.',
+      // Another look that would take the same way has a reason for it as good.
+      why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongue ?? tongueOf(spoken)),
+      because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongue ?? tongueOf(spoken)),
       facts: [a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts),
       topic: a.topic, topics: best.flatMap((b) => (b !== a && b.topic) || []), tone: toneOf(a), due: [a, ...best].map((b) => b.due).find(Boolean) ?? '',
     }
@@ -203,7 +207,9 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
           checked.decision.facts = [...checked.decision.facts.slice(0, 7), WORKS_ON]
           code.push(`${name} works on meanwhile, and they are told so.`)
         }
-        const opened = decisions.add(checked.decision)
+        const { asks } = seen
+        const { yes: _, no: __, ...bare } = checked.decision
+        const opened = decisions.add(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) } : checked.decision)
         // What was said since it asked was read by the looks, and does not settle it.
         if (seen.known && seen.known.n > message) decisions.stands(opened.id, seen.known.at)
         return { decision: decisions.get(opened.id) ?? opened, code }

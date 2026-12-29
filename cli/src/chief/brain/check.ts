@@ -5,10 +5,10 @@
 import { sawOf } from '../shared/saw.js'
 import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type DecisionKind, type Reader } from '../types.js'
 import type { NewDecision } from './decisions.js'
-import { plain } from './heard.js'
+import { plain, tongueOf } from './heard.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
-import { amounts, asSaid, dueToday, namesTwoWays, ownTopic, toneOf, topicFor } from './sound.js'
+import { amounts, asDigits, asSaid, dueToday, namesTwoWays, ownTopic, reasonOf, toneOf, topicFor } from './sound.js'
 
 /** What the model gives `open_decision`. */
 export interface OpenInput {
@@ -32,6 +32,8 @@ export interface OpenInput {
   tone?: string
   /** The time today by which it has to be settled, in the words of a message. */
   due?: string
+  /** Why it is theirs to decide, to them. */
+  because?: string
   /** Decisions this check has named as in the way, looked at again: this one is still wanted. */
   despite?: string[]
   /** Code's alone: open decisions of the same agent about something else, which go on waiting beside this one. */
@@ -89,7 +91,7 @@ const COMMON = new Set(('the an and or but of to in on at for from by with is ar
 /** The words of a text that carry its meaning, each by its first letters so "passed" and "passes" meet. */
 export function words(text: string): Set<string> {
   const found = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-  return new Set(found.filter((w) => w.length > 1 && !COMMON.has(w)).map((w) => (/^\d/.test(w) ? w : w.slice(0, 4))))
+  return new Set(found.map(asDigits).filter((w) => /^\d/.test(w) || (w.length > 1 && !COMMON.has(w))).map((w) => (/^\d/.test(w) ? w : w.slice(0, 4))))
 }
 
 const numbers = (text: string): string[] => (text.match(/\d+(?:[.,:]\d+)*/g) ?? []).map((n) => n.replace(/,(?=\d{3}(?!\d))/g, ''))
@@ -272,7 +274,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message), ...(also.length ? { also } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why } }
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message), ...(also.length ? { also } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
 }
 
 /**
