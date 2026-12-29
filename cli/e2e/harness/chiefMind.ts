@@ -25,6 +25,8 @@ const isEcho = (text: string): boolean => /^answer \d+: /.test(text)
 
 /** A decision the model sees in the first message of an agent's that holds [when]. */
 export interface Brings { when: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
+/** Words of the person's to the agent that settle what waits, by what they hold. Any others settle nothing. */
+export interface Settles { when: string; is: 'answered' | 'moot'; option?: string }
 export type Hears = { when: RegExp; answer: Answer | ((look: Look) => Answer) }
 
 /** The decision they were just asked, as Talk is told it; else the first that waits. */
@@ -42,18 +44,29 @@ export const lastWords = (look: Look, agent: string): string =>
 export class StoryMind {
   /** Decisions already opened, by `when`: the model brings one thing once. */
   private readonly brought = new Set<string>()
-  constructor(readonly brings: Brings[] = [], readonly hears: Hears[] = []) {}
+  constructor(readonly brings: Brings[] = [], readonly hears: Hears[] = [], readonly settles: Settles[] = []) {}
 
   readonly mind: Mind = (look) => look.session === 'think' ? this.think(look) : look.session === 'talk' ? this.talk(look) : look.session === 'look' ? this.look(look) : undefined
 
   /** One agent on its own: whether what it said last, or asks on its screen, is the person's. */
   private look(look: Look): Answer {
+    if (/\bmoot\b/.test(JSON.stringify(look.request.system ?? ''))) return this.still(look)
     const onScreen = /^The question open on its screen[^\n]*:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)?.[1]
     const last = onScreen ?? quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => last.includes(when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
     const { question, options, spoken, facts = [], pick = 0, why = 'It is ready.' } = it.open
     return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, facts })]
+  }
+
+  /** Whether what waits was answered by what the person wrote to the agent since (brain/prompts/think-still.md). */
+  private still(look: Look): Answer {
+    const wrote = quoted(look.asked).filter(({ who }) => who === 'THE PERSON')
+    for (const { when, is, option } of this.settles) {
+      const message = wrote.findLast(({ text }) => text.includes(when))
+      if (message) return [JSON.stringify({ is, message: message.n, ...(option === undefined ? {} : { option }), why: 'They said so.' })]
+    }
+    return [JSON.stringify({ is: 'open', why: 'They wrote about something else.' })]
   }
 
   private think(look: Look): Answer {

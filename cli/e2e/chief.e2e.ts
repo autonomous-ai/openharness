@@ -107,6 +107,33 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     expect(world.pro.greens).toBe(greens)
   })
 
+  it('sees an answer at the keyboard in the person\'s own words too', async () => {
+    failure(world)
+    await asks(site, 'The menu is ready. When do I print it?', { ...BETA, question: 'When is the menu printed?', options: ['Today', 'Tomorrow'], spoken: 'The menu is ready. Print it today or tomorrow?' })
+    const greens = world.pro.greens
+    story.settles.push({ when: 'after lunch', is: 'answered' })
+    world.desk.window.send('message', { agentId: site, content: 'After the sale, so after lunch, on the thick paper' })
+    await world.pro.light(0)
+    await until('the record', () => world.decisions().at(-1)?.how === 'typed' || null, 10_000, 100)
+    expect(world.pro.greens).toBe(greens)
+  })
+
+  it('goes on waiting when the person writes to the agent about something else, and it works on', async () => {
+    failure(world)
+    await asks(site, 'The old domain runs out tonight. Do I renew it?', { ...BETA, kind: 'spend', question: 'Renew the old domain?', options: ['Renew it', 'Let it go'], spoken: 'The old domain runs out tonight. Renew it, or let it go?' })
+    await world.desk.window.turn(site, 'The footer has a typo, please fix it')
+    await world.desk.window.turn(site, 'And make the logo a little smaller')
+    // Longer than Chief takes to read both and to think about them.
+    await new Promise((done) => setTimeout(done, 8_000))
+    expect(world.pro.waiting).toBe(1)
+    const since = world.pro.heard.length
+    world.pro.tap()
+    expect((await world.pro.says(since)).text).toContain('Renew it, or let it go?')
+    world.tell('Renew it')
+    expect(await world.given(site, 'Renew it')).toMatch(/^Renew it/)
+    await world.pro.light(0)
+  })
+
   it('answers a question open on the agent\'s own screen with the choice the person says', async () => {
     failure(world)
     // Claude Code's own dialog: Tea or Coffee.
