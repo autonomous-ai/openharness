@@ -55,7 +55,8 @@ signed in, and they are one Chief to the person ([One Chief, every computer](#on
    wait for nobody.
 10. Who hands it to somebody has answered ("I'll leave that to Mia", `brain/hands.ts`): the agent that asks settles it with them,
    as Chief can write to no person. Who wants time for it, or needs it no more, has not: it is put off, or its agent has one
-   line that it is not needed.
+   line that it is not needed. Once they are back to it in that talk ("I'm back.", "what was it?", or "okay" after a while), it
+   is put to them again.
 11. What they ordered and nobody did is Chief's own open work, and no news of an agent's failure: they are asked once whether
    that agent is told again (`brain/undone.ts`).
 12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure

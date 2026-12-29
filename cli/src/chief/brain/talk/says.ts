@@ -210,7 +210,9 @@ export function openSays(talk: Talking): Says {
     const text = [saidIn(turn), rest].filter(Boolean).join(' ')
     if (up) turn.code.push(`${cameFor.length ? 'Chief had come for this' : 'they had picked more'}: "${up.topic ?? up.question}" comes by itself`)
     // What was put to them is what they answer next.
-    const brought = up ?? talk.decisions.open().find((d) => plain(text).includes(plain(d.spoken)))
+    const named_ = stands.asks !== undefined && text.endsWith('?') ? talk.decisions.get(stands.asks) : undefined
+    // One that they had put off waits for its time, and is before them all the same once it is put to them.
+    const brought = up ?? talk.decisions.open().find((d) => plain(text).includes(plain(d.spoken))) ?? (named_?.how === 'later' ? named_ : undefined)
     if (brought) talk.lay(brought)
     const laid = brought && talk.table
     const put = stands.put ?? (turn.asked && !stands.isBack && !brought && text.endsWith('?') ? talk.putIn(turn.asked, text) : undefined)

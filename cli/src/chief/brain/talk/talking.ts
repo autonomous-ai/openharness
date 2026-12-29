@@ -217,8 +217,8 @@ export interface State {
   opened: string[]
   /** Words that an agent did not have yet when they were sent, whenever that was: until their end is known. */
   readonly underWay: Map<string, NonNullable<Exchange['sent']>[number]>
-  /** [isKept]: put off as they want time for it. In this talk they may still have it. */
-  table?: { id: string; at: number; isKept?: boolean }
+  /** [kept]: put off as they want time for it, and what Chief said to that, '' once it was put to them again. In this talk they may still have it. */
+  table?: { id: string; at: number; kept?: string }
   /** What the talk before this one had asked last, or what was put to them since they spoke: a yes is not to that, and it is put to them again. */
   askedLast?: { id: string; at: number }
   /** When a call beside the Pro was last heard. */

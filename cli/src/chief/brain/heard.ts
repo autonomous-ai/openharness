@@ -882,7 +882,11 @@ export const asksAgain = (words: string): boolean => { const all = parted(words)
 /** "Huh?" was a sound to code, and got nothing for good. */
 const ONE_SOUND = /^\W*(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
 // No sounds before it: "uh, huh?" would be every "uh-huh".
-const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what (?:was|did) (?:said|that|it|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|before))*|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$`, 'u')
+const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what (?:was|did) (?:said|that|it|the question|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|before))*|what(?: s| is) the question(?: again)?|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$`, 'u')
+
+const WHAT_IT_WAS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:what (?:was|is|s) (?:it|that|the question|the thing)(?: (?:about|again|then|you (?:asked|wanted)))*|what did you (?:just )?(?:ask|want)(?: me)?(?: again)?|(?:câu hỏi|chuyện đó|việc đó|cái đó|hồi nãy|nãy) (?:là )?(?:hỏi )?gì(?: (?:vậy|thế|nhỉ|đó))*)$`, 'u')
+/** "So, what was it?": the question that they had put off, and not what Chief said to that. */
+export const asksWhatItWas = (words: string): boolean => WHAT_IT_WAS.test(plain(words))
 
 /** Said to Chief alone, and answered with no model: the whole of what they said is one of these. */
 export type Short = 'skip' | 'next' | 'needs' | 'later' | 'again' | 'nothing'

@@ -90,14 +90,15 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** The decision they were just asked, while it still waits. */
   const onTable = (): Decision | undefined => {
     const d = talk.table && talk.now() - talk.table.at < TABLE_MS ? talk.decisions.get(talk.table.id) : undefined
-    return d && isOpen(d) && (d.how !== 'later' || talk.table?.isKept) ? d : undefined
+    return d && isOpen(d) && (d.how !== 'later' || talk.table?.kept !== undefined) ? d : undefined
   }
   const recent = (): Before | undefined => (talk.before && talk.now() - talk.before.at < TABLE_MS ? talk.before : undefined)
   /** They have heard this one: a "yes" is about it. */
   const lay = (d: Decision): void => {
     talk.queue = talk.queue.filter((id) => id !== d.id)
     if (isUntold(d)) { talk.table = undefined; return }
-    talk.table = { id: d.id, at: talk.now() }
+    // Put off a moment ago, and before them again: their answer counts.
+    talk.table = { id: d.id, at: talk.now(), ...(d.how === 'later' && { kept: '' }) }
     talk.decisions.put(d.id)
   }
   /** What waits, in the order of the list, as they call it. */

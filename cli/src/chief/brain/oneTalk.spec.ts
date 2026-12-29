@@ -1410,6 +1410,77 @@ describe('later, and when', () => {
   })
 })
 
+// "Hold on." "I'm here when you're ready." "Yes.": nothing at all was said to that, however long they had taken, and "do it" got "Take your time" (2026-12-30).
+describe('they wanted a moment, and are back', () => {
+  const ASKS = 'Shall we take them?'
+  const after = async (words: string): Promise<Decision> => {
+    const [d] = await there('Beta')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Take your time, I'm here|I'll remind you|Cứ )/)
+    return d!
+  }
+  it.each(['Hold on.', 'Give me a minute.', "I'm on a call.", 'Let me think about it.'].flatMap((words) => ["I'm back.", 'Ready.', "Okay, I'm ready.", 'Go ahead.', 'So, what was it?', 'What was the question?'].map((back) => [words, back])))('"%s" "%s": it is put to them again at once, and their yes to that goes', async (words, back) => {
+    const d = await after(words!)
+    await pass(1_000)
+    expect(await say(back!)).toContain(ASKS)
+    expect([asked, devices.sends]).toEqual([[], []])
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  it.each(['Okay.', 'Yes.', 'Alright.', 'Yeah, okay.', 'Được.'])('"%s" right behind Chief\'s words is to those, and after a while it is that they are back', async (words) => {
+    const d = await after('Hold on.')
+    await pass(1_000)
+    expect(await say(words)).toBe('')
+    await pass(9_000)
+    expect(await say(words)).toContain(ASKS)
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  it.each([['No, leave it.', 1], ['Yes, do it.', 0], ['Do it.', 0], ['No.', 1]])('"%s" is the answer, and goes', async (words, call) => {
+    for (const first of ['Hold on.', 'Let me think about it.']) {
+      const d = await after(first)
+      await pass(9_000)
+      await say(words)
+      expect(decisions.get(d.id), first).toMatchObject({ call, how: 'said' })
+    }
+  })
+  it('"Leave it." may be the option of that name, or that they need longer: it is said back', async () => {
+    const d = await after('Let me think about it.')
+    await pass(9_000)
+    expect(await say('Leave it.')).toBe('Leave it, yes?')
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 1, how: 'said' })
+  })
+  it.each(['Hold it for me.', 'Keep it for now.', 'I need a bit longer.'])('"%s" is that they want more time', async (words) => {
+    const d = await after('Let me think about it.')
+    await pass(9_000)
+    expect(await say(words)).toBe("Take your time, I'm here.")
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], 'later'])
+  })
+  it('"huh?" right behind Chief\'s words has those once more', async () => {
+    await after('Hold on.')
+    await pass(1_000)
+    expect(await say('Huh?')).toBe("I'm here when you're ready.")
+  })
+  it.each([['What was it?', ASKS], ['So what was the question?', ASKS], ['What did you ask?', ASKS], ['Nãy hỏi gì vậy?', 'Lấy luôn không?']])('"Later." "%s" is of what they had put off, and may be answered then', async (words, asks) => {
+    mind = (text) => (/At most ten words/.test(text) ? '<say>[curious] Lấy luôn không?</say>' : '<say>[calm] It is fine.</say>')
+    const d = await after('Later.')
+    expect(await say(words)).toContain(asks)
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  it('and "okay" to an answer about something else is no sign of it', async () => {
+    const d = await after('Hold on.')
+    mind = () => '<say>[calm] Four came in this morning.</say>'
+    expect(await say('how many orders came in?')).toBe('Four came in this morning.')
+    await pass(9_000)
+    expect(await say('Okay.')).toBe('')
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], 'later'])
+  })
+})
+
 // Two wait. They say yes to the first, and hear "Sent! …" and the second in one clip. "Not yet." asked whether to tell the first to wait, and a
 // yes to that went to the wrong agent, while the question they had said no to stayed open (chiefTalk.e2e.ts, 2026-12-29).
 describe('what only holds back, right after "Sent!" and the next question in one clip, is to that question', () => {
