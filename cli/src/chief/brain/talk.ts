@@ -1386,7 +1386,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** It was all they said: what was begun stands. */
   const stand = (heard: string, ms?: number, unsure?: string[]): void => {
     const { turn, then } = guess!
-    guess = undefined
+    guess = short = undefined
     // What the end of the note doubts is doubted, whatever its pause said.
     Object.assign(turn, { isGuess: undefined, heard, ...(unsure?.length && { unsure }) })
     talkBegins('person', 'they spoke')
@@ -1541,8 +1541,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const last = recent()
         const isAnswering = last !== undefined && ((isHum(heard) && (last.put !== undefined || last.text.endsWith('?'))) || (last.opens !== undefined && wantsIt(heard)))
         cut()
-        // A pause cut it in the middle: what comes next belongs to it, and is heard as one with it.
-        const cutOff = short && now() - short.at < JOIN_MS && !isYesOrNo(heard) && shortOf(heard) !== 'nothing' ? short : undefined, whole = cutOff ? `${cutOff.text} ${heard}` : heard
+        // A pause cut it in the middle: what comes next belongs to it, and is heard as one with it. What stands by itself does not:
+        // "tell Docs to", "tell Shop to stop" was an order for Docs.
+        const isWhole = isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || looksLike(heard, onTable(), undefined).forRoom !== undefined
+        const cutOff = short && now() - short.at < JOIN_MS && !isWhole ? short : undefined, whole = cutOff ? `${cutOff.text} ${heard}` : heard
         short = undefined
         if (!isHum(heard) && !isNoise(heard) && stopsShort(whole) && looksLike(whole, onTable(), undefined).forRoom === undefined) {
           short = { text: whole, at: now(), ...(line.heard.unsure && { unsure: line.heard.unsure }) }
@@ -1550,7 +1552,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)
           return go(devices.end(true))
         }
-        if (isAnswering || !(isHum(heard) || isNoise(heard))) return go(answer(line.heard.id, whole, line.heard.ms, [...cutOff?.unsure ?? [], ...line.heard.unsure ?? []]))
+        if (isAnswering || !(isHum(heard) || isNoise(heard))) {
+          // Put together from two recordings it is doubted as a whole: what would be sent of it is asked first.
+          return go(answer(line.heard.id, whole, line.heard.ms, cutOff ? whole.split(/\s+/) : line.heard.unsure))
+        }
         spoke()?.()
         if (isHum(heard)) {
           heardStep({ title: `They said: ${heard}`, in: heard, code: ['they heard it, and were asked nothing: nothing is answered'] }, line.heard.ms)
