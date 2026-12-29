@@ -209,6 +209,7 @@ describe('what Chief sends', () => {
     await client.say({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
     await client.say({ id: 8, text: 'The beta is ready.' })
     await client.end()
+    await client.end(true, 'v1')
     await client.keys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
     expect(told.pop()).toEqual({ type: 'chiefKeys', ids: Array.from({ length: KEYS_MAX }, (_, i) => `a${i}`) })
     expect(told).toEqual([
@@ -216,6 +217,7 @@ describe('what Chief sends', () => {
       { type: 'chiefSay', id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true },
       { type: 'chiefSay', id: 8, text: 'The beta is ready.' },
       { type: 'chiefEnd' },
+      { type: 'chiefEnd', renews: true, answers: 'v1' },
     ])
   })
 

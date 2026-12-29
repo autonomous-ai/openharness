@@ -176,8 +176,8 @@ export function createChiefClient(dataDir: string, deps: {
       if (!taken && !adds) saying.delete(id)
       return taken
     },
-    async end(renews) {
-      await tell(dataDir, { type: 'chiefEnd', ...(renews && { renews }) })
+    async end(renews, answers) {
+      await tell(dataDir, { type: 'chiefEnd', ...(renews && { renews }), ...(answers !== undefined && { answers }) })
     },
     async volume(level) {
       const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })

@@ -249,9 +249,9 @@ export class ChiefDesk {
     return to[0] && (level ?? to[0].volume)
   }
 
-  /** Nothing is said to what was just said or touched. [renews]: it was for Chief. */
-  end(renews = false): void {
-    for (const pro of this.pros) pro.end(renews)
+  /** Nothing is said to what was just said or touched. [renews]: it was for Chief. [answers]: the note it ends. */
+  end(renews = false, answers?: string): void {
+    for (const pro of this.pros) pro.end(renews, answers)
   }
 
   /** An agent took the person's words, for [decision] where they answered one. */
@@ -881,9 +881,10 @@ export class ChiefPro {
     this.lightThinks = false
   }
 
-  /** Nothing is said to it, and the microphone opens again. [renews]: it was for Chief, and their time begins anew. */
-  end(renews = false): void {
-    if (!this.thinking) return
+  /** Nothing is said to it, and the microphone opens again. [renews]: it was for Chief, and their time begins anew. [answers]: what is ended;
+   *  a word that was made out late is answered with nothing while the light thinks about what they said after it. */
+  end(renews = false, answers?: string): void {
+    if (!this.thinking || (answers !== undefined && answers !== this.thinking.note)) return
     this.settle()
     this.listens = performance.now() + LISTEN_MS
     void this.port.send({ t: 'chief.end', ...(renews && { renews }) })

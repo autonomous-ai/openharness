@@ -1826,6 +1826,29 @@ describe('an answer to a word that was made out late', () => {
     expect(desk.say(clip({ id: 7, answers: lines.flatMap((line) => 'heard' in line ? [line.heard.id] : []).at(-1) }))).toBe(false)
   })
 
+  // "Hmm.", made out after the question that followed it: the end for the hum was taken for the question's, and its answer for nothing's.
+  it('and the end of one says nothing of the other, where it says which it ends', async () => {
+    const { desk, lines, pro } = late()
+    ends(pro)
+    pro.pro.heard('Which one is the oak?', 300)
+    const asked = lines.flatMap((line) => 'heard' in line ? [line.heard.id] : []).at(-1)!
+    pro.pro.heard('Hmm.', 1_900, undefined, [], true)
+    const hum = lines.flatMap((line) => 'heard' in line ? [line.heard.id] : []).at(-1)!
+    desk.end(false, hum)
+    expect(pro.sentOf('chief.end')).toEqual([])
+    expect(desk.say(clip({ id: 5, answers: asked }))).toBe(true)
+    await pass(100)
+    expect(said(lines)).toEqual([{ said: { id: 5, ok: true } }])
+  })
+
+  it('and the light stops thinking at the end of its own', () => {
+    const { desk, lines, pro } = late()
+    ends(pro)
+    pro.pro.heard('Which one is the oak?', 300)
+    desk.end(true, lines.flatMap((line) => 'heard' in line ? [line.heard.id] : []).at(-1)!)
+    expect(pro.sentOf('chief.end')).toEqual([{ t: 'chief.end', renews: true }])
+  })
+
   it('is said where that recording is taken back', async () => {
     const { desk, lines, pro, answers } = late()
     pro.talks = 'chief'

@@ -214,9 +214,11 @@ describe('Chief\'s messages', () => {
   it('nothing to say says whether what was heard was for Chief', () => {
     const { did, handlers } = acts()
     for (const message of [{}, { renews: true }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...message })).toBeUndefined()
-    expect(did.end.mock.calls).toEqual([[false], [true]])
-    for (const renews of ['yes', false]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', renews })).toBe(REFUSED)
-    expect(did.end).toHaveBeenCalledTimes(2)
+    expect(handle(handlers.chiefEnd, { type: 'chiefEnd', renews: true, answers: 'v1' })).toBeUndefined()
+    expect(did.end.mock.calls).toEqual([[false, undefined], [true, undefined], [true, 'v1']])
+    for (const bad of [{ renews: 'yes' }, { renews: false }, { answers: '' }, { answers: 7 }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...bad })).toBe(REFUSED)
+    expect(did.end).toHaveBeenCalledTimes(3)
+    expect(Buffer.byteLength(JSON.stringify({ type: 'chiefEnd', renews: true, answers: 'v'.repeat(64) }))).toBeLessThanOrEqual(handlers.chiefEnd.maxBytes)
   })
 
   it('Live\'s order is a Pro\'s worth of ids, each once', () => {
@@ -328,7 +330,7 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
     expect(await client.say({ id: 8, text: 'Hello.' })).toBe(false)
     await client.end()
     await client.end(true)
-    expect(did.end.mock.calls).toEqual([[false], [true]])
+    expect(did.end.mock.calls).toEqual([[false, undefined], [true, undefined]])
     await client.keys(['a2', 'a1'])
     expect(did.keys).toHaveBeenLastCalledWith(['a2', 'a1'])
     did.send.mockResolvedValue({ ok: false, reason: 'It has a question open on its screen.' })

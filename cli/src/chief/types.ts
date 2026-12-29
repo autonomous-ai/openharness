@@ -233,7 +233,7 @@ export interface Devices {
   say(clip: ChiefClip): Promise<boolean>
   /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew; else for what is left
    *  of them. */
-  end(renews?: true): Promise<void>
+  end(renews?: true, answers?: string): Promise<void>
   /** How loud Chief is on the Pro they spoke to, 1 to 10: sets [level], which is kept and holds from the next clip on, or only
    *  tells. The level that holds now; undefined with no Pro. */
   volume(level?: number): Promise<number | undefined>

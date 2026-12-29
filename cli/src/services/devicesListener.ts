@@ -1210,8 +1210,8 @@ export interface ChiefActs {
   list(rows: ChiefRow[]): void
   /** False: no Pro to say it now. Of what begins a talk that is known once it sounds. */
   say(clip: ChiefClip): boolean | Promise<boolean>
-  /** [renews]: what was heard was for Chief, and is not answered. */
-  end(renews: boolean): void
+  /** [renews]: what was heard was for Chief, and is not answered. [answers]: the note that was. */
+  end(renews: boolean, answers?: string): void
   keys(ids: string[]): void
   /** How loud Chief speaks, after [level] when there is one. Undefined: no Pro. */
   volume(level?: number): number | undefined
@@ -1270,11 +1270,11 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
       },
     },
     chiefEnd: {
-      maxBytes: 64,
+      maxBytes: 256,
       perSecond,
-      handle: ({ renews }) => {
-        if (renews !== undefined && renews !== true) return REFUSED
-        chief.end(renews === true)
+      handle: ({ renews, answers }) => {
+        if ((renews !== undefined && renews !== true) || (answers !== undefined && (typeof answers !== 'string' || answers === ''))) return REFUSED
+        chief.end(renews === true, answers)
       },
     },
     chiefKeys: {

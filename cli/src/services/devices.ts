@@ -5483,7 +5483,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         part.call('chief', () => { taken = chief.begin(clip) })
         return taken
       },
-      end: (renews) => part.call('chief', () => chief.end(renews)),
+      end: (renews, answers) => part.call('chief', () => chief.end(renews, answers)),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
       volume: (level) => {
         let now: number | undefined
