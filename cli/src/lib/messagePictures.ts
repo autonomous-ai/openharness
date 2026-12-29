@@ -102,8 +102,12 @@ export async function putPictures(paths: readonly string[], hands: PictureHands)
         left = true
         const result = await hands.paste(quoted, () => ready() && fresh())
         if (result.state === 'failed' && before === first.box) return { end: 'untouched', reason: result.reason }
-        if (enterWithheldReason(result) !== 'picture') return unknown()
-        while (ready()) {
+        // A later picture's paste refused before it went in (a slow computer misses its 250 ms): nothing of it is in the box, so
+        // it goes again after a fresh look, within its 15 s.
+        const refused = result.state === 'failed'
+        if (refused) await hands.pause()
+        else if (enterWithheldReason(result) !== 'picture') return unknown()
+        while (!refused && ready()) {
           const { box, hold, literal } = await hands.look(quoted)
           if (hold) return { end: 'question_open', left, hold }
           if (box && literal && clean && before === first.box && !box.marks.length) {
@@ -123,7 +127,7 @@ export async function putPictures(paths: readonly string[], hands: PictureHands)
         if (!allowed()) return end()
         if (!timely()) return { end: 'not_taken', left }
         // Still the first box: its path was taken out, to be pasted again.
-        if (before !== first.box) break
+        if (!refused && before !== first.box) break
       }
     }
     return { end: 'taken', marks: before.marks, clean }

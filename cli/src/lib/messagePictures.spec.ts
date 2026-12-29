@@ -549,10 +549,10 @@ describe('a message\'s pictures in its writer', () => {
     expect(p.steps).toEqual([])
   })
 
-  // The first mark in, the second picture's paste refused: what is in the box is the message's, told the left-in-box way.
+  // The first mark in, the second picture's paste refused for its 15 s: what is in the box is the message's, told the left-in-box way.
   it('a refusal after the first picture is an Enter withheld', async () => {
     const p = writing(files, 'hi', { before: (typed) => typed === `'${files[1]}'` ? terminalActionNotStarted('terminal lease refused') : undefined })
-    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_unknown_mark'))
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_not_taken'))
     expect(p.steps).toEqual([pasted[0]])
   })
 
