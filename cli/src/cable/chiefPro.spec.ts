@@ -739,16 +739,17 @@ describe('a clip on its way', () => {
     })
   })
 
-  it('a first frame that is lost each time is given up after two seconds, and the light stops thinking', async () => {
+  it('a first frame that is lost each time is given up after ten seconds, and the light stops thinking', async () => {
     const { desk, lines, noted, plug } = deskOf()
     const pro = plug()
     pro.note('Yes?')
-    pro.lostFrames = 5
+    pro.lostFrames = Infinity
     desk.say(clip({ answers: noted() }))
-    await pass(1_999)
+    await pass(9_999)
     expect(said(lines)).toEqual([])
-    await pass(1)
-    expect(pro.starts).toEqual([0, 0, 0, 0, 0])
+    await pass(2)
+    pro.lostFrames = 0
+    expect(new Set(pro.starts)).toEqual(new Set([0]))
     expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
     expect(pro.sentOf('chief.end')).toEqual([{ t: 'chief.end' }])
     expect(pro.logged[0]).toMatch(/not taken$/)
@@ -1670,6 +1671,48 @@ describe('what Chief begins a talk with counts as said', () => {
     expect(desk.begin(clip({ id: 8 }))).toBe(true)
     pro.pro.close()
     expect(desk.begin(clip({ id: 9 }))).toBe(false)
+  })
+})
+
+// A computer that had no time for the port for three seconds, or a cable that stood still: their answer was given up, and they heard nothing.
+describe('no word of the Pro on the first of a clip', () => {
+  const asked = () => {
+    const all = deskOf(), pro = all.plug()
+    pro.pro.begun()
+    pro.thinking = true
+    pro.pro.recorded(true)
+    pro.pro.heard('What waits?', 300)
+    return { ...all, pro, answers: (all.lines.find((line) => 'heard' in line) as { heard: { id: string } }).heard.id }
+  }
+  it('an answer waits for it, as they do', async () => {
+    const { desk, lines, pro, answers } = asked()
+    pro.lostFrames = Infinity
+    expect(desk.say(clip({ answers }))).toBe(true)
+    await pass(6_000)
+    expect(said(lines)).toEqual([])
+    pro.lostFrames = 0
+    await pass(1_100)
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+  })
+  it('but not for ever, and what Chief begins of its own is given up after two seconds', async () => {
+    const { desk, lines, pro, answers } = asked()
+    pro.lostFrames = Infinity
+    desk.say(clip({ answers }))
+    await pass(16_000)
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
+    const other = deskOf(), its = other.plug()
+    its.lostFrames = Infinity
+    other.desk.say(clip())
+    await pass(2_500)
+    expect(said(other.lines)).toEqual([{ said: { id: 7, ok: false } }])
+  })
+  it('is looked for once more before it is given up: in a process that stood still the clocks come before the port', async () => {
+    const { desk, lines, plug } = deskOf(), pro = plug()
+    pro.lostAcks = Infinity
+    desk.say(clip())
+    setTimeout(() => setImmediate(() => { pro.lostAcks = 0; pro.say({ t: 'chief.ack', id: 7, offset: 4_096 }) }), 2_000)
+    await pass(3_000)
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
   })
 })
 

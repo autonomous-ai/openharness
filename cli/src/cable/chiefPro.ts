@@ -26,6 +26,9 @@ const ACK_MOST_MS = 1_000
  *  speaker. One the Pro has begun goes on for as long as the Pro waits for more (NEXT_MS): given up sooner, it sits there with
  *  half a clip, says nothing else and hears nobody. */
 const STILL_MS = 2_000
+/** An answer waits longer: they wait for it, and the light thinks for a minute. A computer that is busy with something else has no time for
+ *  the port for seconds, and they heard nothing at all. */
+const ANSWER_STILL_MS = 10_000
 /** A Pro that holds no more than before is asked again this much later: its speaker still has the clip before. */
 const AGAIN_MS = 100
 /** Past a clip's own length, how long until its end is told: a chime goes first, and its last sound leaves the speaker. */
@@ -357,6 +360,8 @@ interface Clip {
   /** It is made, and not said before `go`: it answers what they may still go on with ('words'), or the Pro heard a voice as it came,
    *  which may be the room's, and what that said is not known yet ('recording'). */
   waits?: 'words' | 'recording'
+  /** So long it waits for the first word of the Pro on it. */
+  still: number
   go(): void
   /** No more of it is made: it ends with what there is. */
   hush(): void
@@ -892,7 +897,7 @@ export class ChiefPro {
     const pieces: Array<[text: string, isLast: boolean]> = []
     let begins = (_is: boolean): void => {}
     const begun = new Promise<boolean>((resolve) => { begins = resolve })
-    const mine: Clip = { begun, begins, id: clip.id, stop: new AbortController(), ends: false, isWhole: false, own,
+    const mine: Clip = { begun, begins, still: clip.answers === undefined ? STILL_MS : ANSWER_STILL_MS, id: clip.id, stop: new AbortController(), ends: false, isWhole: false, own,
       waits: clip.answers !== undefined && clip.answers === this.perhaps?.id ? 'words' : undefined, go: () => { mine.waits = undefined }, hush: () => {}, over: Promise.resolve(),
       add: (...piece) => { pieces.push(piece) }, acked: () => {}, played: () => {}, told: (ok) => {
         mine.told = () => {}
@@ -1093,14 +1098,17 @@ export class ChiefPro {
         if (!await this.port.send({ t: 'chief.say', id, answer, ...(about !== undefined && { about }), ends })) return 'not sent'
       }
       // Listening before it is written: the word on it can come before the write's own end.
-      const next = word(held ? waits : Math.min(waits, STILL_MS - (performance.now() - moved)))
+      const next = word(held ? waits : Math.min(waits, clip.still - (performance.now() - moved)))
       clip.lost = wake
       await this.port.sound(frameOf(id, from, last ? speech.length : 0, speech.pcm.subarray(from, to)))
       await next
       clip.lost = undefined
+      const isStill = (): boolean => held === from && !isHeld && !over && performance.now() - moved >= (held ? NEXT_MS : clip.still)
+      // A process that stood still runs its clocks before it reads the port: what lies there is heard first.
+      if (isStill()) await new Promise((resolve) => { setImmediate(resolve) })
       waits = held > from ? ACK_MS : Math.min(2 * waits, ACK_MOST_MS)
       if (held > from) moved = performance.now()
-      else if (!isHeld && !over && performance.now() - moved >= (held ? NEXT_MS : STILL_MS)) return 'not taken'
+      else if (isStill()) return 'not taken'
     }
     while (!over) {
       // One that came as they record a note to an agent is spoken once that has gone.
