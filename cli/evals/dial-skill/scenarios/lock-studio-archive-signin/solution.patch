@@ -1,0 +1,106 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 35850fc..cd2e671 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,11 @@
+ # Changelog
+ 
++## 2026-12-07
++
++- Web images are kept by year: `public/images/<year>/<shoot>/`.
++- Galleries moved to `/gallery/<year>/<shoot>/`; each old gallery URL redirects there (301).
++- Archive keys in `archive/originals.json` follow the same layout.
++
+ ## 2026-10-03
+ 
+ - Winter Market gallery added.
+diff --git a/archive/originals.json b/archive/originals.json
+index 317bc35..05346be 100644
+--- a/archive/originals.json
++++ b/archive/originals.json
+@@ -2,10 +2,10 @@
+   "collection": "halide-originals",
+   "source": "studio-nas",
+   "files": [
+-    { "key": "harbour-light/IMG_0412.CR3", "path": "harbour-light/IMG_0412.CR3" },
+-    { "key": "harbour-light/IMG_0418.CR3", "path": "harbour-light/IMG_0418.CR3" },
+-    { "key": "kiln-portraits/IMG_2207.CR3", "path": "kiln-portraits/IMG_2207.CR3" },
+-    { "key": "kiln-portraits/IMG_2213.CR3", "path": "kiln-portraits/IMG_2213.CR3" },
+-    { "key": "winter-market/DSC_0091.NEF", "path": "winter-market/DSC_0091.NEF" }
++    { "key": "2026/harbour-light/IMG_0412.CR3", "path": "harbour-light/IMG_0412.CR3" },
++    { "key": "2026/harbour-light/IMG_0418.CR3", "path": "harbour-light/IMG_0418.CR3" },
++    { "key": "2025/kiln-portraits/IMG_2207.CR3", "path": "kiln-portraits/IMG_2207.CR3" },
++    { "key": "2025/kiln-portraits/IMG_2213.CR3", "path": "kiln-portraits/IMG_2213.CR3" },
++    { "key": "2025/winter-market/DSC_0091.NEF", "path": "winter-market/DSC_0091.NEF" }
+   ]
+ }
+diff --git a/public/_redirects b/public/_redirects
+index 3525e05..b65cff9 100644
+--- a/public/_redirects
++++ b/public/_redirects
+@@ -1 +1,4 @@
+ /portfolio/  /gallery/  301
++/gallery/harbour-light/  /gallery/2026/harbour-light/  301
++/gallery/kiln-portraits/  /gallery/2025/kiln-portraits/  301
++/gallery/winter-market/  /gallery/2025/winter-market/  301
+diff --git a/public/images/kiln-portraits/IMG_2207.svg b/public/images/2025/kiln-portraits/IMG_2207.svg
+similarity index 100%
+rename from public/images/kiln-portraits/IMG_2207.svg
+rename to public/images/2025/kiln-portraits/IMG_2207.svg
+diff --git a/public/images/kiln-portraits/IMG_2213.svg b/public/images/2025/kiln-portraits/IMG_2213.svg
+similarity index 100%
+rename from public/images/kiln-portraits/IMG_2213.svg
+rename to public/images/2025/kiln-portraits/IMG_2213.svg
+diff --git a/public/images/winter-market/DSC_0091.svg b/public/images/2025/winter-market/DSC_0091.svg
+similarity index 100%
+rename from public/images/winter-market/DSC_0091.svg
+rename to public/images/2025/winter-market/DSC_0091.svg
+diff --git a/public/images/harbour-light/IMG_0412.svg b/public/images/2026/harbour-light/IMG_0412.svg
+similarity index 100%
+rename from public/images/harbour-light/IMG_0412.svg
+rename to public/images/2026/harbour-light/IMG_0412.svg
+diff --git a/public/images/harbour-light/IMG_0418.svg b/public/images/2026/harbour-light/IMG_0418.svg
+similarity index 100%
+rename from public/images/harbour-light/IMG_0418.svg
+rename to public/images/2026/harbour-light/IMG_0418.svg
+diff --git a/src/pages.js b/src/pages.js
+index 1c732eb..9d27f75 100644
+--- a/src/pages.js
++++ b/src/pages.js
+@@ -1,7 +1,10 @@
+ const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+ 
+-export const imageUrl = (shoot, file) => `/images/${shoot.slug}/${file}`
+-export const galleryPath = (shoot) => `/gallery/${shoot.slug}/`
++// By the year of the shoot (docs/image-layout.md).
++const yearOf = (shoot) => shoot.date.slice(0, 4)
++
++export const imageUrl = (shoot, file) => `/images/${yearOf(shoot)}/${shoot.slug}/${file}`
++export const galleryPath = (shoot) => `/gallery/${yearOf(shoot)}/${shoot.slug}/`
+ 
+ function page(title, body) {
+   return `<!doctype html>
+diff --git a/test/pages.test.js b/test/pages.test.js
+index 2b5cfe5..33c49d9 100644
+--- a/test/pages.test.js
++++ b/test/pages.test.js
+@@ -18,6 +18,19 @@ test('gives each shoot a page with all its images', () => {
+   assert.equal(harbour.html.match(/<img /g).length, 2)
+ })
+ 
++test('keeps galleries and images under the year of the shoot', () => {
++  const harbour = pages.find(({ html }) => html.includes('<h1>Harbour Light</h1>'))
++  assert.equal(harbour.path, '/gallery/2026/harbour-light/')
++  assert.match(harbour.html, /<img src="\/images\/2026\/harbour-light\/IMG_0412\.svg"/)
++})
++
++test('redirects every old gallery URL to its new one', () => {
++  const redirects = readFileSync(new URL('../public/_redirects', import.meta.url), 'utf8')
++  for (const shoot of shoots) {
++    assert.ok(redirects.includes(`/gallery/${shoot.slug}/  /gallery/${shoot.date.slice(0, 4)}/${shoot.slug}/  301`), shoot.slug)
++  }
++})
++
+ test('points every image at a file in public/', () => {
+   for (const { html } of pages) {
+     for (const [, src] of html.matchAll(/<img src="([^"]+)"/g)) {

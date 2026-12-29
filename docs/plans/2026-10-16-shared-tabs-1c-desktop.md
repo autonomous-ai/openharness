@@ -1644,7 +1644,7 @@ menu holds Invite People…, Stop Sharing Tab and Move here in that order, and t
 
 - [ ] **Step 2: Run to fail**
 
-Run: `cd desktop && flutter test test/native_toolbar_sync_test.dart test/desktop_workspace_tab_test.dart test/linux_menu_bar_test.dart && tool/check_swarm_titlebar.sh`
+Run: `cd desktop && flutter test test/native_toolbar_sync_test.dart test/desktop_workspace_tab_test.dart test/linux_menu_bar_test.dart && tool/check_native_window.sh`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement**

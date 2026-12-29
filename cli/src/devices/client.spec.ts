@@ -356,6 +356,14 @@ describe('harness hardware watch', () => {
     ])
     await stillRunning(run)
   })
+  it('the watch line never carries screen', async () => {
+    const run = watch()
+    await opened(run.socket)
+    connected(run.socket, ['dial-watch'])
+    dial(run.socket, { attached: true, id: 'usb-1', fw: '0.0.95', settings: { muted: false, voiceLang: 'vi', screen: 'inbox' }, notify: 'you' })
+    expect(run.printed).toEqual(['{"attached":true,"fw":"0.0.95","muted":false,"voiceLang":"vi","notify":"you"}'])
+    await stillRunning(run)
+  })
   it('without an id, settings or a voiceLang on the pattern the line is as before', async () => {
     const run = watch()
     await opened(run.socket)
@@ -409,6 +417,12 @@ describe('harness hardware watch', () => {
   it('anything else is its usage and exit 1', async () => {
     const run = watch({}, ['now'])
     expect(await run.done).toBe(1)
+    expect(run.printed).toEqual([DEVICES_USAGE])
+    expect(run.connect).not.toHaveBeenCalled()
+  })
+  it.each(['--help', '-h'])('%s after another word is its usage and exit 0, and watches nothing (#5974)', async (help) => {
+    const run = watch({}, ['--json', help])
+    expect(await run.done).toBe(0)
     expect(run.printed).toEqual([DEVICES_USAGE])
     expect(run.connect).not.toHaveBeenCalled()
   })
@@ -1672,6 +1686,17 @@ describe('harness hardware watch: Voice language', () => {
     closed.socket.emit('close', 1006, '')
     expect(await closed.done).toBe(3)
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('harness hardware watch: no Screen', () => {
+  it("an older Device app's screen line sends nothing", async () => {
+    const run = await attached()
+    run.stdin.emit('data', '{"screen":"inbox"}\n')
+    expect(settings(run)).toEqual([])
+    expect(run.errors).toEqual([])
+    expect(run.printed).toEqual([USB_LINE])
+    await stillRunning(run)
   })
 })
 

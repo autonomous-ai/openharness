@@ -2,7 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/dsh_catalog.dart';
 import 'package:harness/core/models.dart';
-import 'package:harness/widgets/pane_grid.dart';
+import 'package:harness/widgets/pane_name.dart';
 
 void main() {
   const catalog = [
@@ -32,7 +32,12 @@ void main() {
       viewer: true,
       viewerUse: 'autonomous/blank-viewer',
     ),
-    DshEntry(id: 'autonomous/blank-viewer', name: '  ', engine: '', kind: 'viewer'),
+    DshEntry(
+      id: 'autonomous/blank-viewer',
+      name: '  ',
+      engine: '',
+      kind: 'viewer',
+    ),
   ];
   Agent agent({String? dsh, String? dshName, String? viewerName}) => Agent(
     id: 'a1',

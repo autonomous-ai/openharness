@@ -15,8 +15,11 @@ import type { AgentEngine } from './types.js'
 export interface FolderTrust {
   /** Whether the engine already trusts `path`. */
   trusts(path: string): boolean
-  /** Record trust in `path`: never removes anything, and leaves a file it cannot safely extend alone. */
+  /** Record trust in `path`: never removes anything, and leaves a file it cannot safely extend alone. The folder's other
+   *  question, the MCP servers it inherits, is answered with it. */
   record(path: string): 'trusted' | 'already' | 'skipped'
+  /** The trust alone, for a folder whose other question the person has met already. */
+  recordTrust(path: string): 'trusted' | 'already' | 'skipped'
 }
 
 /**
@@ -32,11 +35,13 @@ export function folderTrust(engine: AgentEngine, profile?: string | null, enviro
   const file = (): string => join(home(), trust.file)
   // Windows: a network or device home counts as no trust file. Opening it could start an outbound connection.
   const network = (): boolean => homeIsNetworkOrDevice(home())
+  const recordTrust: FolderTrust['recordTrust'] = (path) => network() ? 'skipped' : recordTrustIn(trust, file(), path)
   return {
     trusts: (path) => !network() && trustsIn(trust, file(), path),
+    recordTrust,
     record: (path) => {
       if (network()) return 'skipped'
-      const recorded = recordTrustIn(trust, file(), path)
+      const recorded = recordTrust(path)
       // The folder's other question, asked as the engine starts there: the MCP servers it inherits from above. A folder
       // Harness trusts for its agent is one whose questions are Harness's, so it is answered here too, by its default.
       const mcp = contract.inheritedMcp

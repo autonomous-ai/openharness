@@ -111,6 +111,9 @@ class BrowserTerminalP2pLink implements TerminalP2pLink {
   TerminalP2pTransport? get transport => _ready ? _transport : null;
 
   @override
+  bool get answersProbe => false;
+
+  @override
   void start() {
     if (_starting || _pc != null || _finished) return;
     _starting = true;
@@ -149,7 +152,8 @@ class BrowserTerminalP2pLink implements TerminalP2pLink {
   RTCConfiguration _configuration() {
     final turn = policy.turn;
     final servers = <RTCIceServer>[
-      if (policy.stunUrls.isNotEmpty) RTCIceServer(urls: _urls(policy.stunUrls)),
+      if (policy.stunUrls.isNotEmpty)
+        RTCIceServer(urls: _urls(policy.stunUrls)),
       if (turn != null)
         RTCIceServer(
           urls: _urls(turn.urls),

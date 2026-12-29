@@ -521,7 +521,15 @@ void main() {
           'Saved work',
         );
         await tester.pump();
-        expect(find.textContaining('Stopped'), findsNothing);
+        // Its row says Saved, and its preview the state's own word (#6169).
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('swarm-search-preview')),
+            matching: find.textContaining('Stopped'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Stopped'), findsOneWidget);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pump();
         expect(connection.types, ['agent_resume']);

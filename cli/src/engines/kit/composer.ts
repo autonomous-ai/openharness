@@ -55,9 +55,3 @@ export function rowBackgrounds(raw: readonly string[]): (string | null)[] {
     return first === undefined ? bg : first
   })
 }
-
-/** The word being typed at the end of a draft, where a `/command` or an `@mention` opens its popup. */
-export function typedToken(draft: string): string {
-  return draft.split(/\s/).at(-1) ?? ''
-}
-

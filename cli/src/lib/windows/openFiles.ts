@@ -9,7 +9,7 @@
  */
 import { execFile } from 'node:child_process'
 import { ptyHostBinary } from '../ptyHost/launch.js'
-import { patientExec } from '../patientExec.js'
+import { exitZeroOutput, patientExec } from '../patientExec.js'
 import type { WindowsProcessRowsOptions, WindowsPsRun } from './processTable.js'
 import { windowsStartTime } from './treeKill.js'
 
@@ -80,9 +80,11 @@ export function windowsOpenFiles(
   return new Promise((resolve) => {
     try {
       run(binary, args, { timeout: WINDOWS_FILES_TIMEOUT_MS, maxBuffer: WINDOWS_FILES_MAX_BUFFER, windowsHide: true }, (error, stdout) => {
-        // A killed or failed run may have printed part of its rows: what it left out would read as "nothing open".
-        if (error) { resolve(null); return }
-        try { resolve(windowsOpenFilesRows(JSON.parse(stdout), asked)) } catch { resolve(null) }
+        // A killed or failed run may have printed part of its rows: what it left out would read as "nothing open". One that
+        // exited 0 while another process holds its output (#5749) printed one JSON document, which one cut short never parses.
+        const answer = exitZeroOutput(error, stdout)
+        if (answer === null) { resolve(null); return }
+        try { resolve(windowsOpenFilesRows(JSON.parse(answer), asked)) } catch { resolve(null) }
       })
     } catch {
       resolve(null)

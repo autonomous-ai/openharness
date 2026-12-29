@@ -11,6 +11,7 @@ import 'package:harness/bootstrap/setup_progress.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/engine_availability.dart';
 import 'package:harness/core/harness_home.dart';
+import 'package:harness/core/home_dir.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/state/app_state.dart';
@@ -561,6 +562,32 @@ void main() {
         },
       );
     }
+
+    test(
+      'a download runs in the test home, never the real one (#5923)',
+      skip: Platform.isWindows
+          ? 'the downloads are POSIX shell recipes'
+          : false,
+      () async {
+        final dir = Directory.systemTemp.createTempSync('prefetch-home-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        // Stands in for the shell: it says which HOME it runs in and downloads nothing.
+        final shell = File('${dir.path}/shell')
+          ..writeAsStringSync(
+            '#!/bin/sh\nprintf %s "\$HOME" > \'${dir.path}/home\'\n',
+          );
+        await Process.run('chmod', ['755', shell.path]);
+        final prefetch = AgentPrefetch(
+          skip: () => false,
+          installed: (_) => false,
+          managedNode: () => null,
+          nodeWait: Duration.zero,
+          shell: shell.path,
+        )..start();
+        await prefetch.everything;
+        expect(File('${dir.path}/home').readAsStringSync(), homeDir());
+      },
+    );
 
     test('starts nothing on a computer that already has an agent', () {
       var started = false;

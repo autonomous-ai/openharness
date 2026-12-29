@@ -1,0 +1,18 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                                                                    
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                                          
+                                                                                                    
+[39m[49m  [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+[39m[48;2;51;51;51m                                                                                                    
+  [1mUpdate available[0;2m[48;2;51;51;51m · 0.178.0 → 0.179.0[0m[48;2;51;51;51m                                                              
+  [2mRelease notes: [4m]8;;https://github.com/openai/codex/releases/latest\https://github.com/openai/codex/releases/latest[0m[48;2;51;51;51m]8;;\                                    
+                                                                                                    
+[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Update now (runs `npm install -g @openai/codex`)                                               
+[0m[48;2;51;51;51m  2. Skip                                                                                           
+  3. Skip until next version                                                                        
+                                                                                                    
+  [1m[38;2;245;245;245menter[0;2m[48;2;51;51;51m continue · [0;1m[38;2;245;245;245m[48;2;51;51;51mesc[0;2m[48;2;51;51;51m skip[0m[48;2;51;51;51m                                                                         
+                                                                                                    

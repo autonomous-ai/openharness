@@ -53,14 +53,14 @@ uint32_t ht_utf8_next(const char **p)
     return c;
 }
 
-// Does the Pro's text path draw this code point as itself? Latin-1, typographic punctuation (aliased to ASCII by
-// pro_canvas.c), the Vietnamese letters and the marks in the face's extras table. With a face, nothing else is kept
+// Does the Pro's text path draw this code point as itself? Latin-1, typographic punctuation (the face's own glyph when
+// its extras table has it, else aliased to ASCII by pro_canvas.c), the Vietnamese letters and the marks in the face's extras table. With a face, nothing else is kept
 // (it would draw '?'). With no face, the five marks below keep their UTF-8 through normalization as they always have.
 static bool native_glyph(uint32_t cp, const struct ht_pro_font *face)
 {
+    if (ht_pro_vietnamese_index(cp) >= 0) return true;   // before the extras search: Vietnamese text is common, its letters never extras
     if (ht_pro_can_draw(face, cp)) return true;   // the face carries this mark
     if (cp < 32 || (cp >= 127 && cp < 160)) return false;
-    if (ht_pro_vietnamese_index(cp) >= 0) return true;
     if (!face && (cp == 0x2713 || cp == 0x2717 || cp == 0x2192 || cp == 0x2197 || cp == 0xe000)) return true;
     cp = punctuation_alias(cp);
     return cp >= 32 && cp <= 255;
@@ -175,7 +175,7 @@ static ht_rect_t united(ht_rect_t a, ht_rect_t b)
 // narrower portrait. Keep that outline instead of inflating it to one large
 // rectangle. One pair of half-pixel x coordinates per two display rows, on the stack.
 //
-// They hold x/2, which reaches 360 on this glass: wider than a byte. A byte here once wrapped the right edge of
+// They hold x/2, which reaches HT_WIDTH/2: wider than a byte. A byte here once wrapped the right edge of
 // any damage band past x=510 to a small number, so the right of the screen never repainted (no crash, nothing
 // in the logs).
 typedef uint16_t damage_coord_t;
@@ -255,8 +255,8 @@ void ht_damage(const ht_scene_t *a, const ht_scene_t *b, ht_damage_t *d)
     }
     if (reshape) {
         rows = &row_storage;
-        // Not memset for `left`: it writes one BYTE, so a 16-bit sentinel of 360 would be seeded as
-        // 0x6868. The sentinel is "no damage on this row", recognised by left >= right below.
+        // Not memset for `left`: it writes one BYTE, so the 16-bit sentinel HT_WIDTH/2 would be seeded as its low
+        // byte, twice. The sentinel is "no damage on this row", recognised by left >= right below.
         for (int y = 0; y < HT_HEIGHT / 2; y++) rows->left[y] = (damage_coord_t)(HT_WIDTH / 2);
         memset(rows->right, 0, sizeof rows->right);
     }

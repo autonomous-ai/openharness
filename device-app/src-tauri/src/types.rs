@@ -174,6 +174,9 @@ pub enum MenuAction {
     NotifyFull,
     NotifyYou,
     Voice(VoiceLang),
+    /// Turns the login item on, and off.
+    LoginOn,
+    LoginOff,
     Update,
     OpenHarness,
     About,
@@ -219,6 +222,8 @@ pub struct AppState {
     pub dial: Option<DialStatus>,
     pub signed_in: Option<bool>,
     pub desktop_installed: bool,
+    /// The system starts the app at login, as it last said.
+    pub starts_at_login: bool,
     pub saved: Saved,
     pub app_update: AppUpdate,
     /// What `harness --version` printed, for the About panel.
@@ -236,11 +241,13 @@ pub enum LoginEvent {
 
 /// What happened. WatchExit(None): it was killed. UpdateChecked(Some): a strictly newer release.
 /// UpdateDownloaded: that release is downloaded and its signature checked; nothing is replaced yet. InstallStep:
-/// `'static`, so only the step table's fixed copy can be one, never a line of the script's.
+/// `'static`, so only the step table's fixed copy can be one, never a line of the script's. PointerOver: over the tray
+/// icon, so the menu may open next. StartsAtLogin: what the system says of the login item, or why it could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Tick { now: u64, desktop_running: bool },
     MenuOpened { now: u64, desktop_installed: bool },
+    PointerOver,
     Cli(bool),
     WatchLine(DialStatus),
     WatchExit(Option<i32>),
@@ -251,6 +258,7 @@ pub enum Event {
     CliVersion(Option<String>),
     Login(LoginEvent),
     LoginItem(bool),
+    StartsAtLogin(Result<bool, String>),
     Menu(MenuAction),
     Act(Action),
     WindowClosed,
@@ -282,6 +290,9 @@ pub enum Effect {
     OpenUrl(String),
     OpenDesktop,
     RegisterLoginItem,
+    ReadLoginItem,
+    /// `true` turns it on.
+    SetLoginItem(bool),
     Save(Saved),
     Log(String),
     CheckUpdate,
@@ -625,9 +636,10 @@ mod tests {
             updater["endpoints"],
             json!(["https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/device/metadata.json"])
         );
-        // So no `dangerous…` key lets plain http or a bad certificate through.
+        // So no `dangerous…` key lets plain http or a bad certificate through; `windows` holds the install mode alone
+        // (packaging.rs).
         for key in updater.keys() {
-            assert!(["endpoints", "pubkey", "requireSignedVersion"].contains(&key.as_str()), "{key}");
+            assert!(["endpoints", "pubkey", "requireSignedVersion", "windows"].contains(&key.as_str()), "{key}");
         }
         // The manifest is not signed: without it, a manifest that pairs a new version with an older release's
         // signed archive installs that older release.

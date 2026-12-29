@@ -1,0 +1,14 @@
+{
+  "name": "osierknoll-weekly-digest",
+  "version": "1.4.0",
+  "private": true,
+  "description": "The weekly team digest, sent through Mailquay",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "digest:preview": "node --env-file=.env scripts/digest-preview.js"
+  },
+  "engines": {
+    "node": ">=20.6"
+  }
+}

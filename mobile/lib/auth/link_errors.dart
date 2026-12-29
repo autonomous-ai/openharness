@@ -20,26 +20,24 @@ String humanizeLinkError(String code, String machineId, {DateTime? retryAt}) {
   }
   return switch (code) {
     'NO_REMOTE_PASSWORD' =>
-      '$machineId has no phone password yet. Set one there (in Harness: Machines, then '
+      '$machineId has no phone password yet. Set one there (in Tim: Machines, then '
           'Password; on a server: `harness remote-password set`), then try again.',
     'BAD_INTENT' =>
       'The connection request was malformed — this usually means a version mismatch. '
-          'Update Harness on the computer and on this phone, then try again.',
+          'Update Harness on the computer and Tim on this phone, then try again.',
     'WRONG_PASSWORD' =>
-      'That password is wrong. It is the one set on $machineId (in Harness: Machines, then '
+      'That password is wrong. It is the one set on $machineId (in Tim: Machines, then '
           'Password; on a server: `harness remote-password set`).',
     'BUSY' =>
       'Machine $machineId is already handling another link attempt. Wait a moment and try again.',
     'TIMEOUT' =>
-      "$machineId didn't respond in time. Make sure Harness is running there (the app, or "
+      "$machineId didn't respond in time. Make sure Tim is running there (or "
           '`harness start` on a server) and it is online, then try again.',
-    'SEND_FAILED' =>
-      'Could not reach the relay to start linking. Check your network connection and try again.',
-    'DERIVE_FAILED' =>
-      'Could not process the password locally. Try again; if it persists, restart the app and retry.',
+    'SEND_FAILED' => 'Could not reach the relay to start linking. Check your network connection and try again.',
+    'DERIVE_FAILED' => 'Could not process the password locally. Try again; if it persists, restart the app and retry.',
     'SELECT_FAILED' =>
-      "Could not find $machineId, or it isn't reachable right now. Check that Harness is "
-          'running there (the app, or `harness start` on a server).',
+      "Could not find $machineId, or it isn't reachable right now. Check that Tim is "
+          'running there (or `harness start` on a server).',
     'PAIR_FAILED' =>
       "Linking failed on $machineId's side. Try again; if it persists, check its status there "
           'with `harness status`.',

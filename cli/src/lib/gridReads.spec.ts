@@ -77,11 +77,12 @@ const reads = (gridId: string, path = OVERVIEW): number => seen.filter((r) => r.
 const section = (sections: GridSection[], name: string): GridSection => sections.find((s) => s.name === name)!
 const ids = (s: GridSection): string[] => s.models.map((m) => m.id)
 
-/** Ask as a picker does, then let every read it started land, then ask again for what they produced. */
+/** Ask as a picker does, then let every read it started land, then ask again for what they produced: on the same
+ *  clock, so nothing is due and the second ask reads nothing. */
 async function look(own: string | null = OWN): Promise<GridSection[]> {
   await listAllGridModels(own)
   await service.settled()
-  return listAllGridModels(own, { refresh: false })
+  return listAllGridModels(own)
 }
 
 /** Move the clock past every memo a read could be sitting in. */
@@ -397,7 +398,7 @@ describe('the picture', () => {
     expect(first).toMatchObject({ state: 'unknown', models: [], lastKnownAge: null })
 
     await service.settled()
-    expect(section(await listAllGridModels(OWN, { refresh: false }), OWN)).toMatchObject({ state: 'awake', models: [{ id: 'small-q4', node: 'mac' }] })
+    expect(section(await listAllGridModels(OWN), OWN)).toMatchObject({ state: 'awake', models: [{ id: 'small-q4', node: 'mac' }] })
     await vi.waitFor(() => expect(changed).toEqual([1]))
   })
 
@@ -411,7 +412,7 @@ describe('the picture', () => {
     // The first answer is the persisted picture; the read it started lands behind it.
     expect(ids(section(await listAllGridModels(OWN), TEAM))).toEqual(['big-model'])
     await service.settled()
-    expect(section(await listAllGridModels(OWN, { refresh: false }), TEAM).state).toBe('asleep')
+    expect(section(await listAllGridModels(OWN), TEAM).state).toBe('asleep')
   })
 })
 
@@ -439,7 +440,7 @@ describe('this computer\'s own models while a grid is not awake (servedHere)', (
     await ownAwakeThenAsleep([node('mac', ['small-q4']), node('studio', ['big-model'])])
     removeRecord(OWN_ID, 'remote.json')
 
-    expect(ids(section(await listAllGridModels(OWN, { refresh: false }), OWN))).toEqual(['big-model'])
+    expect(ids(section(await listAllGridModels(OWN), OWN))).toEqual(['big-model'])
   })
 
   it('takes it out at once when its process died, and while the grid is awake too', async () => {
@@ -459,7 +460,7 @@ describe('this computer\'s own models while a grid is not awake (servedHere)', (
     await ownAwakeThenAsleep([node('mac', ['small-q4']), node('studio', ['small-q4'])])
     removeRecord(OWN_ID, 'remote.json')
 
-    expect(section(await listAllGridModels(OWN, { refresh: false }), OWN).models).toEqual([{ id: 'Small-Q4', node: 'studio' }])
+    expect(section(await listAllGridModels(OWN), OWN).models).toEqual([{ id: 'Small-Q4', node: 'studio' }])
   })
 
   it.each<[string, () => Promise<void>]>([
@@ -511,7 +512,7 @@ describe('this computer\'s own models while a grid is not awake (servedHere)', (
     }],
   ])('removes nothing for %s', async (_name, arrange) => {
     await arrange()
-    expect(ids(section(await listAllGridModels(OWN, { refresh: false }), TEAM)).map((id) => id.toLowerCase())).toEqual(['small-q4'])
+    expect(ids(section(await listAllGridModels(OWN), TEAM)).map((id) => id.toLowerCase())).toEqual(['small-q4'])
   })
 })
 

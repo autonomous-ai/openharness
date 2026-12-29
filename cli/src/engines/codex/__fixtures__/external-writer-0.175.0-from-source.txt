@@ -1,0 +1,18 @@
+  >_ OpenAI Codex (v0.175.0)
+     <tmp>/work
+
+  Tip: Use the desktop app. Run codex app to open it. It installs automatically if needed.
+
+
+› Say done.
+
+
+• Done.
+
+  Worked for 6s • 18:40
+
+
+  🔒   This conversation is open in another app                                          r to retry
+      Close it there and press R to continue here.
+
+   r retry   f fork   ←/esc command center   ⌃c/q exit   ⌃t transcript

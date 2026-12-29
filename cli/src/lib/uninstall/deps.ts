@@ -1,9 +1,9 @@
 /** This computer's side of `harness uninstall` (command.ts): every module it needs, loaded only when it runs. */
 import { existsSync, readFileSync, rmSync, writeSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { env } from '../../config/env.js'
 import { HARNESS_ENTRIES, harnessPath, harnessRoot, harnessRoots, legacyHarnessHome } from '../../config/harnessHome.js'
+import { accountHome } from '../accountHome.js'
 import { openDaemon, whereFor } from '../../agentClient/daemon.js'
 import { readBridge, removeBridge } from '../../homeMove/bridge.js'
 import { moveLockPath } from '../../homeMove/lock.js'
@@ -41,7 +41,7 @@ function line(fd: 1 | 2, text: string): void {
 }
 
 export async function uninstallDeps(options: { tildify: (path: string) => string; ask: (question: string) => Promise<string> }): Promise<UninstallDeps> {
-  const home = homedir()
+  const home = accountHome()
   // config/harnessHome.ts: Harness's roots, which no setting moves.
   const roots = harnessRoots(home)
   const binDir = harnessPath('bin', home)

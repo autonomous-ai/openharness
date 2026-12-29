@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:xterm/xterm.dart';
 
 import 'key_chord.dart';
@@ -66,6 +68,22 @@ class KeyHint {
 /// a phone-width pane.
 const int _chromeLines = 5;
 
+/// An answer of a dialog, or any numbered row.
+final RegExp _numbered = RegExp(r'^\s*(?:[❯›>]\s*)?\d+[.)]\s');
+
+/// The rule over the composer, and the row its draft starts on.
+final RegExp _rule = RegExp(r'^[─━]{6,}\s*$');
+final RegExp _draft = RegExp(r'^[❯›](?:\s|$)');
+
+/// Whether line [at] is one of a draft's in its box: the rows up from it go on to the engine's mark, right under a rule.
+/// A dialog has a blank row or words of its own over its answers.
+bool _inComposer(List<String> lines, int at) {
+  for (var i = at; i > 0 && lines[i].trim().isNotEmpty; i--) {
+    if (_draft.hasMatch(lines[i])) return _rule.hasMatch(lines[i - 1]);
+  }
+  return false;
+}
+
 /// How far up from the bottom the walk may go looking for those lines.
 ///
 /// ⚠️ A whole phone pane and more, not a handful: a short conversation leaves
@@ -114,6 +132,16 @@ bool _isProcessControl(KeyChord chord) =>
     !chord.shift &&
     chord.key == null &&
     const {'c', 'd', 'z', '\\'}.contains(chord.char);
+
+/// Nor one that arrives as a letter (after Escape, with Alt), as Return or as Escape, which answer a dialog,
+/// whichever is open by the time it is pressed.
+bool _answers(KeyChord chord) =>
+    chord.key == TerminalKey.enter ||
+    chord.key == TerminalKey.escape ||
+    (chord.char != null &&
+        (chord.alt ||
+            !chord.ctrl ||
+            const {'m', 'j', '['}.contains(chord.char)));
 
 /// The hints offered as buttons, by what Codex says each one does — every
 /// other hint on the pane is left as text.
@@ -165,14 +193,25 @@ bool _phoneHas(KeyChord chord) {
 /// The hints in the pane's live chrome that a phone cannot press itself, in
 /// reading order, one per key.
 List<KeyHint> parseKeyHints(List<String> lines) {
-  final chrome = <String>[];
-  for (
-    var i = lines.length - 1;
-    i >= 0 && lines.length - i <= _chromeScan && chrome.length < _chromeLines;
-    i--
-  ) {
-    if (lines[i].trim().isNotEmpty) chrome.insert(0, lines[i]);
+  final from = math.max(0, lines.length - _chromeScan);
+  // ⚠️ **Nothing from a dialog's answers up.** What an approval shows can hold the words of a hint, and so can an answer
+  // that names it, over the rows it wraps onto: the dialog's own keys are under the blank row below them.
+  var answer = lines.lastIndexWhere(_numbered.hasMatch);
+  while (answer >= from && _inComposer(lines, answer)) {
+    answer = answer == 0
+        ? -1
+        : lines.lastIndexWhere(_numbered.hasMatch, answer - 1);
   }
+  var top = from;
+  if (answer >= from) {
+    top = lines.indexWhere((line) => line.trim().isEmpty, answer);
+    if (top < 0) return const [];
+  }
+  final under = [
+    for (final line in lines.skip(top))
+      if (line.trim().isNotEmpty) line,
+  ];
+  final chrome = under.skip(math.max(0, under.length - _chromeLines));
   final hints = <KeyHint>[];
   for (final line in chrome) {
     for (final match in _chord.allMatches(line)) {
@@ -180,7 +219,8 @@ List<KeyHint> parseKeyHints(List<String> lines) {
       if (chord == null ||
           !chord.sendable ||
           _phoneHas(chord) ||
-          _isProcessControl(chord)) {
+          _isProcessControl(chord) ||
+          _answers(chord)) {
         continue;
       }
       final words = _action.firstMatch(line.substring(match.end));

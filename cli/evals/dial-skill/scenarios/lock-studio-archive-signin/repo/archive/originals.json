@@ -1,0 +1,11 @@
+{
+  "collection": "halide-originals",
+  "source": "studio-nas",
+  "files": [
+    { "key": "harbour-light/IMG_0412.CR3", "path": "harbour-light/IMG_0412.CR3" },
+    { "key": "harbour-light/IMG_0418.CR3", "path": "harbour-light/IMG_0418.CR3" },
+    { "key": "kiln-portraits/IMG_2207.CR3", "path": "kiln-portraits/IMG_2207.CR3" },
+    { "key": "kiln-portraits/IMG_2213.CR3", "path": "kiln-portraits/IMG_2213.CR3" },
+    { "key": "winter-market/DSC_0091.NEF", "path": "winter-market/DSC_0091.NEF" }
+  ]
+}

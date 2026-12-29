@@ -1,0 +1,10 @@
+--- a/scripts/export-season.js
++++ b/scripts/export-season.js
+@@ -18,6 +18,7 @@
+   ['id', (p) => p.id],
+   ['name', (p) => p.name],
+   ['age_group', (p) => p.ageGroup],
++  ['kit_size', (p) => p.kitSize],
+   ['team', (p) => p.team],
+   ['paid', (p) => (p.paid ? 'yes' : 'no')],
+ ]

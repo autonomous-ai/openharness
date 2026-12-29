@@ -11,7 +11,7 @@
  *     loop for the length of the query — so the busy timeout is kept short: a contended read returns
  *     `transient` and the caller polls again next tick, exactly as a locked CLI read did before. The core
  *     runs it on its read threads instead (`sqliteThread.ts`, #1906), never on its own.
- *  2. The `sqlite3` CLI — for a daemon on a Node without the binding (`engines.node >= 20`). Same
+ *  2. The `sqlite3` CLI — for a daemon on a Node without the binding. Same
  *     invocation the readers always used, plus a hard timeout: a CLI that never answers used to hold
  *     the caller (and, at boot, the whole daemon) forever.
  *
@@ -23,7 +23,7 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { builtinSqlite, idleWalStore, readBuiltin } from './sqliteBuiltin.js'
+import { builtinSqlite, idleWalStore, readBuiltin, type DatabaseConstructor } from './sqliteBuiltin.js'
 import { offThreadSqliteActive, readOffThread } from './sqliteThread.js'
 
 export { idleWalStore }
@@ -40,15 +40,18 @@ export interface SqliteReadOptions {
   timeoutMs?: number
   /** Cap on the rows a read off the caller's thread returns: the CLI's stdout, or the read thread's reply. */
   maxBuffer?: number
+  /**
+   * The longest string or blob the statement may load, SQLite's `limits.length`; unset, SQLite's default. Only the
+   * native store pool asks one (#5291). The CLI and Node 22's binding cannot enforce it, so the pool asks
+   * [sqliteValueLimit] before it trusts one (#5328).
+   */
+  maxValueBytes?: number
 }
 
 export type SqliteReadResult =
   | { ok: true; rows: SqliteRow[]; via: 'builtin' | 'cli' }
   /** `missing`: no way to read SQLite on this machine. `transient`: locked, mid-write, unreadable — retry. */
   | { ok: false; reason: 'missing' | 'transient'; error?: Error }
-
-/** The engines that keep a conversation in a store; here, not beside the binding, for the handoff. */
-export { STORE_ENGINES as SQLITE_BACKED_ENGINES } from '../engines/otherEngines.js'
 
 const DEFAULT_BUSY_TIMEOUT_MS = 250
 const DEFAULT_TIMEOUT_MS = 5_000
@@ -123,6 +126,39 @@ async function readCli(
   }
 }
 
+// ---- value limit --------------------------------------------------------------------------------
+
+const valueLimits = new Map<DatabaseConstructor, boolean>()
+let saidNoValueLimit = false
+
+/**
+ * Whether a read here enforces [SqliteReadOptions.maxValueBytes]: only `node:sqlite` whose connection has `limits`,
+ * which Node 22's has not, and the CLI takes none. The native store pool's 512 MiB ceiling holds only where it is
+ * enforced (#5328). The core's read threads run this same Node, so one answer covers them and the caller's thread.
+ * Probed once a process (once per constructor, so a test's override is probed on its own); said once, by name.
+ */
+export function sqliteValueLimit(): boolean {
+  const Database = builtinSqlite()
+  let enforced = false
+  if (Database) {
+    const known = valueLimits.get(Database)
+    if (known === undefined) {
+      try {
+        const probe = new Database(':memory:', { readOnly: false })
+        try { enforced = Boolean(probe.limits) } finally { probe.close() }
+      } catch { /* a binding that cannot open a connection fences nothing */ }
+      valueLimits.set(Database, enforced)
+    } else enforced = known
+  }
+  if (!enforced && !saidNoValueLimit) {
+    saidNoValueLimit = true
+    console.warn(Database
+      ? `[sqlite] node:sqlite on Node ${process.version} has no value limit: native store pools keep the 64 MiB ceiling`
+      : '[sqlite] the sqlite3 CLI has no value limit: native store pools keep the 64 MiB ceiling')
+  }
+  return enforced
+}
+
 // ---- entry point --------------------------------------------------------------------------------
 
 /**
@@ -141,9 +177,9 @@ export async function sqliteReadAll(
   // master's heartbeats, and the master killed it again and again.
   if (Database && offThreadSqliteActive()) {
     return readOffThread(dbPath, sql, params, busyTimeoutMs,
-      options.timeoutMs ?? DEFAULT_TIMEOUT_MS, options.maxBuffer ?? DEFAULT_MAX_BUFFER)
+      options.timeoutMs ?? DEFAULT_TIMEOUT_MS, options.maxBuffer ?? DEFAULT_MAX_BUFFER, options.maxValueBytes)
   }
-  if (Database) return readBuiltin(Database, dbPath, sql, params, busyTimeoutMs)
+  if (Database) return readBuiltin(Database, dbPath, sql, params, busyTimeoutMs, options.maxValueBytes)
   return readCli(
     dbPath,
     sql,

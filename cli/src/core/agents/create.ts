@@ -23,6 +23,7 @@ import * as opencodeLaunch from '../../engines/launchControl.js'
 import { isTerminalEngine, type AgentEngine } from '../../engines/types.js'
 import { OPENCLAW_LOCAL } from '../../engines/openclaw/contract.js'
 import { engineLabel } from '../../lib/agentNames.js'
+import type { AgentCreationReceipts } from '../../lib/agentCreationReceipt.js'
 import { createAndRegisterPane } from '../../lib/createAgentPane.js'
 import { enginePathOverride } from '../../lib/engineBin.js'
 import { engineInstallRecipe } from '../../lib/engineInstall.js'
@@ -47,10 +48,12 @@ import { hooksHeldDetail } from '../../engines/kit/hooksHeldDetail.js'
 import { HookPreparationHeld } from '../../engines/kit/hookHeld.js'
 import { folderTrust } from '../../engines/launchPrep.js'
 import { projectsRoot } from '../../lib/projectFolder.js'
+import { firstDispatch } from '../../lib/restoreAgents.js'
 import { NativeFiles } from '../../engines/kit/nativeFiles.js'
+import { nativeFileKey } from '../../engines/kit/nativePaths.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
-import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
+import { WindowsLaunchRefused, windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { folderNotAnswering } from '../../lib/workspaceCheck.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { tmuxTooOldForSessionEnv } from '../../lib/tmuxVersion.js'
@@ -66,6 +69,7 @@ const MODEL_MANAGER_GRID_WAIT_MS = 8_000
 type CreateAgent = NonNullable<BackendSocket['onCreateAgent']>
 
 export interface CreateAgentDeps {
+  receipts: Pick<AgentCreationReceipts, 'runFirst'>
   publishConfig?: typeof publishGridConfigDir
   native?: (engine: AgentEngine, source: NativeLaunchSource, authority: LaunchAuthority) => Promise<NativeLaunchResult>
   /** The backend new panes are made on; null where none is configured or could be readied. */
@@ -117,6 +121,7 @@ function hooksHeld(engine: string, waiting: string) {
 }
 
 export function createAgentCreator({
+  receipts,
   native: inspectNative, publishConfig, createBackend: initialBackend, recoverBackend, noBackendCode = 'TMUX_UNAVAILABLE', registry, externalResume, watchNewPane, announceSession, attach,
   prepareApiTools, hookPort, hooksDisabled, installOpencodePlugin, gridLaunchMachine, buildGridLaunch, terminalHintMachineName, blocksFolder,
   gridSetup, privateGridName, dshLaunch, syncProfileHome,
@@ -143,7 +148,7 @@ export function createAgentCreator({
     if (!authority.current()) return stale()
     if (folderAnswer) return folderAnswer
     if (blocksFolder(cwd)) return { ok: false, error: 'WORKTREE_BUSY' }
-    const workspaceIdentity = () => { const info = statSync(cwd); return `${info.dev}:${info.ino}:${realpathSync(cwd)}` }
+    const workspaceIdentity = () => `${nativeFileKey(statSync(cwd, { bigint: true }))}:${realpathSync(cwd)}`
     let originalWorkspace: string
     try {
       if (!statSync(cwd).isDirectory()) return { ok: false, error: 'CWD_NOT_FOUND' }
@@ -309,7 +314,8 @@ export function createAgentCreator({
           const detail = `could not write ${engine}'s grid configuration · ${error instanceof Error ? error.message : error}`
           // A held publication's hold is fixed words (engines/kit/hookHeld.ts): it says what holds it.
           console.warn(`[agent] create ${engine} refused · could not write ${engine}'s grid configuration · ${error instanceof HookPreparationHeld ? error.hold : errorKind(error)}`)
-          return { ok: false, error: 'GRID_CONFIG_FAILED', detail, ...(native ? { unavailable: 'native' } : {}) }
+          // A launch Windows cannot make is refused, never held: no retry makes it (lib/windows/launch.ts).
+          return { ok: false, error: 'GRID_CONFIG_FAILED', detail, ...(native && !(error instanceof WindowsLaunchRefused) ? { unavailable: 'native' } : {}) }
         }
       }
       // Named in the log because the pane itself gives nothing away: the engine looks exactly like a
@@ -404,10 +410,12 @@ export function createAgentCreator({
     // `profileEnvironment`), the same `-e` mechanism a grid's own env rides.
     if (!current()) return stale()
     return { ok: true, dispatch: async () => {
-    if (!current()) return stale()
+    const first = firstDispatch({ creationId: context?.creationId, engine }, native, argv)
+    const dispatchCurrent = first.guarded ? authority.current : current
+    if (!dispatchCurrent()) return stale()
     const result = await createAndRegisterPane({
-      current, agentId, ...(native ? { nativeToken: native.token } : {}),
-      // Named by the caller's intent, never taken from the authority: a create without one has its session label there.
+      current: dispatchCurrent, agentId, ...(native ? { nativeToken: native.token } : {}),
+      // The caller's intent or the computer's receipt names the launch, independently of the session label.
       // A terminal is ready at once, with no first launch to rebuild: it names none.
       ...(context?.creationId && !isTerminalEngine(engine) ? { creationId: context.creationId } : {}),
       tmuxBackend: createBackend,
@@ -415,9 +423,9 @@ export function createAgentCreator({
       engine,
       cwd,
       sessionLabel: label,
-      argv: launchAttempts(argv, () => buildEngineLaunchArgv(engine, launchOptions)),
+      argv: launchAttempts(first.argv, () => buildEngineLaunchArgv(engine, launchOptions)),
       // Windows: the workspace to start in and the shell the pane becomes after the engine (lib/windows/engineStart.ts).
-      paneLaunch: windowsPaneLaunch(engine, { ...launchOptions, held: isWindowsHeldPane(argv) }),
+      paneLaunch: windowsPaneLaunch(engine, { ...launchOptions, held: isWindowsHeldPane(first.argv) }),
       // Windows: the variables the argv's `/usr/bin/env` prefix carries elsewhere, last (engineLaunchEnv).
       env: mergedLaunchEnv(freshHarnessEnvironment(engine, mergedLaunchEnv(mergedLaunchEnv(gridLaunch?.env ?? (codexHome ? profileEnvironment(engine, codexHome) : undefined), dshEnv),
         mergedLaunchEnv(scmLaunchEnv(scmLaunchRecord), native?.environment)), !!grid,
@@ -447,7 +455,7 @@ export function createAgentCreator({
     // shell exiting is the person closing it — so `remain-on-exit` comes off now, and the pane going
     // away is what removes the row (reconciler `onRemoved`), exactly as for an engine that quit.
     if (isTerminalEngine(engine)) {
-      await createBackend.releaseHold(spawned.runtime)
+      await createBackend.releaseHold(spawned.runtime, undefined, spawned.server)
       const ready = registry.setLaunch(pending.agentId, { state: 'ready' }) ?? pending
       announceSession(ready)
       console.log(`[agent] create terminal open · agent ${pending.agentId}`)
@@ -463,8 +471,13 @@ export function createAgentCreator({
   }
   const createAgent: CreateAgent = async input => {
     const label = buildHarnessSessionLabel(input.engine)
-    const prepared = await prepare(input, { id: label, label, current: () => true, hold: () => {} })
-    return prepared.ok ? prepared.dispatch() : prepared
+    const launch = async (creationId?: string) => {
+      const prepared = await prepare(input, { id: label, label, current: () => true, hold: () => {} },
+        creationId ? { local: false, creationId } : undefined)
+      return prepared.ok ? prepared.dispatch() : prepared
+    }
+    if (input.resumeSessionId || isTerminalEngine(input.engine)) return launch()
+    return receipts.runFirst('create', input.prompt, launch)
   }
   return Object.assign(createAgent, { prepare })
 }

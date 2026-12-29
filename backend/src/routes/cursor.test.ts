@@ -74,4 +74,19 @@ describe('POST /api/cursor/stt', () => {
     expect(query(urls[0])).toMatchObject({ model: 'nova-3', language: 'de' })
     expect(contentTypes).toEqual(['audio/wav'])
   })
+
+  it('takes a lang field among 20, and refuses more fields than that', async () => {
+    const fields = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i ? `f${i}` : 'lang', 'de']))
+    const post = (n: number) => {
+      const { payload, headers } = multipart(fields(n))
+      return app.inject({ method: 'POST', url: CURSOR_STT_PATH, payload, headers })
+    }
+    const taken = await post(20)
+    expect(taken.statusCode).toBe(200)
+    expect(taken.json().data.lang).toBe('de')
+    const refused = await post(21)
+    expect(refused.statusCode).toBe(400)
+    expect(refused.json()).toMatchObject({ success: false, error: { code: 'BAD_REQUEST' } })
+    expect(urls).toHaveLength(1)
+  })
 })

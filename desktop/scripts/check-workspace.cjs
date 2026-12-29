@@ -81,7 +81,7 @@ assert.equal(new URL(backendUrl).hostname, '127.0.0.1');
     // The initial link-required machine may open the picker during discovery.
     await page.getByRole('button', { name: 'Connect', exact: true }).waitFor({ timeout: 30000 });
     await page.keyboard.press('Escape');
-    await page.getByText('Harness like a boss.', { exact: true }).waitFor({ timeout: 30000 });
+    await page.getByText('Tmux IMproved', { exact: true }).waitFor({ timeout: 30000 });
     await capture('welcome');
     await page.keyboard.press('Alt+m');
     await page.getByRole('button', { name: 'Connect', exact: true }).waitFor({ timeout: 30000 });

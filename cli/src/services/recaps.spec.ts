@@ -66,7 +66,7 @@ describe('the recaps', () => {
     expect(recaps.port.recaps('s1')).toMatchObject({ busy: false, history: [summary], fullTexts: ['The fix is in. Tests pass.'] })
   })
 
-  it('streams no card with no device watching, and still cuts the recap for the apps', async () => {
+  it('streams no card with no device watching, the turn\'s start for this computer\'s devices alone, and still cuts the recap for the apps', async () => {
     vi.useFakeTimers()
     const { core, tell } = setup()
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -74,7 +74,7 @@ describe('the recaps', () => {
     tell({ kind: 'events', session: s1, events: [ended], replay: false }, nobody)
     await quietWindow()
     expect(core.clients.turnSummary).toHaveBeenCalled()
-    expect(core.clients.turnCard).not.toHaveBeenCalled()
+    expect(vi.mocked(core.clients.turnCard).mock.calls.map(([frame]) => frame.payload)).toEqual([{ kind: 'turn_started', unstreamed: true }])
   })
 
   it('beats a busy card only while the core says the turn is verifiably working', () => {
@@ -189,6 +189,28 @@ describe('the recaps', () => {
     tell({ kind: 'settled', session: s1 })
     await flush(); await flush()
     expect(core.clients.turnCard).toHaveBeenCalledTimes(1)
+  })
+
+  it('recaps once a settled turn heard twice at once, as a held queue replays two attaches when the process connects', async () => {
+    const { core, recaps, tell } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    tell({ kind: 'settled', session: s1 })
+    tell({ kind: 'settled', session: s1 })
+    await vi.waitFor(() => expect(core.clients.turnCard).toHaveBeenCalled())
+    await flush(); await flush()
+    expect(core.clients.turnCard).toHaveBeenCalledTimes(1)
+    expect(recaps.port.recaps('s1')?.history).toHaveLength(1)
+  })
+
+  it('keeps nothing of a conversation purged right after its settled turn was heard twice', async () => {
+    const { core, recaps, tell } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    tell({ kind: 'settled', session: s1 })
+    tell({ kind: 'settled', session: s1 })
+    tell({ kind: 'purged', sessionId: 's1' })
+    await flush(); await flush(); await flush()
+    expect(core.clients.turnCard).not.toHaveBeenCalledWith(expect.objectContaining({ payload: expect.objectContaining({ kind: 'summary' }) }))
+    expect(recaps.port.recaps('s1')).toBeNull()
   })
 
   it('leaves a turn recapped live alone when its session attaches again', async () => {

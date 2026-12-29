@@ -18,6 +18,10 @@ import { unixSocketPath } from '../lib/localSocket.js'
 import { bridgeRoute, connectionsBridge } from './bridge.js'
 import { McpClient } from './mcp.js'
 
+// Who is calling answers at once, asked where the bridge asks it by default: the real lookup is lsof, which on a busy Mac passes
+// its limit, and the answer is then a 503 to try again (#6138). lib/peerAccount.spec.ts tests the lookup.
+vi.mock('../lib/peerAccount.js', async (original) => ({ ...await original<typeof import('../lib/peerAccount.js')>(), peerIsThisAccount: async () => true }))
+
 const closers: Array<() => unknown> = []
 afterEach(async () => { vi.useRealTimers(); for (const close of closers.splice(0)) await close(); rmSync(home, { recursive: true, force: true }) })
 

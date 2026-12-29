@@ -3,7 +3,7 @@
 // The cases here are the ones that fail SILENTLY: a machine with no pinned key answering an empty
 // carousel instead of an instruction, and another machine's turn card painting a tile on the machine the
 // dial is actually showing.
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DeviceFleet } from './deviceFleet.js'
 import { FleetRouter } from '../services/fleetRouter.js'
@@ -177,6 +177,38 @@ describe('DeviceFleet', () => {
     expect(fleet.reachable('m2')).toMatchObject({ ok: true })
   })
 
+  describe('a Stop on another computer', () => {
+    afterEach(() => vi.useRealTimers())
+    const asked = (sent: DeviceFrame[]) => sent.map((frame) => (frame.payload as { requestId: string }).requestId)
+
+    it('is told by its own computer how it ended, each press for itself', async () => {
+      const { fleet, sent, say } = make({ rows: [{}, { machineId: 'm2' }] })
+      const presses = [1, 2, 3].map(() => fleet.stopTurn('m1', 'a1'))
+      const [stopped, failed, refused] = asked(sent)
+      expect(sent[0]).toEqual({ type: 'cancel', machineId: 'm1', payload: { agentId: 'a1', requestId: expect.any(String), source: 'device' } })
+      expect(new Set(asked(sent)).size).toBe(3)
+      // Another computer can't answer for it.
+      say({ type: 'cancel_result', machineId: 'm2', payload: { requestId: stopped, ok: false } })
+      say({ type: 'cancel_result', machineId: 'm1', payload: { requestId: refused, error: 'FORBIDDEN' } })
+      say({ type: 'cancel_result', machineId: 'm1', payload: { requestId: failed, ok: false } })
+      say({ type: 'cancel_result', machineId: 'm1', payload: { requestId: stopped, ok: true } })
+      expect(await Promise.all(presses)).toEqual([true, false, false])
+    })
+
+    // An older computer answers no Stop, and one that may not have arrived is on the agent's tile already.
+    it('says nothing failed where no answer comes, and counts it against nobody', async () => {
+      vi.useFakeTimers()
+      const { fleet, link, sent, resets, undelivered } = make()
+      const silent = [fleet.stopTurn('m1', 'a1'), fleet.stopTurn('m1', 'a1')], lost = fleet.stopTurn('m1', 'a2')
+      undelivered({ machineId: 'm1', type: 'cancel', agentId: 'a2', requestId: asked(sent)[2] })
+      expect(await lost).toBe(true)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await Promise.all(silent)).toEqual([true, true])
+      expect(vi.getTimerCount()).toBe(0)
+      expect([fleet.reachable('m1'), resets, link.resetSession.mock.calls]).toEqual([null, [], []])
+    })
+  })
+
   it('shows a turn, a stop or an answer that may not have reached its machine on that agent\'s tile, never inviting a blind resend', async () => {
     // Diego, 10-30: after the far daemon restarted, a dial turn vanished with nothing on the dial to say so.
     const { fleet, undelivered } = make()
@@ -189,10 +221,10 @@ describe('DeviceFleet', () => {
     undelivered({ machineId: 'm1', type: 'message' })
     undelivered({ machineId: 'gone', type: 'message', agentId: 'a4' })
     expect(seen).toEqual([
-      { machineId: 'm1', kind: 'error', agentId: 'a1', text: 'May not have reached office-imac. Check before sending again.', recap: 'May not have arrived' },
-      { machineId: 'm1', kind: 'error', agentId: 'a2', text: 'Stop may not have reached office-imac. Check before stopping again.', recap: 'May not have arrived' },
-      { machineId: 'm1', kind: 'error', agentId: 'a3', text: 'Answer may not have reached office-imac. Check before answering again.', recap: 'May not have arrived' },
-      { machineId: 'gone', kind: 'error', agentId: 'a4', text: 'May not have reached that computer. Check before sending again.', recap: 'May not have arrived' },
+      { machineId: 'm1', kind: 'error', agentId: 'a1', text: 'May not have reached office-imac. Check before sending again.', recap: 'May not have arrived', undelivered: true },
+      { machineId: 'm1', kind: 'error', agentId: 'a2', text: 'Stop may not have reached office-imac. Check before stopping again.', recap: 'May not have arrived', undelivered: true },
+      { machineId: 'm1', kind: 'error', agentId: 'a3', text: 'Answer may not have reached office-imac. Check before answering again.', recap: 'May not have arrived', undelivered: true },
+      { machineId: 'gone', kind: 'error', agentId: 'a4', text: 'May not have reached that computer. Check before sending again.', recap: 'May not have arrived', undelivered: true },
     ])
   })
 
@@ -267,6 +299,13 @@ describe('DeviceFleet', () => {
     const { fleet, sent } = make()
     fleet.sendTurn('m1', 'a1', 'ship it')
     expect(sent[0]).toMatchObject({ type: 'message', payload: { content: 'ship it', agentId: 'a1', resumeLatest: true } })
+  })
+
+  // A routed Stop is a dial's, the person's own: the computer it reaches is told so (#6252).
+  it('sends a Stop with the source of its press', async () => {
+    const { fleet, sent } = make()
+    fleet.stopTurn('m1', 'a1')
+    expect(sent[0]).toMatchObject({ type: 'cancel', payload: { agentId: 'a1', source: 'device' } })
   })
 
   it('forwards a question answer keyed by the question keys', async () => {
@@ -361,6 +400,38 @@ describe('DeviceFleet', () => {
     say({ type: 'commander_question', machineId: 'm1', agentId: 'a1', payload: { requestId: 'r1', questions: [{ key: 'k' }] } })
     say({ type: 'node_status', machineId: 'm1', payload: { online: false } })
     expect(seen.map((e) => e.kind)).toEqual(['question', 'state'])
+  })
+
+  // A question its agent queued while it works (#5520): this computer's dials ring that agent's next one in place.
+  it('carries a question\'s queued flag, and only a true one', () => {
+    const { fleet, say } = make()
+    const seen: FleetEvent[] = []
+    fleet.onEvent((e) => seen.push(e))
+    for (const queued of [true, 'yes', 1, undefined]) {
+      say({ type: 'commander_question', machineId: 'm1', agentId: 'a1', payload: { requestId: 'qu_1', questions: [{ key: 'k' }], queued } })
+    }
+    expect(seen.map((e) => 'queued' in e ? e.queued : 'none')).toEqual([true, 'none', 'none', 'none'])
+  })
+
+  // A command's card (#6063): this computer's dials give it their own card, from what that machine read of it. An older
+  // machine sends none, and its question goes as before.
+  it('carries a question\'s permission, and none where none came', () => {
+    const { fleet, say } = make()
+    const seen: FleetEvent[] = []
+    fleet.onEvent((e) => seen.push(e))
+    const permission = { dialog: 'Bash command', resolution: 'desktop', command: 'ls', whole: true }
+    say({ type: 'commander_question', machineId: 'm1', agentId: 'a1', payload: { requestId: 'r1', questions: [{ key: 'k' }], permission } })
+    say({ type: 'commander_question', machineId: 'm1', agentId: 'a1', payload: { requestId: 'r2', questions: [{ key: 'k' }] } })
+    expect(seen.map((e) => 'permission' in e ? e.permission : 'none')).toEqual([permission, 'none'])
+  })
+
+  // Another machine's dialog (#5479) is answered on that machine alone, and its own devices give it a row: no question here.
+  it('surfaces no question for a dialog the far engine waits on', () => {
+    const { fleet, say } = make()
+    const seen: FleetEvent[] = []
+    fleet.onEvent((e) => seen.push(e))
+    say({ type: 'commander_question', machineId: 'm1', agentId: 'a1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })
+    expect(seen).toEqual([])
   })
 
   it('caches recaps so a redraw does not re-ask the far machine for every tile', async () => {

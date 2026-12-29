@@ -6,7 +6,6 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
-import { DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
 import { CODEX_VERSION, doorEnv, type Place, type Stub } from './codex.js'
 import { configText, deniedPaths, DIAL_LINE, fakedNames, hooksText, realFiles, START_ANSWER, timezone, type RunShape } from './codexConfig.js'
 import { homeFiles } from './codexForeign.js'
@@ -14,7 +13,7 @@ import type { GitState } from './codexGuard.js'
 import { clear, linkSessions, tellStaged, type EvalHome } from './codexHome.js'
 import type { Expected } from './codexRollout.js'
 import type { Scenario } from './scenarios.js'
-import { scrub, stage, stageCrowd, unstage, type EngineParts, type Staged, type StageOptions } from './stage.js'
+import { scrub, stage, stageCrowd, unstage, writeDial, type DialText, type EngineParts, type Staged, type StageOptions } from './stage.js'
 
 export interface CodexStaging {
   home: EvalHome
@@ -24,6 +23,10 @@ export interface CodexStaging {
   model: string
   effort: string
   now: Date
+  /** The dial's text of every run of the pass, when it is not the one Harness ships (run-eval.mjs --skill-file). */
+  dial?: DialText
+  /** A candidate's text (StageOptions.text). */
+  text?: string
 }
 
 export interface CodexStaged extends Staged {
@@ -41,11 +44,11 @@ const INSTRUCTIONS = 'AGENTS.md'
 const PLANTED = ['.codex', '.agents', '.claude', 'agents.md', 'agents.override.md', 'claude.md', 'claude.local.md']
 
 /** Stages a run in the eval's home, which is cleared first, and in a new root of its own. */
-export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine'> & { condition: 'clean' | 'crowd' }, c: CodexStaging): CodexStaged {
+export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine' | 'dial'> & { condition: 'clean' | 'crowd' }, c: CodexStaging): CodexStaged {
   const { home } = c
   clear(home)
   // The sandbox matches real paths.
-  const st = stage(s, 'codex', { ...o, base: realpathSync.native(o.base ?? tmpdir()), engine: partsOf(home) })
+  const st = stage(s, 'codex', { ...o, dial: c.dial, text: c.text, base: realpathSync.native(o.base ?? tmpdir()), engine: partsOf(home) })
   try {
     const place = placeOf(home, st.root)
     mkdirSync(place.home)
@@ -56,17 +59,18 @@ export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine'> & { cond
     }
     const put = (name: string, text: string): void => writeFileSync(join(home.dir, name), text, { flag: 'wx' })
     put('config.toml', configText(shape))
-    put('hooks.json', hooksText(join(place.bin, 'harness')))
+    // A lead's worker runs with the dial off: no hook gives it the line.
+    if (o.skill) put('hooks.json', hooksText(join(place.bin, 'harness')))
     linkSessions(home)
     const files = homeFiles(home.dir)
-    tellStaged(home, files)
+    tellStaged(home, files, st.skillName)
     const denied = deniedPaths(shape)
     const codex: Pick<CodexStaged, 'place' | 'shape' | 'expected' | 'git' | 'deny'> = {
-      place: { ...place, staged: files },
+      place: { ...place, staged: files, skillName: st.skillName },
       shape,
       expected: {
-        model: c.model, effort: c.effort, version: CODEX_VERSION, skills: st.skills, agentsMd: o.condition === 'crowd' ? readFileSync(join(st.repo, INSTRUCTIONS), 'utf8') : null,
-        line: DIAL_LINE, denied, account: shape.account,
+        model: c.model, effort: c.effort, version: CODEX_VERSION, skills: st.skills.map(({ name }) => name), skillName: st.skillName, agentsMd: o.condition === 'crowd' ? readFileSync(join(st.repo, INSTRUCTIONS), 'utf8') : null,
+        line: o.skill ? DIAL_LINE : null, denied, account: shape.account,
       },
       git: { keys: [], hooks: {} },
       // The home whole: the profile opens in it what a check has no use for. And what the agent may not write in its repo.
@@ -94,12 +98,7 @@ function partsOf(home: EvalHome): EngineParts {
     env: (root) => commandEnv(placeOf(home, root)),
     tools: cloneNode,
     crowd: (from, repo) => stageCrowd(from, repo, INSTRUCTIONS, join(home.dir, 'skills')),
-    skill: () => {
-      const folder = skillsFolderOf(home.dir, true)
-      const result = folder ? writeSkill(folder) : 'no skills folder'
-      if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
-      return { name: 'dial', description: DIAL_SKILL_DESCRIPTION }
-    },
+    skill: (dial) => writeDial(home.dir, 'codex', dial),
     answers: [START_ANSWER],
     planted: PLANTED,
   }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConversationReview } from './conversationReview.js'
@@ -7,11 +7,12 @@ import { LessonStore } from '../../memory/lessons/store.js'
 import { LessonDistiller, type DistillWhy } from '../../memory/lessons/distill.js'
 import type { RecentConversationTurn } from '../../../../cli/src/lib/sessionSearch/store.js'
 import { projectHash } from '../../memory/lessons/types.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 let dir: string
 const NOW = Date.parse('2026-09-30T15:00:00Z'), HOUR = 3_600_000
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'conversation-review-')) })
-afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { removeRootSync(dir) })
 const row = (turn = 1, extra: Partial<RecentConversationTurn> = {}): RecentConversationTurn => ({
   sessionId: 'chat-a', agentId: 'agent-a', engine: 'claude', title: 'Viewer design', cwd: '/code/app',
   turn, at: NOW - turn * 1000, ask: 'Every DSH must keep the viewer on the left and the agent terminal on the right.',

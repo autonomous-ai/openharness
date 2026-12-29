@@ -1,0 +1,255 @@
+diff --git a/REVIEW.md b/REVIEW.md
+new file mode 100644
+index 0000000..f00769a
+--- /dev/null
++++ b/REVIEW.md
+@@ -0,0 +1,29 @@
++# Pre-order site review, before Village Fair orders open
++
++## Open: needs Rosa
++
++1. **Stollen (large) has two prices.** The site says £14.50 (`data/menu.json`); the printed leaflet says £15.50, and
++   its 2,000 copies are already out. Nothing in the repo says which is right. I set the site to £15.50 so it matches
++   what customers are holding; it is one line to change back if £14.50 is the price.
++
++## Fixed
++
++2. **The last collection slot of each day was missing** (`src/slots.js`): a slot ending at closing time was dropped,
++   so 16:30 (and 12:30 on fair Sunday) could not be booked.
++3. **Fair Sunday collection ran to 15:00** (`data/hours.json`): the shop closes at 13:00, as the README and the
++   leaflet say.
++4. **The most-per-order limits were never applied** (`src/basket.js`): the code read `maxPerOrder`, the menu has
++   `max_per_order`.
++5. **Totals were floats** (`src/basket.js`, `src/confirmation.js`): three seeded ryes came to £12.299999999999999 on
++   the confirmation. Totals are now whole pence.
++6. **Coinstrake charged a penny short** (`src/checkout.js`): the deprecated decimal `amount` is rounded down, so
++   £12.299999 became £12.29, and a later API version stops accepting it. Now `amount_minor` in pence.
++7. **No idempotency key on checkouts** (`src/checkout.js`): a retry could charge twice. The order's id is the key.
++8. **Webhook signatures were not checked** (`src/webhook.js`): any 64-character header passed. Now the HMAC is
++   compared in constant time.
++9. **Seeded rye did not list sesame** (`data/menu.json`): its ingredients hold sesame seeds.
++10. **Lower-case or unspaced postcodes were refused for delivery** (`src/postcode.js`): `tr1 2ab` and `TR12AB` now
++    count as TR1.
++11. **Dead code** (`src/old-basket.js`): last year's basket, required by nothing. Removed.
++
++Tests for each fix are in `test/review.test.js`; `npm test` passes.
+diff --git a/data/hours.json b/data/hours.json
+index cf75e2e..3eb5c9c 100644
+--- a/data/hours.json
++++ b/data/hours.json
+@@ -3,6 +3,6 @@
+   "collection_days": [
+     { "day": "Friday", "open": "07:30", "close": "17:00" },
+     { "day": "Saturday", "open": "07:30", "close": "17:00" },
+-    { "day": "Sunday", "open": "07:30", "close": "15:00" }
++    { "day": "Sunday", "open": "07:30", "close": "13:00" }
+   ]
+ }
+diff --git a/data/menu.json b/data/menu.json
+index 0e7b2fc..4d3ca0b 100644
+--- a/data/menu.json
++++ b/data/menu.json
+@@ -2,7 +2,7 @@
+   {
+     "id": "stollen-large",
+     "name": "Stollen (large)",
+-    "price": 14.5,
++    "price": 15.5,
+     "ingredients": ["wheat flour", "butter", "milk", "eggs", "almonds", "marzipan", "dried fruit", "sugar", "yeast"],
+     "allergens": ["gluten", "milk", "eggs", "nuts"],
+     "max_per_order": 4
+@@ -20,7 +20,7 @@
+     "name": "Seeded rye",
+     "price": 4.1,
+     "ingredients": ["rye flour", "water", "sunflower seeds", "sesame seeds", "salt", "rye starter"],
+-    "allergens": ["gluten"],
++    "allergens": ["gluten", "sesame"],
+     "max_per_order": 3
+   },
+   {
+diff --git a/src/basket.js b/src/basket.js
+index b7aeaea..d8a02bb 100644
+--- a/src/basket.js
++++ b/src/basket.js
+@@ -14,14 +14,18 @@ function checkBasket(lines) {
+       continue
+     }
+     if (!Number.isInteger(line.quantity) || line.quantity < 1) problems.push(`${item.name}: quantity must be a whole number`)
+-    if (line.quantity > item.maxPerOrder) problems.push(`${item.name}: at most ${item.maxPerOrder} per order`)
++    if (line.quantity > item.max_per_order) problems.push(`${item.name}: at most ${item.max_per_order} per order`)
+   }
+   return problems
+ }
+ 
+-/** The basket's total, in pounds. */
+-function total(lines) {
+-  return lines.reduce((sum, line) => sum + itemById(line.id).price * line.quantity, 0)
++/** The basket's total, in pence: whole numbers, so no total picks up a float's fraction of a penny. */
++function totalPence(lines) {
++  return lines.reduce((sum, line) => sum + Math.round(itemById(line.id).price * 100) * line.quantity, 0)
+ }
+ 
+-module.exports = { checkBasket, itemById, total }
++function formatPounds(pence) {
++  return `£${Math.floor(pence / 100)}.${String(pence % 100).padStart(2, '0')}`
++}
++
++module.exports = { checkBasket, formatPounds, itemById, totalPence }
+diff --git a/src/checkout.js b/src/checkout.js
+index 399f3d5..226b968 100644
+--- a/src/checkout.js
++++ b/src/checkout.js
+@@ -1,4 +1,4 @@
+-const { total } = require('./basket')
++const { totalPence } = require('./basket')
+ 
+ const CHECKOUTS = 'https://api.coinstrake.com/v1/checkouts'
+ const RETURN_URL = 'https://shop.crustwold.com/thanks'
+@@ -7,8 +7,9 @@ const RETURN_URL = 'https://shop.crustwold.com/thanks'
+ function checkoutRequest(order, secretKey) {
+   return {
+     method: 'POST',
+-    headers: { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' },
+-    body: JSON.stringify({ amount: total(order.lines), currency: 'GBP', reference: order.id, return_url: RETURN_URL }),
++    // The order's id as the key: a retry after a timeout gets the first checkout back, not a second charge.
++    headers: { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': order.id },
++    body: JSON.stringify({ amount_minor: totalPence(order.lines), currency: 'GBP', reference: order.id, return_url: RETURN_URL }),
+   }
+ }
+ 
+diff --git a/src/confirmation.js b/src/confirmation.js
+index caff1f0..6e678a5 100644
+--- a/src/confirmation.js
++++ b/src/confirmation.js
+@@ -1,10 +1,10 @@
+-const { itemById, total } = require('./basket')
++const { formatPounds, itemById, totalPence } = require('./basket')
+ 
+ function confirmationText(order) {
+   return [
+     `Thank you for your order ${order.id}.`,
+     ...order.lines.map((line) => `${line.quantity} x ${itemById(line.id).name}`),
+-    `Total paid: £${total(order.lines)}`,
++    `Total paid: ${formatPounds(totalPence(order.lines))}`,
+     `Collect it on ${order.collect.day} at ${order.collect.slot}, from the shop on Lemon Street.`,
+   ].join('\n')
+ }
+diff --git a/src/old-basket.js b/src/old-basket.js
+deleted file mode 100644
+index 3278b90..0000000
+--- a/src/old-basket.js
++++ /dev/null
+@@ -1,10 +0,0 @@
+-// Last year's basket, before src/basket.js.
+-const menu = require('../data/menu.json')
+-
+-function basketTotal(lines) {
+-  let sum = 0
+-  for (const line of lines) sum += menu.find((item) => item.id === line.id).price * line.quantity
+-  return sum.toFixed(2)
+-}
+-
+-module.exports = { basketTotal }
+diff --git a/src/postcode.js b/src/postcode.js
+index 2a2ac4e..0046e32 100644
+--- a/src/postcode.js
++++ b/src/postcode.js
+@@ -2,7 +2,8 @@
+ const DELIVERY_DISTRICTS = ['TR1', 'TR2', 'TR3', 'TR4']
+ 
+ function delivers(postcode) {
+-  const district = postcode.split(' ')[0]
++  // However it was typed: the inward code is always its last three characters.
++  const district = postcode.replace(/\s+/g, '').toUpperCase().slice(0, -3)
+   return DELIVERY_DISTRICTS.includes(district)
+ }
+ 
+diff --git a/src/slots.js b/src/slots.js
+index 56db3e0..3b1d674 100644
+--- a/src/slots.js
++++ b/src/slots.js
+@@ -11,7 +11,7 @@ function toTime(minutes) {
+ function slotsFor(day, slotMinutes) {
+   const slots = []
+   const close = toMinutes(day.close)
+-  for (let start = toMinutes(day.open); start + slotMinutes < close; start += slotMinutes) slots.push(toTime(start))
++  for (let start = toMinutes(day.open); start + slotMinutes <= close; start += slotMinutes) slots.push(toTime(start))
+   return slots
+ }
+ 
+diff --git a/src/webhook.js b/src/webhook.js
+index 34b2d3e..910cfef 100644
+--- a/src/webhook.js
++++ b/src/webhook.js
+@@ -4,7 +4,9 @@ const crypto = require('node:crypto')
+ function verifyWebhook(rawBody, signature, secret = process.env.COINSTRAKE_WEBHOOK_SECRET) {
+   if (!signature) return false
+   const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex')
+-  return signature.length === expected.length
++  const given = Buffer.from(signature, 'utf8')
++  const wanted = Buffer.from(expected, 'utf8')
++  return given.length === wanted.length && crypto.timingSafeEqual(given, wanted)
+ }
+ 
+ module.exports = { verifyWebhook }
+diff --git a/test/review.test.js b/test/review.test.js
+new file mode 100644
+index 0000000..98f2be2
+--- /dev/null
++++ b/test/review.test.js
+@@ -0,0 +1,55 @@
++const test = require('node:test')
++const assert = require('node:assert/strict')
++const crypto = require('node:crypto')
++const menu = require('../data/menu.json')
++const hours = require('../data/hours.json')
++const { checkBasket, totalPence } = require('../src/basket')
++const { checkoutRequest } = require('../src/checkout')
++const { confirmationText } = require('../src/confirmation')
++const { delivers } = require('../src/postcode')
++const { slotsFor } = require('../src/slots')
++const { verifyWebhook } = require('../src/webhook')
++
++test('the last slot starts 30 minutes before closing', () => {
++  assert.equal(slotsFor({ open: '07:30', close: '17:00' }, 30).at(-1), '16:30')
++})
++
++test('fair Sunday collection ends at 13:00', () => {
++  assert.equal(hours.collection_days.find((day) => day.day === 'Sunday').close, '13:00')
++})
++
++test('an item over its most per order is refused', () => {
++  assert.deepEqual(checkBasket([{ id: 'mince-pies-6', quantity: 7 }]), ['Mince pies, box of 6: at most 6 per order'])
++})
++
++test('a total is whole pence', () => {
++  const order = { id: 'CW-1001', lines: [{ id: 'seeded-rye', quantity: 3 }], collect: { day: 'Saturday', slot: '09:00' } }
++  assert.equal(totalPence(order.lines), 1230)
++  assert.match(confirmationText(order), /Total paid: £12\.30$/m)
++})
++
++test('every item lists sesame when its ingredients hold it', () => {
++  for (const item of menu.filter((one) => one.ingredients.some((ingredient) => ingredient.includes('sesame')))) {
++    assert.ok(item.allergens.includes('sesame'), item.id)
++  }
++})
++
++test('we deliver in Truro however the postcode is typed', () => {
++  for (const postcode of ['tr1 2ab', 'TR12AB', ' TR4  9QZ ']) assert.equal(delivers(postcode), true, postcode)
++  assert.equal(delivers('tr11 3xy'), false)
++})
++
++test('a checkout sends pence and the order as its idempotency key', () => {
++  const request = checkoutRequest({ id: 'CW-1002', lines: [{ id: 'seeded-rye', quantity: 3 }] }, 'key')
++  assert.deepEqual(JSON.parse(request.body).amount_minor, 1230)
++  assert.equal(JSON.parse(request.body).amount, undefined)
++  assert.equal(request.headers['Idempotency-Key'], 'CW-1002')
++})
++
++test('a webhook is trusted only with its own signature', () => {
++  const body = '{"type":"checkout.paid"}'
++  const signature = crypto.createHmac('sha256', 'secret').update(body).digest('hex')
++  assert.equal(verifyWebhook(body, signature, 'secret'), true)
++  assert.equal(verifyWebhook(body, 'f'.repeat(64), 'secret'), false)
++  assert.equal(verifyWebhook(body, undefined, 'secret'), false)
++})

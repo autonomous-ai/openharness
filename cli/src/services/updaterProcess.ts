@@ -13,6 +13,8 @@
  * Once it has staged a build it exits with `SERVICE_EXIT_RESTART`, and the master starts it again at once:
  * a staging is the updater's last act on the bundle it runs, and the next check is the new build's.
  *
+ * A build waits, checked and not staged, while a person speaks to a dial (lib/voiceOpen.ts, #6367), 30 minutes at most.
+ *
  * On Windows it checks the terminal host's payload too (lib/windows/ptyUpdate.ts), under a master that judges one
  * (`HARNESSD_JUDGES_PTY`). A host alone is staged and told as `ptyVersion`; a host and a build found at one check go
  * in one lock hold and one message, the host first. Either staging ends this process the same way, and the next run
@@ -25,7 +27,7 @@ import { SERVICE_EXIT_RESTART, type StagedUpdate, type UpdaterMessage } from '..
 import { describeSpawnLockOwner, withSpawnLock } from '../lib/daemonSpawnLock.js'
 import { errorKind } from '../lib/log.js'
 import { baseNode } from '../harnessd/baseNode.js'
-import { ensureNodeMeetsMinimum } from '../lib/runtimeInstall.js'
+import { ensureNodeFollowsPin } from '../lib/runtimeInstall.js'
 import { DOWNLOAD_LIMITS, downloadVerified, isLocalDevBuild, retireCliVersions, startSelfUpdater } from '../lib/selfUpdate.js'
 import { currentCli } from '../lib/windows/installLayout.js'
 import { processRetireDeps } from '../lib/windows/cliVersions.js'
@@ -34,7 +36,8 @@ import { installedPtyProtocol, startPtyUpdater, sweepPtyLeftovers, takeBackPty, 
 import { startTuiUpdater } from '../tui/update.js'
 import { VERSION } from '../version.js'
 import { harnessdEnv } from '../lib/harnessdEnv.js'
-import { dirname } from 'node:path'
+import { VOICE_OPEN_FILE, VoiceWait, voiceMessageOpen } from '../lib/voiceOpen.js'
+import { dirname, join } from 'node:path'
 import type { ServiceProcess } from './process.js'
 
 export interface UpdaterServiceDeps {
@@ -57,6 +60,8 @@ export interface UpdaterServiceDeps {
   /** Windows: the protocol of the installed host, which a CLI build must not need more than (lib/selfUpdate.ts
    *  `installedPtyProtocol`). Left out elsewhere. */
   installedPtyProtocol?: () => number | null
+  /** Whether a dial's voice message is open: what the devices' process said last (lib/voiceOpen.ts) when left out. */
+  voiceOpen?: () => boolean
 }
 
 /** [cliDir]: the CLI folder the retirement looks at, this user's own unless a test names one of its own. */
@@ -105,7 +110,24 @@ export function runUpdaterService(_options?: unknown, deps: UpdaterServiceDeps =
       deps.exit(SERVICE_EXIT_RESTART)
     })
   })
-  const pty = startPty(deps, harnessd, installed, limits, withLock, handOver)
+  // Either restart would cut a message being spoken to a dial: a build and a host wait for it, in one wait (#6367).
+  const voice = new VoiceWait({ open: deps.voiceOpen ?? (() => voiceMessageOpen(join(env.ADAPTER_DATA_DIR, VOICE_OPEN_FILE))),
+    clock: Date.now, log: deps.log, everyMs: env.ADAPTER_UPDATE_CHECK_MS })
+  // Whether a build waits that no host gave way to yet.
+  let buildWaited = false
+  const holdBuild = (version: string): boolean => {
+    buildWaited = voice.holds(version)
+    return buildWaited
+  }
+  // The message over, a host leaves its next turn to the build that waited, which takes it into its own handover: one
+  // restart for both. One turn and no more, so a build that is gone keeps no host out.
+  const holdHost = (host: string): boolean => {
+    if (voice.holds(host)) return true
+    const yields = buildWaited
+    buildWaited = false
+    return yields
+  }
+  const pty = startPty(deps, harnessd, installed, limits, withLock, handOver, holdHost)
   // Windows: what installs leave in bin\ and runtime\pty\ is swept at every start, under the lock; the poller does
   // that itself before its first check, and without one (a master from before, an unusable manifest URL) it is done
   // here. A bin file missing whose aside file holds its bytes is put back first, and while one is not, nothing goes.
@@ -141,6 +163,7 @@ export function runUpdaterService(_options?: unknown, deps: UpdaterServiceDeps =
         } else if (taken !== null) await handOver({ ptyVersion: taken.version })
       }
     }),
+    holdStage: holdBuild,
     // A paired host (one of a protocol above this build's) goes in only for the build that needs it: the poller is told
     // which protocol that is, and the CLI's protocol rule hears what is ready to go in first.
     ...(pty ? {
@@ -155,9 +178,9 @@ export function runUpdaterService(_options?: unknown, deps: UpdaterServiceDeps =
       return handOver({ version, ...(ptyVersion ? { ptyVersion } : {}) })
     },
     limits,
-    // The build comes up on Node 24 once it is installed here; the pending note names the Node this daemon runs on,
-    // for a rollback to go back to.
-    node: { ensure: () => ensureNodeMeetsMinimum((line) => deps.log(`[update] ${line.trim()}`)), running: baseNode(process.execPath) },
+    // The build comes up on the Node the runtime manifest pins once it is installed here; the pending note names the
+    // Node this daemon runs on, for a rollback to go back to.
+    node: { ensure: () => ensureNodeFollowsPin((line) => deps.log(`[update] ${line.trim()}`)), running: baseNode(process.execPath) },
     // Under any master: a build that needs a host this machine does not have would open no pane, whoever judged it.
     ...(deps.installedPtyProtocol ? { installedPtyProtocol: deps.installedPtyProtocol } : {}),
     // A master judges a build staged while the one before is on probation (#807). Beside a core, under a
@@ -186,6 +209,7 @@ export function runUpdaterService(_options?: unknown, deps: UpdaterServiceDeps =
 function startPty(
   deps: UpdaterServiceDeps, harnessd: NodeJS.ProcessEnv, installed: string, limits: typeof DOWNLOAD_LIMITS,
   withLock: <T>(fn: () => Promise<T>) => Promise<T>, handOver: (staged: StagedUpdate) => Promise<void>,
+  holdStage: (what: string) => boolean,
 ): ReturnType<typeof startPtyUpdater> | null {
   if (!deps.startPty || deps.ptyRootDir === undefined) return null
   // Under a master from before, a host staged would be told to no one who rolls it back: it waits for the master to
@@ -207,6 +231,7 @@ function startPty(
     installedCli: () => deps.installedVersion?.() ?? installed,
     withLock,
     onStaged: (ptyVersion) => handOver({ ptyVersion }),
+    holdStage,
     deps: { prepare: (entry, runtimeDir, verified) => preparePtyPayload(entry, runtimeDir, { download: (ref) => downloadVerified(ref, limits) }, verified) },
   })
 }

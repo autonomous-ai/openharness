@@ -2,7 +2,7 @@ import community from '../community.module.css';
 import styles from './footer.module.css';
 
 const links = [
-  { href: '/download', label: 'Harness desktop app' }, { href: '/download', label: 'Download' },
+  { href: '/download', label: 'Tim desktop app' }, { href: '/download', label: 'Download' },
   { href: '/agents', label: 'For agents' }, { href: '/os', label: 'Harness operating system' },
 ];
 

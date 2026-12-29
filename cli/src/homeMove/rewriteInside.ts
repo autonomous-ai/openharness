@@ -12,9 +12,9 @@ type Homes = ReturnType<typeof readAdoptedHomes>['homes']
 type Journal = { add(done: Done): void }
 type Rewrite = (path: string, change: (text: string) => string) => void
 
-// The data folder's records that store a path: lib/registry.ts, lib/claudeHomes.ts, lib/codexProfiles.ts and
-// devices/dialSkillFiles.ts write them.
-const DATA_RECORDS = ['registry.json', 'claude-profiles.json', 'codex-profiles.json', 'dial-setup.json', 'dial-skill.json']
+// The data folder's records that store a path: lib/registry.ts, lib/claudeHomes.ts, lib/codexProfiles.ts,
+// accounts/store.ts and devices/dialSkillFiles.ts write them.
+const DATA_RECORDS = ['registry.json', 'claude-profiles.json', 'codex-profiles.json', 'accounts.json', 'dial-setup.json', 'dial-skill.json']
 // What Claude Code keeps by path in a profile: its plugins load from there once the bridge is gone.
 const PROFILE_RECORDS = [['plugins', 'installed_plugins.json'], ['plugins', 'known_marketplaces.json']]
 // engines/kit/homeAdoption.ts's catalog, and the sealed pool beside it.

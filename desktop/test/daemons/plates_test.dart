@@ -371,6 +371,7 @@ void main() {
             pair: seed == 0 ? 'tim' : 'review_tim',
             habits: ['turn', 'split', 'find'],
             firstEgg: true,
+            progress: ZooProgress(turns: 7, days: {localDayOf(at): 7}),
           ).toJson(),
           'seeded': true,
         });
@@ -441,6 +442,8 @@ void main() {
       expect(find.byKey(const ValueKey('daemon-zoo-tmux')), findsNothing);
       expect(find.text('[ ? ]'), findsNWidgets(8));
       expect(find.text('[ ! ]'), findsOneWidget);
+      // Today is the panel's day too, not the wall clock's.
+      expect(find.text('Today · 7/20'), findsOneWidget);
       final portrait = tester.widget<DaemonIllustration>(
         find.byKey(const ValueKey('daemon-portrait')),
       );

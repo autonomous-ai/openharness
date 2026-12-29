@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { clarifyBusy, CLARIFY_REST_MS, CLARIFY_START_MS, CLARIFY_TURN_MS, CLARIFY_TURNS_MAX, ClarifyTurns, isClarifyStart, type ClarifySent }
-  from './clarifyTurn.js'
+import { CLARIFY_START_MS, CLARIFY_TURN_MS, CLARIFY_TURNS_MAX, ClarifyTurns, isClarifyStart, type ClarifySent } from './clarifyTurn.js'
 
 const NOW = 1_700_000_000_000
 
@@ -8,12 +7,8 @@ const NOW = 1_700_000_000_000
 const SENT: ClarifySent = { sure: true, heard: 7, at: NOW }
 const HEARD = { heard: 7, now: NOW }
 
-it('waits 20 s for an agent to rest, gives a start 15 s, a turn 10 minutes, and keeps 20 agents', () => {
-  expect([CLARIFY_REST_MS, CLARIFY_START_MS, CLARIFY_TURN_MS, CLARIFY_TURNS_MAX]).toEqual([20_000, 15_000, 600_000, 20])
-})
-
-it('is refused in these words where its agent does not rest', () => {
-  expect(clarifyBusy('api')).toBe('api is busy. Try again when it is done.')
+it('gives a start 15 s, a turn 10 minutes, and keeps 20 agents', () => {
+  expect([CLARIFY_START_MS, CLARIFY_TURN_MS, CLARIFY_TURNS_MAX]).toEqual([15_000, 600_000, 20])
 })
 
 describe('isClarifyStart', () => {

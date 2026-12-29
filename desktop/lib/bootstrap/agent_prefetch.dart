@@ -72,7 +72,12 @@ class AgentPrefetch {
                  ).path(HarnessEntry.run)),
        _start =
            start ??
-           ((executable, arguments) => Process.start(executable, arguments)),
+           ((executable, arguments) => Process.start(
+             executable,
+             arguments,
+             environment: RuntimePlatform.environment,
+             includeParentEnvironment: false,
+           )),
        // These downloads use POSIX shell recipes; Windows installs an agent when one is
        // first started (cli engines/kit/windowsInstall.ts).
        _skip =

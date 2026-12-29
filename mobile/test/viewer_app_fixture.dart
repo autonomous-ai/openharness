@@ -14,10 +14,12 @@ import 'package:harness_mobile/core/machine_cache.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/snapshot_store.dart';
 import 'package:harness_mobile/measurement/product_measurement.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
+import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
+import 'package:harness_mobile/state/kept_screens.dart';
 import 'package:harness_mobile/state/pane_layout_store.dart';
+import 'package:harness_mobile/state/waiting_messages_store.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/viewer/device_ack.dart';
@@ -49,7 +51,7 @@ import 'voice_fakes.dart' show MemoryKeyValueStore;
 /// A machine's socket that answers each request type from [answers], and
 /// remembers everything it was asked and sent.
 class ScriptedConn extends PagerConn {
-  ScriptedConn({this.ready = true});
+  ScriptedConn({this.ready = true, super.clock});
 
   /// Whether the handshake is done — what `isReady` and `waitUntilReady` say.
   bool ready;
@@ -57,7 +59,7 @@ class ScriptedConn extends PagerConn {
   /// Whether the socket has given up for good ([WsConn.isClosed]).
   bool closed = false;
 
-  /// Request type → its reply. A type with no entry answers `{}`. Throwing
+  /// Request type → its reply. A type with no entry answers `{}`, and `accounts_list` [noAccounts]. Throwing
   /// stands for a refusal ([WsRequestFailure]), a timeout
   /// ([WsRequestTimeout]) or a dropped socket.
   final Map<
@@ -102,8 +104,11 @@ class ScriptedConn extends PagerConn {
     requests.add((type, payload));
     timeouts[type] = timeout;
     final answer = answers[type];
-    if (answer == null) return {};
-    return await answer(payload);
+    if (answer == null && type == 'accounts_list') throw noAccounts;
+    // A reply is a sealed frame the relay carried, so it is heard; a throw is not.
+    final reply = answer == null ? <String, dynamic>{} : await answer(payload);
+    heardOverRelay = clock();
+    return reply;
   }
 
   @override
@@ -149,6 +154,71 @@ class FakeApi extends ApiClient {
     return onMachines();
   }
 
+  /// The account's `switch_accounts` experiment, as GET and PATCH /api/experimental-settings answer it
+  /// (backend/src/routes/experimentalSettings.ts). [switchAccountsKnown] false: a backend from before it.
+  bool switchAccounts = false;
+  bool switchAccountsKnown = true;
+  bool switchAccountsAvailable = true;
+  int experimentsRevision = 0;
+
+  /// Thrown by each read, or each write, while set.
+  Object? experimentsReadFailure, experimentsWriteFailure;
+
+  /// Each write waits for it while set: a save still on its way.
+  Completer<void>? experimentsWriteGate;
+
+  /// What each read or write asked: null for a read, the body for a write.
+  final List<Map<String, dynamic>?> experimentAsks = [];
+
+  Map<String, dynamic> get _experiments => {
+    'accountId': 'u1',
+    'revision': experimentsRevision,
+    'features': {
+      'agent_messages': false,
+      if (switchAccountsKnown) 'switch_accounts': switchAccounts,
+    },
+    'available': {
+      'agent_messages': true,
+      if (switchAccountsKnown) 'switch_accounts': switchAccountsAvailable,
+    },
+  };
+
+  @override
+  Future<Map<String, dynamic>> experimentalSettings() async {
+    experimentAsks.add(null);
+    if (experimentsReadFailure case final failure?) throw failure;
+    return _experiments;
+  }
+
+  @override
+  Future<Map<String, dynamic>> setExperimentalSetting(
+    String accountId,
+    String feature,
+    bool enabled,
+  ) async {
+    experimentAsks.add({
+      'accountId': accountId,
+      'feature': feature,
+      'enabled': enabled,
+    });
+    await experimentsWriteGate?.future;
+    if (experimentsWriteFailure case final failure?) throw failure;
+    switchAccounts = enabled;
+    experimentsRevision++;
+    return _experiments;
+  }
+
+  /// What `/api/harness-shares` answers: other accounts' machines and the harnesses on them shared
+  /// with this one. None unless a test serves some: never the network.
+  Future<List<Machine>> Function() onShares = () async => const [];
+  int sharesFetches = 0;
+
+  @override
+  Future<List<Machine>> harnessShares() {
+    sharesFetches++;
+    return onShares();
+  }
+
   // No acknowledgements ("It's mine" said on another device) unless a test serves some: never the network.
   @override
   Future<List<Object?>?> deviceAcks(int since) async => null;
@@ -163,6 +233,9 @@ class FakeApi extends ApiClient {
 
   /// What each read or save of the choice asked: null for a read, the setting for a save.
   final List<bool?> usageChoiceAsks = [];
+
+  /// Thrown by every report while set, after [usageReports] records it: a send that fails.
+  Object? usageReportFailure;
 
   @override
   Future<Map<String, dynamic>> productUsageSettings({bool? enabled}) async {
@@ -181,6 +254,7 @@ class FakeApi extends ApiClient {
     Map<String, dynamic> report,
   ) async {
     usageReports.add(jsonDecode(jsonEncode(report)) as Map<String, dynamic>);
+    if (usageReportFailure case final failure?) throw failure;
     return {'accepted': true};
   }
 
@@ -196,7 +270,13 @@ class FakeApi extends ApiClient {
   }
 
   @override
-  Future<Map<String, dynamic>?> desk() async => _deskDocument;
+  Future<Map<String, dynamic>?> desk() async {
+    deskReads++;
+    return _deskDocument;
+  }
+
+  /// Every `GET /api/desk` the phone made.
+  int deskReads = 0;
 
   /// The account's tabs; null answers as a backend with no desk at all.
   List<DeskTab>? deskTabs;
@@ -457,8 +537,11 @@ class ViewerRig {
   /// One socket per machine id, made the first time the app asks for it.
   final Map<String, ScriptedConn> conns;
 
-  ScriptedConn conn(String machineId) =>
-      conns.putIfAbsent(machineId, ScriptedConn.new);
+  /// Each stamps what it hears by the app's clock ([AppNotifier.syncClock]).
+  ScriptedConn conn(String machineId) => conns.putIfAbsent(
+    machineId,
+    () => ScriptedConn(clock: () => app.syncClock()),
+  );
 }
 
 /// A phone app — a VIEWER, with no CLI beside it — signed out, on an account
@@ -466,21 +549,29 @@ class ViewerRig {
 ///
 /// [storage] is what the app keeps across launches — the layout, the last
 /// agent open — held in memory. Given one, the app also keeps its machine
-/// cache (in memory unless [machineCache] says otherwise) and would reach the
-/// OS notification centre, which is silenced here.
+/// cache and the messages that wait (in memory unless [machineCache] and
+/// [waitingMessages] say otherwise) and would reach the OS notification
+/// centre, which is silenced here.
+///
+/// [sharedWindowDial] stands in for the connections another account's harness rides on
+/// (`sharing/shared_window.dart`); [keptScreenStore] for the screens the app keeps.
 ViewerRig viewerApp({
   bool signedIn = true,
   MachineCache? machineCache,
   LocalKeyValueStore? storage,
   Duration turnActivityTimeout = const Duration(seconds: 12),
   ProductMeasurement? productMeasurement,
+  SharedWindowDial? sharedWindowDial,
+  KeptScreenStore? keptScreenStore,
+  WaitingMessagesStore? waitingMessages,
 }) {
   final session = AuthSession(storage: MemoryKeyValueStore());
   final viewer = FakeViewer(session);
   final signIn = FakeSignIn(signedIn: signedIn);
   final links = FakeLinks();
   final conns = <String, ScriptedConn>{};
-  final app = AppNotifier(
+  late final AppNotifier app;
+  app = AppNotifier(
     config: AppConfig.dev,
     authSession: session,
     configStore: null,
@@ -488,14 +579,20 @@ ViewerRig viewerApp({
     peerLinks: links,
     viewer: viewer,
     paneLayoutStore: storage == null ? null : PaneLayoutStore(storage: storage),
-    systemNotices: SilentSystemNotices(),
     machineCache:
         machineCache ??
         (storage == null ? null : MachineCache(store: MemorySnapshotStore())),
+    keptScreenStore: keptScreenStore,
+    waitingMessages:
+        waitingMessages ??
+        (storage == null ? null : WaitingMessagesStore(MemorySnapshotStore())),
     turnActivityTimeout: turnActivityTimeout,
     productMeasurement: productMeasurement,
-    connectionForTest: (machineId) =>
-        conns.putIfAbsent(machineId, ScriptedConn.new),
+    sharedWindowDialForTest: sharedWindowDial,
+    connectionForTest: (machineId) => conns.putIfAbsent(
+      machineId,
+      () => ScriptedConn(clock: () => app.syncClock()),
+    ),
   );
   final api = FakeApi();
   app.api = api;

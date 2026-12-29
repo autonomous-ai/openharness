@@ -7,6 +7,9 @@ import { DEVICE_STORE_CAPABILITIES, DeviceStoreError } from './storeContract.js'
 import { DEVICE_ADDON_CAPABILITIES, DeviceAddonError, DeviceAddons } from './addons.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { LiveEvent } from '../normalize.js'
+import { maskSecrets } from '../secretMask.js'
+import { maskFullText } from '../recapMask.js'
+import { picksPastLimitMenu } from '../../cable/limitMenu.js'
 import { AgentStreams, STREAM_KINDS, STREAM_TTL_DEFAULT_SEC, STREAM_TTL_MAX_SEC, StreamRequestError, type StreamKind } from './stream.js'
 
 export type AutonomousDeviceFrame = Record<string, unknown> & { type: string }
@@ -83,6 +86,25 @@ function canonical(value: unknown): string {
 class RequestError extends Error { constructor(readonly code: string, message: string) { super(message) } }
 function fail(code: string, message: string): never { throw new RequestError(code, message) }
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value) }
+/**
+ * A permission prompt as the device is shown it, masked whole. The pane breaks a long command at its edge, so a key may
+ * run over two lines, each part too short for a shape: two lines that meet with no space between (a non-space ends the
+ * one, the other goes on after its indent) are read as one run when that hides more than the break it takes out. Every
+ * other line stays as the pane painted it.
+ */
+function maskDialog(dialog: string): string {
+  const [first, ...rest] = dialog.split('\n')
+  const lines = [first]
+  for (const line of rest) {
+    const before = lines[lines.length - 1]
+    const apart = `${before}\n${line}`
+    const joined = before + line.trimStart()
+    if (/\S$/.test(before) && /^\s*\S/.test(line)
+      && maskSecrets(joined).text.length < maskSecrets(apart).text.length - (apart.length - joined.length)) lines[lines.length - 1] = joined
+    else lines.push(line)
+  }
+  return maskSecrets(lines.join('\n')).text
+}
 
 /** Pure local-agent facade. Transport authenticates identity; this layer never guesses a target. */
 export class AutonomousDeviceService {
@@ -178,15 +200,18 @@ export class AutonomousDeviceService {
       this.evidenceUnknown(agentId, evidence.inputs); return
     }
     this.prune()
+    // Refused on its own size first, so a text too long to send is never masked.
     if (entries.length > 64 || this.results.size >= 512 || Buffer.byteLength(evidence.fullText) > 128 * 1024) {
       this.evidenceUnknown(agentId, evidence.inputs); return
     }
+    // Masked whole before the 200-character cut, which could otherwise leave part of a key no shape matches.
+    const fullText = maskSecrets(evidence.fullText).text
     const payload = DeviceResultPayloadSchema.parse({ serverInstanceId: this.serverInstanceId, resultId: randomUUID(),
       correlation: { scope: entries.length === 1 ? 'input' : 'group',
         inputs: entries.map(e => ({ deliveryId: e!.receipt.deliveryId, idempotencyKey: e!.receipt.idempotencyKey })),
         ...(evidence.engineTurnId ? { engineTurnId: evidence.engineTurnId } : {}) },
-      outcome: evidence.outcome, fullText: evidence.fullText, kind: 'summary',
-      text: evidence.fullText.replace(/\s+/g, ' ').trim().slice(0, AGENT_RECAP_MAX_CHARS),
+      outcome: evidence.outcome, fullText, kind: 'summary',
+      text: fullText.replace(/\s+/g, ' ').trim().slice(0, AGENT_RECAP_MAX_CHARS),
       ...(entries.length === 1 ? { idempotencyKey: first.receipt.idempotencyKey, turnId: first.receipt.turnId } : {}) })
     if (Buffer.byteLength(JSON.stringify(payload)) > 32 * 1024) { this.evidenceUnknown(agentId, evidence.inputs); return }
     this.results.set(evidenceId, { deviceId: first.deviceId, evidenceId, agentId, at: this.now(), payload })
@@ -271,7 +296,7 @@ export class AutonomousDeviceService {
     if (!this.options.stepFocus) fail('FOCUS_UNAVAILABLE', 'Stepping focus is not wired on this machine')
     const target = await this.options.stepFocus(direction, before.focus?.agentId)
     if (target === 'no_agents') fail('NO_AGENTS', 'No agent is on the desk to step to')
-    if (target === 'no_app') fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to select an agent')
+    if (target === 'no_app') fail('FOCUS_UNAVAILABLE', 'Open Tim to select an agent')
     // A desk of one: the only neighbour is the agent already in front — nothing to move, nothing to await.
     if (before.focus?.machineId === target.machineId && before.focus.agentId === target.agentId) return before
     return this.waitForAppFocus(Date.now() + APP_FOCUS_WAIT_MS, s => s.focusRevision !== before.focusRevision)
@@ -288,7 +313,7 @@ export class AutonomousDeviceService {
     if (!Number.isInteger(dy) || Math.abs(dy as number) > SCROLL_DY_MAX) fail('INVALID_REQUEST', `dy must be an integer within ±${SCROLL_DY_MAX}`)
     if (!Number.isInteger(velocity) || Math.abs(velocity as number) > SCROLL_VELOCITY_MAX) fail('INVALID_REQUEST', `velocity must be an integer within ±${SCROLL_VELOCITY_MAX}`)
     if (!this.options.scroll) fail('FOCUS_UNAVAILABLE', 'Scrolling is not wired on this machine')
-    if (!this.options.scroll(phase as 'down' | 'move' | 'up', dy as number, velocity as number)) fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to scroll a terminal')
+    if (!this.options.scroll(phase as 'down' | 'move' | 'up', dy as number, velocity as number)) fail('FOCUS_UNAVAILABLE', 'Open Tim to scroll a terminal')
   }
 
   /** Enable-time fallback only. The desktop must acknowledge its selected pane. */
@@ -300,7 +325,7 @@ export class AutonomousDeviceService {
     if (!first) fail('NO_AGENTS', 'No local agent is available')
     const expiresAt = Date.now() + APP_FOCUS_WAIT_MS
     if (!this.options.requestAppFocus?.(first.agentId, expiresAt, current.focusRevision)) {
-      fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to select an agent')
+      fail('FOCUS_UNAVAILABLE', 'Open Tim to select an agent')
     }
     this.ensuringFocus = this.waitForAppFocus(expiresAt, s => !!s.focus).finally(() => { this.ensuringFocus = undefined })
     return this.ensuringFocus
@@ -310,7 +335,7 @@ export class AutonomousDeviceService {
     for (;;) {
       const snapshot = this.focusSnapshot()
       if (done(snapshot)) return snapshot
-      if (Date.now() >= expiresAt) fail('FOCUS_UNAVAILABLE', 'Harness Desktop did not acknowledge focus')
+      if (Date.now() >= expiresAt) fail('FOCUS_UNAVAILABLE', 'Tim did not acknowledge focus')
       await new Promise(resolve => setTimeout(resolve, 20))
     }
   }
@@ -392,7 +417,11 @@ export class AutonomousDeviceService {
     }
   }
   private key(deviceId: string, key: string): string { return `${deviceId}:${key}` }
-  /** The newest `recap` turn's headline for an agent, or undefined when no turn has been summarised. */
+  /**
+   * The newest `recap` turn's headline for an agent, or undefined when no turn has been summarised. `recent` reads the
+   * stored turns already masked (services/wifi.ts), so it is not masked again: the cut here can split a `[secret]`,
+   * never a key.
+   */
   private async latestRecap(agentId: string): Promise<string | undefined> {
     const first = (await this.options.recent(agentId, 1))[0]
     const recap = object(first) && typeof first.recap === 'string' ? first.recap.replace(/\s+/g, ' ').trim() : ''
@@ -467,6 +496,10 @@ export class AutonomousDeviceService {
   delivery(event: AutonomousDeviceDelivery): void {
     const entry = this.deliveries.get(event.deliveryId)
     if (!entry || entry.receipt.agentId !== event.sessionId) return
+    // Typed into a running turn that holds it as its follow-up (lib/sessionInput.ts TYPED_MID_TURN, #4836): said delivered
+    // just before, with no turn of its own to come. It stays delivered: the lamp has no `taken`, and `started` would tie it
+    // to the turn running, usually the person's, and to that turn's end.
+    if (event.state === 'unknown' && event.reason === 'typed_mid_turn') return
     this.update(entry, event.state, event.reason)
   }
   revoke(deviceId: string): void {
@@ -542,9 +575,11 @@ export class AutonomousDeviceService {
   commander(frame: Record<string, unknown>): void {
     const agentId = typeof frame.agentId === 'string' ? frame.agentId : undefined
     const p = object(frame.payload) ? frame.payload : {}
-    if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string') {
+    // A dialog the engine waits on (#5479) is answered on the computer alone: no question the device could answer.
+    if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string' && p.dialog === undefined) {
+      // The prompt is masked here, where it leaves for the device: the screen reading keeps it raw, as its approval rests on it.
       const permission = object(p.permission) && typeof p.permission.dialog === 'string' && p.permission.resolution === 'desktop'
-        ? { dialog: p.permission.dialog, resolution: 'desktop' as const } : undefined
+        ? { dialog: maskDialog(p.permission.dialog), resolution: 'desktop' as const } : undefined
       const metadata = permission ? { permission } : {}
       this.questions.set(agentId, { requestId: p.requestId, questions: p.questions, ...metadata })
       const candidates = [...this.entries.values()].filter(e => e.receipt.agentId === agentId && e.consumed
@@ -564,7 +599,11 @@ export class AutonomousDeviceService {
       if (p.kind === 'summary' && ([...this.entries.values()].some(e => e.evidenceManaged && e.receipt.agentId === agentId)
         || [...this.results.values()].some(r => r.agentId === agentId))) return
       const full = p.kind === 'summary' ? this.options.fullText?.(agentId) : undefined
-      this.event(p.kind === 'summary' ? 'turn.summary' : p.kind === 'tool' ? 'turn.tool' : 'agent.error', agentId, full ? { ...p, fullText: full } : p)
+      // The full text is the stored copy, cut at its cap where it was made: maskFullText drops a key split by that cut.
+      // A tool card comes masked from the recaps.
+      const card = full ? { ...p, fullText: maskFullText(full) }
+        : p.kind === 'error' && typeof p.text === 'string' ? { ...p, text: maskSecrets(p.text).text } : p
+      this.event(p.kind === 'summary' ? 'turn.summary' : p.kind === 'tool' ? 'turn.tool' : 'agent.error', agentId, card)
     }
   }
   get capabilities(): string[] { return [...AUTONOMOUS_DEVICE_CAPABILITIES, 'input.status.v1', ...(this.options.store ? DEVICE_STORE_CAPABILITIES : []), ...DEVICE_ADDON_CAPABILITIES] }
@@ -627,6 +666,9 @@ export class AutonomousDeviceService {
         return response({ machineId: this.options.machineId, agentId, turns: await this.options.recent(agentId, Number(n)) })
       }
       if (type === 'question.answer' && this.questions.get(agentId)?.requestId !== req.questionRequestId) fail('QUESTION_STALE', 'Question is no longer open')
+      // A device answers any row of any question: Claude Code's limit menu's rows after its first two spend or ask for
+      // money, so they are chosen on the computer alone (#6018). Refused before a reservation: Stop and Wait still go.
+      if (type === 'question.answer' && picksPastLimitMenu(this.questions.get(agentId)?.questions, req.answers as Record<string, string>)) fail('INVALID_REQUEST', 'Answer it on your computer.')
       this.reserveCapacity()
       const entry: Entry = { deviceId, digest, ...(type === 'turn.send' && ['claude', 'codex'].includes(agent.engine) ? { promptHash: inputHash(String(req.text)), reservedAt: this.now(), evidenceManaged: true } : {}), receipt: { idempotencyKey: String(req.idempotencyKey), deliveryId: randomUUID(), operation: type,
         machineId: this.options.machineId, agentId, state: 'queued', turnId: null, serverInstanceId: this.serverInstanceId, error: null, at: this.now() } }

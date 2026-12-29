@@ -15,6 +15,7 @@ import { harnessRoots, legacyHarnessHome } from '../../config/harnessHome.js'
 import { bearer, connectorsDir, ConnectorError, type Store, type Token } from './store.js'
 import { ready } from './renew.js'
 import { appDataFolders } from '../windows/knownFolders.js'
+import { LocalPathRefused } from '../../config/localPath.js'
 
 const TIMEOUT_MS = 60_000
 export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -71,7 +72,10 @@ export function forbiddenDirs(env: NodeJS.ProcessEnv, homes: (string | undefined
   const os = windows ? 'win32' : platform
   const harness = (home: string): string[] => [...harnessRoots(home, os), legacyHarnessHome(home, os)]
   const appData = windows ? [env.APPDATA, env.LOCALAPPDATA].filter((dir): dir is string => !!dir) : []
-  return [...new Set([connectorsDir(env, p, os), ...all.flatMap(home => [...names.map(dir => p.join(home, dir)), ...harness(home)]), ...appData, '/etc', '/proc', '/sys'])]
+  // A connections folder off this computer is never used (config/localPath.ts): nothing of it to fence, and never looked at.
+  let connections: string[]
+  try { connections = [connectorsDir(env, p, os)] } catch (error) { if (!(error instanceof LocalPathRefused)) throw error; connections = [] }
+  return [...new Set([...connections, ...all.flatMap(home => [...names.map(dir => p.join(home, dir)), ...harness(home)]), ...appData, '/etc', '/proc', '/sys'])]
 }
 
 /**

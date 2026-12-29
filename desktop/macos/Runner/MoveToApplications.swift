@@ -1,5 +1,6 @@
 import Cocoa
 import DiskArbitration
+import FlutterMacOS
 import Security
 
 /// Offers to move Harness into Applications when it was opened from inside the disk image.
@@ -14,6 +15,83 @@ import Security
 /// image's copy does not reach the moved one. Both are rare on a first open from the image.
 enum MoveToApplications {
   private static let declinedKey = "HarnessMoveToApplicationsDeclined"
+
+  /// The bundle's name in Applications. A copy from before the app was Tim is `Harness.app` (#5407): the move
+  /// finds it under either name, puts this one in as `Tim.app` and sends a `Harness.app` it replaces to the Trash.
+  static let bundleName = "Tim.app"
+  static let legacyBundleName = "Harness.app"
+
+  /// The names an installed copy can have, the running one's first.
+  static func installedNames(running: String) -> [String] {
+    var names: [String] = []
+    for name in [running, bundleName, legacyBundleName] where !names.contains(name) {
+      names.append(name)
+    }
+    return names
+  }
+
+  /// `harness/install_move`: the Trash for the Dart side's move of a Harness.app (lib/update/install_move.dart),
+  /// which has no other way to send a bundle there and keep it recoverable; and the other copies of this app
+  /// that are open (#5407, lib/core/other_copies.dart): listed when asked, and pushed to Dart as `othersOpen` each
+  /// time one opens or quits, from AppKit's own notifications, so nothing polls. It filters nothing by name: Dart
+  /// decides which count.
+  static func installChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "harness/install_move", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      switch (call.method, call.arguments) {
+      case ("trash", let path as String):
+        do {
+          try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+          result(nil)
+        } catch {
+          result(FlutterError(code: "trash", message: error.localizedDescription, details: nil))
+        }
+      case ("othersOpen", _):
+        result(copies(othersOpen()))
+      case ("quit", let path as String):
+        // As its Quit menu item does: it may ask the person first. Never forced.
+        othersOpen(at: path).forEach { $0.terminate() }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    // One observer for each notification, for the app's life.
+    let center = NSWorkspace.shared.notificationCenter
+    for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+      center.addObserver(forName: name, object: nil, queue: .main) { note in
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier == Bundle.main.bundleIdentifier,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        // The running list may not have caught up with this very change yet: it is applied by hand.
+        var open = othersOpen().filter { $0.processIdentifier != app.processIdentifier }
+        if name == NSWorkspace.didLaunchApplicationNotification { open.append(app) }
+        channel.invokeMethod("othersOpen", arguments: copies(open))
+      }
+    }
+    Self.channel = channel
+  }
+
+  private static func copies(_ apps: [NSRunningApplication]) -> [[String: Any]] {
+    apps.compactMap { app in
+      app.bundleURL.map { ["bundle": $0.path, "pid": Int(app.processIdentifier)] }
+    }
+  }
+
+  /// The other apps open with this app's bundle identifier: a Harness.app from before the app was Tim has it too.
+  private static func othersOpen() -> [NSRunningApplication] {
+    guard let bundleID = Bundle.main.bundleIdentifier else { return [] }
+    return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+      .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated }
+  }
+
+  private static func othersOpen(at path: String) -> [NSRunningApplication] {
+    let wanted = URL(fileURLWithPath: path).standardizedFileURL.path
+    return othersOpen().filter { $0.bundleURL?.standardizedFileURL.path == wanted }
+  }
+
+  private static var channel: FlutterMethodChannel?
 
   /// Returns when Harness should keep starting from where it is; exits after a move.
   static func offerIfNeeded() {
@@ -47,16 +125,17 @@ enum MoveToApplications {
 
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    let quitsFirst = others.isEmpty ? "" : " The Harness that is open now quits first."
+    // An installed copy is Tim.app, or Harness.app from before the app was Tim ([installedNames]).
+    let quitsFirst = others.isEmpty ? "" : " The Tim that is open now quits first."
     if installed == nil {
-      alert.messageText = "Move Harness to Applications?"
-      alert.informativeText = "Harness is running from the disk image. In Applications it stays "
+      alert.messageText = "Move Tim to Applications?"
+      alert.informativeText = "Tim is running from the disk image. In Applications it stays "
         + "after you eject the disk image or restart, opens from Launchpad and Spotlight, and can "
         + "update itself." + quitsFirst
       alert.addButton(withTitle: "Move to Applications")
     } else {
-      alert.messageText = "Replace the Harness in Applications?"
-      alert.informativeText = "Applications has an older or different Harness. This one replaces "
+      alert.messageText = "Replace the Tim in Applications?"
+      alert.informativeText = "Applications has an older or different Tim. This one replaces "
         + "it, and the old one goes to the Trash." + quitsFirst
       alert.addButton(withTitle: "Replace")
     }
@@ -72,8 +151,9 @@ enum MoveToApplications {
       return stepAside(for: others)
     }
 
-    let destination = installed
-      ?? applicationsFolder().appendingPathComponent(running.lastPathComponent)
+    // Always Tim.app, beside the copy it replaces, so an installed Harness.app is not kept under the old name.
+    let destination = (installed?.deletingLastPathComponent() ?? applicationsFolder())
+      .appendingPathComponent(bundleName)
     var staging: URL?
     do {
       // From the running bundle, which is this app's own even when Gatekeeper translocated it.
@@ -82,14 +162,14 @@ enum MoveToApplications {
       // Only with a whole copy ready does the open Harness have to quit, so a failed copy never
       // closes it.
       try quit(others)
-      try place(copy, at: destination, bundleID: bundleID)
+      try place(copy, at: destination, replacing: installed, bundleID: bundleID)
       try? FileManager.default.removeItem(at: staging!)
     } catch {
       if let staging { try? FileManager.default.removeItem(at: staging) }
       let failed = NSAlert()
-      failed.messageText = "Harness could not be moved to Applications"
+      failed.messageText = "Tim could not be moved to Applications"
       failed.informativeText =
-        "\(error.localizedDescription)\n\nYou can drag Harness to Applications yourself. "
+        "\(error.localizedDescription)\n\nYou can drag Tim to Applications yourself. "
         + "It will keep running from here for now."
       failed.runModal()
       return
@@ -123,15 +203,15 @@ enum MoveToApplications {
     return volume
   }
 
-  /// This app's copy in /Applications or ~/Applications: same bundle identifier, and an
-  /// executable that is really there.
+  /// This app's copy in /Applications or ~/Applications, as Tim.app or Harness.app: same bundle
+  /// identifier, and an executable that is really there.
   private static func installedCopy(of bundleID: String, named name: String) -> URL? {
     let home = FileManager.default.homeDirectoryForCurrentUser
     let ownApplications = home.appendingPathComponent("Applications", isDirectory: true)
-    let candidates = [
-      URL(fileURLWithPath: "/Applications", isDirectory: true).appendingPathComponent(name),
-      ownApplications.appendingPathComponent(name),
-    ] + NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID).filter {
+    let folders = [URL(fileURLWithPath: "/Applications", isDirectory: true), ownApplications]
+    let candidates = folders.flatMap { folder in
+      installedNames(running: name).map { folder.appendingPathComponent($0) }
+    } + NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID).filter {
       let folder = $0.deletingLastPathComponent().standardizedFileURL.path
       return folder == "/Applications" || folder == ownApplications.standardizedFileURL.path
     }
@@ -193,7 +273,7 @@ enum MoveToApplications {
     let deadline = Date().addingTimeInterval(10)
     while running() && Date() < deadline { usleep(100_000) }
     if running() {
-      throw failure("The Harness that is already open did not quit. Quit it, then open this one again.")
+      throw failure("The Tim that is already open did not quit. Quit it, then open this one again.")
     }
   }
 
@@ -229,11 +309,18 @@ enum MoveToApplications {
 
   /// Renames the staged copy into place. An older Harness there first steps aside under another
   /// name, so there is never a moment with none installed; it comes back if the new one cannot
-  /// go in, and otherwise goes to the Trash, where it stays recoverable.
-  private static func place(_ copy: URL, at destination: URL, bundleID: String) throws {
+  /// go in, and otherwise goes to the Trash, where it stays recoverable. An installed copy under
+  /// the old name ([replacing], a Harness.app) goes to the Trash once the new one is in.
+  static func place(
+    _ copy: URL, at destination: URL, replacing installed: URL?, bundleID: String,
+    trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+  ) throws {
     let files = FileManager.default
     guard files.fileExists(atPath: destination.path) else {
       try files.moveItem(at: copy, to: destination)
+      if let installed, installed.standardizedFileURL != destination.standardizedFileURL {
+        try? trash(installed)
+      }
       return
     }
     guard Bundle(url: destination)?.bundleIdentifier == bundleID else {
@@ -242,7 +329,7 @@ enum MoveToApplications {
     let previous = destination.deletingLastPathComponent().appendingPathComponent(
       "\(destination.deletingPathExtension().lastPathComponent) (previous).app")
     if files.fileExists(atPath: previous.path) {
-      try files.trashItem(at: previous, resultingItemURL: nil)
+      try trash(previous)
     }
     try files.moveItem(at: destination, to: previous)
     do {
@@ -251,7 +338,10 @@ enum MoveToApplications {
       try? files.moveItem(at: previous, to: destination)
       throw error
     }
-    try? files.trashItem(at: previous, resultingItemURL: nil)
+    try? trash(previous)
+    if let installed, installed.standardizedFileURL != destination.standardizedFileURL {
+      try? trash(installed)
+    }
   }
 
   /// Opens the moved copy once this process is gone, then ejects the image it came from. False
@@ -285,7 +375,7 @@ enum MoveToApplications {
 
   /// Gatekeeper runs a quarantined app opened from a downloaded disk image from a randomized
   /// read-only path (App Translocation), a nullfs mount whose source is the original bundle:
-  /// `/Volumes/Harness/Harness.app on …/AppTranslocation/<id>`. That source is what tells the
+  /// `/Volumes/Tim/Harness.app on …/AppTranslocation/<id>`. That source is what tells the
   /// disk image apart.
   private static func originalURL(of url: URL) -> URL {
     guard url.path.contains("/AppTranslocation/") else { return url }

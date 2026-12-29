@@ -32,6 +32,10 @@ const terminalP2pSignalTypes = {
   'p2p_promote_ack',
 };
 
+/// The backend's answers to an ask for the policy of this moment (`p2p_policy`), in the clear as the policy in
+/// `connected` is; the second is an older backend's refusal.
+const terminalP2pPolicyAnswers = {'p2p_policy', 'p2p_transport_error'};
+
 /// JSON frame types the machine may send down the data channel — anything else that
 /// arrives there is dropped, as the CLI's `TERMINAL_P2P_UP_TYPES` does.
 const terminalP2pUpTypes = {
@@ -73,6 +77,10 @@ abstract interface class TerminalP2pLink {
 
   /// Null while negotiating, or when no candidate pair could be read.
   TerminalP2pTransport? get transport;
+
+  /// The machine's answer said it sends a probe back (`link_probe.dart`). To an older one it would be a frame
+  /// it cannot read.
+  bool get answersProbe;
 
   void start();
 

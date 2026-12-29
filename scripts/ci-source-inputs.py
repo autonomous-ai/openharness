@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
 """Enforce CI's declared source checkout and record its immutable input objects."""
 import argparse
+import atexit
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
+import tempfile
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 spec = importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
 ci = importlib.util.module_from_spec(spec)

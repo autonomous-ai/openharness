@@ -5,9 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// A person on a Windows PC reads Windows words. These files may name a Mac:
 /// each says it behind a platform check, or is Mac-only code.
 const _sayMacBehindACheck = {
+  // The fix commands of a browser that runs on a Mac, chosen by its frame's platform (#5080).
+  'lib/browser/browser_panel.dart',
   'lib/core/browser_label.dart',
   'lib/core/process_responsibility.dart',
-  'lib/core/repository_clone.dart',
   'lib/models/model_search_catalog.dart',
   'lib/notify/system_notifications.dart',
   'lib/settings/sections/terminal_section.dart',

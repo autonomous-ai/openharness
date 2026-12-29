@@ -7,7 +7,43 @@
  * `GET /api/devices/history` — change both together.
  */
 import type { DevLogEntry, DevLogKind, DevLogMember } from './deviceLog.js'
-import { b64d, fingerprint } from './core.js'
+import { b64d, b64e, fingerprint } from './core.js'
+
+/** The device a removal came from, when its signer signed it on another's word: only as true as the signer, so it is
+ *  shown after the signer, never instead of it. */
+export interface DevLogToldBy {
+  /** '' when the entry says it was told, but not surely by which key. */
+  pub: string
+  /** Its name in the log; '' when the log held no such key. */
+  label: string
+  fingerprint: string
+  /** New here, not a key the log held, or not readable. It only ever adds a warning to the signer's own. */
+  flagged: boolean
+}
+
+const TOLD = 'told:'
+
+/** The label of a `remove` signed on another device's word. A `remove` carries the removed device's own name there
+ *  otherwise, and a reader from before this shows neither. The key goes in in its one spelling, or not at all: the log
+ *  takes no longer label, and the removal must land whatever `teller` is. */
+export function removalLabel(teller: string): string {
+  const key = Buffer.from(teller, 'base64')
+  return key.length === 32 ? `${TOLD}${b64e(key)}` : TOLD
+}
+
+/** The device `e` was told by; undefined when it names none, or signed itself out. `ownName` is the removed device's name in the log just
+ *  before: a device may be named as such a label, and its ordinary removal carries that. Where the name is not known
+ *  for sure (undefined) the two cannot be told apart, so no device is named. */
+export function toldByOf(
+  e: DevLogEntry, ownName: string | undefined, nameOf: (pub: string) => string | undefined, isNew: (pub: string) => boolean,
+): DevLogToldBy | undefined {
+  if (e.op !== 'remove' || e.signer === e.pub || !e.label.startsWith(TOLD) || e.label === ownName) return undefined
+  const pub = e.label.slice(TOLD.length)
+  const key = Buffer.from(pub, 'base64')
+  if (ownName === undefined || key.length !== 32 || b64e(key) !== pub || pub === e.signer) return { pub: '', label: '', fingerprint: '', flagged: true }
+  const label = nameOf(pub)
+  return { pub, label: label ?? '', fingerprint: fingerprint(key), flagged: label === undefined || isNew(pub) }
+}
 
 export interface DevLogHistoryRow {
   seq: number
@@ -21,6 +57,8 @@ export interface DevLogHistoryRow {
   fingerprint: string
   /** For `removed`: the key that signed the removal. */
   by?: { pub: string; label: string; fingerprint: string }
+  /** For `removed`: the device that told the signer to, when it was not the signer's own doing. */
+  toldBy?: DevLogToldBy
   at: number
   thisDevice: boolean
   /** Added after this device joined (its entry is past `joinedSeq`). */
@@ -99,7 +137,12 @@ export function devLogHistory(entries: readonly DevLogEntry[], ctx: DevLogHistor
       known.delete(e.pub)
     } else {
       const label = known.get(e.signer)?.label ?? labels.get(e.signer) ?? ''
-      rows.push({ ...base, op: 'removed', by: { pub: e.signer, label, fingerprint: fp(e.signer) } })
+      // One applied while frozen: the name may have changed since.
+      const ownName = loose && prior?.label !== e.label ? undefined : prior?.label
+      // The add of the one that told may be outside what is known: it was on the log by then, or it was not.
+      const held = (pub: string): string | undefined => known.get(pub)?.label ?? (ctx.active[pub]?.seq < e.seq ? ctx.active[pub].label : undefined)
+      const toldBy = toldByOf(e, ownName, held, (pub) => ctx.pending.includes(pub))
+      rows.push({ ...base, op: 'removed', by: { pub: e.signer, label, fingerprint: fp(e.signer) }, ...(toldBy ? { toldBy } : {}) })
       known.delete(e.pub)
     }
   }

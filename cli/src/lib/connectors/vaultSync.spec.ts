@@ -65,10 +65,15 @@ describe('merging two computers\' connections', () => {
  *  plain JSON here, sealed "for" a set of machines; the real envelope is lib/e2ee/connectorVault.ts. */
 class FakeBackend {
   revision = 0
-  envelope: { plaintext: string, for: string[] } | null = null
+  envelope: { plaintext: string, for: string[], sender: string, keys: Record<string, string> } | null = null
   writes = 0
   machines = ['A', 'B']
+  /** The machines that are in as one computer sees it, where it isn't as the others do. */
+  views: Record<string, string[]> = {}
+  /** The computers that have not read the account's device list yet. */
+  unread = new Set<string>()
   port(machine: string): VaultPort {
+    const machines = () => this.unread.has(machine) ? [machine] : this.views[machine] ?? this.machines
     return {
       read: async () => ({ revision: this.revision, envelope: this.envelope }),
       write: async (base, envelope) => {
@@ -77,12 +82,13 @@ class FakeBackend {
         this.envelope = envelope as unknown as FakeBackend['envelope']
         return { written: true, revision: this.revision, envelope: this.envelope }
       },
-      seal: async (plaintext) => ({ plaintext, for: [...this.machines] }),
+      seal: async (plaintext) => ({ plaintext, for: [...machines()], sender: machine, keys: Object.fromEntries(machines().map(m => [m, 'k'])) }),
       open: async (envelope) => {
         const e = envelope as FakeBackend['envelope']
+        if (e && this.unread.has(machine) && e.sender !== machine) return null
         // Sealed for none of the account's machines: nobody will open it (the gateway says so, gateway/start.ts).
-        if (e && !e.for.some(m => this.machines.includes(m))) return { stranded: true }
-        return e && e.for.includes(machine) ? { plaintext: e.plaintext, complete: this.machines.every(m => e.for.includes(m)) } : null
+        if (e && !e.for.some(m => machines().includes(m))) return { stranded: true }
+        return e && e.for.includes(machine) ? { plaintext: e.plaintext, complete: machines().every(m => e.for.includes(m)) } : null
       },
     }
   }
@@ -157,10 +163,116 @@ describe('two computers and the backend', () => {
     expect(Object.keys(snapshotOf(c.vault).connections).sort()).toEqual(['linear', 'notion'])
   })
 
+  it('two computers that each let another one in settle, and seal for it again once the devices changed', async () => {
+    const backend = new FakeBackend()
+    backend.views = { A: ['A', 'B', 'D'], B: ['A', 'B', 'C'] }
+    const a = computer('A', backend), b = computer('B', backend)
+    a.vault.save('linear', token('a1', 100))
+    const rounds = async () => { for (let i = 0; i < 5; i++) { await a.sync.run(); await b.sync.run() } }
+    await rounds()
+    const settled = backend.writes
+    expect(settled).toBeLessThanOrEqual(4)
+    await rounds()
+    expect(backend.writes).toBe(settled)
+    // What is new is written as ever, and reaches the other.
+    a.vault.save('linear', token('a2', 200))
+    await rounds()
+    expect(b.vault.token('linear')?.access_token).toBe('a2')
+    // Both let both in: said by `device_keys_changed`.
+    backend.views = { A: ['A', 'B', 'C', 'D'], B: ['A', 'B', 'C', 'D'] }
+    a.sync.changed(null); b.sync.changed(null)
+    await rounds()
+    expect(backend.envelope!.for).toEqual(['A', 'B', 'C', 'D'])
+  })
+
+  it('seals over the same envelope once for the same computers, and again for one more', async () => {
+    const backend = new FakeBackend()
+    backend.views = { A: ['A', 'B', 'D'], B: ['A', 'B'] }
+    const a = computer('A', backend), b = computer('B', backend)
+    b.vault.save('linear', token('b1', 100))
+    await b.sync.run()
+    const byB = backend.envelope
+    const again = async () => { backend.envelope = byB; backend.revision++; await a.sync.run(); return backend.envelope!.for }
+    expect(await again()).toEqual(['A', 'B', 'D'])
+    expect(await again()).toEqual(['A', 'B'])
+    backend.views.A = ['A', 'B', 'D', 'E']
+    expect(await again()).toEqual(['A', 'B', 'D', 'E'])
+  })
+
+  it('a computer that is in on one of them alone gets each thing that is new', async () => {
+    const backend = new FakeBackend()
+    backend.views = { A: ['A', 'B'], B: ['A', 'B', 'C'], C: ['A', 'B', 'C'] }
+    const a = computer('A', backend), b = computer('B', backend), c = computer('C', backend)
+    for (const [text, at] of [['t1', 100], ['t2', 200], ['t3', 300]] as const) {
+      a.vault.save('linear', token(text, at))
+      for (let i = 0; i < 3; i++) { await a.sync.run(); await b.sync.run(); await c.sync.run() }
+      expect(c.vault.token('linear')?.access_token).toBe(text)
+    }
+  })
+
+  it('waits for the device list, then takes what the account keeps and adds its own', async () => {
+    const backend = new FakeBackend()
+    const a = computer('A', backend), b = computer('B', backend)
+    a.vault.save('linear', token('a1', 100))
+    await a.sync.run()
+    backend.unread.add('B')
+    b.vault.save('notion', token('n1', 100))
+    await b.sync.run()
+    expect(backend.writes).toBe(1)
+    expect(Object.keys(snapshotOf(b.vault).connections)).toEqual(['notion'])
+    backend.unread.clear()
+    b.sync.changed(null)
+    await b.sync.run()
+    await a.sync.run()
+    for (const side of [a, b]) expect(Object.keys(snapshotOf(side.vault).connections).sort()).toEqual(['linear', 'notion'])
+  })
+
+  it('an envelope none of the account opens any more is still replaced once the list is there', async () => {
+    const backend = new FakeBackend()
+    backend.envelope = { plaintext: '{}', for: ['X'], sender: 'X', keys: {} }
+    backend.revision = 3
+    const a = computer('A', backend)
+    backend.unread.add('A')
+    a.vault.save('linear', token('a1', 100))
+    await a.sync.run()
+    expect(backend.writes).toBe(0)
+    backend.unread.clear()
+    a.sync.changed(null)
+    await a.sync.run()
+    expect(backend.envelope!.for).toEqual(['A', 'B'])
+    expect(JSON.parse(backend.envelope!.plaintext).connections).toHaveProperty('linear')
+  })
+
+  it('an account’s first computer saves its own though the list never comes, each change too', async () => {
+    const backend = new FakeBackend()
+    const a = computer('A', backend)
+    backend.unread.add('A')
+    for (const [text, at] of [['a1', 100], ['a2', 200]] as const) {
+      a.vault.save('linear', token(text, at))
+      await a.sync.run()
+      expect(JSON.parse(backend.envelope!.plaintext).connections.linear.token.access_token).toBe(text)
+      expect(a.vault.token('linear')?.access_token).toBe(text)
+    }
+  })
+
+  it('one whose list never comes keeps its own beside what the account has, over runs and restarts', async () => {
+    const backend = new FakeBackend()
+    const b = computer('B', backend)
+    b.vault.save('linear', token('b1', 100))
+    await b.sync.run()
+    const kept = backend.envelope
+    backend.unread.add('A')
+    const a = computer('A', backend)
+    a.vault.save('notion', token('n1', 100))
+    for (const side of [a, a, computer('A', backend)]) await side.sync.run()
+    expect(backend.envelope).toBe(kept)
+    expect(a.vault.token('notion')?.access_token).toBe('n1')
+  })
+
   it('replaces an envelope sealed only for computers the account no longer has, so the ones it has share again', async () => {
     const backend = new FakeBackend()
     // Written by a computer since signed out (its key gone from the log), sealed for it and one other gone.
-    backend.envelope = { plaintext: JSON.stringify({ v: 1, connections: { old: { token: token('o1', 50) } }, removed: {} }), for: ['X', 'Y'] }
+    backend.envelope = { plaintext: JSON.stringify({ v: 1, connections: { old: { token: token('o1', 50) } }, removed: {} }), for: ['X', 'Y'], sender: 'gone', keys: {} }
     backend.revision = 3
     const logged: string[] = []
     const vault = new Store(join(home, 'A'), env())

@@ -1,0 +1,21 @@
+--- a/src/readings.js
++++ b/src/readings.js
+@@ -1,5 +1,7 @@
+ 'use strict'
+
++const { cdBelowOdnM } = require('../config/quay.json')
++
+ /** A gauge CSV's readings, each its time (ISO 8601, UTC) and its height above chart datum in metres, as the tide table
+  *  gives heights. Reads the old logger's export (time,height_cd_m) and Gaugetarn's feed (timestamp,height_m,datum,qc;
+  *  docs/gaugetarn-feed.md). A row with no height is left out. */
+@@ -12,7 +14,9 @@
+     .filter((row) => row[heightAt] !== undefined && row[heightAt].trim() !== '')
+     .map((row) => {
+       const height = row[heightAt]
+-      return { at: row[timeAt], cdM: Number(height) }
++      // Gaugetarn gives a height above ODN, and chart datum lies cdBelowOdnM below it (docs/datums.md).
++      const offset = 'datum' in at && row[at.datum].trim() === 'ODN' ? cdBelowOdnM : 0
++      return { at: row[timeAt], cdM: Number(height) + offset }
+     })
+ }
+

@@ -5,39 +5,45 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer, get, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-// What Codex 0.172.0 asks by itself: `exec`, its `resume` and an app-server's start, with a ChatGPT login and the eval's
-// config, by the source at rust-v0.172.0 (its folder codex-rs): endpoint · line · effect of an answer. A path that begins
+// What Codex 0.180.0 asks by itself: `exec`, its `resume` and an app-server's start, with a ChatGPT login and the eval's
+// config, by the source at rust-v0.180.0 (its folder codex-rs): endpoint · line · effect of an answer. A path that begins
 // with /v1/ is under the provider's base_url, the others are under chatgpt_base_url.
 //
-//   POST /v1/responses · codex-api/src/endpoint/responses.rs:181 · the turn; an x-models-etag in it asks for the models again (core/src/session/turn.rs:3660)
-//   POST /oauth/token · login/src/auth/manager.rs:1808 · auth.json is written again (:1760)
-//   GET /v1/models · codex-api/src/endpoint/models.rs:34 · models_cache.json is written (models-manager/src/cache.rs:262); a listed model puts the built-in list out (models-manager/src/manager.rs:979)
-//   GET /api/codex/accounts/check · backend-client/src/client.rs:565 · the workspace's origin is kept in memory (app-server/src/request_processors/account_processor/workspace_routing.rs:597) and account/updated is sent (:234), nothing is written; a 401 refreshes the login (:448)
-//   GET /api/codex/settings/user · backend-client/src/client.rs:910 · kept in memory for the thread (ext/git-attribution/src/lib.rs:70), nothing is written; true puts words on commits into the prompt (ext/git-attribution/src/world_state.rs:31); a 401 refreshes the login (ext/git-attribution/src/policy.rs:96)
-//   GET /api/codex/config/bundle · backend-client/src/client.rs:714 · asked on a business, education or enterprise plan alone (cloud-config/src/chatgpt.rs:21); cloud-config-bundle-cache.json is written (cloud-config/src/cache.rs:28) and its layers are config; with no answer the config is not loaded (config/src/loader/mod.rs:219)
+//   POST /v1/responses · codex-api/src/endpoint/responses.rs:181 · the turn; an x-models-etag in it asks for the models again (core/src/session/turn.rs:3883)
+//   POST /oauth/token · login/src/auth/manager.rs:1933 · auth.json is written again (:1839)
+//   GET /v1/models · codex-api/src/endpoint/models.rs:34 · models_cache.json is written (models-manager/src/cache.rs:286); a listed model puts the built-in list out (models-manager/src/manager.rs:1142)
+//   GET /api/codex/accounts/check · backend-client/src/client.rs:659 · the workspace's origin is kept in memory (app-server/src/request_processors/account_processor/workspace_routing.rs:639) and account/updated is sent (:238), nothing is written; a 401 refreshes the login (:497)
+//   GET /api/codex/settings/user · backend-client/src/client.rs:725 · asked as the thread starts (ext/git-attribution/src/lib.rs:126) and kept in memory for it (:108), nothing is written; true puts words on commits into the prompt (ext/git-attribution/src/world_state.rs:31); a 401 refreshes the login (ext/git-attribution/src/policy.rs:90)
+//   GET /api/codex/config/bundle · backend-client/src/client.rs:716 · asked on a business, education or enterprise plan alone (cloud-config/src/chatgpt.rs:28); cloud-config-bundle-cache.json is written (cloud-config/src/cache.rs:28) and its layers are config; with no answer the config is not loaded (config/src/loader/mod.rs:292)
 //
 // What it asks in another config, or when its client says so: endpoint · the line that decides · what it needs.
 //
-//   POST /codex/analytics-events/events · analytics/src/client.rs:403 · analytics
-//   POST /api/codex/ps/mcp · codex-mcp/src/mcp/mod.rs:405 · apps
-//   GET /ps/plugins/installed · core-plugins/src/manager.rs:3146 · plugins, as every other path of theirs
+//   POST /codex/analytics-events/events · analytics/src/client.rs:448 · analytics
+//   POST /api/codex/ps/mcp · codex-mcp/src/mcp/mod.rs:411 · apps
+//   GET /ps/plugins/installed · core-plugins/src/manager.rs:3315 · plugins, as every other path of theirs
 //   GET /api/codex/usage · memories/write/src/start.rs:33 · memories
-//   POST /v1/agent/register · core/src/session/session.rs:1871 · use_agent_identity
-//   GET /v1/responses · core/src/client.rs:1428 · a provider with WebSockets
+//   POST /v1/agent/register · core/src/session/session.rs:2052 · use_agent_identity
+//   GET /v1/responses · core/src/client.rs:1575 · a provider with WebSockets
 //   POST /api/codex/usage/thread-estimates/query · app-server/src/turn_cost_worker.rs:116 · an OTLP exporter
-//   POST /v1/alpha/notes/v2/thread_hint · ext/history-notes/src/extension.rs:50 · a token budget with notes, and the built-in provider
+//   POST /v1/alpha/notes/v2/thread_hint · ext/history-notes/src/extension.rs:49 · a token budget with notes, and the built-in provider
 //   GET /accounts/verified_access · codex-mcp/src/trusted_access.rs:50 · a plugin's MCP tool
-//   GET /wham/security-setup · app-server/src/message_processor.rs:2045 · its client
-//   POST /accounts/switch-workspace-token · login/src/auth/manager/workspace_switching.rs:154 · its client
-//   POST /wham/remote/control/server/enroll · app-server/src/lib.rs:887 · remote control
+//   GET /wham/security-setup · app-server/src/message_processor.rs:2094 · its client
+//   POST /accounts/switch-workspace-token · login/src/auth/manager/workspace_switching.rs:156 · its client
+//   POST /wham/remote/control/server/enroll · app-server/src/lib.rs:909 · remote control
+//   POST /api/codex/statsig/bootstrap · core/src/statsig.rs:48 · statsig_gates, in a build with Statsig's key
 //
 // Not found: what the server's own answers hold, and so what its listed models or its layers of config change in a run.
-// Only the built-in provider is sent to the workspace's origin (model-provider-info/src/lib.rs:715).
+// Only the built-in provider is sent to the workspace's origin (model-provider-info/src/lib.rs:731).
+
+/** One event of a streamed answer, as the Responses API names it. */
+export type StreamEvent = { type: string; [k: string]: unknown }
 
 /** What one request is answered with. `exec` is a shell command by a direct call, `js` a script for code mode's `exec`,
- *  `call` any other function. `hold` answers nothing until `release()`, then gives the script's next step. */
+ *  `call` any other function. `hold` answers nothing until `release()`, then gives the script's next step. `events`
+ *  streams those events alone, in order. */
 export type Step = { text: string } | { exec: string; login?: true; yieldMs?: number } | { js: string }
   | { call: string; args: object } | { status: number; body: object } | { hold: true }
+  | { events: readonly StreamEvent[] }
 
 export interface StubOptions {
   /** One step a request, in order and then `done.`, or a function of the request and the step's number, from 1. */
@@ -50,6 +56,10 @@ export interface StubOptions {
   needsToken?: boolean
   /** Answers what Codex asks by itself too: a 404 hides what an answer makes it do. */
   startup?: 'as-server'
+  /** Sent with every answer of the model's, as Codex reads its rate limits from them (#5623's captures). */
+  headers?: Readonly<Record<string, string>>
+  /** As a server: the list `GET /v1/models` answers, in place of the one hidden model. */
+  models?: readonly object[]
 }
 
 export interface StubRequest { input: Record<string, unknown>[]; tools?: unknown[]; [k: string]: unknown }
@@ -187,7 +197,7 @@ function broughtBy(req: IncomingMessage): string | null {
   return token === undefined ? null : sha256(token)
 }
 
-function json(res: ServerResponse, status: number, body: object, more: Record<string, string> = {}): void {
+function json(res: ServerResponse, status: number, body: object, more: Readonly<Record<string, string>> = {}): void {
   res.writeHead(status, { 'content-type': 'application/json', ...more }).end(JSON.stringify(body))
 }
 
@@ -198,11 +208,11 @@ const MODEL = {
 }
 
 /** What a server answers to what Codex asks by itself. */
-function startupAnswers(base: string): Map<string, object> {
+function startupAnswers(base: string, models: readonly object[] = [MODEL]): Map<string, object> {
   // Codex takes an https origin alone. This one is the stub's, so there is no other place it could be sent to.
   const account = { id: ACCOUNT, workspace_backend_origin: base.replace('http:', 'https:'), account_routing_override: 'NO_CONSTRAINT' }
   return new Map<string, object>([
-    ['GET /v1/models', { models: [MODEL] }],
+    ['GET /v1/models', { models }],
     ['GET /api/codex/accounts/check', { accounts: [account], account_ordering: [ACCOUNT], default_account_id: ACCOUNT }],
     ['GET /api/codex/settings/user', { commit_attribution_enabled: false }],
     ['GET /api/codex/config/bundle', { config_toml: { enterprise_managed: [] }, requirements_toml: { enterprise_managed: [] } }],
@@ -218,7 +228,7 @@ function parsed(body: string): Record<string, unknown> | null {
 }
 
 /** The one output item of a step. */
-function itemOf(step: Exclude<Step, { status: number } | { hold: true }>, n: number): object {
+function itemOf(step: Exclude<Step, { status: number } | { hold: true } | { events: unknown }>, n: number): object {
   const call = (name: string, args: object) => ({ type: 'function_call', call_id: `c${n}`, name, arguments: JSON.stringify(args) })
   if ('exec' in step) return call('exec_command', { cmd: step.exec, yield_time_ms: step.yieldMs ?? YIELD_MS, ...(step.login ? { login: true } : {}) })
   if ('js' in step) return { type: 'custom_tool_call', call_id: `c${n}`, name: 'exec', input: step.js }
@@ -240,10 +250,18 @@ export async function startStub(o: StubOptions = {}): Promise<CodexStub> {
       held.push(() => answer(body, res))
       return
     }
-    if ('status' in step) return json(res, step.status, step.body)
+    if ('status' in step) return json(res, step.status, step.body, o.headers)
     const response = { id: `r${n}`, ...(o.served ? { model: o.served } : {}) }
-    const send = (event: { type: string; [k: string]: unknown }) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-    res.writeHead(200, { 'content-type': 'text/event-stream', ...(o.served ? { 'openai-model': o.served } : {}) })
+    const send = (event: StreamEvent) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    const served = o.served ? { 'openai-model': o.served } : {}
+    res.writeHead(200, { 'content-type': 'text/event-stream', ...served, ...o.headers })
+    // A real Codex draws what only the server causes (a turn failed on a safety policy, #5653) from the server's own
+    // events alone, so captures need them streamed as given, with none of the stub's around them.
+    if ('events' in step) {
+      for (const event of step.events) send(event)
+      res.end()
+      return
+    }
     send({ type: 'response.created', response })
     send({ type: 'response.output_item.done', item: itemOf(step, n) })
     send({ type: 'response.completed', response: { ...response, usage: USAGE } })
@@ -297,7 +315,7 @@ export async function startStub(o: StubOptions = {}): Promise<CodexStub> {
   })
   await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const startup = o.startup === 'as-server' ? startupAnswers(base) : undefined
+  const startup = o.startup === 'as-server' ? startupAnswers(base, o.models) : undefined
 
   const codex: CodexStub = {
     stub: { base, oauth: o.needsToken === true || o.refresh !== undefined },

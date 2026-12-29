@@ -29,7 +29,10 @@ $HarnessScriptPath = $MyInvocation.MyCommand.Path
 
 $HarnessCliVersionPattern = '^\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
 $HarnessPtyVersionPattern = '^\d+(\.\d+)*$'
-$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe')
+$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe')
+# What an archive of an earlier release still holds: the terminal app, no longer on Windows (#5058). The updater's
+# RETIRED_PAYLOAD_FILES (cli/src/lib/windows/ptyPayload.ts).
+$HarnessRetiredPtyFiles = @('harness-tui.exe')
 # Who signs each terminal host file: ours carry the publisher's name (docs/windows-code-signing.md); ConPTY's two files
 # are Microsoft's, signed by Microsoft. cli/src/lib/windows/ptySignatures.ts holds the same two lists for the updater.
 $HarnessPublisher = 'AUTONOMOUS INC.'
@@ -327,7 +330,16 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
 # --- Install ---
 
 function Test-HarnessPtyFolder([string]$Dir) {
-  foreach ($name in $HarnessPtyFiles) { if (-not (Test-Path -LiteralPath (Join-Path $Dir $name) -PathType Leaf)) { return $false } }
+  # The updater's rule (cli/src/lib/windows/ptyPayload.ts): exactly the payload's files, each a plain file, and a
+  # retired one only as a plain file. Anything more would sit beside the host, where Windows looks for a DLL first.
+  if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+  $names = @()
+  foreach ($entry in @(Get-ChildItem -LiteralPath $Dir -Force)) {
+    if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    if (($HarnessPtyFiles + $HarnessRetiredPtyFiles) -cnotcontains $entry.Name) { return $false }
+    $names += $entry.Name
+  }
+  foreach ($name in $HarnessPtyFiles) { if ($names -cnotcontains $name) { return $false } }
   return $true
 }
 
@@ -469,7 +481,11 @@ function Install-HarnessPty {
       Save-HarnessVerified -Source (Resolve-HarnessRef ([string]$Entry.url) $Source) -Destination $archive -Sha256 ([string]$Entry.sha256) -Size $Entry.size
       $unpacked = Join-Path $staging 'payload'
       Expand-HarnessZip -Tar $Tar -Archive $archive -Destination $unpacked
-      if (-not (Test-HarnessPtyFolder $unpacked)) { throw "The terminal host archive lacks one of $($HarnessPtyFiles -join ', ')." }
+      if (-not (Test-HarnessPtyFolder $unpacked)) { throw "The terminal host archive does not hold exactly $($HarnessPtyFiles -join ', ')." }
+      foreach ($name in $HarnessRetiredPtyFiles) {
+        $retired = Join-Path $unpacked $name
+        if (Test-Path -LiteralPath $retired) { Remove-Item -LiteralPath $retired -Force }
+      }
       Assert-HarnessPtySigned $unpacked
       if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
       Move-Item -LiteralPath $unpacked -Destination $target
@@ -496,16 +512,18 @@ function Install-HarnessCommand {
   # bin\harness.exe, the `harness` command (pty/src/command.rs), from the terminal host's version folder. It holds
   # no path itself: it finds the install from its own folder and reads the two pointers the installer and the
   # updater keep, so Node and the CLI can move on without it. It is a program and not a batch file, so cmd never
-  # parses the arguments a second time. A harness.cmd that an earlier install wrote goes: it re-parsed them.
+  # parses the arguments a second time.
   param([string]$Root, [string]$PtyFolder)
   $bin = Join-Path $Root 'bin'
   New-Item -ItemType Directory -Force -Path $bin | Out-Null
   $command = Join-Path $bin 'harness.exe'
   Copy-HarnessFile -Source (Join-Path $PtyFolder 'harness.exe') -Destination $command
-  # The same program as `hn`: by that name it is `harness tui` (pty/src/command.rs).
-  Copy-HarnessFile -Source (Join-Path $PtyFolder 'harness.exe') -Destination (Join-Path $bin 'hn.exe')
+  # What an earlier install laid and nothing lays now goes: the harness.cmd that re-parsed the arguments, and the hn.exe
+  # that ran the terminal app, no longer on Windows (#5058). A running hn.exe the updater moves aside instead.
   $old = Join-Path $bin 'harness.cmd'
   if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+  $hn = Join-Path $bin 'hn.exe'
+  if (Test-Path -LiteralPath $hn) { Remove-Item -LiteralPath $hn -Force -ErrorAction SilentlyContinue }
   Remove-HarnessAside $bin
   return $command
 }
@@ -693,10 +711,16 @@ function Restart-HarnessDaemon {
   }
   # Not piped, and not left as the function's output (which a caller's `$null =` would capture through a pipe too):
   # the daemon `harness start` leaves running inherits the handles that command writes to, and a pipe read here would
-  # not end until the daemon did (seen on the VM). Start-Process -NoNewWindow gives it this window's own, and waits
-  # for that one process only. Reading Handle first keeps ExitCode readable once it has exited.
-  $start = Start-Process -FilePath $Command -ArgumentList 'start' -NoNewWindow -PassThru
-  $null = $start.Handle
+  # not end until the daemon did (seen on the VM). Started with no shell and nothing redirected, it gets this window's
+  # own, and only that one process is waited for. Process.Start keeps the handle it was started with, so its exit code
+  # is there however soon it ends: Windows PowerShell 5.1's Start-Process hands back a process found again by its id,
+  # with that handle closed, and a start that ended before the installer looked read as one that did not (#5754).
+  $info = New-Object Diagnostics.ProcessStartInfo
+  $info.FileName = $Command
+  $info.Arguments = 'start'
+  $info.UseShellExecute = $false
+  $info.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
+  $start = [Diagnostics.Process]::Start($info)
   $start.WaitForExit()
   $started = $start.ExitCode -eq 0
   if ($started) {
@@ -831,27 +855,40 @@ function ConvertTo-HarnessVersionKey([string]$Version) {
 }
 
 function Select-HarnessAppEntry {
-  # Native x64 uses x64. Native arm64 takes the newer arm64 or x64 entry, with arm64 winning a tie.
+  # Native x64 uses x64. Native arm64 takes the newer arm64 or x64 entry, with arm64 winning a tie. Tim's keys, with
+  # Tim.exe at the zip's root; a manifest with none of them for this PC is from before the bridge release
+  # (desktop/RELEASE.md), whose old keys hold Harness's package: its Harness.exe installs an app that moves itself
+  # to Tim. The entry names its launcher. harness-install.exe chooses the same (installer/src/model.rs).
   param($Document, [string]$Platform)
-  $keys = if ($Platform -eq 'win32-arm64') { @('desktop-windows-arm64', 'desktop-windows-x64') } else { @('desktop-windows-x64') }
-  $best = $null
-  foreach ($key in $keys) {
-    $entry = Get-HarnessProperty $Document $key
-    $value = Get-HarnessProperty $entry 'version'
-    $url = Get-HarnessProperty $entry 'url'
-    $sha256 = Get-HarnessProperty $entry 'sha256'
-    $size = Get-HarnessProperty $entry 'size'
-    if ($value -isnot [string] -or $url -isnot [string] -or $sha256 -isnot [string] -or
-        ($size -isnot [int] -and $size -isnot [long])) { continue }
-    $version = ConvertTo-HarnessVersionKey $value
-    if ($version -and (-not $best -or $version -gt $best.version)) { $best = @{ entry = $entry; version = $version } }
+  $shapes = if ($Platform -eq 'win32-arm64') {
+    @(@(@('tim-windows-arm64', 'tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-arm64', 'desktop-windows-x64'), 'Harness.exe'))
+  } else {
+    @(@(@('tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-x64'), 'Harness.exe'))
   }
-  if (-not $best) { throw "The desktop manifest has no Harness desktop app for this computer ($Platform) yet." }
-  return $best.entry
+  foreach ($shape in $shapes) {
+    $keys, $launcher = $shape
+    $best = $null
+    foreach ($key in $keys) {
+      $entry = Get-HarnessProperty $Document $key
+      $value = Get-HarnessProperty $entry 'version'
+      $url = Get-HarnessProperty $entry 'url'
+      $sha256 = Get-HarnessProperty $entry 'sha256'
+      $size = Get-HarnessProperty $entry 'size'
+      if ($value -isnot [string] -or $url -isnot [string] -or $sha256 -isnot [string] -or
+          ($size -isnot [int] -and $size -isnot [long])) { continue }
+      $version = ConvertTo-HarnessVersionKey $value
+      if ($version -and (-not $best -or $version -gt $best.version)) {
+        $best = @{ version = $version; entry = [pscustomobject]@{
+          version = $value; url = $url; sha256 = $sha256; size = $size; launcher = $launcher } }
+      }
+    }
+    if ($best) { return $best.entry }
+  }
+  throw "The desktop manifest has no Tim app for this computer ($Platform) yet."
 }
 
 function Start-HarnessAppInstall {
-  # Wait for the extracted Harness.exe --install alone. The installed app it opens keeps running.
+  # Wait for the extracted Tim.exe --install alone. The installed app it opens keeps running.
   param([string]$Launcher)
   $info = [Diagnostics.ProcessStartInfo]::new($Launcher, '--install')
   $info.UseShellExecute = $false
@@ -887,26 +924,28 @@ function Install-HarnessApp {
     }
     $entry = Select-HarnessAppEntry -Document (Get-HarnessJson $source) -Platform $platform
     $version = [string]$entry.version
-    Write-Host "Installing the Harness desktop app $version for $platform"
+    Write-Host "Installing Tim $version for $platform"
 
-    $step = 'Downloading Harness'
+    $step = 'Downloading Tim'
     $staging = New-HarnessStaging -Parent ([IO.Path]::GetTempPath()) -Name 'harness-desktop'
     $zip = Join-Path $staging 'harness-desktop.zip'
     Save-HarnessVerified -Source (Resolve-HarnessRef -Ref ([string]$entry.url) -ManifestSource $source) -Destination $zip -Sha256 ([string]$entry.sha256) -Size $entry.size
 
-    $step = 'Unpacking Harness'
+    $step = 'Unpacking Tim'
     $folder = Join-Path $staging 'zip'
     Expand-HarnessZip -Tar $tar -Archive $zip -Destination $folder
-    $launcher = Join-Path $folder 'Harness.exe'
-    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'The download has no Harness.exe, so it is not a Harness desktop app.' }
+    $launcher = Join-Path $folder $entry.launcher
+    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "The download has no $($entry.launcher), so it is not the Tim app." }
 
-    $step = 'Installing Harness'
+    $step = 'Installing Tim'
     $code = Start-HarnessAppInstall -Launcher $launcher
-    if ($code -ne 0) { throw "Harness's installer stopped (exit code $code). Its log is launch.log, in Programs\Harness under $env:LOCALAPPDATA." }
+    # The folder its launcher installs: Tim's, or Harness's for the old keys' Harness.exe.
+    $installs = [IO.Path]::GetFileNameWithoutExtension([string]$entry.launcher)
+    if ($code -ne 0) { throw "Tim's installer stopped (exit code $code). Its log is launch.log, in Programs\$installs under $env:LOCALAPPDATA." }
     $installed = $true
   } catch {
     Write-Host ''
-    Write-Host "Harness could not be installed. The step that failed: $step." -ForegroundColor Red
+    Write-Host "Tim could not be installed. The step that failed: $step." -ForegroundColor Red
     Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
     Write-Host '  Run the installer again, or send this message to Harness support.'
     return 1
@@ -915,14 +954,14 @@ function Install-HarnessApp {
       try { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction Stop }
       catch {
         Write-Host "Warning: Temporary files remain at $staging." -ForegroundColor Yellow
-        if ($installed) { Write-Host '  Harness was installed and can be used.' }
+        if ($installed) { Write-Host '  Tim was installed and can be used.' }
         else { Write-Host '  The install failed for the reason above.' }
         Write-Host "  Close anything using that folder, then remove it. $($_.Exception.Message)"
       }
     }
   }
   Write-Host ''
-  Write-Host "Harness $version is installed, and it is opening now."
+  Write-Host "Tim $version is installed, and it is opening now."
   Write-Host 'Next time, open it from the Start menu. On its first start it sets up the Harness command line.'
   Write-HarnessGitNote
   return 0

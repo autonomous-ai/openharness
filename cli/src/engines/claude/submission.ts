@@ -1,5 +1,6 @@
 import type { EngineSubmission } from '../facets/submission.js'
-import { readNativeSubmission } from '../kit/nativeSubmission.js'
+import { nativeSubmission } from '../kit/nativeSubmission.js'
+import { composerRows } from './composer.js'
 import { policy } from './submissionPolicy.js'
 
 /**
@@ -11,7 +12,7 @@ const PASTED = /^\s*<pasted_content id="([a-f0-9]+)">\r?\n([\s\S]*)\r?\n<\/paste
 
 export const submission: EngineSubmission = {
   policy,
-  read: readNativeSubmission,
+  read: nativeSubmission('claude', composerRows),
   echo(recorded) {
     const payload = PASTED.exec(recorded)?.indices?.[2]
     return payload ? { start: payload[0], end: payload[1] } : { start: 0, end: recorded.length }

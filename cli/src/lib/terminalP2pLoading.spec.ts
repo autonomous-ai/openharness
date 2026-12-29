@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { expect, it } from 'vitest'
+import { bundleRuntime } from '../../scripts/lib/bundleLoads.mjs'
 
 /** The child's verdict, its last line: the pool says above it how its answer went (`[terminal-p2p] … answered`). */
 const lastLine = (output: string): string => output.trim().split('\n').at(-1)!
@@ -73,8 +74,7 @@ it('loads the real peer library once, only when a peer negotiation needs it', as
       },
       bundle: true, platform: 'node', format: 'esm', target: 'node20', splitting: true,
       outdir: root, entryNames: 'probe', chunkNames: 'part-[hash]', outExtension: { '.js': '.mjs' },
-      external: ['bufferutil', 'utf-8-validate'], logLevel: 'silent',
-      banner: { js: 'import{createRequire as ___cr}from"node:module";const require=___cr(import.meta.url);' },
+      ...bundleRuntime, logLevel: 'silent',
       plugins: [{
         name: 'observe-real-peer-module',
         setup(builder) {

@@ -1,0 +1,59 @@
+[38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m/tmp/garden
+
+[0m  [1m[38;5;211mTip:[0m Maximize usage with GPT-6.1 Sol.
+  Try it on complex work for near-Astra
+  performance at a lower cost.
+
+[2m• [0mModel changed to stub-model medium for
+Plan mode.
+
+
+[1;2m[38;5;255m[48;5;237m› [0m[38;5;255m[48;5;237mDO:request_user_input {"questions":
+  [{"id":"beds","header":"Beds","question
+  ":"The garden club meets on Saturday
+  and wants one answer about the tomatoes
+  before then. Last spring they stood
+  behind the apple trees, where the deer
+  ate most of them, and the summer before
+  they stood on the porch, where the pots
+  dried out by noon. This year there are
+  twenty young plants, two long hoses,
+  one ladder and three people who can
+  come by in the evening. The south wall
+  is to be painted in the first week of
+  June, the greenhouse has a broken
+  window on its north side, and the open
+  field has no water of its own. The
+  seeds came from a neighbour, who would
+  like to see them from the road. The
+  soil by the wall is heavy clay, the
+  soil in the greenhouse is new, and
+  nobody has looked at the field since
+  the autumn. The old shed keeps the wind
+  off the wall, but its roof drips on the
+  first two rows whenever it rains. The
+  path to the porch is narrow, so a
+  wheelbarrow does not pass, and every
+  pot has to be carried by hand. Where
+  should the tomatoes go this
+  spring?","options":[{"label":"Along the
+  south wall, next to the old shed
+  (Recommended)","description":"Most sun
+  of all the beds, and close to the
+  water, but the wall is to be painted in
+  the first week of June."},{"label":"In
+  the greenhouse, on the long shelf by
+  the door","description":"Warm and dry,
+  and safe from the birds, but somebody
+[39m[49m                              
+[48;5;236m                                          
+  [2mpage 1/27 · Q1/1[0m[48;5;236m                        
+  [38;5;75mThe garden club meets on Saturday and [39m  
+                                          
+  [1m[38;5;232m[48;5;75m› 1. Along the south      [0m[38;5;232m[48;5;75mMost sun of[1m [0m[48;5;236m  
+                                          
+  [1m[38;5;255malt+pgup/alt+pgdn[0m[38;5;247m[48;5;236m to page[39m               
+  [2moption 1/5 | [0;1m[38;5;255m[48;5;236mtab[0m[38;5;247m[48;5;236m to add notes[39m           
+  [1m[38;5;255menter[0m[38;5;247m[48;5;236m to submit answer[39m                  
+  [1m[38;5;255mesc[0m[38;5;247m[48;5;236m to interrupt[39m

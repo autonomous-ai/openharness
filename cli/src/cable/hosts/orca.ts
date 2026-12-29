@@ -11,7 +11,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { orcaBinary } from '../../devices/orcaHomes.js'
 import { resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
 import { windowsProgram } from '../../lib/windows/program.js'
-import { endProcessTree, processTreeKillDeps } from '../../lib/windows/treeKill.js'
+import { endChildTree } from '../../lib/windows/endChildTree.js'
 import { type HostAdapter, oncePerCaller, stillThere } from './adapter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { observedTitle } from './observedTitle.js'
@@ -116,24 +116,14 @@ export function orcaDeps(platform: NodeJS.Platform = process.platform): OrcaRead
       // Drained: a child that writes more to stderr than its pipe holds stalls before its next line. Never kept: it can
       // name paths.
       stderr.resume()
-      const running = () => child.exitCode === null && child.signalCode === null
-      // Until Node has seen the child exit it holds the child's handle, so Windows gives its pid to no other process;
-      // once it has, the pid, and the parent pid of what it started, can be another's. So the child is ended through its
-      // handle, never by its pid, and a table read after it exited ends nothing it lists.
-      const byPid = processTreeKillDeps(null)
-      const tree = {
-        ...byPid,
-        rows: async () => { const rows = await byPid.rows(); return running() ? rows : null },
-        kill: (pid: number) => { if (pid === child.pid) child.kill('SIGKILL'); else byPid.kill(pid) },
-      }
       return {
         onData: (listener) => { stdout.on('data', listener) },
         exited: new Promise((resolve) => { child.once('close', () => resolve()) }),
         // On Windows a signal is TerminateProcess of the child alone: what `orca.exe` started would keep running. So the
-        // whole tree is ended, for either signal, while the child is still there.
+        // whole tree is ended, for either signal, while the child is still there (lib/windows/endChildTree.ts).
         kill: (signal) => {
           if (platform !== 'win32') child.kill(signal)
-          else if (child.pid !== undefined && running()) void endProcessTree(child.pid, tree)
+          else void endChildTree(child)
         },
       }
     },
@@ -162,6 +152,10 @@ const NO_WORKTREES: OrcaWorktrees = { worktreeOf: () => undefined, log: () => {}
 
 /** The line a `worktree activate` that failed says, a terminal's or a chat's (orcaChat.ts): fixed words, no id. */
 export const ORCA_ACTIVATE_FAILED = '[device] orca activate · failed'
+
+/** The line a `terminal switch` that failed says: a Pro swipe between Orca tabs left no line (2026-12-07), and this tells
+ *  a switch Orca refused from one never asked. Fixed words, no id. */
+export const ORCA_SWITCH_FAILED = '[device] orca switch · failed'
 
 function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(handle: string, text: string, still: () => boolean): Promise<TypeResult>; switchTo(handle: string): Promise<PaneSwitch> } {
   // Per terminal, the switch under way: a second one is that same run. A swipe's rest runs a switch, and a tap 0.4 to 1 s
@@ -207,7 +201,13 @@ function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(han
       if (sending.has(handle)) return 'busy'
       const orca = orcaBinary(deps)
       if (!orca) return 'failed'
-      const switched = () => deps.run(orca, ['terminal', 'switch', '--terminal', handle, '--json'], RUN_TIMEOUT_MS)
+      const switched = () => deps.run(orca, ['terminal', 'switch', '--terminal', handle, '--json'], RUN_TIMEOUT_MS).then((result) => {
+        if (result.code !== 0) worktrees.log(ORCA_SWITCH_FAILED)
+        return result
+      }, (error: unknown) => {
+        worktrees.log(ORCA_SWITCH_FAILED)
+        throw error
+      })
       const worktreeId = worktrees.worktreeOf(handle)
       const run = (worktreeId === undefined ? switched() : activate(orca, worktreeId).then(() => {
         worktrees.switching(handle)

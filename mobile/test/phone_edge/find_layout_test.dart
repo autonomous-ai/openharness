@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/find_row.dart';
 import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/pending_question.dart';
@@ -101,7 +102,7 @@ void main() {
       ], machineName: longMachine);
       addTearDown(app.dispose);
       await pumpFind(tester, app, scale, brightness);
-      expect(find.text('needs you'), findsOneWidget);
+      expect(find.widgetWithText(FindHeader, 'needs you'), findsOneWidget);
     });
   });
 

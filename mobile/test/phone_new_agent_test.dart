@@ -40,7 +40,7 @@ AppNotifier _app({Map<String, Map<String, dynamic>> answers = const {}}) {
     config: AppConfig.dev,
     authSession: AuthSession(),
     configStore: null,
-    // The form asks the machine for its engines and Codex profiles as it opens.
+    // The form asks the machine for its engines and Codex accounts as it opens.
     connectionForTest: (_) => _Conn(answers),
   );
   const ready = Machine(

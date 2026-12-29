@@ -3,6 +3,7 @@ import { hostname } from 'node:os'
 import { performance } from 'node:perf_hooks'
 import type { PrismaClient } from '@prisma/client'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { Send } from './renewingClient.js'
 import { logger } from '../utils/logger.js'
 import type { EngineCpu, EngineSample } from './engineCpu.js'
 
@@ -321,12 +322,12 @@ export function startQueryStats(options: QueryStatsOptions & { reportMs?: number
  *  for `observe` (the Prometheus histogram, lib/metrics.ts; `raw` for a call without a model). Query extensions keep the
  *  client's types, so it is still a PrismaClient to its callers. [label] names this client's queries in `db by shape`
  *  (`secondary:User.findMany`, lib/prisma.ts prismaSecondary). [engine] is the engine CPU sampler (lib/engineCpu.ts),
- *  told of every query's start and end. A failure of any of them never reaches the query: it is warned about once per
+ *  told of every query's start and end. [send] sends each one (lib/renewingClient.ts). A failure of any of them never reaches the query: it is warned about once per
  *  client, and the query's own result or error goes back unchanged. */
 export function withQueryStats(client: PrismaClient, stats: () => QueryStats | undefined = () => active,
   warn: (message: string, context: Record<string, unknown>) => void = (m, c) => logger.warn(m, c),
   observe?: (model: string, operation: string, seconds: number) => void, label?: string,
-  engine: () => EngineCpu | undefined = () => undefined): PrismaClient {
+  engine: () => EngineCpu | undefined = () => undefined, send: Send = (query) => query()): PrismaClient {
   let warned = false
   const failedOnce = (error: unknown) => {
     if (warned) return
@@ -351,7 +352,7 @@ export function withQueryStats(client: PrismaClient, stats: () => QueryStats | u
         const started = performance.now()
         let result: unknown
         try {
-          result = await query(args)
+          result = await send(() => query(args))
         } catch (error) {
           ended(undefined)
           note(model, operation, args, performance.now() - started, undefined, true)

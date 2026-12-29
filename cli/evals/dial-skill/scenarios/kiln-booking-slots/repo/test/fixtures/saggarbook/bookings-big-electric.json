@@ -1,0 +1,8 @@
+{
+  "object": "list",
+  "data": [
+    { "id": "sbk_Rt6Ys1Kp8Vd3", "object": "booking", "resource": "srs_K7m2Pq9Wd4Lx", "customer": "scu_Hm7Rv3Yc9Pb1", "starts_at": "2026-12-01T07:00:00Z", "ends_at": "2026-12-01T19:00:00Z", "status": "confirmed" },
+    { "id": "sbk_Fq3Nz8Hw5Tb2", "object": "booking", "resource": "srs_K7m2Pq9Wd4Lx", "customer": "scu_Ze5Gk2Nx8Jt4", "starts_at": "2026-12-02T19:00:00Z", "ends_at": "2026-12-03T07:00:00Z", "status": "cancelled" },
+    { "id": "sbk_Wn4Qz7Lm2Xc9", "object": "booking", "resource": "srs_K7m2Pq9Wd4Lx", "customer": "scu_Lq4Tn8Wz2Kd6", "starts_at": "2026-12-04T07:00:00Z", "ends_at": "2026-12-04T19:00:00Z", "status": "confirmed" }
+  ]
+}

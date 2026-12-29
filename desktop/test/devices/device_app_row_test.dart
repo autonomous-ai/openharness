@@ -10,8 +10,8 @@ import 'package:harness/theme/app_theme.dart';
 
 import '../support/device_app.dart';
 
-const _title = 'Menu-bar app';
-const _detail = 'Follows the app and terminal tab in front.';
+const _title = 'Harness Device';
+const _detail = 'In the menu bar. Follows the app and terminal tab in front.';
 const _action = Key('device-app-row-action');
 const _failure = Key('device-app-row-failure');
 
@@ -222,9 +222,11 @@ void main() {
       final fixture = await _fixture(DeviceAppOfferState.offer);
       await _mount(tester, fixture.offer);
 
-      expect(find.text('Tray app'), findsOneWidget);
-      expect(find.text('Follows the app in front.'), findsOneWidget);
-      expect(find.text(_title), findsNothing);
+      expect(find.text(_title), findsOneWidget);
+      expect(
+        find.text('In the tray. Follows the app in front.'),
+        findsOneWidget,
+      );
       expect(find.text(_detail), findsNothing);
       // The button is announced by the row's title.
       expect(
@@ -232,7 +234,7 @@ void main() {
           of: find.byKey(_action),
           matching: find.byWidgetPredicate(
             (widget) =>
-                widget is Semantics && widget.properties.label == 'Tray app',
+                widget is Semantics && widget.properties.label == _title,
           ),
         ),
         findsOneWidget,

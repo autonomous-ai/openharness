@@ -12,7 +12,6 @@ typedef struct {
     int          touch_rst;     // GT911 reset GPIO
     touch_chip_t touch;
     bool         touch_mirror;  // the GT911 reports panel-aligned on this board
-    bool         has_pmic;      // an IP5306 answers battery and charge state
 } board_t;
 
 // Logs what the board is. Call early in app_main.

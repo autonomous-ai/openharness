@@ -1,0 +1,32 @@
+[1m[34m  one small note about the work at hand and what comes next in it and then the rest.
+  one small note about the work at hand
+
+[33m?[0m Which colours do you like?                                              
+[37m(skipped)[39m                                                                 
+[1m[33m?[0m Which size?
+[37m(skipped)[39m                                                   
+
+  Done with the tool.                                                                                         
+
+[1m[34m> /model
+  ⎿  [0m[37mExited /model command[39m  
+
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[94m>[39m            
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m   [1;4m[94mCLI[0m    [90mOther[39m [90m  (tab to cycle)
+
+[1m[39m  Conversations
+[0;2m  Type to search conversations...[3m  (type title:<query> to filter by title)
+[0m[94m> one small note about the work at hand and what comes next in it.…[2m[39m             aa[0m  [3m[94m     7 steps[0m  [3m[94m    just now
+[0m  one small note about the work at hand and what comes next in it.…[2m             aa       6 steps      just now
+[0m  Please do it now                                                 [2m             aa       5 steps      just now
+[0m  Please do it now                                                 [2m             aa       2 steps      just now
+[0m  Please do it now                                                 [2m             aa       2 steps      just now
+[0m  [1m[CURRENT] one small note about the work at hand and what comes next in it and the…[0;2m     4 steps      just now
+[0m  say hello                                                        [2m            aaa       2 steps        2m ago
+
+[0;1mKeyboard: [0m[94m↑/↓[39m [90mNavigate[39m  [94m←/→[39m [90mPage[39m  [94mctrl+f[39m [90mGrouped View[39m  [94menter[39m [90mSelect[39m  [94mf2[39m [90mRename[39m  [94mf4[39m [90mDelete[39m  [94mtab[39m [90mSwitch Tab
+[39m  [94mesc[39m [90mGo back / Clear search[39m                                                                                  
+
+                                                                                          [2mGemini 4 Neon · high

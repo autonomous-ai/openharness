@@ -218,19 +218,19 @@ describe('the outer place of an agent in the person\'s herdr', () => {
     }
   })
 
-  it('a terminal started from a herdr pane, whose maker is not herdr, and a table not read answer {} with no nest', async () => {
+  it('a terminal started from a herdr pane, whose maker is not herdr, answers {} and a table not read unread, with no nest', async () => {
     const fromPane = async () => [
       ...TABLE, { pid: 300, ppid: 90, tty: 'ttys010', executable: '/Applications/WezTerm.app/Contents/MacOS/wezterm-gui' },
       { pid: 301, ppid: 300, tty: 'ttys020', executable: '-zsh' }, { pid: 302, ppid: 301, tty: 'ttys020', executable: 'claude' },
     ]
-    const cases: Array<[string, ReturnType<typeof lookup>, number]> = [
-      ['a terminal started from a herdr pane', lookup({ processes: fromPane }, [], ONE), 302],
-      ['a table not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE), 100],
+    const cases: Array<[string, ReturnType<typeof lookup>, number, object]> = [
+      ['a terminal started from a herdr pane', lookup({ processes: fromPane }, [], ONE), 302, {}],
+      ['a table not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE), 100, { unread: true }],
     ]
-    for (const [name, { outer }, pid] of cases) {
+    for (const [name, { outer }, pid, answer] of cases) {
       // An inherited pane id never puts the agent on herdr's page.
       const made = vi.fn()
-      expect(await outer(PANE, pid, made), name).toStrictEqual({})
+      expect(await outer(PANE, pid, made), name).toStrictEqual(answer)
       expect(made, name).not.toHaveBeenCalled()
     }
   })
@@ -277,9 +277,11 @@ describe('the outer place of an agent in the person\'s herdr', () => {
     expect(logs).toEqual(outside)
   })
 
-  it('a terminal that cannot be read: not read · processes', async () => {
+  // Not read is no answer that herdr made no terminal of the caller's: it says so (`unread`), so an agent already on
+  // herdr's page stays there (backlog 2026-11-30, pro-app-swipe point 5).
+  it('a terminal that cannot be read: not read · processes, and unread', async () => {
     const { calls, logs, outer } = lookup({ tty: async () => { throw new Error('tty not read') } }, [], ONE)
-    expect(await outer(PANE, 100)).toEqual({})
+    expect(await outer(PANE, 100)).toStrictEqual({ unread: true })
     expect(calls).toEqual([])
     expect(logs).toEqual(notRead('processes'))
   })
@@ -479,7 +481,7 @@ describe('the outer place of an agent in the person\'s herdr', () => {
     expect(logs).toEqual(found)
   })
 
-  it('each step not read says its word and answers {}, never a rejection', async () => {
+  it('each step not read says its word, never a rejection: the table unread, a client step herdr alone', async () => {
     const roots = Object.assign([], { some: () => { throw new Error('roots not read') } })
     const cases: Array<[string, ReturnType<typeof lookup>, Call[], string[]]> = [
       ['the table is not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE), [], notRead('processes')],
@@ -498,7 +500,7 @@ describe('the outer place of an agent in the person\'s herdr', () => {
       }, [], ONE), [lsofAsked('80,4300'), psAsked('4300')], notRead('ttys')],
     ]
     for (const [name, { calls, logs, outer }, ran, said] of cases) {
-      expect(await outer(PANE, 100), name).toEqual(name === 'the table is not read' ? {} : herdrs())
+      expect(await outer(PANE, 100), name).toEqual(name === 'the table is not read' ? { unread: true } : herdrs())
       expect(calls, name).toEqual(ran)
       expect(logs, name).toEqual(said)
     }
@@ -897,10 +899,10 @@ describe('herdr\'s clients on Windows', () => {
     expect(await windowsPlace(recorded([], twenty((i) => 13 + i / 100)))).toStrictEqual(IN_VSCODE)
   })
 
-  it('the table not read: {}, said, and herdr\'s page not told', async () => {
+  it('the table not read: unread, said, and herdr\'s page not told', async () => {
     const { logs, outer, servers } = onWindows([], { processes: async () => { throw new Error('process table not read') } })
     const made = vi.fn()
-    expect(await outer(WIN_PANE, WIN_CALLER, made)).toStrictEqual({})
+    expect(await outer(WIN_PANE, WIN_CALLER, made)).toStrictEqual({ unread: true })
     expect(made).not.toHaveBeenCalled()
     expect(servers).toEqual([])
     expect(logs).toEqual(notRead('processes'))

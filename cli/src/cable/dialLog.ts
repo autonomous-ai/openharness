@@ -69,10 +69,13 @@ export class DialLog {
     return join(this.dir, DialLog.fileName(this.now()))
   }
 
-  /** A line the dial printed, verbatim. */
-  device(line: string): void {
-    if (HEARTBEAT.test(line)) this.heartbeat()
+  /** A line the dial printed, verbatim. True when it was the `alive` heartbeat, so the session can put its own
+   *  counters beside it without a second test of the line. */
+  device(line: string): boolean {
+    const beat = HEARTBEAT.test(line)
+    if (beat) this.heartbeat()
     this.write(line)
+    return beat
   }
 
   /** Something the daemon did to, or saw from, the dial. */

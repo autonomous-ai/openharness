@@ -270,6 +270,16 @@ describe('durable orchestrator lifecycle', () => {
     await service.finish(id, 'a', 1, 'done', [])
     expect(() => service.steer(id, 'a', 1, '55555555555555555555555555555555', 'Change it')).toThrow(/revision task/)
   })
+  // #4836: guidance goes to a specialist at work, and Claude Code or Codex takes it into the running turn at once. Written
+  // there, its own turn is never seen (`unknown`, `typed_mid_turn`): it is delivered, not "Delivery unconfirmed".
+  it('shows guidance typed into a working specialist\'s running turn as delivered', async () => {
+    await start(); await active(); service.plan(id, [task('a')]); const a = await running('a')
+    const messageId = '77777777777777777777777777777777'
+    service.steer(id, 'a', 1, messageId, 'Use millimeters')
+    service.delivery({ deliveryId: messageId, sessionId: a.agentId!, state: 'delivered' })
+    service.delivery({ deliveryId: messageId, sessionId: a.agentId!, state: 'unknown', reason: 'typed_mid_turn' })
+    expect(service.snapshot(id).messages).toEqual(expect.arrayContaining([expect.objectContaining({ id: messageId, delivery: 'delivered' })]))
+  })
   it('revokes only this project’s queued receipts when stopped', async () => {
     await start(); await active()
     const cancelDelivery = deps.cancelDelivery = vi.fn(() => true)

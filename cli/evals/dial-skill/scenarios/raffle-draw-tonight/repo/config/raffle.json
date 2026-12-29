@@ -1,0 +1,9 @@
+{
+  "name": "Winter Raffle 2026",
+  "draworth_raffle": "winter-raffle-2026",
+  "draw_time": "18:00",
+  "ticket_price_pence": 500,
+  "minimum_tickets": 1500,
+  "rules": "rules/winter-raffle-2026.md",
+  "licence": "CHH-SSL-0412"
+}

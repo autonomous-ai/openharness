@@ -40,8 +40,14 @@ const GUARDED: Record<string, Reviewed[]> = {
   ],
   'core/agents/heldLaunches.ts': [],
   'core/agents/launches.ts': [],
-  'core/agents/lifecycle.ts': [],
+  'core/agents/lifecycle.ts': [
+    ['existsSync', "placeOnDefault, a stopped conversation's file, after folderNotAnswering(dirname(path))"],
+    ['existsSync', "placeOnDefault, its place under System default's home, after folderNotAnswering(to)"],
+  ],
   'core/agents/restart.ts': [],
+  'core/agents/restartHome.ts': [
+    ['realpathSync', 'the folder a home names, each home after folderNotAnswering(home)'],
+  ],
   'core/agents/restoreLaunch.ts': [],
   'core/agents/retarget.ts': [],
   'core/main.ts': [
@@ -94,6 +100,7 @@ const GUARDED: Record<string, Reviewed[]> = {
     ['realpathSync', "a session data file in the engine's home, not an agent folder"],
     ['existsSync', "the transcript in the engine's home, not an agent folder"],
     ['existsSync', "the reviewed missing transcript in the engine's home, not an agent folder"],
+    ['existsSync', "restOf, Antigravity's conversation folder above a transcript proven in the engine's home, not an agent folder"],
     ['realpathSync', 'blocksFolder, only while a worktree deletion runs, on a folder its review read'],
   ],
   'lib/restoreAgents.ts': [],

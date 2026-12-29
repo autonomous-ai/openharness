@@ -147,6 +147,7 @@ export class StoppedAgentStore {
     const snapshot = {
       ...session,
       active: false,
+      awaitsEngine: undefined,
       // A failed launch started nothing, and its reason is what the person reads of it once it is stopped; any other
       // launch is over, and a resume starts a new one. An unconfirmed resume is not a failure: its engine may have run.
       launch: session.launch?.state === 'failed' && session.launch.error !== 'RESUME_UNCONFIRMED' ? session.launch : { state: 'ready' },
@@ -168,10 +169,11 @@ export class StoppedAgentStore {
     this.forgetCatalogRecord(session.agentId)
   }
 
-  /** Correct one field of an archive in place — the folder a Claude row drifted out of (cwdRepair.ts).
+  /** Correct fields of an archive in place: the folder a Claude row drifted out of (cwdRepair.ts), or its home and
+   *  conversation as its account is taken off (core/agents/lifecycle.ts `createSavedHomeRequest`).
    *  Not `save`: that recomputes the name and stamps `touchedAt`, and a patch must not reorder the
    *  catalog or rename anything. Nothing else on the row changes. */
-  patch(agentId: string, patch: Partial<Pick<RegisteredSession, 'cwd'>>): boolean {
+  patch(agentId: string, patch: Partial<Pick<RegisteredSession, 'cwd' | 'claudeHome' | 'codexHome' | 'transcriptPath'>>): boolean {
     const saved = this.get(agentId)
     if (!saved) return false
     secureStateDirectory(dirname(this.directory))

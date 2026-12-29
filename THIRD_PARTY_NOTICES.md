@@ -96,3 +96,95 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ```
+
+## Seeed Studio SenseCAP Watcher
+
+The Harness Eye firmware vendors two components of Seeed Studio's SenseCAP Watcher firmware
+(https://github.com/Seeed-Studio/SenseCAP-Watcher-Firmware) at commit `8e37f7ccd3d836bb99f483e0f6e74e8252406644`,
+unmodified, under `devices/harness-eye/firmware/components/seeed/` (each file's sha256 in its `SEEED.md`):
+
+- `sscma_client`, from `components/sscma_client` (the client of the Watcher's Himax camera).
+- `esp_io_expander_pca95xx_16bit`, from `components/esp_io_expander_pca95xx_16bit` (the Watcher's I/O expander).
+
+The Eye's pin numbers (`devices/harness-eye/firmware/main/board/eye_pins.h`) are adapted from that commit's
+`components/sensecap-watcher/include/sensecap-watcher.h`.
+
+The components are licensed under the Apache License, Version 2.0, whose full text is in each component's
+`license.txt`:
+
+```
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
+## Espressif esp_new_jpeg
+
+The Harness Eye firmware links Espressif's JPEG encoder, the registry component `espressif/esp_new_jpeg` 1.0.2
+(https://github.com/espressif/esp-adf-libs/tree/master/esp_new_jpeg), pinned with its hash by
+`devices/harness-eye/firmware/dependencies.lock` and fetched at build time, not vendored. It is a prebuilt library: the
+image carries its object code, not its source. Its license allows use on Espressif chips only ("for use on all
+ESPRESSIF SYSTEMS products"); the Eye runs on an ESP32-S3, an Espressif chip.
+
+It carries this license:
+
+```
+ ESPRESSIF MIT License
+
+ Copyright (c) 2024 <ESPRESSIF SYSTEMS (SHANGHAI) CO.，LTD>
+
+ Permission is hereby granted for use on all ESPRESSIF SYSTEMS products, in which case,
+ it is free of charge, to any person obtaining a copy of this software and associated
+ documentation files (the "Software"), to deal in the Software without restriction, including
+ without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ and/or sell copies of the Software, and to permit persons to whom the Software is furnished
+ to do so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all copies or
+ substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## Espressif registry components
+
+The Harness Eye firmware links these registry components, pinned with their hashes by
+`devices/harness-eye/firmware/dependencies.lock` and fetched at build time, not vendored:
+
+- `espressif/esp_lcd_spd2010` 1.0.1 (https://github.com/espressif/esp-iot-solution/tree/master/components/display/lcd/esp_lcd_spd2010),
+  the panel driver.
+- `espressif/led_strip` 2.5.4 (https://github.com/espressif/idf-extra-components/tree/master/led_strip), the LED.
+- `espressif/esp_io_expander` 1.0.1 (https://github.com/espressif/esp-bsp/tree/master/components/io_expander/esp_io_expander),
+  under Seeed's expander driver.
+- `espressif/esp_jpeg` 1.3.2 (https://github.com/espressif/idf-extra-components/tree/master/esp_jpeg), the JPEG
+  decoder.
+
+Each is Copyright Espressif Systems (Shanghai) CO LTD and licensed under the Apache License, Version 2.0, whose full
+text is in each component's license file and at http://www.apache.org/licenses/LICENSE-2.0:
+
+```
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```

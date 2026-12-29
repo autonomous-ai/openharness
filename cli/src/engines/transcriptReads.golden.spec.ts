@@ -23,7 +23,7 @@ import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
 
@@ -576,6 +576,12 @@ async function sectionsOn(platform: (typeof PLATFORMS)[number]): Promise<Section
     return { adoption: await adoptionCases(), activity: await activityCases(), pages: await pageCases(), history: await historyCases() }
   } finally { Object.defineProperty(process, 'platform', real) }
 }
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('core reads Claude Code\'s and Codex\'s conversations as it did before their reading rules were declared', () => {
   it('adoption, activity, pages, history and the last turn match the record, on darwin and linux', async () => {

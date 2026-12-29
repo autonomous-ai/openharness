@@ -1,0 +1,14 @@
+{
+  "name": "platenmoor-shop-tools",
+  "version": "2.4.0",
+  "private": true,
+  "description": "Order import, job tickets and proof batches for Platen Moor Print",
+  "scripts": {
+    "test": "node --test",
+    "import": "node tools/import-orders.js",
+    "tickets": "node tools/print-tickets.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

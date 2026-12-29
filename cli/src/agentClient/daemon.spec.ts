@@ -6,7 +6,9 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { waitCommand, watchCommand, type ClientDeps } from './commands.js'
 import { connectSocket, openDaemon, whereFor, type ClientSocket } from './daemon.js'
+import { Ledger, ledgerPath } from './ledger.js'
 import { writeDaemonRecord } from '../lib/daemonRecord.js'
 import { WebSocketServer } from 'ws'
 import { listenLocalSocket } from '../lib/localSocket.js'
@@ -14,6 +16,7 @@ import { attachLocalWsServer } from '../localWsServer.js'
 import { localSocketPath } from '../lib/localSocket.js'
 import { NOT_RUNNING, SANDBOXED } from '../lib/unreachable.js'
 import { newPipePath } from '../lib/windows/pipeAuth.js'
+import { relaySocket } from '../testing/relaySocket.js'
 
 // A folder too long for a socket now has one under the home folder: only a home too long as well is left on the port.
 beforeEach(() => { vi.stubEnv('HOME', `/${'h'.repeat(120)}`) })
@@ -319,28 +322,6 @@ describe('a line that follows pushed state events', () => {
     daemon.close()
   })
 
-  it('follows harnesses on another machine by what it pushes (harness_watch), with what each is doing now', async () => {
-    const sent: Array<Record<string, any>> = []
-    const socket = Object.assign(new EventEmitter(), {
-      send: (text: string) => {
-        const frame = JSON.parse(text)
-        sent.push(frame)
-        const push = (f: unknown) => socket.emit('message', Buffer.from(JSON.stringify(f)), false)
-        if (frame.type === 'machine_select') setImmediate(() => push({ type: 'connected', payload: {} }))
-        if (frame.type === 'harness_watch') setImmediate(() => push({ type: 'harness_watch_result', payload: { requestId: frame.payload.requestId, leaseMs: 300_000, agents: [{ agentId: 'far', state: 'working' }] } }))
-      },
-      close: vi.fn(),
-    })
-    setImmediate(() => socket.emit('open'))
-    const daemon = await openDaemon(where, 'm2', () => socket as never)
-    const heard: unknown[] = []
-    expect(await daemon.harnessWatch!(['far'], (agentId, event) => heard.push([agentId, event.payload]))).toMatchObject({ agents: [{ agentId: 'far', state: 'working' }] })
-    expect(sent.at(-1)).toMatchObject({ type: 'harness_watch', payload: { agentIds: ['far'] } })
-    socket.emit('message', Buffer.from(JSON.stringify({ type: 'harness_event', payload: { agentId: 'far', state: 'idle' } })), false)
-    expect(heard).toEqual([['far', { agentId: 'far', state: 'idle' }]])
-    daemon.close()
-  })
-
   it('says no from a daemon too old to push, and hears nothing then', async () => {
     const { push, socket } = line({ error: 'UNSUPPORTED' })
     const daemon = await openDaemon(where, 'm1', () => socket)
@@ -356,5 +337,153 @@ describe('a line that follows pushed state events', () => {
     const daemon = await openDaemon(where, 'm1', () => socket)
     push({ type: 'turn_ended', agentId: 'a', payload: { agentId: 'a' } })
     daemon.close()
+  })
+})
+
+/** A daemon's end of one line: what was sent on it, and how to push a frame or break it. */
+function tool(connected: Record<string, unknown> = {}, asked?: Parameters<typeof openDaemon>[3]) {
+  const sent: Array<{ type: string; payload: Record<string, unknown> }> = []
+  const socket = new EventEmitter() as unknown as ClientSocket & EventEmitter
+  const push = (frame: unknown) => socket.emit('message', Buffer.from(JSON.stringify(frame)), false)
+  Object.assign(socket, {
+    send: (text: string) => {
+      const frame = JSON.parse(text)
+      sent.push(frame)
+      if (frame.type === 'machine_select') setImmediate(() => push({ type: 'connected', payload: connected }))
+      if (frame.type === 'agents_watch') setImmediate(() => push({ type: 'agents_watch_result', payload: { requestId: frame.payload.requestId, ok: true } }))
+    },
+    close: () => { setImmediate(() => socket.emit('close', 1000)) },
+  })
+  setImmediate(() => socket.emit('open'))
+  return { sent, push, socket, opened: openDaemon({ port: 1, dataDir: '/nowhere', machineId: 'm1' }, 'm1', () => socket, asked) }
+}
+
+describe('what a daemon says it can do', () => {
+  it.each<[string, Record<string, unknown>, string[]]>([
+    ['the names it gave', { features: ['dial-watch', 'restart-home'] }, ['dial-watch', 'restart-home']],
+    ['none from one older than the list', {}, []],
+    ['only names', { features: ['restart-home', 7, null] }, ['restart-home']],
+    ['none from anything but a list', { features: 'restart-home' }, []],
+  ])('is %s', async (_, connected, features) => {
+    const daemon = await tool(connected).opened
+    expect(daemon.features).toEqual(features)
+    daemon.close()
+  })
+})
+
+// The daemon tells a line of what is asked right after it has opened (localWsServer.ts), in words that no push has.
+it('tells who opens a line of each question that is open then, before any answer, and of none asked later', async () => {
+  const told: unknown[] = []
+  const { opened, push, sent } = tool({}, (agentId, payload) => { told.push([agentId, payload]) })
+  const daemon = await opened, payload = { requestId: 'q_1', questions: [{ q: 'Which drink?', options: ['Tea', 'Coffee'] }] }
+  push({ type: 'commander_question', agentId: 'a', payload })
+  const answer = daemon.request('agent_close', { agentId: 'a' })
+  push({ type: 'agent_close_result', payload: { requestId: sent.at(-1)!.payload.requestId, activity: 'needs_input' } })
+  await answer
+  push({ type: 'commander_question', agentId: 'b', payload: { agentId: 'b', requestId: 'q_2' } })
+  expect(told).toEqual([['a', payload]])
+  daemon.close()
+})
+
+// `question_response` is sent and answered under the question's own id, or under none, when its words alone name it.
+it.each(['q_1', ''])('sends a request under the id it names itself (%j), and hears the answer to it', async (requestId) => {
+  const { opened, sent, push } = tool()
+  const daemon = await opened
+  const answer = daemon.request('question_response', { agentId: 'a', requestId })
+  expect(sent.at(-1)).toEqual({ type: 'question_response', payload: { agentId: 'a', requestId } })
+  push({ type: 'question_response_result', payload: { requestId, ok: true } })
+  expect(await answer).toEqual({ requestId, ok: true })
+  daemon.close()
+})
+
+// Nothing more is pushed on a line that broke: who only waits for a push would wait for good.
+describe('a watch whose line ends', () => {
+  it('is told once when the daemon ends it', async () => {
+    const { opened, socket } = tool()
+    const lost = vi.fn()
+    await (await opened).watch!(['a'], () => {}, lost)
+    socket.emit('error', new Error('gone'))
+    socket.emit('close', 1006)
+    expect(lost).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'DAEMON_UNREACHABLE' }))
+  })
+
+  it('is told nothing when the caller closes it', async () => {
+    const { opened, socket } = tool()
+    const daemon = await opened, lost = vi.fn()
+    await daemon.watch!(['a'], () => {}, lost)
+    const closed = new Promise((done) => { socket.on('close', done) })
+    daemon.close()
+    await closed
+    expect(lost).not.toHaveBeenCalled()
+  })
+})
+
+// Following a harness has the core read its pane for a question every 1.5 s of a turn (core/questions.ts). Who only wants to
+// know when turns start and end says so, and no pane is read for it. These lines end in the daemon's own socket.
+describe('what a watch has the daemon look for', () => {
+  let dir: string
+  let backend: ReturnType<typeof relaySocket>
+  let asked: Array<Record<string, unknown>>
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'agent-daemon-turns-'))
+    backend = relaySocket('fixture')
+    asked = []
+    backend.agentsProvider = async (_payload, _role, answer) => {
+      answer({ agents: [{ id: 'kid', sessionId: 's-kid', name: 'kid', engine: 'codex', status: 'active', activity: { state: 'working' }, tmuxPane: '%1' }] })
+    }
+  })
+  afterEach(async () => {
+    await backend.unregisterLocalClient('local:tool')
+    await backend.stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const where = () => ({ port: 1, dataDir: dir, machineId: 'm1' })
+  const open = () => openDaemon(where(), 'm1', () => {
+    const socket = new EventEmitter() as unknown as ClientSocket & EventEmitter
+    const push = (frame: unknown) => { socket.emit('message', Buffer.from(JSON.stringify(frame)), false); return true }
+    Object.assign(socket, {
+      send: (text: string) => {
+        const frame = JSON.parse(text)
+        if (frame.type === 'agents_watch') asked.push(frame.payload)
+        if (frame.type !== 'machine_select') { backend.handleLocalFrame('local:tool', frame); return }
+        backend.registerLocalClient('local:tool', { sendFrame: push, sendBinary: () => true }, { tool: true })
+        setImmediate(() => push({ type: 'connected', payload: {} }))
+      },
+      close: () => {},
+    })
+    setImmediate(() => socket.emit('open'))
+    return socket
+  })
+
+  it('is its turns alone when it says so, and it hears them', async () => {
+    const daemon = await open(), heard: string[] = []
+    expect(await daemon.watch!(['kid'], (_, { type }) => heard.push(type), undefined, { turnsOnly: true })).toBe(true)
+    expect(asked).toEqual([{ agentIds: ['kid'], turnsOnly: true, requestId: expect.any(String) }])
+    expect(backend.followedByTool('kid')).toBe(false)
+    backend.send({ type: 'turn_heartbeat', agentId: 'kid', payload: { agentId: 'kid', activity: { state: 'working' } } })
+    backend.send({ type: 'turn_ended', agentId: 'kid', payload: { agentId: 'kid', activity: { state: 'idle' } } })
+    expect(heard).toEqual(['agent_activity', 'turn_ended'])
+    daemon.close()
+  })
+
+  it('is told of a prompt on such a watch, by the harness\'s id alone', async () => {
+    const daemon = await open(), heard: unknown[] = []
+    await daemon.watch!(['kid'], (agentId, event) => heard.push([agentId, event]), undefined, { turnsOnly: true })
+    backend.send({ type: 'user_message', agentId: 'kid', payload: { agentId: 'kid', content: 'PRIVATE' } })
+    expect(heard).toEqual([['kid', { type: 'user_message', payload: { agentId: 'kid' } }]])
+    daemon.close()
+  })
+
+  it.each([['wait', waitCommand], ['watch', watchCommand]])('is its questions too for `harness %s`', async (_, command) => {
+    let clock = Date.parse('2026-12-24T12:00:00Z')
+    const followed: boolean[] = [], said: string[] = []
+    const deps: ClientDeps = {
+      pane: '%lead', env: {}, where, open, ledger: (data) => new Ledger(ledgerPath(data)),
+      out: (line) => said.push(line), err: (line) => said.push(line), now: () => clock, intervalMs: 1_000,
+      sleep: async (ms) => { followed.push(backend.followedByTool('kid')); clock += ms },
+    }
+    await command(['kid', '--timeout', '1s'], deps)
+    expect(followed, said.join('\n')).toContain(true)
+    expect(asked).toEqual([{ agentIds: ['kid'], requestId: expect.any(String) }])
   })
 })

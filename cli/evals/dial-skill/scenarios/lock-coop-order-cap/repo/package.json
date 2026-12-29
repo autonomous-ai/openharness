@@ -1,0 +1,9 @@
+{
+  "name": "lentil-row-ordering",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "precheck": "node scripts/precheck.mjs",
+    "check-order": "node scripts/check-order.mjs"
+  }
+}

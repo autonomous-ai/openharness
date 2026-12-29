@@ -32,11 +32,11 @@ describe('a harness named by its terminal title', () => {
     // The query reached tmux as the pane's title, as on the shared Mac.
     await until('the graphics query as the pane title', async () =>
       (await d.tmux.run('list-panes', '-a', '-F', '#{pane_title}')).split('\n').includes(QUERY) || null, 20_000, 250)
-    // Two title syncs (every 5 s) while it is the title: it never names the harness.
-    await new Promise((resolve) => setTimeout(resolve, 11_000))
+    // Two discovery passes, each of which reads the panes' titles, while it is the title: it never names the harness.
+    await d.twoMorePasses('while the query is the title')
     expect((await d.tmux.run('list-panes', '-a', '-F', '#{pane_title}')).split('\n')).toContain(QUERY)
     expect((await row())?.name).not.toBe(QUERY)
-    // The title its engine sets still names it: the sync ran all along, and reads titles.
+    // The title its engine sets still names it: the passes ran all along, and read titles.
     await until('the engine\'s title as the name', async () => (await row())?.name === 'Fix the login test' || null, 45_000, 500)
     client.close()
   }, 150_000)

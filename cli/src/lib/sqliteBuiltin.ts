@@ -9,6 +9,8 @@ export interface DatabaseLike {
   prepare(sql: string): StatementLike
   exec(sql: string): void
   close(): void
+  /** The connection's limits; absent on Node 22's binding, where no read can fence a value (#5328). */
+  limits?: { length: number }
 }
 export interface DatabaseConstructor { new (path: string | URL, options: { readOnly: boolean }): DatabaseLike }
 
@@ -106,11 +108,12 @@ function drop(dbPath) {
 // checked by inode: an engine that rebuilds its store (a reinstall, a rm and restart) leaves a handle on the OLD file,
 // which would keep answering from a database nobody writes to any more: a poller that never sees another row.
 function open(dbPath, busyTimeoutMs) {
-  const info = fs.statSync(dbPath)
+  // Bigint: NTFS ids above 2^53 round in a Number, and two stores would read as one file (#5007).
+  const info = fs.statSync(dbPath, { bigint: true })
   // SQLite's own open waits for a writer on a FIFO, and nothing but a regular file is a store.
   if (!info.isFile()) throw new Error('the store is not a regular file')
-  const { dev, ino, size, mtimeMs, ctimeMs } = info
-  const stamp = size + ':' + mtimeMs + ':' + ctimeMs
+  const { dev, ino, size, mtimeNs, ctimeNs } = info
+  const stamp = size + ':' + mtimeNs + ':' + ctimeNs
   // An idle store is read immutable; once its engine opens it again (a -wal appears), it is read live.
   const immutable = idleWalStore(dbPath)
   const cached = handles.get(dbPath)
@@ -134,9 +137,20 @@ function open(dbPath, busyTimeoutMs) {
   handles.set(dbPath, { db, dev, ino, immutable, stamp, busyTimeoutMs: timeout })
   return db
 }
-function read(dbPath, sql, params, busyTimeoutMs) {
+// SQLite's default for the longest string or blob (SQLITE_MAX_LENGTH); a build with a lower bound keeps its own.
+const DEFAULT_VALUE_LIMIT = 1000000000
+function read(dbPath, sql, params, busyTimeoutMs, maxValueBytes) {
   try {
-    return { ok: true, rows: open(dbPath, busyTimeoutMs).prepare(sql).all(...params) }
+    const db = open(dbPath, busyTimeoutMs)
+    // A read's value limit (#5291) is the handle's, and the handle is cached and shared with every read of the store:
+    // each read sets its own, SQLite's default when it asks none. The statement is prepared at the default, since a
+    // fresh handle parses the store's schema there, and a CREATE longer than the limit fails that parse (a 51 KB one
+    // under 20,000, measured). A binding without limits (Node 22) reads as before, and the pool keeps 64 MiB (#5328).
+    const limits = db.limits
+    if (limits) limits.length = DEFAULT_VALUE_LIMIT
+    const statement = db.prepare(sql)
+    if (limits && typeof maxValueBytes === 'number') limits.length = maxValueBytes
+    return { ok: true, rows: statement.all(...params) }
   } catch (error) {
     // Locked, mid-checkpoint, the file replaced underneath the handle, not a database at all: every one of these is
     // "try again later" for a poller, and a handle that failed is not trusted again: the next call reopens from the path.
@@ -149,7 +163,7 @@ return { read, closeAll, idleWalStore }
 `
 
 interface NativeReader {
-  read(dbPath: string, sql: string, params: SqliteParam[], busyTimeoutMs: number): { ok: true; rows: SqliteRow[] } | { ok: false; error: unknown }
+  read(dbPath: string, sql: string, params: SqliteParam[], busyTimeoutMs: number, maxValueBytes?: number): { ok: true; rows: SqliteRow[] } | { ok: false; error: unknown }
   closeAll(): void
   idleWalStore(dbPath: string): boolean
 }
@@ -174,10 +188,11 @@ export function readBuiltin(
   sql: string,
   params: SqliteParam[],
   busyTimeoutMs: number,
+  maxValueBytes?: number,
 ): SqliteReadResult {
   let reader = readers.get(Database)
   if (!reader) readers.set(Database, reader = nativeReader(Database))
-  const result = reader.read(dbPath, sql, params, busyTimeoutMs)
+  const result = reader.read(dbPath, sql, params, busyTimeoutMs, maxValueBytes)
   if (result.ok) return { ok: true, rows: result.rows, via: 'builtin' }
   const error = result.error
   return { ok: false, reason: 'transient', error: error instanceof Error ? error : new Error(String(error)) }

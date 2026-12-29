@@ -13,11 +13,14 @@ export const hooks: HookContract = {
     fileName: 'hooks.json',
     // The session's start and prompt bind it; Stop says its turns end by hook and closes none, as Codex waits for it
     // before it writes the turn's end (no `stopClosesTurns`, facts-codex §5); Interrupt ends its turn; PermissionRequest
-    // and PreToolUse (`request_user_input` only, so no hook runs for any other tool) say it waits on the person. No
-    // SubagentStart or SubagentStop: a child's SubagentStop fires for each of its turns and never for an interrupted or
-    // failed one, so their count is not one a lead's turn can wait on (facts-codex §2).
+    // and PreToolUse (`request_user_input` only, so no hook runs for any other tool) say it waits on the person.
+    // PostToolUse (`request_user_input_async` only) hands over a question Codex queued under its working line, which
+    // waits on the person while Codex works on (#5520). Agent Messages' own PostToolUse block (`inbox`) runs beside it,
+    // for every tool. No SubagentStart or SubagentStop: a child's SubagentStop fires for each of its turns and never
+    // for an interrupted or failed one, so their count is not one a lead's turn can wait on (facts-codex §2).
     events: [{ event: 'SessionStart', matcher: 'startup|resume|clear|compact' }, { event: 'UserPromptSubmit' }, { event: 'Stop' },
       { event: 'PermissionRequest' }, { event: 'PreToolUse', matcher: 'request_user_input' },
+      { event: 'PostToolUse', matcher: 'request_user_input_async' },
       // 3: Codex caps an Interrupt hook at 3 s and hashes the capped value (`normalize_command_hook`, facts-codex §1).
       // Written with 5, it never matches its review record, and Codex warns of the cap at every session start.
       { event: 'Interrupt', timeout: 3 }],
@@ -33,7 +36,8 @@ export const hooks: HookContract = {
     // Codex also matches an absolute program path by its last part, so `/any/folder/harness ps` met the `harness`
     // rule: a script an agent wrote in its own folder ran outside the sandbox (the review of #1232, codex-rs
     // execpolicy/src/policy.rs `match_host_executable_rules`). `host_executable` keeps that to the launcher, whose path
-    // then meets the `harness` rule and the person's own rules for `harness` alike (codex-cli 0.107 and later).
+    // then meets the `harness` rule and the person's own rules for `harness` alike (codex-cli 0.107 and later). Where the
+    // install wrote no launcher, neither it nor a rule naming `harness` is written (kit/hookSettings.ts installedFiles).
     // `harness device notify` as exactly its three words (facets/hooks.ts HARNESS_AGENT_COMMANDS), never `device` alone:
     // the pattern matches argv, so the line after `notify` is one argument. By name only: the dial skill names `harness`.
     allow: {
@@ -68,8 +72,9 @@ export const hooks: HookContract = {
     // "Continue without trusting", Harness's hooks never run and its Codex sessions lose their turns and
     // questions. The answer for Harness's own is recorded as Codex records it ("Trust all"): each label and hash
     // matched against `codex app-server` `hooks/list` of codex-cli 0.169.0 (SessionStart and UserPromptSubmit also of
-    // 0.162.0; facts-codex §1, engines/kit/hookReview.spec.ts). Harness writes a matcher only for SessionStart and
-    // PreToolUse, and Codex hashes both. Any other hook is still asked about. A Codex that hashes differently asks
+    // 0.162.0; facts-codex §1, engines/kit/hookReview.spec.ts), PostToolUse's against 0.175.0 and 0.174.0. Harness
+    // writes a matcher only for SessionStart, PreToolUse and notify.mjs's PostToolUse, and Codex hashes each (#5520).
+    // Any other hook is still asked about. A Codex that hashes differently asks
     // about these again, as before.
     reviewed: {
       fileName: 'config.toml',
@@ -79,7 +84,7 @@ export const hooks: HookContract = {
         SessionStart: 'session_start', UserPromptSubmit: 'user_prompt_submit', Stop: 'stop', PermissionRequest: 'permission_request',
         PreToolUse: 'pre_tool_use', Interrupt: 'interrupt', PostToolUse: 'post_tool_use',
       },
-      matcherEvents: ['SessionStart', 'PreToolUse'],
+      matcherEvents: ['SessionStart', 'PreToolUse', 'PostToolUse'],
       defaultTimeout: 600,
       messages: {
         recorded: "[hooks] recorded Harness's own Codex hooks as reviewed → {config}",

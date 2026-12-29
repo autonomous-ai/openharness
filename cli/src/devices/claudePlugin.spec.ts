@@ -6,10 +6,12 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import * as engineBin from '../lib/engineBin.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
+import * as secureState from '../lib/secureState.js'
 import {
   carriedClaudePlugin, claudeDisable, claudeEnable, claudeFound, claudeHomeDisable, claudeHomeEnable, claudeMarketplace,
   claudeMarketplaceRemove, claudePointed, claudeRun, claudeRunIn, claudeSetUp, claudeStatus, claudeRunner, claudeUpdate, failureReason,
@@ -22,10 +24,12 @@ import { alive } from '../testing/spawnedRuns.js'
 
 // A copy of the module, so a test can watch whether the lookup that starts the login shell ran.
 vi.mock('../lib/engineBin.js', async (original) => ({ ...await original<object>() }))
+// And of this one, so a test can answer the engine-runs record's write late.
+vi.mock('../lib/secureState.js', async (original) => ({ ...await original<object>() }))
 
 // @ts-expect-error — plain ESM with no declaration file
 const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginBundle.mjs') as {
-  readClaudePluginBundle: (version: string) => string
+  readClaudePluginBundle: () => string
 }
 
 type Answer = Partial<ClaudeAnswer> & Pick<ClaudeAnswer, 'code'>
@@ -389,7 +393,7 @@ describe('claudeSetUp', () => {
 // The engine waits for a Stop hook at every turn end, and on Windows its PowerShell and Node start added 0.7-1.5 s to
 // each (the needs-you-right design, Part 5): there the folder's two hooks files, Claude Code's and Codex's, hold none.
 describe("the device plugin's Stop hook in the folder", () => {
-  const BUILT = JSON.parse(readClaudePluginBundle('1.2.3')) as ClaudePluginFiles
+  const BUILT = JSON.parse(readClaudePluginBundle()) as ClaudePluginFiles
   const HOOKS_FILES = ['plugins/harness-device/hooks/hooks.json', 'plugins/harness-device/hooks/codex.json']
   const parsed = (text: string) => JSON.parse(text) as { hooks: Record<string, unknown> }
 
@@ -405,6 +409,10 @@ describe("the device plugin's Stop hook in the folder", () => {
       const { Stop, ...rest } = parsed(text).hooks
       expect(Stop, key).toBeDefined()
       expect(parsed(written), key).toEqual({ ...parsed(text), hooks: rest })
+      // A quota stop's report (#5343): StopFailure runs only on an API error, so Windows keeps it.
+      if (key !== 'plugins/harness-device/hooks/hooks.json') continue
+      expect(parsed(written).hooks.StopFailure, key).toBeDefined()
+      expect(parsed(written).hooks.StopFailure, key).toEqual(parsed(text).hooks.StopFailure)
     }
   })
 
@@ -1235,11 +1243,27 @@ describe('claudeFound', () => {
     const fake = fakeOnPath(dir, 'claude')
     const home = join(dir, 'profile-a')
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    // The record's write is answered 200 ms after it is on disk, as on a loaded Mac: a look at it can come first. The
+    // ended line is logged once the write that took the command out is answered, so a run is over with none unanswered.
+    let unanswered = 0
+    const write = secureState.atomicWriteFileAsync
+    vi.spyOn(secureState, 'atomicWriteFileAsync').mockImplementation(async (file, ...rest) => {
+      if (!file.endsWith('engine-runs.json')) return await write(file, ...rest)
+      unanswered++
+      try {
+        const done = await write(file, ...rest)
+        await sleep(200)
+        return done
+      } finally { unanswered-- }
+    })
     const leaves = async (run: ClaudeRun | null): Promise<number> => {
       const { running, timedOut } = await run!(WAIT, LIMIT_MS)
       expect(timedOut).toBe(true)
       fake.go()
-      await noneRecorded()
+      await vi.waitFor(() => {
+        expect(recorded()).toEqual([])
+        expect(unanswered).toBe(0)
+      }, { timeout: 10_000 })
       rmSync(join(dir, 'fake-claude', 'go'))
       return running!.pid!
     }

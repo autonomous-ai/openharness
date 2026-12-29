@@ -3,7 +3,6 @@
  * installed" and "Rollback"). The layout is installLayout.ts's:
  *
  *   <root>\bin\harness.exe, harness-launch.exe     copies out of the version folder in use
- *   <root>\bin\hn.exe                              a second copy of its harness.exe, which by this name is `harness tui`
  *   <root>\runtime\pty\<version>\                  the payload files, never replaced once complete
  *   <root>\runtime\pty\current-pty                 the version in use (ptyHost/launch.ts currentPtyVersion)
  *   <root>\runtime\pty\pty-pending.json            { version, previous } while the new version is on probation
@@ -24,10 +23,10 @@ export const PTY_POINTER = 'current-pty'
 export const PTY_PENDING = 'pty-pending.json'
 export const PTY_REJECTED = 'pty-rejected.json'
 /** The bin files that come out of the payload, in the order they are replaced. */
-export const BIN_FILES = ['harness.exe', 'harness-launch.exe', 'hn.exe'] as const
-/** The payload file a bin file is a copy of. The payload has no hn.exe of its own: older CLIs refuse one with a file
- *  they do not know. */
-const payloadNameOf = (name: (typeof BIN_FILES)[number]) => (name === 'hn.exe' ? 'harness.exe' : name)
+export const BIN_FILES = ['harness.exe', 'harness-launch.exe'] as const
+/** What earlier installs laid in bin\ and nothing lays now: hn.exe, a second harness.exe that ran the terminal app, no
+ *  longer on Windows (#5058). The updater's start takes it away (./ptyUpdate.ts `sweepPtyLeftovers`). */
+export const RETIRED_BIN_FILES = ['hn.exe'] as const
 /** What a sweep of bin\ removes: our aside files and install.ps1's (`.<name>.old-*`), our temporary copies, and the
  *  `<name>~RF<hex>.TMP` backups that File.Replace leaves when install.ps1 replaces a running program. */
 const SWEPT = [/\.old-/, /^\..+\.new-\d+-\d+$/, /~RF.*\.TMP$/i]
@@ -256,7 +255,7 @@ export function installPreparedPty(prepared: PreparedPty, rootDir: string, fs: P
     // 2. The bin files.
     const replaced: Replaced[] = []
     undo.push(() => { undoAll(replaced.map((entry) => () => undoReplaced(fs, entry))) })
-    for (const name of BIN_FILES) replaceBinFile(fs, join(versionDir, payloadNameOf(name)), bin, name, replaced)
+    for (const name of BIN_FILES) replaceBinFile(fs, join(versionDir, name), bin, name, replaced)
 
     // 3. The probation marker.
     const marker = join(ptyRoot, PTY_PENDING)
@@ -332,10 +331,10 @@ export function restorePty(rootDir: string, fs: PtyInstallFs = defaultPtyInstall
   }
   const bin = join(rootDir, 'bin')
   for (const name of BIN_FILES) {
-    if (!has(payloadNameOf(name))) { result.kept.push(name); continue }
+    if (!has(name)) { result.kept.push(name); continue }
     const done: Replaced[] = []
     try {
-      replaceBinFile(fs, join(previousDir, payloadNameOf(name)), bin, name, done)
+      replaceBinFile(fs, join(previousDir, name), bin, name, done)
       result.restored.push(name)
     } catch {
       // Swallowed so a restore never sticks, but only once the current file is back where it was, if it can be.
@@ -366,6 +365,36 @@ export function rejectedPtyToChange(rootDir: string): string[] {
 }
 
 const versionsIn = (list: unknown[]): string[] => list.filter((v): v is string => typeof v === 'string')
+
+/** A retired bin file [retireBinFiles] could neither delete nor move aside, and the rename's last error. */
+export interface RetireFailure { name: string; error: unknown }
+
+/**
+ * Take away the [RETIRED_BIN_FILES] an earlier install laid in bin\. One that is running cannot be deleted on Windows:
+ * it is renamed aside with the same bounded retry as a replaced file (a scan can hold it for a moment), and its aside
+ * file goes with the next sweep ([sweepAsideFiles]). Never throws: returns the files still held after the retries,
+ * which stay in bin\ until a later start moves them. The caller holds the daemon spawn lock, as for the sweep.
+ */
+export function retireBinFiles(rootDir: string, fs: PtyInstallFs = defaultPtyInstallFs): RetireFailure[] {
+  const bin = join(rootDir, 'bin')
+  const failed: RetireFailure[] = []
+  for (const name of RETIRED_BIN_FILES) {
+    const path = join(bin, name)
+    if (!existsSync(path)) continue
+    // A running image refuses the delete at once, for as long as it runs: no point retrying it.
+    try {
+      fs.rm(path, { force: true })
+      continue
+    } catch { /* running: moved aside instead */ }
+    try {
+      renameRetrying(fs, path, freshName(bin, `${name}.old`))
+    } catch (error) {
+      // Gone meanwhile (it exited and something removed it): nothing is left to retire.
+      if (codeOf(error) !== 'ENOENT') failed.push({ name, error })
+    }
+  }
+  return failed
+}
 
 /**
  * Delete the leftovers in bin\: `*.old-*` aside files (ours and install.ps1's `.<name>.old-*`), `.<name>.new-*`

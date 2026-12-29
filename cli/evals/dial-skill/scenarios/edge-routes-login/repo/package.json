@@ -1,0 +1,14 @@
+{
+  "name": "gorsemantle-edge",
+  "version": "1.12.0",
+  "private": true,
+  "description": "Redirects for www.gorsemantle.com, served by Edgebarrow",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "deploy": "edgebarrow deploy"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -20,7 +20,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSyn
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
-import { IsolatedDaemon, until } from './harness/daemon.js'
+import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
 
 type Engine = 'claude' | 'codex'
 type Row = Record<string, any>
@@ -102,6 +102,13 @@ async function engineArgs(d: IsolatedDaemon, pane: string): Promise<string> {
     for (const p of table) if (under.has(p.ppid) && !under.has(p.pid)) { under.add(p.pid); grew = true }
   }
   return table.filter((p) => under.has(p.pid) && /\/bin\/(claude|codex)\b/.test(p.command)).map((p) => p.command).join('\n')
+}
+
+/** A new pane's shell waits, its engine not started, until the returned release: as a slow login shell does. */
+function slowPanes(d: IsolatedDaemon): () => void {
+  const release = join(d.root, 'panes.release')
+  writeFileSync(join(d.env.ZDOTDIR!, '.zshrc'), `[ -z "$TMUX_PANE" ] || while [ ! -e '${release}' ]; do sleep 0.1; done\n`)
+  return () => writeFileSync(release, '')
 }
 
 const processState = (pid: number): string => {
@@ -193,7 +200,7 @@ setInterval(() => {}, 1000)
             ...(firedAt ? { 'x-harness-hook-fired-at': String(firedAt) } : {}) },
           body: JSON.stringify({ engine: 'cursor', sessionId, tmuxPane: pane, cwd, callerPid, transcriptPath, hookEvent: event }),
         })
-        return { status: response.status, body: await response.json() }
+        return { status: response.status, body: await response.json() as { ok?: boolean; duplicate?: boolean; ignored?: boolean } }
       }
       const initial = await hook('sessionStart')
       expect(initial.status, JSON.stringify(initial)).toBeLessThan(300)
@@ -318,6 +325,98 @@ setInterval(() => {}, 1000)
     expect([after.name, after.permissionMode]).toEqual([`down-${engine}`, MODE[engine].mode])
     expect(await engineArgs(d, after.tmuxPane)).toContain(MODE[engine].flags.join(' '))
     await turn(client, agent.id, 'after the restart')
+    client.close()
+  })
+
+  // The daemon stops, for an update say, while an agent's launch script still runs: its row names no process yet, and the
+  // engine comes up, and says so, with nobody there.
+  const cameUpAlone = async (d: IsolatedDaemon, engine: Engine, agentId: string, from: number, source: string): Promise<Row> => {
+    await until('the engine to announce its conversation', () => ran(hooksSince(d, from), new RegExp(` SessionStart\\(${source}\\) `)), 60_000, 100)
+    const all = JSON.parse(readFileSync(join(d.dataDir, 'registry.json'), 'utf8')) as Row[]
+    expect(all.map((one) => one.agentId), 'the agents after the hook').toEqual([agentId])
+    expect(all[0]).toMatchObject({ engine, sessionId: expect.stringMatching(/./), processIdentity: { pid: expect.any(Number) } })
+    return all[0]!
+  }
+
+  it.each(engines)('%s still starting as the daemon stops: the hook keeps the agent, and its first task is sent once', async (engine) => {
+    const d = await fresh(), name = `starting-${engine}`
+    const release = slowPanes(d)
+    let client = await LocalClient.connect(d)
+    const cwd = join(d.projectsDir, name), from = d.hookLog().length
+    mkdirSync(cwd, { recursive: true })
+    const { agent, error } = await client.request('agent_create', { engine, cwd, name, permissionMode: MODE[engine].mode, prompt: 'the first task' }, 90_000)
+    expect(error).toBeUndefined()
+    client.close()
+    await d.stop()
+    const kept = rowOnDisk(d, agent.id)!
+    expect([kept.launch?.state, kept.processIdentity, ran(hooksSince(d, from), / SessionStart/)]).toEqual(['starting', null, undefined])
+
+    release()
+    const written = await cameUpAlone(d, engine, agent.id, from, 'startup')
+    expect(written).toMatchObject({ defaultName: name, permissionMode: MODE[engine].mode, tmuxPane: kept.tmuxPane })
+    await d.start()
+    client = await LocalClient.connect(d)
+    const back = await bound(client, agent.id, written.sessionId)
+    expect((await rows(client)).filter((one) => one.status === 'active').map((one) => one.id)).toEqual([agent.id])
+    expect([back.name, back.permissionMode]).toEqual([name, MODE[engine].mode])
+    await turn(client, agent.id, 'after the daemon came back')
+    expect(await said(client, written.sessionId)).toEqual(['the first task', 'after the daemon came back'])
+    client.close()
+  })
+
+  it.each(engines)('%s restarting in its home as the daemon stops: the hook keeps the agent', async (engine) => {
+    const d = await fresh(), name = `restarting-${engine}`
+    let client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, name)
+    await turn(client, agent.id, 'before the restart')
+    const release = slowPanes(d)
+    const from = d.hookLog().length
+    client.send('agent_restart', { agentId: agent.id, requestId: 'restart' })
+    await until('the agent to wait for its engine', () => rowOnDisk(d, agent.id)?.awaitsEngine || null, 30_000, 50)
+    client.close()
+    await d.stop()
+    expect([rowOnDisk(d, agent.id)?.processIdentity, ran(hooksSince(d, from), / SessionStart/)]).toEqual([null, undefined])
+
+    release()
+    await cameUpAlone(d, engine, agent.id, from, 'resume')
+    await d.start()
+    client = await LocalClient.connect(d)
+    const back = await bound(client, agent.id, agent.sessionId)
+    expect((await rows(client)).filter((one) => one.status === 'active').map((one) => one.id)).toEqual([agent.id])
+    expect([back.name, back.permissionMode]).toEqual([name, MODE[engine].mode])
+    await turn(client, agent.id, 'after the restart')
+    client.close()
+  })
+
+  it('codex restarted, ended, and started again by the person as the daemon is down: the old conversation stays the agent\'s', async () => {
+    const d = await fresh()
+    let client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'codex', 'ended-codex')
+    await turn(client, agent.id, 'before the restart')
+    // As the real one: no SessionStart before a prompt.
+    writeFileSync(join(d.binDir, 'codex'), fakeEngineShim('codex', { ...d.engineConfig, lazySessionStart: true }), { mode: 0o755 })
+    const release = slowPanes(d)
+    client.send('agent_restart', { agentId: agent.id, requestId: 'restart' })
+    await until('the agent to wait for its engine', () => rowOnDisk(d, agent.id)?.awaitsEngine || null, 30_000, 50)
+    client.close()
+    await d.stop()
+    release()
+    const screen = (what: string, drawn: RegExp) => until(what, async () => drawn.test(await d.capture(agent.tmuxPane)) || null, 40_000, 100)
+    await screen('the engine to be up', /\(resumed\)[^]*› /)
+    await type(d, agent.tmuxPane, '!exit')
+    await screen('the shell that is left', /This pane is a shell now[^]*[%$#] *$/m)
+    const from = d.hookLog().length
+    await type(d, agent.tmuxPane, join(d.binDir, 'codex'))
+    await screen('the person\'s engine to be up', /This pane is a shell now[^]*OpenAI Codex[^]*› /)
+    await type(d, agent.tmuxPane, 'a question of my own')
+    const sessionId = /session=(\S+)/.exec(await until('the engine to announce its conversation', () => ran(hooksSince(d, from), / SessionStart\(/), 60_000, 100))![1]!
+    expect(sessionId).not.toBe(agent.sessionId)
+
+    await d.start()
+    client = await LocalClient.connect(d)
+    const own = await until('the person\'s own conversation', async () => (await rows(client)).find((one) => one.sessionId === sessionId && one.status === 'active') || null, 60_000, 250)
+    expect(own.id).not.toBe(agent.id)
+    expect((await rows(client)).find((one) => one.id === agent.id)).toMatchObject({ sessionId: agent.sessionId, name: 'ended-codex', status: 'stopped' })
     client.close()
   })
 

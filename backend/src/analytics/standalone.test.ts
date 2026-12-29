@@ -8,7 +8,7 @@ it('the report analytics load without the server environment', () => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('HARNESS_') && k !== 'NODE_ENV'))
   const cwd = fileURLToPath(new URL('../..', import.meta.url))
   const out = execFileSync(process.execPath, ['--import', 'tsx', '-e',
-    "await import('./src/analytics/peopleCounters.ts'); await import('./src/analytics/dailyProductPeople.ts'); console.log('loaded')"],
+    "await import('./src/analytics/peopleCounters.ts'); await import('./src/analytics/dailyProductPeople.ts'); await import('./src/analytics/dailyAccountReview.ts'); console.log('loaded')"],
   { cwd, env, encoding: 'utf8' })
   expect(out.trim()).toBe('loaded')
 }, 30_000)

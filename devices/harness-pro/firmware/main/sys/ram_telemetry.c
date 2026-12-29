@@ -8,8 +8,10 @@
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "driver/temperature_sensor.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "cable/cable_link.h"
 
 static const char *TAG = "ram";
 
@@ -72,41 +74,71 @@ static void log_task_stack(const char *name)
              name, (unsigned)uxTaskGetStackHighWaterMark(task));
 }
 
-void ram_telemetry_checkpoint(const char *tag)
+// The RAM line, with the field measures when they are given (the alive tag's).
+static void log_ram_line(const char *tag, const field_measures_t *measures)
 {
-    uint32_t json_fallbacks = __atomic_load_n(&s_json_fallback_count, __ATOMIC_RELAXED);
-    uint64_t json_fallback_bytes = __atomic_load_n(&s_json_fallback_bytes, __ATOMIC_RELAXED);
-    uint32_t psram_failures = __atomic_load_n(&s_psram_failure_count, __ATOMIC_RELAXED);
-    uint64_t psram_failure_bytes = __atomic_load_n(&s_psram_failure_bytes, __ATOMIC_RELAXED);
-
-    ESP_LOGI(TAG,
-             "RAM tag=%s int_free=%u int_min=%u int_largest=%u psram_free=%u psram_largest=%u "
-             "json_fb=%u/%lluB psram_fail=%u/%lluB "
-             "task=%s stack_free_min=%uB",
-             tag ? tag : "unknown",
-             (unsigned)heap_caps_get_free_size(APP_INTERNAL_CAPS),
-             (unsigned)heap_caps_get_minimum_free_size(APP_INTERNAL_CAPS),
-             (unsigned)heap_caps_get_largest_free_block(APP_INTERNAL_CAPS),
-             (unsigned)heap_caps_get_free_size(APP_PSRAM_CAPS),
-             (unsigned)heap_caps_get_largest_free_block(APP_PSRAM_CAPS),
-             (unsigned)json_fallbacks,
-             (unsigned long long)json_fallback_bytes,
-             (unsigned)psram_failures,
-             (unsigned long long)psram_failure_bytes,
-             pcTaskGetName(NULL),
-             (unsigned)uxTaskGetStackHighWaterMark(NULL));
+    const ram_values_t v = {
+        .int_free = (uint32_t)heap_caps_get_free_size(APP_INTERNAL_CAPS),
+        .int_min = (uint32_t)heap_caps_get_minimum_free_size(APP_INTERNAL_CAPS),
+        .int_largest = (uint32_t)heap_caps_get_largest_free_block(APP_INTERNAL_CAPS),
+        .psram_free = (uint32_t)heap_caps_get_free_size(APP_PSRAM_CAPS),
+        .psram_largest = (uint32_t)heap_caps_get_largest_free_block(APP_PSRAM_CAPS),
+        .json_fallbacks = __atomic_load_n(&s_json_fallback_count, __ATOMIC_RELAXED),
+        .psram_failures = __atomic_load_n(&s_psram_failure_count, __ATOMIC_RELAXED),
+        .json_fallback_bytes = __atomic_load_n(&s_json_fallback_bytes, __ATOMIC_RELAXED),
+        .psram_failure_bytes = __atomic_load_n(&s_psram_failure_bytes, __ATOMIC_RELAXED),
+        .task = pcTaskGetName(NULL),
+        .stack_free_min = (uint32_t)uxTaskGetStackHighWaterMark(NULL),
+    };
+    char line[CABLE_LOG_LINE_MAX];
+    ram_line(line, sizeof line, tag, &v, measures);
+    ESP_LOGI(TAG, "%s", line);
 }
 
-void ram_telemetry_periodic(const char *tag)
+void ram_telemetry_checkpoint(const char *tag) { log_ram_line(tag, NULL); }
+
+bool ram_telemetry_die_tenths(int32_t *tenths)
 {
-    ram_telemetry_checkpoint(tag);
+    static temperature_sensor_handle_t s_tsens;
+    if (!s_tsens) {
+        const temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+        if (temperature_sensor_install(&cfg, &s_tsens) != ESP_OK) { s_tsens = NULL; return false; }
+        if (temperature_sensor_enable(s_tsens) != ESP_OK) { temperature_sensor_uninstall(s_tsens); s_tsens = NULL; return false; }
+    }
+    float c;
+    if (temperature_sensor_get_celsius(s_tsens, &c) != ESP_OK) return false;
+    *tenths = (int32_t)(c * 10.0f + (c < 0 ? -0.5f : 0.5f));
+    return true;
+}
+
+void ram_telemetry_periodic(const char *tag, const field_measures_t *measures)
+{
+    field_measures_t m;
+    if (measures) {
+        m = *measures;
+        m.die_ok = ram_telemetry_die_tenths(&m.die_tenths);
+        measures = &m;
+    }
+    log_ram_line(tag, measures);
+    if (measures) {
+        char line[CABLE_LOG_LINE_MAX];
+        glass_line(line, sizeof line, measures);
+        ESP_LOGI(TAG, "%s", line);
+    }
     if (++s_periodic_count % 10 != 0) return;
 
+    // Every long-lived task; one not running (a Max has no ptt) is skipped. The voice tasks and the beep's run from the
+    // first recording or chime on (#5478).
     static const char *const tasks[] = {
         "pro_render",
         "pro_touch",
         "ptt",
         "cable_link",
+        "cable_tx",
+        "cable_hello",
+        "beep",
+        "voice_capture",
+        "voice_send",
     };
     for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) log_task_stack(tasks[i]);
 }

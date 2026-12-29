@@ -20,7 +20,7 @@ const DETAIL_MAX = 400
 
 const LOGIN = ['names', 'shell']
 const LOOK_UP = 'tools com.apple.'
-/** The one service whose control is the network's (measured on 0.172.0). */
+/** The one service whose control is the network's (measured on 0.172.0; 0.180.0's seatbelt policies are the same files). */
 const SECURITY = `${LOOK_UP}SecurityServer`
 const FOUND = `${LOOK_UP}system.opendirectoryd.libinfo`
 const ONLINE = [SECURITY, 'net', 'port', 'eval-port']

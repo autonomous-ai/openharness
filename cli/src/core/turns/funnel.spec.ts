@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deviceErrorText } from '../cardText.js'
 import { inlineSubmission } from '../../testing/inlineSubmission.js'
 import type { RegisteredSession } from '../../lib/registry.js'
+import type { PaneView } from '../../engines/facets/screen.js'
+import { QuestionWatcher } from '../../lib/questionController.js'
 import { createEventFunnel, funnelFor, outsideConsumers, type FunnelDeps } from './funnel.js'
 import { createShortTurnGuard } from './shortTurnGuard.js'
 
@@ -27,12 +29,13 @@ function setup(engine = 'claude', over: Partial<FunnelDeps> = {}) {
     clients: { send: vi.fn((frame: { type: string }) => { calls.push(`send ${frame.type}`) }) },
     search: { touch: vi.fn(log('search')) },
     turnStartedAt: new Map(),
-    input: { onTurnStarted: vi.fn(log('input started')), onTurnEnded: vi.fn(log('input ended')) },
+    input: { onTurnStarted: vi.fn(log('input started')), onTurnEnded: vi.fn(log('input ended')), onTurnOutput: vi.fn(log('input output')) },
     deviceInput: { onTurnStarted: vi.fn(log('deviceInput started')), onTurnEnded: vi.fn(log('deviceInput ended')) },
     submission: inlineSubmission,
     device: () => ({ turnStarted: vi.fn(log('device started')), turnEnded: vi.fn(log('device ended')), stream: vi.fn(log('device stream')) }),
     startHeartbeat: vi.fn(log('heartbeat')),
-    questionWatcher: { start: vi.fn(log('questions start')), noteTurnStart: vi.fn(log('questions pre-turn')), stop: vi.fn(log('questions stop')) },
+    questionWatcher: { start: vi.fn(log('questions start')), noteTurnStart: vi.fn(log('questions pre-turn')),
+      linger: vi.fn((_sessionId: string, after: string) => { calls.push(`questions linger after ${after}`) }) },
     mirror: { ingest: vi.fn(log('mirror')) },
     ...over,
   }
@@ -81,6 +84,26 @@ describe('the event funnel', () => {
     expect(turnStarted).toHaveBeenCalledTimes(1)
   })
 
+  // A turn a No or an Esc ended may leave a message typed into it back in Codex's box: the input reads it then (#6176).
+  it('tells the input whether a turn was ended', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { funnel, deps } = setup('codex')
+    funnel('s1', [started(), ended(true)])
+    funnel('s1', [started(), ended()])
+    expect((deps.input.onTurnEnded as ReturnType<typeof vi.fn>).mock.calls).toEqual([['a1', false, true], ['a1', false, false]])
+  })
+
+  // What a turn's record holds after its prompt: a prompt a Stop put back takes the next message in its place only with none (#6252).
+  it('tells the input of each record a turn holds after its prompt, never of its start or its end', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { funnel, deps } = setup('claude')
+    const tool = { type: 'tool_start', payload: { id: 't1', tool: 'Bash', input: {} } } as Event
+    funnel('s1', [started(), ended(true)])
+    expect(deps.input.onTurnOutput).not.toHaveBeenCalled()
+    funnel('s1', [started(), text(), tool, ended()])
+    expect((deps.input.onTurnOutput as ReturnType<typeof vi.fn>).mock.calls).toEqual([['a1'], ['a1']])
+  })
+
   it('sends the clients a shell result without its outputTail, and still feeds the commander mirror with it', () => {
     const sent: Array<{ payload: object }> = []
     const { funnel, deps } = setup('claude', { clients: { send: vi.fn((f: { payload: object }) => { sent.push(f) }) } as never })
@@ -101,9 +124,9 @@ describe('the event funnel', () => {
     expect(calls).toEqual([
       'send turn_started', 'search',
       'input started', 'deviceInput started', 'heartbeat', 'questions start', 'questions pre-turn',
-      'send text_delta',
+      'send text_delta', 'input output',
       'send turn_ended', 'search',
-      'deviceInput ended', 'input ended', 'questions stop',
+      'deviceInput ended', 'input ended', 'questions linger after turn',
       'mirror',
     ])
     // Once a minute per consumer: the devices failed three times and said so once.
@@ -118,9 +141,9 @@ describe('the event funnel', () => {
     expect(calls).toEqual([
       'send turn_started', 'search',
       'input started', 'deviceInput started', 'device started', 'heartbeat', 'questions start', 'questions pre-turn',
-      'send text_delta',
+      'send text_delta', 'input output',
       'send turn_ended', 'search',
-      'device ended', 'deviceInput ended', 'input ended', 'questions stop',
+      'device ended', 'deviceInput ended', 'input ended', 'questions linger after turn',
       'mirror', 'device stream',
     ])
   })
@@ -199,7 +222,7 @@ describe('the event funnel', () => {
     ])
   })
 
-  it('tells every screen the end of a turn a quiet delivery started is no one\'s news (Hachi\'s wake), and a re-read end is not marked', () => {
+  it('tells every screen the end of a turn a quiet delivery started is no one\'s news (the agent browser\'s lines), and a re-read end is not marked', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const quietTurnOpen = vi.fn((_sessionId: string) => true)
     const { funnel, deps } = setup('claude', { quietTurnOpen })
@@ -215,11 +238,39 @@ describe('the event funnel', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const native = setup('codex')
     native.funnel('s1', [ended(), started()])
-    expect(native.calls.slice(0, 4)).toEqual(['send turn_ended', 'search', 'input ended', 'questions stop'])
+    expect(native.calls.slice(0, 4)).toEqual(['send turn_ended', 'search', 'input ended', 'questions linger after turn'])
     const commandcode = setup('commandcode')
     commandcode.funnel('s1', [ended()])
-    expect(commandcode.calls).not.toContain('questions stop')
+    expect(commandcode.calls).not.toContain('questions linger after turn')
     expect(commandcode.calls).toContain('device ended')
+  })
+
+  // An engine can draw a dialog as its turn ends, after the funnel has read the end (#5326): the pane is read on for a
+  // while, and then no more.
+  it('announces a dialog drawn just after a turn ended, and reads the pane no more once the window has passed', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.useFakeTimers()
+    try {
+      const session = { agentId: 'a1', sessionId: 's1', engine: 'claude', active: true } as RegisteredSession
+      const pane: { view: PaneView } = { view: null }
+      const capture = vi.fn(async () => 'pane'), onQuestion = vi.fn()
+      const questionWatcher = new QuestionWatcher({ getSession: () => session, capture, hasDevice: () => true,
+        readPane: async () => ({ question: pane.view, dialog: null }), onQuestion })
+      const { funnel } = setup('claude', { questionWatcher })
+      funnel('s1', [started()])
+      await vi.advanceTimersByTimeAsync(1_500)
+      funnel('s1', [ended()])
+      pane.view = { kind: 'question', question: 'What do you want to do?', multi: false, typeRow: null,
+        rows: [{ number: '1', label: 'Wait', checked: false }, { number: '2', label: 'Stop', checked: false }] }
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(onQuestion).toHaveBeenCalledOnce()
+      pane.view = null
+      await vi.advanceTimersByTimeAsync(15_000)
+      const reads = capture.mock.calls.length
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(capture).toHaveBeenCalledTimes(reads)
+      questionWatcher.stopAll()
+    } finally { vi.useRealTimers() }
   })
 
   it('carries the turn\'s activity, says when a turn ends without a start, and counts OpenCode\'s usage', () => {
@@ -260,7 +311,7 @@ describe('the event funnel', () => {
     funnel('s1', [started(), ended()])
     expect(calls).toEqual([
       'send turn_started', 'input started', 'deviceInput started', 'heartbeat', 'questions start', 'questions pre-turn',
-      'send turn_ended', 'deviceInput ended', 'input ended', 'questions stop',
+      'send turn_ended', 'deviceInput ended', 'input ended', 'questions linger after turn',
       'mirror',
     ])
   })
@@ -290,13 +341,17 @@ describe('createEventFunnel', () => {
     const funnel = createEventFunnel({ clients, agentIdFor: () => 'a1' })
     funnel.announceTurnAborted('s1', 'devin', 'the model refused')
     funnel.announceTurnAborted('s1', 'commandcode', 'rate limited: retry in 60s', 'rate limited')
+    // A Claude turn that ended in error (its transcript's failure, ingest.ts): the devices' turn.error (#5493).
+    funnel.announceTurnAborted('s1', 'claude', 'API Error: 500')
     expect(clients.send.mock.calls).toEqual([
       [{ type: 'error', agentId: 'a1', dbSessionId: 's1', payload: { message: 'the model refused' } }],
       [{ type: 'error', agentId: 'a1', dbSessionId: 's1', payload: { message: 'rate limited: retry in 60s' } }],
+      [{ type: 'error', agentId: 'a1', dbSessionId: 's1', payload: { message: 'API Error: 500' } }],
     ])
-    expect(clients.sendCommander.mock.calls.map(([frame]) => frame.payload.text)).toEqual([
-      deviceErrorText('the model refused', 'devin'),
-      deviceErrorText('rate limited', 'commandcode'),
+    expect(clients.sendCommander.mock.calls.map(([frame]) => [frame.payload.kind, frame.payload.text])).toEqual([
+      ['error', deviceErrorText('the model refused', 'devin')],
+      ['error', deviceErrorText('rate limited', 'commandcode')],
+      ['error', deviceErrorText('API Error: 500', 'claude')],
     ])
     expect(String(log.mock.calls[0][0])).toContain('aborted by devin error')
   })

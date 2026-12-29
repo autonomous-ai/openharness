@@ -1,0 +1,24 @@
+  >_ OpenAI Codex (v0.178.0)
+     <tmp>/work
+
+  Tip: Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower
+  cost.
+
+
+› Deploy the release.
+
+
+• Calling deployments.deploy({})
+
+
+  Production deployment needs your approval.
+
+  Server: deployments
+
+  Approve deploying the reviewed release?
+
+
+› 1. Verify and approve (y)
+  2. Cancel this request (c)
+
+  Press enter to confirm or esc to cancel

@@ -1,0 +1,11 @@
+{
+  "event": "panto",
+  "title": "Jack and the Beanstalk",
+  "venue": "Main house",
+  "prices_pence": {
+    "adult": 1600,
+    "child": 900,
+    "family": 4500
+  },
+  "matinee_off_pence": 200
+}

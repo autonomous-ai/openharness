@@ -34,7 +34,7 @@ mutations = [
     ('current parent link is ignored', core, [
         ('link.agentId !== owner.agentId\n              || ', '', 1)], native, 'wrong parent ancestry'),
     ('an incomplete fork becomes empty history', core, [
-        ('if (last.forkedFrom && !facts.reads.some(read => read.ownerAgentId === last.agentId)) return hold()', 'void last', 1)], native, 'altered missing fork chain'),
+        ('if (last.forkedFrom && !last.sessionId && !facts.reads.some(read => read.ownerAgentId === last.agentId)) return hold()', 'void last', 1)], native, 'altered missing fork chain'),
     ('publication locks are removed', publish, [
         ("if (keys.some(key => publications.has(key))) throw new HandoffError('BUSY')", 'void keys', 1)], transaction, 'serializes publication'),
     ('expiry after synchronous I/O is ignored', publish, [('checkRequest()', 'void 0', 6)], transaction, 'expires during a synchronous'),

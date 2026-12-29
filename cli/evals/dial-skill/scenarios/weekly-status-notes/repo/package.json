@@ -1,0 +1,13 @@
+{
+  "name": "slatewhorl-site",
+  "version": "4.18.1",
+  "private": true,
+  "description": "Slatewhorl Hostels: rooms, beds and bookings",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

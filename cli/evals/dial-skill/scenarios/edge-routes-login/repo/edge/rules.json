@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "include": [
+    "rules/accounts.json",
+    "rules/blog.json",
+    "rules/careers.json",
+    "rules/catalog.json",
+    "rules/collections.json",
+    "rules/delivery.json",
+    "rules/gift-cards.json",
+    "rules/help.json",
+    "rules/legacy-shop.json",
+    "rules/press.json",
+    "rules/sale.json",
+    "rules/stores.json"
+  ]
+}

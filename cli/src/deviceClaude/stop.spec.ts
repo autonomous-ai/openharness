@@ -9,12 +9,21 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asksOf, codexHeadless, DIAL_STOP_REASON, NUDGE_ANSWER_MS, runStop, stopOutput, type StopDeps } from './stop.js'
+import { QUOTA_CASES } from '../cable/__fixtures__/quotaStops.js'
+import { REMIND_HEAD_MAX } from '../lib/dialReminder.js'
+import { asksOf, codexHeadless, DIAL_STOP_REASON, NUDGE_ANSWER_MS, runStop, stopLine, stopOutput, type StopDeps } from './stop.js'
 
-const REASON = 'Your answer asks the person something, and they are not at this session. If the task cannot go on without them, run harness device notify now, as the dial skill says, and end your turn. If nothing is needed from them, end your turn.'
+const REASON = 'Harness: if your question needs the person, ring their dial with harness device notify, then end your turn. If not, just end your turn.'
 const EVALS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'evals', 'dial-skill')
 const SESSION = '3f9c2a10-7d4e-4b8a-9c61-0e5b2d7f8a43'
 const ASKING = 'Which database should the export use?'
+const CARDS = [{ id: '0a1b2c3d', head: 'Waiting · Which database should the export use?' }, { id: '1b2c3d4e', head: 'Tests pass on main' }]
+// The plan's words, typed out, so a change to the shared lib's words shows here too.
+const REMINDER = 'Dial: you have open cards: 0a1b2c3d Waiting · Which database should the export use?; 1b2c3d4e Tests pass on main. Close each whose need is gone (`harness device notify --done <id>`), and ring any new need.'
+
+// #5343: Claude Code's weekly stop, its reset in the zone it names; 2026-12-14T08:00Z.
+const WEEKLY = "You've hit your weekly limit · resets Dec 17 at 3:50pm (UTC)"
+const QUOTA_NOW = 1797235200000
 
 const cleanup: string[] = []
 afterEach(() => {
@@ -43,24 +52,68 @@ type Answer = Awaited<ReturnType<StopDeps['ask']>>
 async function stop(stdin: AsyncIterable<string>, deps: Partial<StopDeps> = {}) {
   const out: string[] = []
   const ask = vi.fn<StopDeps['ask']>(async () => ({ nudge: true }))
+  const report = vi.fn<NonNullable<StopDeps['report']>>(async () => null)
   const code = await runStop({
-    stdin, dataDir: folder(), engine: 'claude', headless: () => false, acts: () => true, ask,
+    stdin, dataDir: folder(), engine: 'claude', headless: () => false, acts: () => true, ask, report, now: () => QUOTA_NOW,
     out: (line) => { out.push(line) }, ...deps,
   })
-  return { code, out, ask: (deps.ask ?? ask) as typeof ask }
+  return { code, out, ask: (deps.ask ?? ask) as typeof ask, report: (deps.report ?? report) as typeof report }
 }
 
-describe('the block', () => {
-  it('the reason is the plan\'s, word for word, one line of printable ASCII with no < or >, naming harness device notify', () => {
+describe('the second look', () => {
+  it('the reason is the design\'s, word for word, one line of printable ASCII with no < or >, naming harness device notify', () => {
     expect(DIAL_STOP_REASON).toBe(REASON)
     expect(DIAL_STOP_REASON).toMatch(/^[\x20-\x7e]+$/)
     expect(DIAL_STOP_REASON).not.toMatch(/[<>]/)
     expect(DIAL_STOP_REASON).toContain('harness device notify')
   })
 
-  it('stopOutput is the block on one line', () => {
-    expect(stopOutput()).not.toContain('\n')
-    expect(JSON.parse(stopOutput())).toStrictEqual({ decision: 'block', reason: DIAL_STOP_REASON })
+  // Claude Code shows a block to the person as a problem, and the hook's additional context as plain text.
+  it('stopOutput for Claude Code is the Stop hook\'s additional context on one line', () => {
+    expect(stopOutput('claude', DIAL_STOP_REASON)).not.toContain('\n')
+    expect(JSON.parse(stopOutput('claude', REMINDER))).toStrictEqual({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: REMINDER } })
+  })
+
+  it('stopOutput for Codex is the block on one line', () => {
+    expect(stopOutput('codex', DIAL_STOP_REASON)).not.toContain('\n')
+    expect(JSON.parse(stopOutput('codex', REMINDER))).toStrictEqual({ decision: 'block', reason: REMINDER })
+  })
+
+  // Codex on Windows reads the hook's output through PowerShell in the console's code page (CP932 and CP936 too).
+  it('the stop output is ASCII for a non-ASCII head, and parses back to the same text', () => {
+    const line = 'Dial: you have open cards: 0a1b2c3d Waiting · Chọn cơ sở dữ liệu nào?; 1b2c3d4e テストは通りました 🎉.'
+    for (const engine of ['claude', 'codex'] as const) {
+      const output = stopOutput(engine, line)
+      expect(output).toMatch(/^[\x20-\x7e]+$/)
+      expect(JSON.parse(output)).toStrictEqual(engine === 'claude'
+        ? { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: line } }
+        : { decision: 'block', reason: line })
+    }
+  })
+})
+
+describe('stopLine', () => {
+  it('the reason on an ask and a yes, the reminder on cards, both joined by one space, or nothing', () => {
+    expect(stopLine({ nudge: true }, true)).toBe(DIAL_STOP_REASON)
+    expect(stopLine({ nudge: true }, false)).toBe('')
+    expect(stopLine({ nudge: false, cards: CARDS }, false)).toBe(REMINDER)
+    expect(stopLine({ nudge: false, cards: CARDS }, true)).toBe(REMINDER)
+    expect(stopLine({ nudge: true, cards: CARDS }, false)).toBe(REMINDER)
+    expect(stopLine({ nudge: true, cards: CARDS }, true)).toBe(`${DIAL_STOP_REASON} ${REMINDER}`)
+    expect(stopLine({ nudge: false }, true)).toBe('')
+  })
+
+  it.each<[string, Answer]>([
+    ['a key it does not know', { nudge: true, reason: 'r' }],
+    ['a key it does not know beside cards', { nudge: true, cards: CARDS, more: 1 }],
+    ['cards with no nudge', { cards: CARDS }],
+    ['a nudge that is not a boolean', { nudge: 'yes', cards: CARDS }],
+    ['cards that are not a list', { nudge: true, cards: 'x' }],
+    ['no cards', { nudge: true, cards: [] }],
+    ['a status', 200],
+    ['none', null],
+  ])('nothing for %s', (_name, answer) => {
+    expect(stopLine(answer, true)).toBe('')
   })
 })
 
@@ -75,7 +128,7 @@ describe('asksOf', () => {
   it('no ask carries a word of the answer, in any case of the eval\'s', async () => {
     for (const c of CASES) {
       const { ask } = await stop(chunks(JSON.stringify(c.input)))
-      expect(ask.mock.calls.map(([sent]) => sent), c.name).toStrictEqual([{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: c.asks }])
+      expect(ask.mock.calls.map(([sent]) => sent), c.name).toStrictEqual([{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: c.asks, again: c.input.stop_hook_active === true }])
       const message = c.input.last_assistant_message
       const words = typeof message === 'string' ? message.split(/\s+/).filter((word) => word.length > 3) : []
       for (const word of words) expect(JSON.stringify(ask.mock.calls), c.name).not.toContain(word)
@@ -84,10 +137,13 @@ describe('asksOf', () => {
 })
 
 describe('runStop', () => {
-  it.each(['claude', 'codex'] as const)('%s: prints the block once on a yes, after one ask of the engine, the session and ask true', async (engine) => {
+  it.each<['claude' | 'codex', Record<string, unknown>]>([
+    ['claude', { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: REASON } }],
+    ['codex', { decision: 'block', reason: REASON }],
+  ])('%s: prints its engine\'s second look once on a yes, after one ask of the engine, the session and ask true', async (engine, printed) => {
     const { code, out, ask } = await stop(chunks(STOP_INPUT()), { engine })
-    expect({ code, out }).toEqual({ code: 0, out: [stopOutput()] })
-    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine, sessionId: SESSION, ask: true }]])
+    expect({ code, out: out.map((line) => JSON.parse(line) as unknown) }).toEqual({ code: 0, out: [printed] })
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine, sessionId: SESSION, ask: true, again: false }]])
     for (const word of ASKING.split(' ')) expect(JSON.stringify(ask.mock.calls)).not.toContain(word)
   })
 
@@ -100,7 +156,64 @@ describe('runStop', () => {
   ])('reports every stop past step 1, with ask false and nothing printed: %s', async (_name, fields) => {
     const { code, out, ask } = await stop(chunks(STOP_INPUT(fields)))
     expect({ code, out }).toEqual({ code: 0, out: [] })
-    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: false }]])
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: false, again: fields.stop_hook_active === true }]])
+  })
+
+  it('the report says again on stop_hook_active', async () => {
+    const said = async (input: string) => (await stop(chunks(input))).ask.mock.calls.map(([sent]) => sent.again)
+    expect(await said(STOP_INPUT({ stop_hook_active: true }))).toStrictEqual([true])
+    expect(await said(STOP_INPUT({ stop_hook_active: false }))).toStrictEqual([false])
+    expect(await said(STOP_INPUT({ stop_hook_active: undefined }))).toStrictEqual([false])
+    expect(await said(STOP_INPUT({ stop_hook_active: 'true' }))).toStrictEqual([false])
+  })
+
+  it.each<['claude' | 'codex', Record<string, unknown>]>([
+    ['claude', { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: REMINDER } }],
+    ['codex', { decision: 'block', reason: REMINDER }],
+  ])('an answer with cards prints the reminder for each engine, on one line: %s', async (engine, printed) => {
+    const answer = vi.fn<StopDeps['ask']>(async () => ({ nudge: false, cards: CARDS }))
+    const { code, out } = await stop(chunks(STOP_INPUT({ last_assistant_message: 'Done.' })), { engine, ask: answer })
+    expect(out).toHaveLength(1)
+    expect(out[0]).not.toContain('\n')
+    expect({ code, out: out.map((line) => JSON.parse(line) as unknown) }).toEqual({ code: 0, out: [printed] })
+  })
+
+  it.each<['claude' | 'codex', (line: string) => Record<string, unknown>]>([
+    ['claude', (line) => ({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: line } })],
+    ['codex', (line) => ({ decision: 'block', reason: line })],
+  ])('the ask nudge and the reminder at one stop are one line, the reason first: %s', async (engine, printed) => {
+    const { out } = await stop(chunks(STOP_INPUT()), { engine, ask: vi.fn<StopDeps['ask']>(async () => ({ nudge: true, cards: CARDS })) })
+    expect(out).toHaveLength(1)
+    expect(out[0]).not.toContain('\n')
+    expect(JSON.parse(out[0]) as unknown).toEqual(printed(`${REASON} ${REMINDER}`))
+  })
+
+  it.each<['claude' | 'codex', Record<string, unknown>]>([
+    ['claude', { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: REASON } }],
+    ['codex', { decision: 'block', reason: REASON }],
+  ])('{ nudge: true } alone prints the ask line as before: %s', async (engine, printed) => {
+    const asked = await stop(chunks(STOP_INPUT()), { engine, ask: vi.fn<StopDeps['ask']>(async () => ({ nudge: true })) })
+    expect(asked.out.map((line) => JSON.parse(line) as unknown)).toEqual([printed])
+    const told = await stop(chunks(STOP_INPUT({ last_assistant_message: 'Done.' })), { engine, ask: vi.fn<StopDeps['ask']>(async () => ({ nudge: true })) })
+    expect(told.out).toEqual([])
+  })
+
+  it.each<[string, Answer]>([
+    ['beside a yes', { nudge: true, reason: 'r' }],
+    ['beside cards', { nudge: false, cards: CARDS, list: [] }],
+    ['beside a yes and cards', { nudge: true, cards: CARDS, version: 2 }],
+  ])('an answer with a key it does not know prints nothing: %s', async (_name, answer) => {
+    const { code, out } = await stop(chunks(STOP_INPUT()), { ask: vi.fn<StopDeps['ask']>(async () => answer) })
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+  })
+
+  it.each<[string, unknown]>([
+    ['eleven cards', Array.from({ length: 11 }, (_, i) => ({ id: `0000000${i.toString(16)}`, head: 'Tests pass' }))],
+    ['a bad id', [{ id: '0A1B2C3D', head: 'Tests pass' }]],
+    ['a head over 80', [{ id: '0a1b2c3d', head: 'x'.repeat(REMIND_HEAD_MAX + 1) }]],
+  ])('eleven cards, a bad id or a head over 80 prints nothing: %s', async (_name, cards) => {
+    const { code, out } = await stop(chunks(STOP_INPUT()), { ask: vi.fn<StopDeps['ask']>(async () => ({ nudge: true, cards })) })
+    expect({ code, out }).toEqual({ code: 0, out: [] })
   })
 
   it.each<[string, (dataDir: string) => { stdin?: AsyncIterable<string>; deps?: Partial<StopDeps> }]>([
@@ -171,6 +284,81 @@ describe('runStop', () => {
   it('out throwing still returns 0', async () => {
     const { code } = await stop(chunks(STOP_INPUT()), { out: () => { throw new Error('EPIPE') } })
     expect(code).toBe(0)
+  })
+})
+
+describe('a quota stop (#5343)', () => {
+  const FAILURE_INPUT = (fields: Record<string, unknown> = {}) => JSON.stringify({
+    session_id: SESSION, transcript_path: '/home/person/.claude/projects/p/s.jsonl', cwd: '/repo', hook_event_name: 'StopFailure',
+    error: 'rate_limit', last_assistant_message: WEEKLY, ...fields,
+  })
+
+  it('StopFailure with quota text reports its kind and reset alone, sends no nudge and prints nothing', async () => {
+    const { code, out, ask, report } = await stop(chunks(FAILURE_INPUT()))
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(report.mock.calls).toStrictEqual([[{ type: 'quota', engine: 'claude', sessionId: SESSION, kind: 'weekly', resets: 1797522600000 }]])
+    expect(ask).not.toHaveBeenCalled()
+    // The message's own words never leave: `resets` alone is the report's key.
+    for (const words of ['weekly limit', 'resets Dec', 'Dec 17', 'UTC', 'rate_limit']) expect(JSON.stringify(report.mock.calls)).not.toContain(words)
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['API Error: Rate limit reached', { last_assistant_message: 'API Error: Rate limit reached' }],
+    ['Usage limit reached · wrapping up', { last_assistant_message: 'Usage limit reached · wrapping up' }],
+    ['a missing last_assistant_message', { last_assistant_message: undefined }],
+    ['a last_assistant_message that is not a string', { last_assistant_message: [WEEKLY] }],
+  ])('StopFailure with no quota text reports nothing: %s', async (_name, fields) => {
+    const { code, out, ask, report } = await stop(chunks(FAILURE_INPUT(fields)))
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(report).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('a Stop whose whole answer is a quota stop reports it, then its nudge as before', async () => {
+    const { code, out, ask, report } = await stop(chunks(STOP_INPUT({ last_assistant_message: WEEKLY })))
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(report.mock.calls).toStrictEqual([[{ type: 'quota', engine: 'claude', sessionId: SESSION, kind: 'weekly', resets: 1797522600000 }]])
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: false, again: false }]])
+    // The devices hold the turn's end for the nudge, so the row is there before it.
+    expect(report.mock.invocationCallOrder[0]).toBeLessThan(ask.mock.invocationCallOrder[0])
+  })
+
+  it('a Stop answer that quotes the sentence mid-text reports nothing', async () => {
+    const answer = `The recognizer now reads "${WEEKLY}" as a weekly stop. Want me to open the PR?`
+    const { ask, report } = await stop(chunks(STOP_INPUT({ last_assistant_message: answer })))
+    expect(report).not.toHaveBeenCalled()
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: true, again: false }]])
+  })
+
+  it.each<[string, (dataDir: string) => { input?: Record<string, unknown>; deps?: Partial<StopDeps> }]>([
+    ['a headless run', () => ({ deps: { headless: () => true } })],
+    ['a data-folder session', (dataDir) => ({ input: { cwd: join(dataDir, 'voice-route-scratch') } })],
+    ['a plugin that is off', () => ({ deps: { acts: () => false } })],
+    ['a bad session id', () => ({ input: { session_id: '../s' } })],
+  ])('a StopFailure of %s reports nothing', async (_name, arrange) => {
+    const dataDir = folder()
+    const { input, deps } = arrange(dataDir)
+    const { code, out, ask, report } = await stop(chunks(FAILURE_INPUT(input)), { dataDir, ...deps })
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(report).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  // Codex's quota stop reaches the dial by its failed-turn card (the devices' toCable).
+  it("Codex's Stop never reports a quota", async () => {
+    const codexQuota = QUOTA_CASES.find((c) => c.engine === 'codex' && c.stop)!.text
+    const { ask, report } = await stop(chunks(STOP_INPUT({ last_assistant_message: codexQuota })), { engine: 'codex' })
+    expect(report).not.toHaveBeenCalled()
+    expect(ask).toHaveBeenCalledOnce()
+  })
+
+  it.each<[string, NonNullable<StopDeps['report']>]>([
+    ['rejecting', async () => { throw new Error('EPIPE') }],
+    ['throwing', () => { throw new Error('EPIPE') }],
+  ])('a report %s still sends the nudge and returns 0', async (_name, report) => {
+    const { code, out, ask } = await stop(chunks(STOP_INPUT({ last_assistant_message: WEEKLY })), { report })
+    expect({ code, out }).toEqual({ code: 0, out: [] })
+    expect(ask).toHaveBeenCalledOnce()
   })
 })
 
@@ -275,17 +463,5 @@ describe('codexHeadless', () => {
     const path = join(home, 'rollout.jsonl')
     execFileSync('mkfifo', [path])
     expect(headless(path)).toBe(false)
-  })
-})
-
-// The eval runs the variants against a fake harness, so its answer must be this command's output byte for byte.
-describe('the eval', () => {
-  it.each(['v5', 'v6'])('the eval\'s Part 5 variant %s answers exactly what this command prints', (variant) => {
-    const flow = join(EVALS, 'flow', variant)
-    const answers = JSON.parse(readFileSync(join(flow, 'harness-answers.json'), 'utf8')) as { argv: string[]; stdout?: string; stop?: boolean }[]
-    expect(answers.filter((answer) => answer.argv.join(' ') === 'device claude stop'))
-      .toEqual([{ argv: ['device', 'claude', 'stop'], stdout: `${stopOutput()}\n`, stop: true }])
-    const hooks = JSON.parse(readFileSync(join(flow, 'hooks.json'), 'utf8')) as Record<string, { matcher?: string; hooks: { type: string; command: string; timeout: number }[] }[]>
-    expect(hooks.Stop).toStrictEqual([{ hooks: [{ type: 'command', command: 'harness device claude stop', timeout: 5 }] }])
   })
 })

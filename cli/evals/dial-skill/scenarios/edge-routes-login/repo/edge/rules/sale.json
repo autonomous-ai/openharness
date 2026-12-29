@@ -1,0 +1,4 @@
+[
+  { "source": "/sale", "destination": "/offers", "permanent": false, "preserveQuery": true },
+  { "source": "/clearance/*", "destination": "/offers/last-pieces/*", "permanent": false, "preserveQuery": true }
+]

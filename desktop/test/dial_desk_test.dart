@@ -17,6 +17,7 @@ import 'package:harness/logging/app_log.dart';
 import 'package:harness/logging/log_stream.dart';
 import 'package:harness/logging/log_stream_sinks.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/ws/ws_conn.dart';
@@ -285,17 +286,15 @@ void main() {
     'a full tab is not a capacity error — the agent gets its own tab',
     () async {
       final app = _notifier();
-      _machine(app, 'm1', [
-        for (var i = 0; i <= AppNotifier.maxPanes; i++) 'a$i',
-      ]);
-      for (var i = 0; i < AppNotifier.maxPanes; i++) {
+      _machine(app, 'm1', [for (var i = 0; i <= deskMaxPanes; i++) 'a$i']);
+      for (var i = 0; i < deskMaxPanes; i++) {
         await app.assignAgentToPane(null, 'm1', 'a$i');
       }
       final full = app.activeSwarmId;
       final before = List.of(app.panes);
-      await app.openAgentFromDial('m1', 'a${AppNotifier.maxPanes}');
+      await app.openAgentFromDial('m1', 'a$deskMaxPanes');
       expect(app.activeSwarmId, isNot(full));
-      expect(_desk(app), ['a${AppNotifier.maxPanes}']);
+      expect(_desk(app), ['a$deskMaxPanes']);
       expect(app.swarms.firstWhere((s) => s.id == full).panes, before);
       expect(app.lastError, isNull);
       app.dispose();

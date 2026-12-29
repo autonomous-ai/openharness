@@ -3,10 +3,14 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QUOTA_CASES } from '../cable/__fixtures__/quotaStops.js'
 import { emptyPorts, type CoreApi, type RemoteClient, type WifiPort } from '../core/api.js'
+import { deviceErrorText } from '../core/cardText.js'
 import { AutonomousDeviceService } from '../lib/autonomous-device/service.js'
 import { createDeviceStore } from '../lib/autonomous-device/storeRuntime.js'
+import { deriveTurnSummary } from '../lib/deviceRecap.js'
 import type { LiveEvent } from '../lib/normalize.js'
+import { maskFullText } from '../lib/recapMask.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { startWifi } from './wifi.js'
 
@@ -122,6 +126,17 @@ describe('the Wi-Fi device, with the dials', () => {
     port.delivery({ deliveryId: 'nobody', sessionId: 'agent', state: 'delivered' })
     port.inputStatus({ deliveryId: 'nobody', sessionId: 'agent', mode: 'queued', phase: 'waiting' } as never)
     port.revealed('op', 'agent')
+  })
+
+  // On the cable dials a quota stop is one Needs you row in place of its failed-turn card (services/devices.ts); every
+  // other client keeps the core's card as it is (#5343).
+  it('a Codex quota stop\'s failed-turn card reaches it as the core wrote it', async () => {
+    const { core, port, hello } = started()
+    await hello()
+    vi.mocked(core.wifi.send).mockClear()
+    const text = deviceErrorText(QUOTA_CASES.find((c) => c.engine === 'codex' && c.stop !== null)!.text, 'codex')
+    port.card({ type: 'commander_event', agentId: 'agent', payload: { kind: 'error', text } })
+    expect(sent(core).at(-1)).toMatchObject({ frame: 'autonomous_device_event', kind: 'agent.error', payload: { kind: 'error', text } })
   })
 
   it('moves the window\'s focus in order, against the agents as they are, and tells the core the revision before anything carries it', async () => {
@@ -331,5 +346,72 @@ describe('the Wi-Fi device, with the dials', () => {
     emits[0]({ type: 'event', kind: 'focus.changed', payload: {} })
     emits[0]({ type: 'event', kind: 'focus.changed' })
     expect(core.wifi.focus).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Wi-Fi device reads names and stored turns masked', () => {
+  // Joined at run time, never whole on one line (GitHub push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const SECRET = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+  /** An agent named with a key in it, as the core lists it. */
+  const named = () => started({ wifi: { view: vi.fn(async () => ({ agents: [{ ...agent, name: `Fix ${SECRET}` }], store: [], hasWindow: true })) } })
+  /** A stored full text as the recaps cut it: 8192 B, ending in `…` right after the key's first 7 characters. */
+  const cutMidKey = `${'w '.repeat(4090)}w ${SECRET.slice(0, 7)}…`
+
+  it('agents.list names an agent with a key masked, and its latest headline too', async () => {
+    const { core, hello, ask } = named()
+    // A headline the 180 cut ended mid-key: ` +` says it was cut.
+    vi.mocked(core.turns.recent).mockResolvedValue([{ recap: `Set ${SECRET.slice(0, 7)} +` }] as never)
+    await hello()
+    const [listed] = (await ask({ type: 'agents.list' })).agents
+    expect(listed.name).toBe('Fix [secret]')
+    expect(listed.recap).toBe('Set +')
+  })
+
+  it('a headline cut inside its only run, a key, lists no headline and reads back empty, never its marker alone', async () => {
+    const { core, hello, ask } = named()
+    // An answer that opens with one long run, a key in it: the writer cut the headline inside the key.
+    const [recap, text] = deriveTurnSummary(`https://example.com/${'a'.repeat(140)}?key=${SECRET} is the page.`)!.split('\n\n')
+    expect(recap.endsWith(`${SECRET.slice(0, 13)} +`)).toBe(true)
+    vi.mocked(core.turns.recent).mockResolvedValue([{ recap, text }] as never)
+    await hello()
+    const [listed] = (await ask({ type: 'agents.list' })).agents
+    expect(listed).not.toHaveProperty('recap')
+    const [turn] = (await ask({ type: 'recap', machineId: 'machine-1', agentId: 'agent', n: 1 })).turns
+    expect(turn.recap).toBe('')
+    expect(leaks(turn.text, SECRET)).toBe(false)
+  })
+
+  it('focus.changed names the agent masked', async () => {
+    const { core, port, hello } = named()
+    await hello()
+    await port.appFocus('machine-1', 'agent', 'w1')
+    const changed = sent(core).find((m) => m.kind === 'focus.changed')!
+    expect(changed.payload.focus.name).toBe('Fix [secret]')
+  })
+
+  it('a recap request\'s turns are masked, a stored full text at 8192 B ending mid-key with no fragment, ask kept as asked', async () => {
+    const { core, hello, ask } = named()
+    const asked = `use ${SECRET}`
+    vi.mocked(core.turns.recent).mockResolvedValue([{ ask: asked, recap: `Set ${SECRET}`, text: `Body ${SECRET.slice(0, 7)}…`, fullText: cutMidKey }] as never)
+    await hello()
+    const [turn] = (await ask({ type: 'recap', machineId: 'machine-1', agentId: 'agent', n: 1 })).turns
+    expect(turn.ask).toBe(asked)
+    expect(turn.recap).toBe('Set [secret]')
+    expect(turn.text).toBe('Body…')
+    expect(leaks(turn.fullText, SECRET)).toBe(false)
+    expect(turn.fullText.endsWith('w…')).toBe(true)
+  })
+
+  it('a stored turn is masked once', async () => {
+    const { core, hello, ask } = named()
+    // At the cap, each pass of the cut drop takes one more `w`: one pass and two read apart.
+    const raw = `${'w '.repeat(4094)}w…`
+    expect(maskFullText(maskFullText(raw))).not.toBe(maskFullText(raw))
+    vi.mocked(core.turns.recent).mockResolvedValue([{ fullText: raw }] as never)
+    await hello()
+    const [turn] = (await ask({ type: 'recap', machineId: 'machine-1', agentId: 'agent', n: 1 })).turns
+    expect(turn.fullText).toBe(maskFullText(raw))
   })
 })

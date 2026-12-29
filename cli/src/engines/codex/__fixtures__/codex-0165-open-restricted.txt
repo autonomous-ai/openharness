@@ -1,5 +1,5 @@
   Folder access
-  /Users/harnessteam/harnesses/worktrees/project/super-tab-start
+  <home>/harnesses/worktrees/project/super-tab-start
 
   Config, hooks, and exec policies from untrusted folders stay disabled. Trusted project folders can still contribute
   settings. Skills still load, and tools follow your permission settings. Opening will not change saved trust.

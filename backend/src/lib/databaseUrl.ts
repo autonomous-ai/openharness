@@ -9,6 +9,10 @@ export interface PoolDefaults { maxPoolSize: number; serverSelectionTimeoutMS: n
  *  request that finds no primary fails after 10 s instead of 30, so its client retries rather than requests piling up. */
 export const POOL_DEFAULTS: PoolDefaults = { maxPoolSize: 20, serverSelectionTimeoutMS: 10_000 }
 
+/** The readiness ping's own client (lib/prisma.ts pingDatabase). A few connections, opened only as needed, so one that hangs
+ *  does not hold the next pings. */
+export const PING_POOL: PoolDefaults = { ...POOL_DEFAULTS, maxPoolSize: 5 }
+
 /** `url` with each of `defaults` it does not already set (MongoDB option names are case-insensitive). Never parsed as a
  *  URL: a seed list (`h1:27017,h2:27017`) is not one. */
 export function withPoolDefaults(url: string, defaults: PoolDefaults): string {

@@ -15,6 +15,7 @@ import { codexTools, execArgs, linkPinned, Refused, startHeld, type Held, type P
 import { configText, timezone } from '../lib/codexConfig.js'
 import { foreignFault, homeFiles, takenFault, type HomeFiles } from '../lib/codexForeign.js'
 import { beside, link, linked, linkSessions, makeHome, newTemps, openHome, running, type EvalHome } from '../lib/codexHome.js'
+import { STUB_STOCK } from '../lib/codexProbe.js'
 import { dummyLogin, dummyRefresh, LOGIN_SOURCE, refreshedOwn, sinceNow, startStub, type CodexStub, type Step } from '../lib/codexStub.js'
 import { WAYS, type Way } from '../lib/codexWays.js'
 import { psOf } from '../testing/codexFake.js'
@@ -401,7 +402,8 @@ export function startPass(dir: string, stub: CodexStub, { runner = RUNNER, termi
   linkPinned(bin)
   writeFileSync(join(bin, 'claude'), CLAUDE, { mode: 0o755 })
   writeFileSync(join(flow, '_state.json'), JSON.stringify({ engine: 'codex' }))
-  const preload: Preload = { stub: stub.stub, waitMs: 0, log, file: readlinkSync(join(bin, 'codex')), clock: true }
+  // Its login is of nobody's and its server a stub: the probe compares with what a stub gives, not with what the server gives a login.
+  const preload: Preload = { stub: stub.stub, waitMs: 0, log, file: readlinkSync(join(bin, 'codex')), clock: true, stock: STUB_STOCK }
   writeFileSync(join(dir, 'preload.json'), JSON.stringify(preload))
   const args = ['--import', 'tsx', '--import', PRELOAD, runner, '--flow', flow, '--variant', 'baseline', '--agents', 'codex', '--condition', 'clean',
     '--cases', 'add-version-flag', '--concurrency', '1', '--timeout-s', '1500', '--spend-cap-usd', '0.30', '--codex-exec-cap', '2', '--codex-home', home.dir,
@@ -620,7 +622,7 @@ async function stopped(dir: string, name: StopName, offsetMs: number, way: Way |
   } finally {
     clearTimeout(timer)
     // Who still asks is answered: a Codex that loses its server waits for it without end (unbounded_connection_retries in
-    // codex-rs/features/src/lib.rs at rust-v0.172.0).
+    // codex-rs/features/src/lib.rs at rust-v0.180.0).
     over = true
     stub.release()
     try {
@@ -634,23 +636,26 @@ async function stopped(dir: string, name: StopName, offsetMs: number, way: Way |
 
 // The check.
 
+/** The control's one run and one stop's passes: the real ones unless a spec gives stand-ins. */
+export interface Steps { loss?: typeof loss; stop?: typeof stop }
+
 /** Runs the control until it fires, and gives which run that was; 0 where it did not: it is no pass. */
-export async function firstLoss(most: number, o: StopOptions = {}): Promise<number> {
-  for (let n = 0; n < most; n++) if (await loss(n % (WINDOW_MS + 1), o)) return n + 1
+export async function firstLoss(most: number, { loss: control = loss, ...o }: StopOptions & Pick<Steps, 'loss'> = {}): Promise<number> {
+  for (let n = 0; n < most; n++) if (await control(n % (WINDOW_MS + 1), o)) return n + 1
   return 0
 }
 
 /** `losses`: the most runs the control may take. */
-export interface RunOptions extends StopOptions { losses?: number }
+export interface RunOptions extends StopOptions, Steps { losses?: number }
 
-export async function run(out: Out, { losses = LOSSES_MAX, ...given }: RunOptions = {}): Promise<Claim[]> {
+export async function run(out: Out, { losses = LOSSES_MAX, loss: control = loss, stop: pass = stop, ...given }: RunOptions = {}): Promise<Claim[]> {
   const o: StopOptions = { until: performance.now() + CHECK_MS, ...given }
-  const lost = await firstLoss(losses, o)
+  const lost = await firstLoss(losses, { ...o, loss: control })
   out(`a signal to Codex, the control · ${lost > 0 ? 'fired' : 'not fired'}`)
   const claims: Claim[] = []
   for (const name of STOPS) {
     out(`${name} · ${name === SAFE ? 'two passes' : 'a pass'}`)
-    const { faults } = await stop(name, OFFSET_MS, o)
+    const { faults } = await pass(name, OFFSET_MS, o)
     claims.push(claim(`stop · ${name}`, faults.length === 0, lost > 0, faults.join(', ') || 'Codex went on, saved the login and ended with 0 by itself'))
   }
   return claims

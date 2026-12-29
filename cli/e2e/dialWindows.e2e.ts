@@ -24,6 +24,7 @@ import { askDevices } from '../src/devices/listenerClient.js'
 import { DEVICES_TOKEN_FILE, writeDevicesRecord } from '../src/devices/listenerPipe.js'
 import { ensureDaemonToken, newPipeNonce, newPipePath, PIPE_AUTH_HEADER, pipeAuthValue, pipeProven } from '../src/lib/windows/pipeAuth.js'
 import { until } from './harness/daemon.js'
+import { acrossDays } from './harness/dialUsageDays.js'
 import { FakeBackend } from './harness/fakeBackend.js'
 import { PROFILE_NAME, startWindowsDaemon, type WindowsDaemon } from './harness/windowsDaemon.js'
 
@@ -163,7 +164,6 @@ describe.runIf(process.platform === 'win32')('the dial on Windows', () => {
       })
       const daemon = signedIn
       onTestFailed(() => { console.log(`---- signed-in daemon log\n${daemon.log().split('\n').slice(-200).join('\n')}`) })
-      const day = new Date().toISOString().slice(0, 10)
       await daemon.dial.greet(90_000)
       await daemon.dial.next((m) => m.t === 'agents.end', 45_000, 'the first list')
       // The gateway's tick, at most a minute after its start and then 45 to 75 seconds apart (gateway/productUsage.ts),
@@ -171,8 +171,8 @@ describe.runIf(process.platform === 'win32')('the dial on Windows', () => {
       const queues = join(daemon.dataDir, 'product-usage')
       await until('the gateway to take the dial\'s attach', () => existsSync(queues) && readdirSync(queues)
         .filter((name) => name.endsWith('.json'))
-        .some((name) => (JSON.parse(readFileSync(join(queues, name), 'utf8')) as { dial?: { sent?: Record<string, Record<string, number>> } })
-          .dial?.sent?.[day]?.dial_connected_installation_days === 1) || null, 150_000, 1_000)
+        .some((name) => acrossDays((JSON.parse(readFileSync(join(queues, name), 'utf8')) as { dial?: { sent?: Record<string, Record<string, number>> } })
+          .dial?.sent).dial_connected_installation_days === 1) || null, 150_000, 1_000)
     } finally {
       await signedIn?.close()
       await backend.close()

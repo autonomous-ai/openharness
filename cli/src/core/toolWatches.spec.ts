@@ -10,14 +10,19 @@ function setup() {
 
 const activity = (agentId: string, state: string, type = 'agent_activity') =>
   ({ type, agentId, dbSessionId: `s-${agentId}`, payload: { agentId, sessionId: `s-${agentId}`, activity: { state, epoch: 'e', revision: 1, validForMs: 0 } } })
+/** A prompt as the daemon sends it to its windows (core/turns/funnel.ts), its words included. */
+const prompt = (agentId: string) => ({ type: 'user_message', agentId, dbSessionId: `s-${agentId}`,
+  payload: { agentId, sessionId: `s-${agentId}`, content: 'PRIVATE', images: [{ media_type: 'image/png', data: 'PRIVATE' }], activity: { state: 'working' } } })
 
 describe('a tool\'s watch on the harnesses it named', () => {
-  it('is told a turn end no one asked for as such: Hachi counts its own turns by it (docs/design/2026-11-12-hachi.md)', () => {
+  it('is told every turn\'s end alike, idle again included, and never whose turn it was', () => {
     const { watches, sent } = setup()
     watches.watch('local:t', true, ['a'])
-    watches.tell({ type: 'turn_ended', agentId: 'a', subagent: true, payload: { agentId: 'a', activity: { state: 'idle' } } })
+    // A turn the daemon started with a line of its own is marked so for the windows (core/turns/funnel.ts `subagent`).
+    const quiet = { type: 'turn_ended', agentId: 'a', subagent: true, payload: { agentId: 'a', activity: { state: 'idle' } } }
+    watches.tell(quiet)
     watches.tell({ type: 'turn_ended', agentId: 'a', payload: { agentId: 'a', activity: { state: 'idle' } } })
-    expect(sent.map(({ frame }) => frame.payload)).toEqual([{ agentId: 'a', state: 'idle', subagent: true }, { agentId: 'a', state: 'idle' }])
+    expect(sent.map(({ frame }) => frame.payload)).toEqual([{ agentId: 'a', state: 'idle' }, { agentId: 'a', state: 'idle' }])
   })
 
   it('gets the state events of the harnesses it named, and nothing of any other', () => {
@@ -45,6 +50,34 @@ describe('a tool\'s watch on the harnesses it named', () => {
       watches.tell({ type, agentId: 'a', payload: { agentId: 'a', content: 'PRIVATE' } })
     }
     expect(sent).toEqual([])
+    // Who wants turns only is told that a prompt came, and still none of its words.
+    watches.watch('local:turns', true, ['a'], true)
+    watches.tell(prompt('a'))
+    expect(sent.map(({ connId }) => connId)).toEqual(['local:turns'])
+    expect(JSON.stringify(sent)).not.toContain('PRIVATE')
+  })
+
+  it('is told each prompt by its harness\'s id alone, when it wants turns only', () => {
+    const { watches, sent } = setup()
+    watches.watch('local:turns', true, ['a'], true)
+    watches.watch('local:t', true, ['a'])
+    const told = { connId: 'local:turns', frame: { type: 'user_message', agentId: 'a', payload: { agentId: 'a' } } }
+    watches.tell(prompt('a'))
+    watches.tell(prompt('other'))
+    expect(sent).toEqual([told])
+    // The same words again are another prompt.
+    watches.tell(prompt('a'))
+    expect(sent).toEqual([told, told])
+  })
+
+  it.each([['frame', { replay: true }, {}], ['payload', {}, { replay: true }]])('is told no prompt read again from a transcript, as its %s says', (_where, onFrame, inPayload) => {
+    const { watches, sent } = setup()
+    watches.watch('local:turns', true, ['a'], true)
+    const live = prompt('a')
+    watches.tell({ ...live, ...onFrame, payload: { ...live.payload, ...inPayload } })
+    expect(sent).toEqual([])
+    watches.tell(live)
+    expect(sent).toHaveLength(1)
   })
 
   it('hears a harness start working from its heartbeat, once a change, as an agent_activity', () => {
@@ -113,6 +146,10 @@ describe('a tool\'s watch on the harnesses it named', () => {
     expect(watches.watch('local:more', true, ['a'])).toEqual({ ok: true })
   })
 
+  it('lets every harness one watch can follow wait on its own (#5656)', () => {
+    expect(TOOL_WATCHES_MAX).toBeGreaterThan(TOOL_WATCH_MAX_AGENTS)
+  })
+
   it('forgets a connection that closed, or that a frame could not reach', () => {
     const { watches, sent, close } = setup()
     watches.watch('local:t', true, ['a'])
@@ -133,6 +170,30 @@ describe('a tool\'s watch on the harnesses it named', () => {
     expect(watches.follows('b')).toBe(false)
     watches.closed('local:t')
     expect(watches.follows('a')).toBe(false)
+  })
+
+  it('is told a harness\'s turns and has no question of its looked for, when it wants turns only', () => {
+    const { watches, sent } = setup()
+    expect(watches.watch('local:t', true, ['a'], true)).toEqual({ ok: true })
+    expect(watches.follows('a')).toBe(false)
+    watches.tell(activity('a', 'working', 'turn_heartbeat'))
+    watches.tell({ type: 'turn_ended', agentId: 'a', payload: { agentId: 'a', activity: { state: 'idle' } } })
+    expect(sent.map(({ frame }) => [frame.type, frame.payload])).toEqual([
+      ['agent_activity', { agentId: 'a', state: 'working' }], ['turn_ended', { agentId: 'a', state: 'idle' }]])
+    // It is that watch's own choice: another on the same harness has its question looked for as ever, until it goes.
+    watches.watch('local:u', true, ['a'])
+    expect(watches.follows('a')).toBe(true)
+    watches.closed('local:u')
+    expect(watches.follows('a')).toBe(false)
+    // Asked again without it, the watch is as any other.
+    watches.watch('local:t', true, ['a'])
+    expect(watches.follows('a')).toBe(true)
+  })
+
+  it.each([undefined, false, 'true', 1, null])('has questions looked for unless turns only is said as such (%j)', (turnsOnly) => {
+    const { watches } = setup()
+    watches.watch('local:t', true, ['a'], turnsOnly)
+    expect(watches.follows('a')).toBe(true)
   })
 
   it('takes no frame that names no harness', () => {

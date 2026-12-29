@@ -252,7 +252,8 @@ class ZooProgress {
       days: {
         if (days is Map)
           for (final e in days.entries)
-            if (e.key is String && e.value is int) e.key as String: e.value as int,
+            if (e.key is String && e.value is int)
+              e.key as String: e.value as int,
       },
       weeks: strings(raw['weeks']),
       nights: strings(raw['nights']),

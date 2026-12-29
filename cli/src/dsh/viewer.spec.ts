@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
 import type { InstalledDsh } from './installed.js'
+import { inChild } from '../testing/inChild.js'
 import { spawnDshCommand } from './shell.js'
 import { DshViewerManager, buildViewerUrl, freeLoopbackPort, resolveViewer, waitForLoopbackPort } from './viewer.js'
 
@@ -539,21 +540,6 @@ describe('DshViewerManager, the rest of a viewer\'s life', () => {
     expect(logs).toContain('[dsh] acme/thing viewer could not start · Error')
   })
 
-  it('names a watcher close timeout and completes its stop within the cleanup deadline', async () => {
-    const { manager, logs } = setup()
-    await manager.start('a1', dsh({ command: 'v', url: 'http://127.0.0.1:${port}/', artifactExtensions: ['.step'] }), root)
-    const watcher = watchers.at(-1)!.watcher
-    await watcher.close()
-    watcher.close = () => new Promise(() => {})
-    vi.useFakeTimers()
-    try {
-      const stopped = manager.stop('a1')
-      await vi.advanceTimersByTimeAsync(10_000)
-      await stopped
-      expect(logs).toContain('[viewers] VIEWER_WATCH_CLOSE_TIMEOUT')
-    } finally { vi.useRealTimers() }
-  })
-
   it('a viewer change does not wait on the old watcher or revive after a later same-id start', async () => {
     const { manager, spawned, urls } = setup()
     const viewer = dsh({ command: 'v', url: 'http://127.0.0.1:${port}/', artifactExtensions: ['.step'] })
@@ -877,4 +863,90 @@ describe('DshViewerManager, the rest of a viewer\'s life', () => {
     await vi.waitFor(async () => { await expect(fetch(url)).rejects.toThrow() }, { timeout: 5_000 })
     expect(urls.at(-1)).toBeNull()
   }, 30_000)
+})
+
+/** With chokidar as it is, in a process of its own, and the folder watch worker's fs.watch the fake of
+ *  testing/fakeFolderWatches.ts: a real folder's change comes when FSEvents hands it over, on a busy Mac seconds late or
+ *  never. A viewer watches a workspace of seven folders, then `heard` writes an artifact in one and tells its watch,
+ *  `stopped` stops the viewer at once, and `died` ends the worker. Counts the folders and files that reach fs.watch on
+ *  this thread, times the stop's call and the longest gap of a 10 ms ticker around it, and says each line that told of a
+ *  failed watch. */
+const WORKSPACE = `
+  const { default: fs } = await import('node:fs'), { syncBuiltinESMExports } = await import('node:module'), { join } = await import('node:path')
+  const { EventEmitter } = await import('node:events'), { default: chokidar } = await import('chokidar'), [ws, kind] = args
+  const opened = { folders: 0, files: 0 }, watch = fs.watch
+  fs.watch = (path, ...rest) => { opened[fs.statSync(path, { throwIfNoEntry: false })?.isDirectory() ? 'folders' : 'files']++; return watch(path, ...rest) }
+  syncBuiltinESMExports()
+  const fake = (await src('testing/fakeFolderWatches.ts')).fakeFolderWatchesHere()
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+  const until = async (done, ms = 40_000) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await wait(20); return done() }
+  let ready
+  const made = chokidar.watch
+  chokidar.watch = (...given) => { const watcher = made(...given); ready = new Promise((done) => watcher.once('ready', done)); return watcher }
+  const { DshViewerManager } = await src('dsh/viewer.ts')
+  const urls = [], child = () => Object.assign(new EventEmitter(), { pid: undefined, stdout: new EventEmitter(), stderr: new EventEmitter() })
+  // What says a watch failed: the viewer's own line, and the folder watches' worker's.
+  const failed = []
+  console.log = (text) => { if (String(text).startsWith('[watch]')) failed.push(text) }
+  const manager = new DshViewerManager({ onUrl: (_, url) => urls.push(url), freePort: async () => 4790, waitForPort: async () => true, spawn: child,
+    log: (text) => { if (text.includes('watch error')) failed.push(text) } })
+  const viewer = { command: 'v', url: 'http://127.0.0.1:\${port}/?file=\${artifact}', artifactExtensions: ['.step'] }
+  await manager.start('a', { id: 'acme/thing', dir: '/i', realDir: '/i', manifest: { spec: 1, id: 'acme/thing', name: 'Thing', engine: 'claude', viewer } }, ws)
+  await ready
+  await until(() => fake.watching.length === 7, 10_000)
+  if (kind === 'heard') {
+    const folder = join(ws, 'f1', 'g1')
+    fs.writeFileSync(join(folder, 'new.step'), 'step')
+    fake.change(folder, 'new.step')
+    say({ ...opened, heard: await until(() => urls.at(-1)?.includes('/new.step'), 10_000), failed })
+  } else if (kind === 'stopped') {
+    let last = performance.now(), gapMs = 0, ticks = 0
+    const ticker = setInterval(() => { const now = performance.now(); gapMs = Math.max(gapMs, now - last); last = now; ticks++ }, 10)
+    await until(() => ticks >= 3)
+    const at = performance.now()
+    const stopped = manager.stop('a')
+    const stopMs = performance.now() - at
+    await stopped
+    const after = ticks
+    await until(() => ticks >= after + 3)
+    clearInterval(ticker)
+    await until(() => fake.closed.length === 7)
+    say({ ...opened, stopMs, gapMs, watched: fake.watching.length, closed: fake.closed.length, failed })
+  } else {
+    fake.exit(1)
+    await until(() => failed.length === 2)
+    say({ ...opened, failed })
+  }`
+
+describe('a viewer\'s workspace watch with chokidar as it is', () => {
+  let ws = ''
+  beforeEach(() => {
+    // By its long name on Windows, as pathToWatch gives chokidar the workspace: the fake is told a folder by that name.
+    ws = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-viewer-watch-')))
+    for (let i = 0; i < 4; i++) {
+      mkdirSync(join(ws, `f${i % 2}`, `g${i}`), { recursive: true })
+      writeFileSync(join(ws, `f${i % 2}`, `g${i}`, 'notes.txt'), 'x')
+    }
+  })
+  afterEach(() => rmSync(ws, { recursive: true, force: true }))
+
+  // Closing a folder's watch while others stay open held the viewers' process 12-91 s a folder on a busy Mac (FSEvents),
+  // every stream and update in it waiting (#4917): no folder is watched on its thread, and a stop holds it for nothing.
+  it('hands no folder to fs.watch on this thread but to the worker, and stops without holding the loop', () => {
+    const run = inChild(WORKSPACE, [ws, 'stopped'], 55_000)
+    expect(run).toMatchObject({ ended: true, said: { folders: 0, watched: 7, closed: 7, failed: [] } })
+    expect(run.said.files).toBeGreaterThan(0)
+    expect(run.said.stopMs).toBeLessThan(250)
+    expect(run.said.gapMs).toBeLessThan(1_000)
+  }, 60_000)
+
+  it('hears a new artifact in a folder of the workspace, and shows it', () => {
+    expect(inChild(WORKSPACE, [ws, 'heard'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, heard: true, failed: [] } })
+  }, 60_000)
+
+  it('logs a worker that ended, and the watch it stopped', () => {
+    expect(inChild(WORKSPACE, [ws, 'died'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, failed: [
+      '[watch] FOLDER_WATCH_WORKER_EXITED · code 1 · 7 folder watches stopped', '[dsh] artifact watch error · FOLDER_WATCH_WORKER_EXITED',
+    ] } })
+  }, 60_000)
 })

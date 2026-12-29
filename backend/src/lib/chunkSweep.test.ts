@@ -74,17 +74,17 @@ describe('startChunkSweep', () => {
     expect(logged).toEqual(['info [test] pass', 'info [test] pass', 'info [test] done: nothing left'])
   })
 
-  it('logs a failed pass and carries on with the next; an error the caller handles is not logged as a failure', async () => {
+  it('logs a failed pass and carries on with the next', async () => {
     vi.useFakeTimers()
-    const errors = [new Error('connection closed'), new Error('handled')]
+    const errors = [new Error('connection closed')]
     const pass = vi.fn(async () => {
       const error = errors.shift()
       if (error) throw error
       return { removed: 1, done: false }
     })
     const { logged, log } = lines()
-    const stop = startChunkSweep({ label: '[test]', everyMs: 1000, pass, log, handle: error => (error as Error).message === 'handled' })
-    await vi.advanceTimersByTimeAsync(2000)
+    const stop = startChunkSweep({ label: '[test]', everyMs: 1000, pass, log })
+    await vi.advanceTimersByTimeAsync(1000)
     stop()
     expect(logged).toEqual(['warn [test] pass failed; retrying next pass', 'info [test] pass'])
   })

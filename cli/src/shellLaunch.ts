@@ -65,13 +65,17 @@ async function run(binary: string, args: string[], env: NodeJS.ProcessEnv): Prom
   })
 }
 
+/** shell-launch runs a POSIX script through /bin/sh, which Windows would look for on the current drive. */
+export const SHELL_LAUNCH_NOT_ON_WINDOWS = 'harness shell-launch is not available on Windows.'
+
 export async function shellLaunch(args: string[], deps: ShellLaunchDeps = {
   // The October 6 models extraction moved routing into the service. This standalone shell child
   // shares its launch resolver; native launches never load grid, and the core gains no imports.
   resolve: async selection => (await import('./services/models.js')).launchTarget(selection),
   run,
   error: console.error,
-}): Promise<number> {
+}, platform: NodeJS.Platform = process.platform): Promise<number> {
+  if (platform === 'win32') { deps.error(SHELL_LAUNCH_NOT_ON_WINDOWS); return 1 }
   const [engine, grid, model, separator, ...nativeArgs] = args
   // An engine typed at a Harness prompt runs in the pane the phone and the desktop share, so it runs on the screen
   // every launch Harness makes runs it on (facets/launch.ts `ScreenContract`). Its argv goes ahead of the person's

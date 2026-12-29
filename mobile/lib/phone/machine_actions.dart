@@ -75,8 +75,8 @@ Future<void> signOutComputer(
 /// offered only where it answers.
 ///
 /// Read at the tap, not when the row was drawn, so a computer that got linked in between gets the
-/// sheet for what it is now — and read again while it is open: its Harness OS status is asked as it
-/// opens, and its Version, GitHub, SSH… rows come with the answer.
+/// sheet for what it is now. Open, its rows stay where they are (#6277). Its Version, GitHub, SSH… rows
+/// wait on its Harness OS status, which the page has asked before ([MachinesTab]) and this asks again.
 void openMachineActions(
   BuildContext context,
   AppNotifier notifier,
@@ -84,16 +84,14 @@ void openMachineActions(
 ) {
   final machine = notifier.stateOf(machineId);
   if (machine == null) return;
-  // Asked as the sheet opens; the rows below follow the answer.
   if (phoneMachineStatusOf(machine) == PhoneMachineStatus.ready) {
     unawaited(notifier.refreshOsStatus(machineId));
   }
-  final rows = _machineRows(context, notifier, machineId);
   showPhoneSheet(
     context,
     title: machine.machine.displayName,
     rebuildOn: notifier,
-    rows: () => _machineRows(context, notifier, machineId) ?? rows!,
+    rows: () => _machineRows(context, notifier, machineId),
   );
 }
 
@@ -143,6 +141,8 @@ PhoneSheetRows? _machineRows(
       actions = [
         if (harnessOs != null && harnessOs.encrypted)
           PhoneSheetAction(
+            // Not the other Unlock…, which opens another page.
+            id: 'unlock on its Wi-Fi',
             icon: LucideIcons.lockOpen300,
             label: 'Unlock…',
             value: harnessOs.hotspot,

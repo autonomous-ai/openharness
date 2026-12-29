@@ -1,0 +1,10 @@
+{
+  "tour": "Kelderby, Arnholt and Saltrigg tour",
+  "lines": [
+    { "item": "Hall hire, Arnholt Concert Hall", "amount": 640, "status": "paid" },
+    { "item": "Saltrigg Youth Hostel, 2 nights, 46 beds", "amount": 1380, "status": "paid" },
+    { "item": "Kelderby Minster, donation for the evening", "amount": 150, "status": "to pay" },
+    { "item": "Coach deposit (Coachbramble Q-48213)", "amount": 2150, "status": "to pay" },
+    { "item": "Coach balance (Coachbramble Q-48213), due four weeks before travel", "amount": 3225, "status": "later" }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "bobbinscar-manuals",
+  "version": "3.6.0",
+  "private": true,
+  "description": "Repair manuals for old sewing machines, and the parts to go with them",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "publish": "node scripts/publish.js",
+    "lent": "node scripts/lent.js",
+    "list": "node scripts/list.js",
+    "find": "node scripts/find.js",
+    "export": "node scripts/export.js",
+    "postage": "node scripts/postage.js",
+    "belts": "node scripts/belts.js",
+    "glossary": "node scripts/glossary.js",
+    "faults": "node scripts/faults.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

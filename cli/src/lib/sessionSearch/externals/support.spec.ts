@@ -484,6 +484,15 @@ describe('processes', () => {
     expect(result[1]).not.toHaveProperty('startMarker')
   })
 
+  it('keeps the argv a Windows row comes with, and adds none to a row without', async () => {
+    const nativeArgv = ['C:\\x\\bash.exe', '-c', 'echo "a b"']
+    const row = { pid: 5, parentPid: 1, executable: 'bash.exe', args: 'C:\\x\\bash.exe -c "echo \\"a b\\""',
+      startMarker: 'w:133456789012345678' }
+    const [kept, bare] = await listProcesses(async () => [{ ...row, nativeArgv }, { ...row, pid: 6 }])
+    expect(kept.nativeArgv).toEqual(nativeArgv)
+    expect(bare).not.toHaveProperty('nativeArgv')
+  })
+
   it('gives a process with a Windows start marker its start', async () => {
     const row = { pid: 5, parentPid: 1, executable: 'claude.exe', args: 'claude', startMarker: 'w:133700000000000000' }
     expect((await listProcesses(async () => [row]))[0].started).toBe(1_725_526_400_000)

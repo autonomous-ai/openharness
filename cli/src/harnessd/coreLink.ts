@@ -26,7 +26,7 @@ export interface MasterChannel {
   send?: (message: CoreMessage) => unknown
   once(event: 'disconnect', listener: () => void): unknown
   on(event: 'message', listener: (message: unknown) => void): unknown
-  memoryUsage(): { rss: number; heapUsed: number }
+  memoryUsage(): { rss: number; heapUsed: number; external: number }
   /** The process that started this one: the master, when it holds the channel. */
   readonly parentPid: number
   /** False once the channel to the master has closed (`process.connected`). */
@@ -133,7 +133,7 @@ export function connectToMaster(
       if (!supervised || heartbeat) return
       const beat = (): void => {
         const usage = channel.memoryUsage()
-        send({ type: 'harnessd:heartbeat', rssBytes: usage.rss, heapUsedBytes: usage.heapUsed })
+        send({ type: 'harnessd:heartbeat', rssBytes: usage.rss, heapUsedBytes: usage.heapUsed, externalBytes: usage.external })
       }
       beat()
       heartbeat = setInterval(beat, intervalMs)

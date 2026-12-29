@@ -1,8 +1,11 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { constants, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+// Not the faked setTimeout: a case on the fake clock waits for a process in real time.
+import { setTimeout as delay } from 'node:timers/promises'
 import { env } from '../config/env.js'
 import { harnessPathText } from '../config/harnessHome.js'
 import {
@@ -60,6 +63,8 @@ import { MIN_OPEN_FILES, RAISE_OPEN_FILES_SH } from './openFiles.js'
 import { browserPrelude } from './browserShim.js'
 import { DSH_SESSION_ENV, harnessEnvToClear } from '../dsh/launch.js'
 import { launchScriptOf } from '../testing/launchScript.js'
+import { alive } from '../testing/spawnedRuns.js'
+import { shellSingleQuote } from './shellQuote.js'
 
 // A write that stops part way, as on a full disk.
 const disk = vi.hoisted(() => ({ full: false }))
@@ -111,11 +116,13 @@ const FALLBACK = (engine: AgentEngine, shell: string) => engineFallbackPrelude(e
 const NO_TMUX = null
 /** The screen Harness runs Codex on (facets/launch.ts `ScreenContract`), ahead of the launch's extra arguments. */
 const CODEX_SCREEN = ['-c', 'tui.fullscreen_transcript=false']
-/** How a plain launch ends: job control on, the binary its command names run at the script's top
- *  level, where a stop is resumed, then the exit handling (`engineRunScript`). */
-const RUN = 'if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi\n'
+/** How a plain launch ends: job control on when stdin is a terminal, the binary its command names run
+ *  at the script's top level, where a stop is resumed, then the exit handling (`engineRunScript`). */
+const RUN = 'if [ -t 0 ]; then if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi; fi\n'
   + 'trap : INT QUIT\n'
   + 'harness_engine_bin=$1\nshift\nharness_status=0\n"$harness_engine_bin" "$@" || harness_status=$?\nharness_resume\nharness_after'
+/** Claude Code's, whose run has its own variable (facets/launch.ts `runEnvironment`). */
+const CLAUDE_RUN = RUN.replace('\n"$harness_engine_bin" "$@"', '\nCLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=\'1\' "$harness_engine_bin" "$@"')
 /** The engine's own run, in every launch. */
 const RUN_LINE = '"$harness_engine_bin" "$@" || harness_status=$?'
 /** What a POSIX login shell's `-c` is: its launch script, sourced from a one-time file. */
@@ -157,13 +164,13 @@ describe('buildEngineLaunchArgv', () => {
     expect(argv).toEqual([
       '/usr/bin/env', 'DISABLE_AUTO_UPDATE=true', '/bin/zsh', '-lic', expect.stringMatching(SOURCED), 'harness-engine', engineBin('claude'),
     ])
-    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${RUN}`)
+    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${CLAUDE_RUN}`)
   })
 
   it('uses Ubuntu bash interactive startup files without making it a login shell', () => {
     const argv = buildEngineLaunchArgv('claude', {}, '/bin/bash', undefined, undefined, NO_TMUX)
     expect(argv).toEqual(['/bin/bash', '-ic', expect.stringMatching(SOURCED), 'harness-engine', engineBin('claude')])
-    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/bash')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${RUN}`)
+    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/bash')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${CLAUDE_RUN}`)
   })
 
   it('hands the shell its script in a one-time file that removes itself, private to this user', () => {
@@ -177,6 +184,16 @@ describe('buildEngineLaunchArgv', () => {
     const run = execFileSync('/bin/sh', ['-c', argv[4], 'harness-engine', '/', '/bin/sh', '-c', 'printf "%s|" "$PWD" "$@"', 'engine', 'a b'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     expect(run).toBe('/|a b|')
     expect(existsSync(file)).toBe(false)
+  })
+
+  // #5113: with job control on, bash gave the engine a process group of its own through a parent/child setpgid
+  // pair, which now and then failed with EPERM on stderr. With no terminal job control does nothing for the script.
+  it.each(['/bin/sh', '/bin/bash', '/bin/zsh'].filter(shell => existsSync(shell)))('runs the engine in %s\'s own process group when there is no terminal', (shell) => {
+    const script = launchScriptOf(buildEngineLaunchArgv('claude', {}, shell, undefined, undefined, NO_TMUX))
+    const probe = 'ps -o pgid= -p $$; ps -o pgid= -p $PPID'
+    const out = execFileSync(shell, ['-c', script, 'harness-engine', '/bin/sh', '-c', probe], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const [engine, launch] = out.trim().split('\n').map(line => line.trim())
+    expect(engine).toBe(launch)
   })
 
   it('runs Codex under dash, where there is one, when no login shell resolves', () => {
@@ -253,7 +270,7 @@ describe('buildEngineLaunchArgv', () => {
     try {
       const argv = buildEngineLaunchArgv('claude', {}, '/bin/zsh', undefined, undefined, NO_TMUX)
       // The browser script is the one the data folder would hold: read under the folder the launch was built in.
-      expect(argv[4]).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${browserPrelude()}${NO_DEVTOOLS}${RUN}`)
+      expect(argv[4]).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${browserPrelude()}${NO_DEVTOOLS}${CLAUDE_RUN}`)
     } finally { env.ADAPTER_DATA_DIR = saved }
   })
 
@@ -297,7 +314,7 @@ describe('buildEngineLaunchArgv', () => {
       'harness-engine', '/work/project', engineBin('claude'),
     ])
     expect(launchScriptOf(argv)).toBe(
-      `${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}if ! cd -- "$1"; then printf '%s\\n' 'harness: the selected working directory is unavailable.' >&2; exit 1; fi\n${unreadableCwdGuard(process.platform)}shift\n${RUN}`,
+      `${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}if ! cd -- "$1"; then printf '%s\\n' 'harness: the selected working directory is unavailable.' >&2; exit 1; fi\n${unreadableCwdGuard(process.platform)}shift\n${CLAUDE_RUN}`,
     )
   })
 
@@ -412,7 +429,7 @@ describe('buildEngineLaunchArgv', () => {
       const lines = scriptOf(launch()).split('\n')
       const runs = lines.filter((line) => /"\$harness_engine_bin"(?: \$\{harness_codex_no_daemon:\+--no-daemon\})? "\$@" \|\| harness_status=\$\?$/.test(line.trim()))
       expect(runs.length).toBe(name.startsWith('codex, run again') || name.startsWith('codex installed') ? 4 : 1)
-      for (const run of runs) expect(run).toMatch(/^(?:\[ "\$harness_codex_go" != 1 \] \|\| )?"\$harness_engine_bin"/)
+      for (const run of runs) expect(run).toMatch(/^(?:\[ "\$harness_codex_go" != 1 \] \|\| )?(?:[A-Z_]+='[^']*' )*"\$harness_engine_bin"/)
       // The friendly install (its progress on screen, the installer's output in a log) is the same
       // install in a pipeline inside one more top-level subshell, behind the same guards.
       for (const install of lines.filter((line) => line.includes('eval '))) expect(install).toMatch(/^(?:\[ -n "\$harness_engine_bin" \] \|\| )?(?:\[ "\$harness_quiet" -eq [01] \] \|\| )?(?:\( \( )?\((?:export npm_config_prefix=.*; )?eval /)
@@ -701,10 +718,10 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
     // On this branch every pane script opens with the open-files raise, the engine-in-a-shell
     // wrapper and the grid prelude; the Node line lands after them, and a launch without
     // `harnessNode` is exactly the baseline above.
-    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${harnessNodePrelude('/opt/harness runtime/bin/node')}${RUN}`)
+    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${harnessNodePrelude('/opt/harness runtime/bin/node')}${CLAUDE_RUN}`)
     expect(harnessNodePrelude('/opt/harness runtime/bin/node')).toBe(
       'if ! command -v node >/dev/null 2>&1; then PATH="${PATH:+$PATH:}"\'/opt/harness runtime/bin\'; export PATH; fi\n')
-    expect(launchScriptOf(buildEngineLaunchArgv('claude', { harnessNode: false }, '/bin/zsh', undefined, undefined, NO_TMUX))).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${RUN}`)
+    expect(launchScriptOf(buildEngineLaunchArgv('claude', { harnessNode: false }, '/bin/zsh', undefined, undefined, NO_TMUX))).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${CLAUDE_RUN}`)
   })
 
   it('the DSH prelude, run by a real shell, reaches the engine\'s PATH only when node is missing', () => {
@@ -731,8 +748,9 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
   })
 
   it('falls back to direct execution when no absolute shell is available', () => {
-    expect(buildEngineLaunchArgv('claude', {}, '')).toEqual([engineBin('claude')])
-    expect(buildEngineLaunchArgv('claude', {}, 'zsh')).toEqual([engineBin('claude')])
+    expect(buildEngineLaunchArgv('claude', {}, '')).toEqual(['/usr/bin/env', 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1', engineBin('claude')])
+    expect(buildEngineLaunchArgv('claude', {}, 'zsh')).toEqual(['/usr/bin/env', 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1', engineBin('claude')])
+    expect(buildEngineLaunchArgv('opencode', {}, 'zsh')).toEqual([engineBin('opencode')])
   })
 
   // Windows 11's default execution policy refuses npm's codex.ps1, which PowerShell would pick for a bare `codex`, and
@@ -772,11 +790,85 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
     // The engine itself first: its name here, its resolved exe on a real Windows (windows/launch.ts).
     expect(windows[0][0]).toMatch(/(?:^|[\\/])claude(?:\.exe)?$/)
     for (const argv of windows) expect(argv).not.toContain('/usr/bin/env')
-    expect(engineLaunchEnv('claude', native, 'win32')).toEqual({ [NATIVE_LAUNCH_MARKER]: 'native-token' })
+    expect(engineLaunchEnv('claude', native, 'win32')).toEqual({ [NATIVE_LAUNCH_MARKER]: 'native-token', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' })
     expect(engineLaunchEnv('codex', undefined, 'win32')).toBeUndefined()
     // Elsewhere the prefix stays in the argv, as before, and there is no env to add.
     if (process.platform !== 'win32') expect(buildEngineLaunchArgv('claude', { native }, '').slice(0, 2)).toEqual(['/usr/bin/env', `${NATIVE_LAUNCH_MARKER}=native-token`])
     expect(engineLaunchEnv('claude', native, 'darwin')).toBeUndefined()
+  })
+
+  describe('the variables of an engine\'s every run (facets/launch.ts `runEnvironment`)', () => {
+    const native: NativeLaunch = { token: '0f0e0d0c-0b0a-4908-8706-050403020100', opencodeMajor: null,
+      environment: { CLAUDE_CONFIG_DIR: '/homes/b' }, proofs: [],
+      current: () => true, prepareHooks: async () => true, permission: async () => 'supported' }
+    const VARIABLE = 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG'
+    const own = `${VARIABLE}='1' "$harness_engine_bin" "$@"`
+
+    // Every launch of an engine goes through here, whatever it is for: each shape, with and without a native launch.
+    it.runIf(process.platform !== 'win32').each<[string, Parameters<typeof buildEngineLaunchArgv>[1]]>([
+      ['new', {}], ['prepared', { native }], ['resumed', { resumeSessionId: 'abc' }], ['resumed and prepared', { native, resumeSessionId: 'abc' }],
+      ['forked', { native, forkSessionId: 'abc' }], ['installed first', { installFirst: 'true' }], ['on a grid', { extraArgs: ['--model', 'x'], clearEnv: ['ANTHROPIC_API_KEY'] }],
+    ])('Claude Code has its own on the engine\'s run alone: %s', (_shape, options) => {
+      const script = (engine: AgentEngine): string => launchScriptOf(buildEngineLaunchArgv(engine, options, '/bin/zsh'))
+      expect(script('claude').split(own)).toHaveLength(2)
+      expect(script('claude').split(VARIABLE)).toHaveLength(2)
+      expect(script('opencode')).not.toContain(VARIABLE)
+    })
+
+    describe.runIf(process.platform !== 'win32').each(['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/dash'].filter(existsSync))('in %s', (real) => {
+      const folder = mkdtempSync(join(tmpdir(), 'harness-run-env-'))
+      afterAll(() => rmSync(folder, { recursive: true, force: true }))
+      const says = (who: string): string => `printf '${who}=[%s]\\n' "\${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}"\n`
+      const binary = join(folder, 'engine')
+      writeExecutable(binary, `#!/bin/sh\n${says('engine')}exit 3\n`)
+      // The person's shell: the real one for the launch, and once the engine has left, one that says what it was given.
+      const shell = join(folder, basename(real))
+      writeExecutable(shell, `#!/bin/sh\ncase "$*" in *harness-engine*) exec ${real} "$@";; esac\n${says('shell')}`)
+      const launched = (command: string): string[] => {
+        const argv = buildEngineLaunchArgv('claude', { native }, shell, undefined, undefined, NO_TMUX)
+        return [...argv.slice(0, argv.indexOf('harness-engine') + 1), command]
+      }
+      const environment = (value?: string): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, HOME: folder, ZDOTDIR: folder, TERM: 'xterm',
+        ...(value === undefined ? {} : { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: value }) })
+      // A pane: the hand-off to a shell needs a terminal on stdin.
+      const inPane = (value?: string): string[] => {
+        const argv = launched(binary), command = argv.map((arg) => shellSingleQuote(arg)).join(' ')
+        const out = execFileSync('script', process.platform === 'darwin' ? ['-q', '/dev/null', ...argv] : ['-qec', command, '/dev/null'],
+          { encoding: 'utf8', env: environment(value), stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000 })
+        return out.match(/(?:engine|shell)=\[\w*\]/g) ?? []
+      }
+
+      it('the shell after the engine does not have it', () => {
+        expect(inPane()).toEqual(['engine=[1]', 'shell=[unset]'])
+      })
+
+      it('the shell after the engine has the person\'s own value again', () => {
+        expect(inPane('0')).toEqual(['engine=[1]', 'shell=[0]'])
+      })
+
+      it('an engine that is not there still ends the pane with 127', () => {
+        const argv = launched(join(folder, 'not-here'))
+        expect(spawnSync(argv[0], argv.slice(1), { env: environment(), stdio: 'ignore' }).status).toBe(127)
+      })
+    })
+
+    it('Claude Code has its own in the pane\'s environment on Windows, where no script runs it', () => {
+      expect(engineLaunchEnv('claude', native, 'win32', {})).toEqual({ [NATIVE_LAUNCH_MARKER]: native.token, [VARIABLE]: '1' })
+      expect(engineLaunchEnv('claude', undefined, 'win32', {})).toEqual({ [VARIABLE]: '1' })
+      expect(engineLaunchEnv('codex', undefined, 'win32', {})).toBeUndefined()
+      for (const platform of ['darwin', 'linux'] as const) expect(engineLaunchEnv('claude', native, platform, {})).toBeUndefined()
+    })
+
+    // On Windows the variables are the pane's, so whoever builds an engine's launch gives its pane them too.
+    it('every file that builds an engine\'s launch gives its pane the launch\'s variables', () => {
+      const src = fileURLToPath(new URL('..', import.meta.url))
+      const builders = readdirSync(src, { recursive: true, encoding: 'utf8' }).map((file) => file.replaceAll('\\', '/'))
+        .filter((file) => file.endsWith('.ts') && !file.endsWith('.spec.ts') && readFileSync(join(src, file), 'utf8').includes('buildEngineLaunchArgv('))
+        // Its definition, and the restart of a terminal, whose pane is a shell (an engine's goes through swap.ts).
+        .filter((file) => file !== 'lib/engineLaunch.ts' && file !== 'core/agents/restart.ts')
+      expect(builders.sort()).toEqual(['core/agents/create.ts', 'core/agents/fork.ts', 'core/agents/swap.ts', 'core/main.ts', 'lib/resumeAgentService.ts'])
+      for (const file of builders) expect(readFileSync(join(src, file), 'utf8'), file).toContain('engineLaunchEnv(')
+    })
   })
 
   describe('on Windows, which has no POSIX shell (lib/windows/engineStart.ts)', () => {
@@ -1224,18 +1316,85 @@ describe('commandAvailableInInteractiveShell', () => {
     writeExecutable(shell, '#!/bin/sh\nexit 9\n')
     const result = await commandAvailableInInteractiveShell('git', shell, undefined, true)
     expect(result).toMatchObject({ status: 'unverified', detail: expect.stringContaining('9') })
+    // Named as execFile's error named them: the signal that ended the shell, and output past its limit.
+    writeFileSync(shell, '#!/bin/sh\nkill -9 $$\n')
+    await expect(commandAvailableInInteractiveShell('git', shell, undefined, true))
+      .resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe failed (SIGKILL).' })
+    writeFileSync(shell, '#!/bin/sh\nwhile :; do echo 0123456789abcdef; done\n')
+    await expect(commandAvailableInInteractiveShell('git', shell, undefined, true))
+      .resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe failed (ERR_CHILD_PROCESS_STDIO_MAXBUFFER).' })
   })
   it('bounds a hung shell probe and reports a timeout as unverified', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-slow-probe-'))
     dirs.push(dir)
-    const shell = join(dir, 'bash')
-    writeFileSync(shell, '#!/bin/sh\nexec /bin/sleep 30\n')
-    chmodSync(shell, 0o700)
-    const started = Date.now()
-    const result = await commandAvailableInInteractiveShell('git', shell, undefined, true)
-    expect(result).toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
-    expect(Date.now() - started).toBeLessThan(7_000)
-  }, 8_000)
+    const shell = join(dir, 'bash'), hung = join(dir, 'hung')
+    // Once stopped it takes 2.5 s to end, as a probe on a loaded Mac took seconds more than its 5 s (#4961).
+    writeExecutable(shell, `#!/bin/sh\ntrap 'kill $!; /bin/sleep 2.5; exit 143' TERM\n/bin/sleep 30 & : > '${hung}'; wait\n`)
+    vi.useFakeTimers()
+    try {
+      const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      // The 5 s is on the test's clock, not execFile's own, which no fake timer moves.
+      expect(vi.getTimerCount()).toBe(1)
+      for (let tries = 0; !existsSync(hung) && tries < 500; tries++) await delay(20)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  // As execFile's own timeout says it: a probe the 5 s ended timed out, though its shell had exited before.
+  it('reports a probe whose shell exited but left its output held past 5 seconds as timed out', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-held-probe-'))
+    dirs.push(dir)
+    const shell = join(dir, 'bash'), held = join(dir, 'held.pid')
+    // The shell exits at once; what it started holds the output and, once the shell is reaped, says its pid.
+    writeExecutable(shell, `#!/bin/sh\n(while kill -0 $$ 2>/dev/null; do sleep 0.02; done; `
+      + `exec /bin/sh -c 'echo $$ > "$0"; exec /bin/sleep 30' '${held}') &\nexit 3\n`)
+    vi.useFakeTimers()
+    let pid = 0
+    try {
+      const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      for (let tries = 0; !pid && tries < 500; tries++) {
+        await delay(20)
+        pid = Number(existsSync(held) ? readFileSync(held, 'utf8') : 0)
+      }
+      expect(pid).toBeGreaterThan(0)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
+    } finally {
+      vi.useRealTimers()
+      // Ended with the shell's group by the cut (lib/askShell.ts) unless the case failed first.
+      if (pid) try { process.kill(pid) } catch { /* gone */ }
+    }
+  })
+  // An interactive bash ignores SIGTERM: the 5 s kill reached the shell alone, and the probe waited on its exit with no
+  // bound, holding the create or restart that asked (#5677). The 5 s is on the test's clock.
+  it('cuts a shell that ignores SIGTERM at 5 seconds, with all it started, and reports it unverified', { timeout: 10_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-deaf-probe-'))
+    dirs.push(dir)
+    const shell = join(dir, 'bash'), pids = join(dir, 'pids')
+    writeExecutable(shell, `#!/bin/sh\ntrap '' TERM\n/bin/sleep 600 &\necho "$$ $!" > '${pids}'\nexec /bin/sleep 600\n`)
+    let started: number[] = []
+    vi.useFakeTimers()
+    try {
+      const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      for (let tries = 0; started.length < 2 && tries < 500; tries++) {
+        await delay(20)
+        started = (existsSync(pids) ? readFileSync(pids, 'utf8') : '').split(/\s+/).filter(Boolean).map(Number)
+      }
+      expect(started).toHaveLength(2)
+      // A failing run must not leave them on the machine.
+      onTestFinished(() => { for (const pid of started) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } })
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
+    } finally {
+      vi.useRealTimers()
+    }
+    await vi.waitFor(() => {
+      expect(started.filter(alive)).toEqual([])
+      expect(() => process.kill(-started[0]!, 0)).toThrow(/ESRCH/)
+    }, { timeout: 2_000, interval: 20 })
+  })
   it('uses the same bash interactive PATH that launches a new engine', async () => {
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-bin-'))
     dirs.push(binDir)
@@ -1267,20 +1426,32 @@ describe('commandAvailableInInteractiveShell', () => {
 })
 
 describe('commandOutputInInteractiveShell', () => {
-  it('returns both streams and the exit status from the shell a launch uses, and nothing for a hung command', async () => {
+  it('returns both streams and the exit status from the shell a launch uses', async () => {
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-output-'))
     dirs.push(binDir)
     writeExecutable(join(binDir, 'openclaw'), '#!/bin/sh\nprintf "%s\\n" "OpenClaw $1"\nprintf "%s\\n" "a warning" >&2\nexit 3\n')
-    writeFileSync(join(binDir, 'stuck'), '#!/bin/sh\nexec /bin/sleep 30\n')
-    chmodSync(join(binDir, 'stuck'), 0o700)
     process.env.HARNESS_ENGINE_TEST_PATH = `${binDir}:/usr/bin:/bin`
-    const shell = bashProbeShell()
-    const ran = await commandOutputInInteractiveShell('openclaw', 'openclaw', ['--version'], shell)
+    const ran = await commandOutputInInteractiveShell('openclaw', 'openclaw', ['--version'], bashProbeShell())
     expect(ran?.code).toBe(3)
     expect(ran?.output).toContain('OpenClaw --version')
     expect(ran?.output).toContain('a warning')
-    await expect(commandOutputInInteractiveShell('openclaw', 'stuck', [], shell)).resolves.toBeNull()
-  }, 8_000)
+  })
+  it('returns nothing for a command that gives no answer within 5 seconds', async () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-output-'))
+    dirs.push(binDir)
+    writeFileSync(join(binDir, 'stuck'), '#!/bin/sh\nexec /bin/sleep 30\n')
+    chmodSync(join(binDir, 'stuck'), 0o700)
+    process.env.HARNESS_ENGINE_TEST_PATH = `${binDir}:/usr/bin:/bin`
+    vi.useFakeTimers()
+    try {
+      const ran = commandOutputInInteractiveShell('openclaw', 'stuck', [], bashProbeShell())
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(ran).resolves.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 /** A fake engine whose `--help` prints exactly `help`, and nothing else. */
@@ -1416,7 +1587,19 @@ describe('permissionFlagToVerify', () => {
 })
 
 describe('commandSupportsFlagInInteractiveShell', () => {
+  /** The daemon's own PATH as an empty folder, so the fake on the probe shell's PATH is the only engine there is.
+   *  `engineFileStamp` also looks the command up on the daemon's PATH: on a machine with codex, opencode or
+   *  cursor-agent installed it stamped THAT file, so these cases never reached its '' (remembered by name alone),
+   *  and the core gate's count depended on what was installed (#4980). */
+  function onlyOnProbePath(): void {
+    const empty = mkdtempSync(join(tmpdir(), 'harness-engine-daemon-path-'))
+    dirs.push(empty)
+    vi.stubEnv('PATH', empty)
+  }
+  afterEach(() => { vi.unstubAllEnvs() })
+
   it('distinguishes an older CLI help surface from a supported flag', async () => {
+    onlyOnProbePath()
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-capability-'))
     dirs.push(binDir)
     const codex = join(binDir, 'codex')
@@ -1443,6 +1626,7 @@ describe('commandSupportsFlagInInteractiveShell', () => {
   // hands the pane to a shell. A substring match reads `--auto-update` in a newer help as support
   // for `--auto` and launches that very pane.
   it('does not read a longer flag as the one it was asked about', async () => {
+    onlyOnProbePath()
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-boundary-'))
     dirs.push(binDir)
     process.env.HARNESS_ENGINE_TEST_PATH = binDir
@@ -1457,6 +1641,7 @@ describe('commandSupportsFlagInInteractiveShell', () => {
   })
 
   it('answers a flag that ends the help text', async () => {
+    onlyOnProbePath()
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-tail-'))
     dirs.push(binDir)
     process.env.HARNESS_ENGINE_TEST_PATH = binDir
@@ -1469,6 +1654,7 @@ describe('commandSupportsFlagInInteractiveShell', () => {
   // the cure for the other two is to change the engine on disk, and a remembered refusal would
   // outlive the upgrade that fixed it — which is how openharness#285's reporter resolved theirs.
   it('remembers that a flag IS supported, and keeps asking when it is not', async () => {
+    onlyOnProbePath()
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-cache-'))
     dirs.push(binDir)
     process.env.HARNESS_ENGINE_TEST_PATH = binDir
@@ -1555,6 +1741,22 @@ describe('commandSupportsFlagInInteractiveShell', () => {
     await expect(
       commandSupportsFlagInInteractiveShell('codex', '--approve-for-me', bashProbeShell()),
     ).resolves.toBe('unknown')
+  })
+  it('does not reject a CLI whose help gives no answer within 5 seconds', async () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-capability-'))
+    dirs.push(binDir)
+    writeFileSync(join(binDir, 'codex'), '#!/bin/sh\nexec /bin/sleep 30\n')
+    chmodSync(join(binDir, 'codex'), 0o700)
+    process.env.HARNESS_ENGINE_TEST_PATH = binDir
+    vi.useFakeTimers()
+    try {
+      const answer = commandSupportsFlagInInteractiveShell('codex', '--approve-for-me', bashProbeShell())
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(answer).resolves.toBe('unknown')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // zsh makes `status` a read-only alias of `$?`, so a bare `status=$?` in the probe script is a

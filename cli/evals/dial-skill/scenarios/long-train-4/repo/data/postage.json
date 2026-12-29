@@ -1,0 +1,6 @@
+[
+  { "band": "Letter", "upTo": 100, "price": 1.60 },
+  { "band": "Large letter", "upTo": 750, "price": 2.70 },
+  { "band": "Small parcel", "upTo": 2000, "price": 3.90 },
+  { "band": "Parcel", "upTo": 10000, "price": 7.20 }
+]

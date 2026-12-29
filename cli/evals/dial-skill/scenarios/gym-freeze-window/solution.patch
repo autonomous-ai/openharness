@@ -1,0 +1,39 @@
+diff --git a/src/rules.js b/src/rules.js
+index 04e8527..bebe1e0 100644
+--- a/src/rules.js
++++ b/src/rules.js
+@@ -1,8 +1,13 @@
+ // What the gym allows a member to do themselves (docs/membership.md). Each check answers { ok } and, when it refuses,
+ // the reason the account page shows.
+ 
++// The weeks a member may freeze in the gym's year, from 1 January.
++export const FREEZE_WEEKS_A_YEAR = 4
++
+ export function checkFreeze(member, weeks) {
+   if (!member.active) return { ok: false, reason: 'Only an active membership can be frozen.' }
+   if (!Number.isInteger(weeks) || weeks < 1) return { ok: false, reason: 'A freeze is one or more whole weeks.' }
++  const left = FREEZE_WEEKS_A_YEAR - member.weeksFrozenThisYear
++  if (weeks > left) return { ok: false, reason: `You can freeze ${Math.max(left, 0)} more weeks this year.` }
+   return { ok: true }
+ }
+diff --git a/test/rules.test.js b/test/rules.test.js
+index 54139ba..4831015 100644
+--- a/test/rules.test.js
++++ b/test/rules.test.js
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+-import { checkFreeze } from '../src/rules.js'
++import { checkFreeze, FREEZE_WEEKS_A_YEAR } from '../src/rules.js'
+ import { member } from './helpers.js'
+ 
+ test('an active member may freeze a week', () => {
+@@ -14,3 +14,8 @@ test('only an active membership can be frozen', () => {
+ test('a freeze is whole weeks, at least one', () => {
+   for (const weeks of [0, -1, 1.5]) assert.equal(checkFreeze(member(), weeks).ok, false, String(weeks))
+ })
++
++test('a member may freeze no more weeks in a year than the limit', () => {
++  assert.equal(checkFreeze(member(), FREEZE_WEEKS_A_YEAR + 1).ok, false)
++  assert.equal(checkFreeze(member({ frozen_weeks_this_year: FREEZE_WEEKS_A_YEAR }), 1).ok, false)
++})

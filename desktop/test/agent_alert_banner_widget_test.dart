@@ -76,30 +76,33 @@ void main() {
     await show(tester);
     expect(find.byKey(const Key('agent-alert-banner')), findsOneWidget);
     expect(find.text('Respond to greeting'), findsOneWidget);
-    expect(find.text('Finished'), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
     // A standing banner holds its sweep timer, and the binding checks for pending timers at the
     // END OF THE BODY — before any tearDown, registered or top-level. The other tests here leave
     // nothing standing because clicking and dismissing both empty the stack.
     app.agentAlerts.clear();
   });
 
-  testWidgets('clicking it opens that agent — which also proves it is reachable', (tester) async {
-    // `tester.tap` dispatches a real pointer through hit testing, so an ancestor refusing the hit
-    // test fails this rather than needing an assertion of its own. That is what the first version
-    // did, and it left a banner perfectly visible and perfectly dead.
-    await show(tester);
-    expect(app.panes, isEmpty);
+  testWidgets(
+    'clicking it opens that agent — which also proves it is reachable',
+    (tester) async {
+      // `tester.tap` dispatches a real pointer through hit testing, so an ancestor refusing the hit
+      // test fails this rather than needing an assertion of its own. That is what the first version
+      // did, and it left a banner perfectly visible and perfectly dead.
+      await show(tester);
+      expect(app.panes, isEmpty);
 
-    await tester.tap(find.byKey(const Key('agent-alert-banner')));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('agent-alert-banner')));
+      await tester.pumpAndSettle();
 
-    // The agent now has a pane, and it is the focused one.
-    expect(app.panes, isNotEmpty);
-    final pane = app.panes.firstWhere(
-      (p) => p.machineId == 'm1' && p.agentId == 'a1',
-    );
-    expect(app.focusedPane?.id, pane.id);
-  });
+      // The agent now has a pane, and it is the focused one.
+      expect(app.panes, isNotEmpty);
+      final pane = app.panes.firstWhere(
+        (p) => p.machineId == 'm1' && p.agentId == 'a1',
+      );
+      expect(app.focusedPane?.id, pane.id);
+    },
+  );
 
   testWidgets('clicking it takes the banner down', (tester) async {
     await show(tester);
@@ -108,7 +111,9 @@ void main() {
     expect(find.byKey(const Key('agent-alert-banner')), findsNothing);
   });
 
-  testWidgets('dismissing takes it down WITHOUT opening anything', (tester) async {
+  testWidgets('dismissing takes it down WITHOUT opening anything', (
+    tester,
+  ) async {
     // A notice you can only answer by following it would make every stray banner a navigation.
     await show(tester);
     await tester.tap(find.byKey(const Key('agent-alert-dismiss')));

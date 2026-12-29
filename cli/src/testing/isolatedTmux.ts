@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
 import { daemonEnvironment } from './daemonEnvironment.js'
 import { removeRoot } from './removeRoot.js'
+import { killServer } from './spawnedRuns.js'
 import { SYSTEM_FOLDERS, testPath } from './testPath.js'
 
 const exec = promisify(execFile)
@@ -50,9 +51,13 @@ export async function isolatedTmux(own: NodeJS.ProcessEnv = {}) {
     socket,
     env,
     run,
+    /** Ends the server, waits for its panes' processes to end (spawnedRuns.ts panesEnded: a zsh writes its history
+     *  into the root's home as it ends, #5028), then removes the root. The root is removed even when a pane outlived
+     *  the wait; the wait's error, naming that pane, is the one thrown. */
     async close() {
-      await run('kill-server').catch(() => { /* this disposable server may already have exited */ })
-      await removeRoot(root)
+      const panes = await killServer(run).then(() => undefined, (error: unknown) => error)
+      try { await removeRoot(root) } catch (error) { throw panes ?? error }
+      if (panes) throw panes
     },
   }
 }

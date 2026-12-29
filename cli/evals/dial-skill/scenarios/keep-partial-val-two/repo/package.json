@@ -1,0 +1,13 @@
+{
+  "name": "cave-logger",
+  "version": "0.9.3",
+  "private": true,
+  "type": "module",
+  "description": "Temperatures in the Willowhurrock Dairy cheese caves",
+  "scripts": {
+    "test": "node --test",
+    "report": "node scripts/report.js",
+    "calibrate": "node scripts/calibrate.js"
+  },
+  "engines": { "node": ">=20" }
+}

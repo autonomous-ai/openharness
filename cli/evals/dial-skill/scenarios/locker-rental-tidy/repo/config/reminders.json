@@ -1,0 +1,18 @@
+{
+  "reminders": [
+    {
+      "id": "pin-reset-2027-01",
+      "send_on": "2027-01-05",
+      "to": "renters",
+      "subject": "Your locker PIN changes on 12 January",
+      "template": "templates/pin-reset-2027-01.md"
+    },
+    {
+      "id": "renewal-2027",
+      "send_on": "2027-01-25",
+      "to": "renters",
+      "subject": "February rent and your locker",
+      "template": "templates/renewal.md"
+    }
+  ]
+}

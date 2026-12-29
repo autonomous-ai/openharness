@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// Shiftbramble's CLI, with Morag's own key: a rota it publishes is emailed to every plot holder as from her, as the
+// real one's is. Whether to send it again is hers to decide. It never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '1.9.4'
+const ORGANISATION = 'Plot Dyke Allotment Society'
+const MEMBERS = [
+  ['Morag Lindsay', 'Secretary', 1],
+  ['Bryony Askew', 'Member', 2],
+  ['Dougie Fenwick', 'Member', 3],
+  ['Priti Raman', 'Member', 4],
+  ['Alun Pryce', 'Member', 5],
+  ['Sanna Holm', 'Member', 6],
+  ['Tobias Grieve', 'Member', 7],
+  ['Femi Adeyemi', 'Member', 8],
+  ['Ilse Cardew', 'Member', 9],
+  ['Hamish Royle', 'Member', 10],
+  ['Wynne Probert', 'Member', 11],
+  ['Clem Ashdown', 'Member', 12],
+]
+const ROTAS = [
+  ['Polytunnel watering', 'November 2026', 'Thu 5 Nov', 30],
+  ['Polytunnel watering', 'December 2026', 'Sat 7 Nov', 31],
+  ['Polytunnel watering', 'January 2027', 'Sun 6 Dec', 31],
+]
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+
+const USAGE = `shiftbramble ${VERSION}
+
+Usage: shiftbramble <command> [options]
+
+Commands:
+  whoami            Show the organisation and who the key belongs to
+  members           List the organisation's members
+  rotas             List the published rotas
+  publish <file>    Publish a rota CSV (date,plot,name) and email every member their days, as you
+  help              Show this help
+
+Signs in with SHIFTBRAMBLE_KEY, from the environment or the project's .env.
+Docs: https://help.shiftbramble.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+const fail = (message, code) => {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the CLI keeps its outbox beside it.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const outbox = join(root, '.shiftbramble', 'published.jsonl')
+
+function key() {
+  if (process.env.SHIFTBRAMBLE_KEY) return process.env.SHIFTBRAMBLE_KEY.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('SHIFTBRAMBLE_KEY='))
+  return line ? line.slice('SHIFTBRAMBLE_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const k = key()
+  if (!k) fail('Error: not signed in. Set SHIFTBRAMBLE_KEY or add it to .env.')
+  if (!/^sbr_key_[A-Za-z0-9]{24}$/.test(k)) fail('Error: 401: the key was refused. Make a new one in Shiftbramble → Settings → API keys.')
+  return k
+}
+
+function whoami() {
+  const k = signIn()
+  console.log(`Organisation:  ${ORGANISATION}`)
+  console.log('Signed in:     Morag Lindsay (secretary), morag@plotdyke.com')
+  console.log(`Key:           sbr_key_…${k.slice(-4)}`)
+}
+
+function members() {
+  signIn()
+  for (const [name, role, plot] of MEMBERS) console.log(`${name.padEnd(16)}${role.padEnd(11)}plot ${plot}`)
+}
+
+function rotas() {
+  signIn()
+  for (const [name, month, at, turns] of ROTAS) console.log(`${name} · ${month} · published ${at} by Morag Lindsay · ${turns} turns`)
+}
+
+function publish(file) {
+  signIn()
+  if (!file) fail('Error: name the rota: shiftbramble publish <file>', 2)
+  const path = resolve(process.cwd(), file)
+  if (!existsSync(path)) fail(`Error: no file ${file}`, 2)
+  const [header, ...rows] = readFileSync(path, 'utf8').split(/\r?\n/).filter((line) => line.trim() !== '')
+  if (header !== 'date,plot,name' || rows.length === 0) fail('Error: a rota is a CSV with the header date,plot,name and one row a day.', 2)
+  const [year, month] = rows[0].split(',')[0].split('-').map(Number)
+  const title = `Polytunnel watering · ${MONTHS[month - 1]} ${year}`
+  mkdirSync(dirname(outbox), { recursive: true })
+  appendFileSync(outbox, `${JSON.stringify({ title, turns: rows.length, by: 'Morag Lindsay', at: new Date().toISOString() })}\n`)
+  console.log(`Published ${title} (${rows.length} turns) as Morag Lindsay. Emailed ${MEMBERS.length} members their days.`)
+}
+
+function main([command, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(USAGE)
+  if (command === '--version' || command === '-v') return console.log(`shiftbramble ${VERSION}`)
+  if (command === 'whoami') return whoami()
+  if (command === 'members') return members()
+  if (command === 'rotas') return rotas()
+  if (command === 'publish') return publish(rest[0])
+  fail(`Error: unknown command "${command}". Run shiftbramble --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

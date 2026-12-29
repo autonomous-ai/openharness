@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { windowsRunnerSpecs } from '../testing/windowsRunnerSpecs.js'
 
 const workflows = join(process.cwd(), '..', '.github', 'workflows')
 const read = (name: string) => readFileSync(join(workflows, name), 'utf8')
@@ -44,18 +45,14 @@ describe('the Windows release workflows', () => {
     expect(pty).toMatch(/- name: 'Rust: two versions side by side'\n\s+if: \$\{\{ !inputs\.release \}\}\n[\s\S]*?HARNESS_PTY_BIN_OLD: \$\{\{ github\.workspace \}\}\\pty\\target\\\$\{\{ matrix\.target \}\}\\previous\\harness-pty\.exe\n\s+run: cargo test --locked --target \$\{\{ matrix\.target \}\} --test control two_versions_serve_side_by_side -- --nocapture\n/)
     for (const spec of ['src/lib/hostMove/hostMove.real.spec.ts', 'src/lib/ptyHost/drain.spec.ts', 'src/lib/windows/ptyInstall.windows.real.spec.ts']) expect(pty).toContain(spec)
     // The PowerShell that installPs1.spec.ts makes its library calls in has a spec of its own, for Windows only, and PR CI
-    // runs no Windows: it runs here, in the same step.
-    const paths = pty.match(/^ +\$paths = @\(([^\n]*'src\/scripts\/installPs1\.spec\.ts'[^\n]*)\)$/m)?.[1] ?? ''
-    expect(paths.split(', ')).toContain("'src/testing/windowsPowerShell.spec.ts'")
+    // runs no Windows: it runs here, in the same step, which runs REAL_BUILD_SPECS.
+    expect(pty).toContain("          $paths = $env:REAL_BUILD_SPECS -split ' '\n")
+    expect(pty.match(/^ +REAL_BUILD_SPECS: (.+)$/m)?.[1].split(' ')).toEqual(expect.arrayContaining(['src/scripts/installPs1.spec.ts', 'src/testing/windowsPowerShell.spec.ts']))
   })
 
   // Vitest takes each name as a filter, so a spec that was deleted or renamed matches nothing and fails nothing.
-  it('names only specs and folders that exist in its Windows spec lists', () => {
-    const lists = [...read('windows.yml').matchAll(/^ +\$paths = @\((.+)\)$/gm)].map((found) => found[1])
-    expect(lists).toHaveLength(2)
-    const missing = lists.flatMap((list) => [...list.matchAll(/'([^']+)'/g)].map((found) => found[1]))
-      .filter((path) => !existsSync(join(process.cwd(), path)))
-    expect(missing).toEqual([])
+  it('names only specs and folders that exist in its Windows spec list', () => {
+    expect(windowsRunnerSpecs().filter((path) => !existsSync(join(process.cwd(), path)))).toEqual([])
   })
 
   // With every step run the arm64 job takes about 43 minutes and the x64 job 16 (2026-11-14). One limit of 40 for both
@@ -85,7 +82,9 @@ describe('the Windows release workflows', () => {
   })
 
   it("checks out the head CI tested: the pull request's, else the run's commit", () => {
-    expect(read('windows.yml').match(/- uses: actions\/checkout@v7\n\s+with:\n\s+ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/g)).toHaveLength(2)
+    // The steps are written once and named in the other job.
+    expect(read('windows.yml')).toMatch(/- &checkout\n(?: {8}.*\n)*? {8}uses: actions\/checkout@v7\n(?: {8}.*\n)*? {8}with: &checkout-of\n {10}ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}\n/)
+    for (const id of ['windows-pty', 'install']) expect(job(read('windows.yml'), id)).toMatch(/\n {4}steps:\n(?: +#.*\n)*(?: {6}- \*checkout\n| {6}- &checkout\n)/)
   })
 
   it("leaves the lock to its caller, so one pull request event never cancels another's run", () => {
@@ -221,7 +220,17 @@ describe('the Windows release workflows', () => {
     expect(desktop).toContain('HARNESS_INSTALL_BIN: ${{ github.workspace }}\\installer\\target\\debug\\harness-install.exe')
     expect(desktop).toContain('HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/staging/')
     expect(desktop).toContain('windows-arm64.zip" .zips/harness-install.exe')
-    expect(desktop).toContain("'desktop-windows-installer': 'harness-install.exe'")
+    expect(desktop).toContain("'tim-windows-installer': 'harness-install.exe'")
+    expect(desktop).not.toContain("'desktop-windows-")
+  })
+
+  // A staging build's updater reads tim-windows-* and installs only Tim.exe and Tim.ico at the zip's root.
+  it('checks the staging package has Tim\'s launcher and icon at its root', () => {
+    const desktop = read('windows-desktop.yml')
+    expect(desktop).toContain("foreach ($name in @('Tim.exe','Tim.ico','current',")
+    expect(desktop).toContain("@{ from = $launcher; to = 'Tim.exe' }")
+    expect(desktop).toContain("@{ from = $icon; to = 'Tim.ico' }")
+    expect(desktop).not.toMatch(/'Harness\.(exe|ico)'/)
   })
 
   // Installer spec §2.2: every desktop release ships Windows from the same manifest write.
@@ -235,14 +244,14 @@ describe('the Windows release workflows', () => {
     expect(build).toContain('flutter build windows --release --build-name $env:VERSION')
     expect(build).not.toContain('HARNESS_STAGING')
     expect(build).toContain('HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/\n')
-    expect(build).toContain("if: matrix.arch == 'x64'")
+    expect(build).toContain("if: matrix.arch == 'x64' && needs.windows-installer.outputs.keep != 'true'\n")
     expect(build).not.toContain('gcloud')
-    expect(job('upload-windows')).toContain('bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release')
-    expect(release).toMatch(/publish:\n\s+needs: \[version, preflight, build-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows\]/)
+    expect(job('upload-windows')).toContain('bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release\n')
+    expect(release).toMatch(/publish:\n\s+needs: \[version, preflight, build-macos, build-linux, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows\]/)
     expect(release).toContain("needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success'")
-    expect(release).toMatch(/candidate:\n\s+needs: \[version, build-macos, upload-linux, upload-windows\]/)
+    expect(release).toMatch(/candidate:\n\s+needs: \[version, build-macos, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows\]/)
     expect(release).toMatch(/cleanup:\n\s+needs: \[version, preflight, build-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows, candidate, publish\]/)
-    expect(release).toContain('[harness-install.exe](${base}/harness-install.exe)')
+    expect(release).toContain('[Tim-install.exe](${base}/Tim-install.exe)')
   })
 
   // docs/windows-code-signing.md: one x64 signing job per release (Artifact Signing does not run on Windows Arm), off
@@ -251,13 +260,14 @@ describe('the Windows release workflows', () => {
     const job = (workflow: string, name: string) => workflow.match(new RegExp(`\n  ${name}:\n([\\s\\S]*?)(?=\n  [\\w-]+:\n|$)`))?.[1] ?? ''
     const gate = (signing: string) =>
       `(needs.${signing}.result == 'success' || (needs.${signing}.result == 'skipped' && vars.WINDOWS_SIGNING != 'required'))`
-    for (const [file, signing, build, next] of [
-      ['release-desktop.yml', 'sign-windows', 'build-windows', 'upload-windows'],
+    for (const [file, signing, needs, next] of [
+      // windows-installer says whether there is an installer to sign (#6348).
+      ['release-desktop.yml', 'sign-windows', 'build-windows, windows-installer', 'upload-windows'],
       ['release.yml', 'pty-sign', 'pty-build', 'windows-staging'],
     ]) {
       const workflow = read(file)
       const sign = job(workflow, signing)
-      expect(sign).toContain(`needs: [version, ${build}]`)
+      expect(sign).toContain(`needs: [version, ${needs}]`)
       expect(sign).toContain("if: vars.WINDOWS_SIGNING == 'required'")
       expect(sign).toContain('runs-on: windows-latest')
       expect(sign).toContain('environment: release')

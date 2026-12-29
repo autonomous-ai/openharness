@@ -2,17 +2,19 @@
 // every connected machine; live sessions and stopped ones active in the last 7 days that can resume
 // (claude/codex with a sessionId); never terminals. Each with its last 2 asks and its last 3 turn recaps
 // (recap || text, each ≤140, joined " / "), as agent_recent n:3, its machine and its conversation.
-// Reads this computer's daemon (127.0.0.1:18473) and the machines it reaches; changes nothing.
-// usage: node scripts/route-eval/collect.mjs <desk.json>
+// Reads the daemon of ADAPTER_DATA_DIR/PORT (as the CLI does) and the machines it reaches; changes nothing.
+// usage: node --import tsx scripts/route-eval/collect.mjs <desk.json>
 import { writeFileSync } from 'node:fs'
+import { env } from '../../src/config/env.js'
+import { localDaemonFetch, openLocalDaemonWs } from '../../src/testing/localDaemon.js'
 const AUTO = /^(?:(?:harness|agent)-[1-9]\d*|.+ harness \d{1,2}-\d{1,2} \d{1,2}:\d{2}(?::\d{2})?)$/
-const machines = JSON.parse(await (await fetch('http://127.0.0.1:18473/api/machines')).text())
+const machines = JSON.parse(await (await localDaemonFetch(env.ADAPTER_DATA_DIR, env.PORT)(`http://127.0.0.1:${env.PORT}/api/machines`)).text())
 const rows = (machines.data ?? machines).machines ?? machines.data ?? machines
 const live = rows.filter((m) => (m.online ?? m.status) === 'running' || m.online === true)
 const out = []
 for (const m of live) {
   const machineId = m.machineId ?? m.id
-  const ws = new WebSocket('ws://127.0.0.1:18473/api/local-ws')
+  const ws = openLocalDaemonWs(env.ADAPTER_DATA_DIR, env.PORT)
   const pending = new Map(); let n = 0
   const opened = await Promise.race([new Promise((r) => { ws.onopen = () => r(true) }), new Promise((r) => setTimeout(() => r(false), 5000))])
   if (!opened) { console.log('no connection to', m.name); continue }

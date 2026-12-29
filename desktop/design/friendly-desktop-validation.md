@@ -47,7 +47,7 @@ this merged release candidate.
 The form is 860 points wide, with Agent, Machine, and Repo across the top and
 the existing agent brand marks. The optional message editor says “Harness anything”
 and keeps New harness inside its lower-right corner. The initial focus still
-supports Cmd-N followed by Return. Model, Approvals, and Codex Profile are small,
+supports Cmd-N followed by Return. Model, Approvals, and Account are small,
 text-only controls below. Worktree on/off and Branch stay together on the right,
 moving together below the other settings in narrow windows or at larger text
 sizes. The title, Add task toggle, and Options disclosure are removed.

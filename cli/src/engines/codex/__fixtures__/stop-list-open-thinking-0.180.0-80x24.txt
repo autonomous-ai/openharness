@@ -1,0 +1,23 @@
+[2m  Worked for <1s • 07:24[0m
+
+[48;5;237m
+[1;2m[38;5;255m› [0m[38;5;255m[48;5;237mWAIT40 DO:exec_command {"cmd":"true","yield_time_ms":1000}[39m
+
+
+[2m[49m• [0mI look into it.
+
+[2m◦[0m [2mWorking[0m [2m(4s • [0;1m[38;5;255mesc[0;2m to interrupt)[0m
+
+[1m[38;5;232m[48;5;75m› /model         [0m[38;5;232m[48;5;75mstub-model · choose model and reasoning effort[1m
+[0m  /presets       [2mrun or save reusable prompts and slash commands[0m
+  /ide           [2minclude current selection, open files, and other context from[0m
+                 [2myour IDE[0m
+  /permissions   [2mchoose what Codex is allowed to do[0m
+  /keymap        [2mremap TUI shortcuts[0m
+  /vim           [2mtoggle Vim mode for the composer[0m
+  /experimental  [2mtoggle experimental features[0m
+  /approve       [2mapprove one retry of a recent auto-review denial[0m
+[38;5;255m[48;5;236m
+[1m›[0m[38;5;255m[48;5;236m /
+
+[39m[49m  [38;5;223mstub-model default[38;5;247m · [38;5;151m/tmp/work/made-up/projects/real[38;5;247m · [38;5;111mhello there[39m

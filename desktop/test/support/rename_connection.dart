@@ -35,6 +35,11 @@ class RenameConnection extends WsConn {
       return reply.future;
     }
     if (type == 'agents_list' && inventory != null) return inventory!.future;
+    // A harness here started none, so its close asks only its own
+    // confirmation (#5704).
+    if (type == 'agent_messages' && payload['action'] == 'children') {
+      return Future.value({'here': 0, 'away': [], 'notAsked': []});
+    }
     return Future.value({});
   }
 }

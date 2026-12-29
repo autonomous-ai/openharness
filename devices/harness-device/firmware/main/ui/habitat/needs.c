@@ -17,7 +17,7 @@ bool ht_need_proceeds(const ht_need_t *row)
     return row->kind == HT_NEED_CARD && !row->act && !row->where[0];
 }
 // Whether a row's page may come in another's place. After a send any that waits on the person; else only one that was on
-// this screen's glass or may take it: what is behind the bell or was set aside comes by the bell alone (Diego, 2026-11-30:
+// this screen's glass or may take it: what is behind the pill or was set aside comes by the pill alone (Diego, 2026-11-30:
 // decisions 2, 3 and 8).
 static bool may_follow(const ht_need_t *row, bool sent)
 {
@@ -34,7 +34,7 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
     uint8_t old_state[HT_NEEDS_MAX] = {0};
-    bool old_seen[HT_NEEDS_MAX] = {false}, old_once[HT_NEEDS_MAX] = {false}, old_off[HT_NEEDS_MAX] = {false};
+    bool old_seen[HT_NEEDS_MAX] = {false}, old_once[HT_NEEDS_MAX] = {false};
     uint64_t old_stamp[HT_NEEDS_MAX] = {0};
     uint16_t old_scroll[HT_NEEDS_MAX] = {0};
     int old_count = n->count, page = n->index;
@@ -44,7 +44,6 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         old_scroll[i] = n->row[i].scroll;
         old_seen[i] = n->row[i].seen;
         old_once[i] = n->row[i].once;
-        old_off[i] = n->row[i].off;
         old_stamp[i] = n->row[i].stamp;
     }
     bool rings = false;
@@ -54,17 +53,16 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         ht_need_t *row = &n->row[n->count++];
         *row = rows[i];
         row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
-        row->seen = row->off = false;
+        row->seen = false;
         row->scroll = 0;
         // Once on the glass, it is never ahead again, whatever the list says, a ring too; and what a person saw stays
-        // seen while its `once` stamp is the one it had. Another is a new need under the same id, and the bell counts it,
+        // seen while its `once` stamp is the one it had. Another is a new need under the same id, and the pill counts it,
         // rung or not: every frame of the row has its stamp, and the one that rang may be lost (C7, the PM's answer e).
         for (int j = 0; j < old_count; j++) {
             if (strcmp(old_id[j], row->id)) continue;
             row->seen = old_seen[j] && old_once[j] == row->once && (!row->once || old_stamp[j] == row->stamp);
             if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
             row->scroll = old_scroll[j];
-            row->off = old_off[j] && !row->ring;   // one that rings again (a rouse, its person gone) is on its face (D2)
         }
         rings |= row->ring;
     }
@@ -165,24 +163,10 @@ bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
 }
 const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
 {
-    const ht_need_t *first = NULL;
-    for (int i = 0; agent && i < n->count; i++) {
-        if (n->row[i].off || strcmp(n->row[i].agent, agent)) continue;
-        if (!ht_need_proceeds(&n->row[i])) return &n->row[i];
-        if (!first) first = &n->row[i];
-    }
-    return first;
-}
-void ht_needs_turn_started(ht_needs_t *n, const char *agent)
-{
+    // From the start: the frame comes newest first; the face shows the newest, as the Pro's (Diego, 2026-12-08).
     for (int i = 0; agent && i < n->count; i++)
-        if (n->row[i].kind == HT_NEED_CARD && !strcmp(n->row[i].agent, agent)) n->row[i].off = true;
-}
-bool ht_needs_pane(const ht_needs_t *n, const char *agent)
-{
-    for (int i = 0; i < n->count; i++)
-        if (n->row[i].kind == HT_NEED_PANE && !strcmp(n->row[i].agent, agent)) return true;
-    return false;
+        if (n->row[i].kind != HT_NEED_CARD && !strcmp(n->row[i].agent, agent)) return &n->row[i];
+    return NULL;
 }
 void ht_needs_saw(ht_needs_t *n)
 {
@@ -192,7 +176,7 @@ static bool counts(const ht_need_t *row)
 {
     return !(row->once && row->seen);
 }
-// That agent's first row the bell counts, or -1.
+// That agent's first row the pill counts, or -1.
 static int counted(const ht_needs_t *n, const char *agent)
 {
     for (int i = 0; agent && i < n->count; i++)
@@ -203,12 +187,12 @@ bool ht_needs_counts(const ht_needs_t *n, const char *agent)
 {
     return counted(n, agent) >= 0;
 }
-int ht_needs_agents(const ht_needs_t *n)
+int ht_needs_bell(const ht_needs_t *n)
 {
-    int agents = 0;
-    for (int i = 0; i < n->count; i++)
-        agents += counted(n, n->row[i].agent) == i;
-    return agents;
+    // The rows past the ones sent are none of them seen here, so each counts.
+    int rows = n->total - n->count;
+    for (int i = 0; i < n->count; i++) rows += counts(&n->row[i]);
+    return rows;
 }
 bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *request, uint32_t now)
 {

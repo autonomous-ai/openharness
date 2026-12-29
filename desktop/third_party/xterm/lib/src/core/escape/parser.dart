@@ -25,6 +25,12 @@ class EscapeParser {
   /// End of sequence or character being processed. Useful for debugging.
   int get tokenEnd => _queue.totalConsumed;
 
+  /// AUTONOMOUS PATCH (#5817): whether REP may repeat the last character
+  /// printed. As in tmux 3.7, it is forgotten at every control character and
+  /// after every sequence tmux knows, REP included, so REP repeats only what
+  /// was printed just before it.
+  var _canRepeat = false;
+
   void write(String chunk) {
     _queue.unrefConsumedBlocks();
     _queue.add(chunk);
@@ -32,6 +38,14 @@ class EscapeParser {
   }
 
   void _process() {
+    // A CSI or string the last write ended inside goes on from where it
+    // stopped.
+    if (_csi.open) {
+      _readCsi();
+    } else if (_string != 0) {
+      _readString();
+    }
+
     while (_queue.isNotEmpty) {
       tokenBegin = _queue.totalConsumed;
       final char = _queue.consume();
@@ -50,10 +64,14 @@ class EscapeParser {
 
   void _processChar(int char) {
     if (char > _sbcHandlers.maxIndex) {
+      // A control character past the table is drawn, but is no character
+      // tmux would repeat.
+      _canRepeat = char >= Ascii.space;
       handler.writeChar(char);
       return;
     }
 
+    _canRepeat = false;
     final sbcHandler = _sbcHandlers[char];
     if (sbcHandler == null) {
       handler.unkownEscape(char);
@@ -72,10 +90,21 @@ class EscapeParser {
     final escapeHandler = _escHandlers[escapeChar];
 
     if (escapeHandler == null) {
+      // A lone ST, and RIS where this copy does not run it, are sequences
+      // tmux knows.
+      if (escapeChar == Ascii.backslash || escapeChar == Ascii.c) {
+        _canRepeat = false;
+      }
       handler.unkownEscape(escapeChar);
       return true;
     }
 
+    // A CSI or a charset is known to tmux only at its end, and forgets there.
+    if (escapeChar != Ascii.openBracket &&
+        escapeChar != Ascii.openParentheses &&
+        escapeChar != Ascii.closeParentheses) {
+      _canRepeat = false;
+    }
     return escapeHandler();
   }
 
@@ -100,8 +129,7 @@ class EscapeParser {
     'E'.charCode: _escHandleNextLine,
     'H'.charCode: _escHandleTabSet,
     'M'.charCode: _escHandleReverseIndex,
-    'P'.charCode:
-        _escHandleStringSequence, // DCS (incl. Sixel, tmux passthrough)
+    'P'.charCode: _escHandleDcs, // DCS (incl. Sixel, tmux passthrough)
     '_'.charCode: _escHandleStringSequence, // APC
     '^'.charCode: _escHandleStringSequence, // PM
     'X'.charCode: _escHandleStringSequence, // SOS
@@ -126,22 +154,150 @@ class EscapeParser {
   /// used to paint `tmux;]11;?` into the pane: `ESC P` was an unknown escape, then
   /// `tmux;` printed, then the body's doubled `ESC ESC` was eaten as another
   /// unknown escape, then `]11;?` printed too.
-  bool _escHandleStringSequence() => _consumeStringSequence();
-
-  /// Consumes a string sequence's body. Only `ESC \` (ST) ends it: tmux DOUBLES
-  /// every ESC inside its body, so stopping at the first one would hand the rest
-  /// back to the text path — the very bug this exists to close. BEL does not end
-  /// it either, because an inner OSC's own BEL sits in the middle of that body.
   ///
-  /// Returns false when the queue runs dry so the parser rolls back and waits for
-  /// the rest, the same contract [_consumeOsc] keeps — a sequence can straddle
-  /// two chunks of pty output.
-  bool _consumeStringSequence() {
-    while (true) {
-      if (_queue.isEmpty) return false;
-      if (_queue.consume() != Ascii.ESC) continue;
-      if (_queue.isEmpty) return false;
-      if (_queue.consume() == Ascii.backslash) return true;
+  /// One thing in them is for us: a request to copy (OSC 52) that a program
+  /// wrapped for tmux, as Codex sends it. See [_readWrapped].
+  bool _escHandleStringSequence() {
+    _string = Ascii.P;
+    _stringEsc = false;
+    _wrapped = -1;
+    _readString();
+    return true;
+  }
+
+  bool _escHandleDcs() {
+    _string = Ascii.P;
+    _stringEsc = false;
+    _wrapped = 0;
+    _readString();
+    return true;
+  }
+
+  /// The string sequence being read: `]` for an OSC, `P` for a DCS, APC, PM
+  /// or SOS, 0 for none.
+  var _string = 0;
+
+  /// How much of [_wrappedCopy] the DCS being read has begun with, all of it
+  /// while its copy request is read, one more once that has ended, and -1 for
+  /// a string that is no copy request.
+  var _wrapped = -1;
+
+  /// Whether the string's last byte read was an ESC, which may begin its ST.
+  var _stringEsc = false;
+
+  /// Reads the string sequence [_string] began up to its end. A write that
+  /// ends first leaves it open, and the next write goes on from there: each
+  /// write costs only its own bytes. A DCS, APC, PM or SOS keeps nothing, as
+  /// none is drawn, but for a wrapped copy request; that and an OSC keep at
+  /// most [_oscMaxBytes].
+  ///
+  /// Only `ESC \` (ST) ends a DCS, APC, PM or SOS: tmux DOUBLES every ESC
+  /// inside its body, so stopping at the first one would hand the rest back to
+  /// the text path. BEL does not end it either, because an inner OSC's own BEL
+  /// sits in the middle of that body. An OSC ends at BEL or at any ESC, and is
+  /// run whole only at BEL or ST.
+  void _readString() {
+    final isOsc = _string == Ascii.closeBracket;
+
+    while (_queue.isNotEmpty) {
+      final char = _queue.consume();
+
+      if (_stringEsc) {
+        _stringEsc = false;
+        if (isOsc) {
+          if (char == Ascii.backslash) _osc.add(_oscParam.toString());
+          return _endString();
+        }
+        if (char == Ascii.backslash) return _endString();
+        // A doubled ESC is one ESC of the wrapped text; any other is none.
+        if (char != Ascii.ESC) {
+          _wrapped = -1;
+        } else if (_wrapped >= 0) {
+          _readWrapped(char);
+        }
+        continue;
+      }
+
+      if (char == Ascii.ESC) {
+        _stringEsc = true;
+        continue;
+      }
+
+      if (!isOsc) {
+        if (_wrapped >= 0) _readWrapped(char);
+        continue;
+      }
+
+      if (char == Ascii.BEL) {
+        _osc.add(_oscParam.toString());
+        return _endString();
+      }
+      _keepOsc(char);
+    }
+  }
+
+  /// Adds [char] to the OSC being read.
+  void _keepOsc(int char) {
+    // Counted as tmux counts them, in UTF-8 bytes; past the limit nothing
+    // more is kept, and the OSC is dropped at its end.
+    _oscBytes += char < 0x80
+        ? 1
+        : char < 0x800
+            ? 2
+            : char < 0x10000
+                ? 3
+                : 4;
+    if (_oscBytes > _oscMaxBytes) return;
+
+    if (char == Ascii.semicolon) {
+      _osc.add(_oscParam.toString());
+      _oscParam.clear();
+    } else {
+      _oscParam.writeCharCode(char);
+    }
+  }
+
+  /// Reads [char] of a DCS, its ESC no longer doubled: a copy request wrapped
+  /// for tmux is `tmux;`, the OSC 52 up to its BEL or ST, and nothing more.
+  void _readWrapped(int char) {
+    if (_wrapped < _wrappedCopy.length) {
+      if (char != _wrappedCopy.codeUnitAt(_wrapped)) {
+        _wrapped = -1;
+      } else if (++_wrapped == _wrappedCopy.length) {
+        _osc
+          ..clear()
+          ..add('52');
+        _oscParam.clear();
+        _oscBytes = '52;'.length;
+        _wrappedEsc = false;
+      }
+      return;
+    }
+    final ends = _wrappedEsc ? char == Ascii.backslash : char == Ascii.BEL;
+    if (_wrapped > _wrappedCopy.length || (_wrappedEsc && !ends)) {
+      _wrapped = -1;
+    } else if (ends) {
+      _osc.add(_oscParam.toString());
+      _wrapped++;
+    } else if (char == Ascii.ESC) {
+      _wrappedEsc = true;
+    } else {
+      _keepOsc(char);
+    }
+  }
+
+  /// Whether the wrapped request's last character read was an ESC, which only
+  /// its ST has.
+  var _wrappedEsc = false;
+
+  void _endString() {
+    final isOsc = _string == Ascii.closeBracket;
+    _string = 0;
+    if (_oscBytes > _oscMaxBytes) return;
+    if (isOsc) {
+      _runOsc();
+    } else if (_wrapped > _wrappedCopy.length) {
+      handler.unknownOSC(_osc[0], _osc.sublist(1), wrapped: true);
     }
   }
 
@@ -204,6 +360,8 @@ class EscapeParser {
   bool _escHandleDesignateCharset0() {
     if (_queue.isEmpty) return false;
     int name = _queue.consume();
+    // tmux knows only the line-drawing set and ASCII.
+    if (name == Ascii.num0 || name == Ascii.B) _canRepeat = false;
     handler.designateCharset(0, name);
     return true;
   }
@@ -211,6 +369,8 @@ class EscapeParser {
   bool _escHandleDesignateCharset1() {
     if (_queue.isEmpty) return false;
     int name = _queue.consume();
+    // tmux knows only the line-drawing set and ASCII.
+    if (name == Ascii.num0 || name == Ascii.B) _canRepeat = false;
     handler.designateCharset(1, name);
     return true;
   }
@@ -232,81 +392,131 @@ class EscapeParser {
   }
 
   bool _escHandleCSI() {
-    final consumed = _consumeCsi();
-    if (!consumed) return false;
-
-    final csiHandler = _csiHandlers[_csi.finalByte];
-
-    if (csiHandler == null) {
-      handler.unknownCSI(_csi.finalByte);
-    } else {
-      csiHandler();
-    }
-
+    _csi.begin();
+    _readCsi();
     return true;
   }
 
-  /// The last parsed [_Csi]. This is a mutable singletion by design to reduce
-  /// object allocations.
-  final _csi = _Csi(finalByte: 0, params: []);
+  /// The CSI being read, or the last one read. This is a mutable singleton by
+  /// design to reduce object allocations.
+  final _csi = _Csi();
 
-  /// Parse a CSI from the head of the queue. Return false if the CSI isn't
-  /// complete. After a CSI is successfully parsed, [_csi] is updated.
-  bool _consumeCsi() {
-    if (_queue.isEmpty) {
-      return false;
-    }
+  /// Reads the CSI that `ESC [` began up to its final byte, and runs it. A
+  /// write that ends first leaves it [_Csi.open], and the next write goes on
+  /// from there: an unfinished command is never read twice, so each write
+  /// costs only its own bytes however long the command grows.
+  void _readCsi() {
+    final csi = _csi;
+    var number = csi.number;
+    var digits = csi.digits;
+    var paramBytes = csi.paramBytes;
+    var atStart = csi.atStart;
 
-    _csi.params.clear();
-
-    // test whether the csi is a `CSI ? Ps ...` or `CSI Ps ...`
-    final prefix = _queue.peek();
-    if (prefix >= Ascii.colon && prefix <= Ascii.questionMark) {
-      _csi.prefix = prefix;
-      _queue.consume();
-    } else {
-      _csi.prefix = null;
-    }
-
-    var param = 0;
-    var hasParam = false;
-    while (true) {
-      // The sequence isn't completed, just ignore it.
-      if (_queue.isEmpty) {
-        return false;
-      }
-
+    while (_queue.isNotEmpty) {
       final char = _queue.consume();
 
-      if (char == Ascii.semicolon) {
-        if (hasParam) {
-          _csi.params.add(param);
+      // Digits, `:` and `;` are the parameter bytes tmux counts.
+      if (char >= Ascii.num0 && char <= Ascii.semicolon) {
+        atStart = false;
+        if (paramBytes == _csiMaxParamBytes) {
+          csi.dropped = true;
+          continue;
         }
-        param = 0;
-        continue;
-      }
-
-      if (char >= Ascii.num0 && char <= Ascii.num9) {
-        hasParam = true;
-        param *= 10;
-        param += char - Ascii.num0;
-        continue;
-      }
-
-      if (char > Ascii.NULL && char < Ascii.num0) {
-        // intermediates.add(char);
+        paramBytes++;
+        if (char <= Ascii.num9) {
+          // Past the largest number it stops growing, so it cannot overflow
+          // and still reads as too large.
+          if (number <= _csiMaxNumber) number = number * 10 + char - Ascii.num0;
+          digits = true;
+        } else {
+          if (char == Ascii.colon) {
+            csi.addPart(number, digits);
+          } else {
+            csi.addParam(number, digits);
+          }
+          number = 0;
+          digits = false;
+        }
         continue;
       }
 
       if (char >= Ascii.atSign && char <= Ascii.tilde) {
-        if (hasParam) {
-          _csi.params.add(param);
-        }
+        if (paramBytes > 0) csi.addParam(number, digits);
+        csi.finalByte = char;
+        csi.open = false;
+        _runCsi();
+        return;
+      }
 
-        _csi.finalByte = char;
-        return true;
+      // Private markers are `<` to `?` in first place; a byte from space to
+      // `/` is an intermediate. Anything else (a control character, a late
+      // marker) is skipped.
+      if (atStart && char >= Ascii.lessThan && char <= Ascii.questionMark) {
+        csi.prefix = char;
+      } else if (char >= Ascii.space && char < Ascii.num0) {
+        csi.intermediate = csi.intermediate == 0 ? char : -1;
+      }
+      atStart = false;
+    }
+
+    csi
+      ..open = true
+      ..number = number
+      ..digits = digits
+      ..paramBytes = paramBytes
+      ..atStart = atStart;
+  }
+
+  void _runCsi() {
+    final csi = _csi;
+    // tmux drops a command past its limits.
+    if (csi.dropped) return;
+
+    // It reads no number from a parameter split by `:`, and a command whose
+    // handler reads one does nothing; one that reads only numbers before it
+    // runs.
+    if (csi.colons == 0 || csi.colons & _csiReads(csi.finalByte) == 0) {
+      final csiHandler = _csiHandlers[csi.finalByte];
+
+      if (csiHandler == null) {
+        handler.unknownCSI(csi.finalByte);
+      } else {
+        csiHandler();
       }
     }
+
+    if (_tmuxKnowsCsi(csi)) _canRepeat = false;
+  }
+
+  /// AUTONOMOUS PATCH (#5817): the final bytes of the CSIs tmux 3.7 knows
+  /// with no marker or intermediate byte. A table, as it is read after every
+  /// CSI.
+  final _tmuxPlainCsi = List<bool>.generate(
+    128,
+    (byte) => '@ABCDEFGHJKLMPSTXZ`bcdfghlmnrstu'.codeUnits.contains(byte),
+  );
+
+  /// Whether tmux 3.7 knows [csi]. One it knows, even one that does nothing,
+  /// makes it forget the character REP repeats; one it does not know changes
+  /// nothing.
+  bool _tmuxKnowsCsi(_Csi csi) {
+    final finalByte = csi.finalByte;
+    return switch ((csi.prefix ?? 0) << 8 | csi.intermediate) {
+      0 => _tmuxPlainCsi[finalByte],
+      const (Ascii.questionMark << 8) => finalByte == Ascii.S ||
+          finalByte == Ascii.h ||
+          finalByte == Ascii.l ||
+          finalByte == Ascii.n,
+      const (Ascii.greaterThan << 8) => finalByte == Ascii.c ||
+          finalByte == Ascii.m ||
+          finalByte == Ascii.n ||
+          finalByte == Ascii.q,
+      Ascii.dollarSign ||
+      const (Ascii.questionMark << 8 | Ascii.dollarSign) =>
+        finalByte == Ascii.p,
+      Ascii.space => finalByte == Ascii.q,
+      _ => false,
+    };
   }
 
   late final _csiHandlers = FastLookupTable<_CsiHandler>({
@@ -339,6 +549,7 @@ class EscapeParser {
     'T'.codeUnitAt(0): _csiHandleScrollDown,
     'X'.codeUnitAt(0): _csiHandleEraseCharacters,
     '@'.codeUnitAt(0): _csiHandleInsertBlankCharacters,
+    '`'.codeUnitAt(0): _csiHandleCursorHorizontalAbsolute,
   });
 
   /// `ESC [ Ps a` Cursor Horizontal Position Relative (HPR)
@@ -356,6 +567,8 @@ class EscapeParser {
   ///
   /// https://terminalguide.namepad.de/seq/csi_sb/
   void _csiHandleRepeatPreviousCharacter() {
+    if (!_canRepeat) return;
+
     var amount = 1;
 
     if (_csi.params.isNotEmpty) {
@@ -397,13 +610,11 @@ class EscapeParser {
   ///
   /// https://terminalguide.namepad.de/seq/csi_sf/
   void _csiHandleCursorPosition() {
-    var row = 1;
-    var col = 1;
-
-    if (_csi.params.length == 2) {
-      row = _csi.params[0];
-      col = _csi.params[1];
-    }
+    // Either number may be left out, and `ESC[nH` (row n) is common: a
+    // missing one is 1, as in tmux and every VT terminal.
+    final params = _csi.params;
+    final row = params.isNotEmpty ? params[0] : 1;
+    final col = params.length > 1 ? params[1] : 1;
 
     handler.setCursor(col - 1, row - 1);
   }
@@ -414,7 +625,7 @@ class EscapeParser {
   void _csiHandelClearTabStop() {
     var cmd = 0;
 
-    if (_csi.params.length == 1) {
+    if (_csi.params.isNotEmpty) {
       cmd = _csi.params[0];
     }
 
@@ -435,13 +646,14 @@ class EscapeParser {
 
     final isDecModes = _csi.prefix == Ascii.questionMark;
 
-    if (isDecModes) {
-      for (var mode in _csi.params) {
-        _setDecMode(mode, isEnabled);
-      }
-    } else {
-      for (var mode in _csi.params) {
-        _setMode(mode, isEnabled);
+    final params = _csi.params;
+    for (var i = 0; i < params.length; i++) {
+      // tmux skips a mode split by `:` and sets the others.
+      if (_csi.isColon(i)) continue;
+      if (isDecModes) {
+        _setDecMode(params[i], isEnabled);
+      } else {
+        _setMode(params[i], isEnabled);
       }
     }
   }
@@ -465,7 +677,11 @@ class EscapeParser {
 
     // This is a workaround for a bug in the analyzer.
     // ignore: dead_code
-    for (var i = 0; i < _csi.params.length; i++) {
+    for (var i = 0; i < params.length; i++) {
+      if (_csi.isColon(i)) {
+        _sgrColon(params[i]);
+        continue;
+      }
       final param = params[i];
       switch (param) {
         case 0:
@@ -551,21 +767,7 @@ class EscapeParser {
           handler.setForegroundColor16(NamedColor.white);
           continue;
         case 38:
-          final mode = params[i + 1];
-          switch (mode) {
-            case 2:
-              final r = params[i + 2];
-              final g = params[i + 3];
-              final b = params[i + 4];
-              handler.setForegroundColorRgb(r, g, b);
-              i += 4;
-              break;
-            case 5:
-              final index = params[i + 2];
-              handler.setForegroundColor256(index);
-              i += 2;
-              break;
-          }
+          i = _sgrColor(38, i + 1);
           continue;
         case 39:
           handler.resetForeground();
@@ -596,24 +798,13 @@ class EscapeParser {
           handler.setBackgroundColor16(NamedColor.white);
           continue;
         case 48:
-          final mode = params[i + 1];
-          switch (mode) {
-            case 2:
-              final r = params[i + 2];
-              final g = params[i + 3];
-              final b = params[i + 4];
-              handler.setBackgroundColorRgb(r, g, b);
-              i += 4;
-              break;
-            case 5:
-              final index = params[i + 2];
-              handler.setBackgroundColor256(index);
-              i += 2;
-              break;
-          }
+          i = _sgrColor(48, i + 1);
           continue;
         case 49:
           handler.resetBackground();
+          continue;
+        case 58:
+          i = _sgrColor(58, i + 1);
           continue;
 
         case 90:
@@ -673,6 +864,91 @@ class EscapeParser {
     }
   }
 
+  /// A colour parameter as tmux reads it: -1 when absent, empty or split by
+  /// `:`.
+  int _sgrArg(int index) {
+    final csi = _csi;
+    if (index >= csi.params.length ||
+        csi.isMissing(index) ||
+        csi.isColon(index)) {
+      return -1;
+    }
+    return csi.params[index];
+  }
+
+  /// SGR 38, 48 or 58 ([kind]) with its colour in the parameters from [at],
+  /// read as tmux 3.7 reads it. Returns the index of the last one used.
+  ///
+  /// A colour cut short is never read past: `5` with no index from 0 to 255
+  /// resets the colour, and `2` without three values up to 255 uses only the
+  /// `2`, so what follows is read as styles of its own.
+  int _sgrColor(int kind, int at) {
+    switch (_sgrArg(at)) {
+      case 5:
+        _sgrColor256(kind, _sgrArg(at + 1));
+        return at + 1;
+      case 2:
+        final r = _sgrArg(at + 1), g = _sgrArg(at + 2), b = _sgrArg(at + 3);
+        if (_sgrColorRgb(kind, r, g, b)) return at + 3;
+    }
+    return at;
+  }
+
+  /// The underline colour (58) is not drawn, but its numbers are read.
+  void _sgrColor256(int kind, int index) {
+    final valid = index >= 0 && index <= 255;
+    if (kind == 38) {
+      valid ? handler.setForegroundColor256(index) : handler.resetForeground();
+    } else if (kind == 48) {
+      valid ? handler.setBackgroundColor256(index) : handler.resetBackground();
+    }
+  }
+
+  bool _sgrColorRgb(int kind, int r, int g, int b) {
+    if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) return false;
+    if (kind == 38) {
+      handler.setForegroundColorRgb(r, g, b);
+    } else if (kind == 48) {
+      handler.setBackgroundColorRgb(r, g, b);
+    }
+    return true;
+  }
+
+  /// An SGR parameter split by `:`, its parts at [at] in [_Csi.parts], read
+  /// as tmux 3.7 reads it: `4:n` is an underline style, drawn as the one
+  /// underline there is, and `4:0` turns it off; `38`, `48` or `58` take a
+  /// colour as `5:n`, `2:r:g:b` or `2:space:r:g:b`. Anything else, or more
+  /// than seven parts, is ignored.
+  void _sgrColon(int at) {
+    final parts = _csi.parts;
+    final count = parts[at];
+    if (count > 7) return;
+    for (var i = 1; i <= count; i++) {
+      if (parts[at + i] > _csiMaxNumber) return;
+    }
+    // A `:` makes at least two parts.
+    final kind = parts[at + 1];
+    final mode = parts[at + 2];
+    if (kind == 4) {
+      if (count != 2) return;
+      if (mode == 0) {
+        handler.unsetCursorUnderline();
+      } else if (mode >= 1 && mode <= 5) {
+        handler.setCursorUnderline();
+      }
+      return;
+    }
+    if (kind != 38 && kind != 48 && kind != 58) return;
+    if (mode == 5) {
+      if (count >= 3) _sgrColor256(kind, parts[at + 3]);
+    } else if (mode == 2) {
+      final r = at + (count == 5 ? 3 : 4);
+      if (count >= r - at + 2) {
+        _sgrColorRgb(kind, parts[r], parts[r + 1], parts[r + 2]);
+      }
+    }
+  }
+
   /// `ESC [ Ps n` Device Status Report [Dispatch] (DSR)
   ///
   /// https://terminalguide.namepad.de/seq/csi_sn/
@@ -691,20 +967,17 @@ class EscapeParser {
   ///
   /// https://terminalguide.namepad.de/seq/csi_sr/
   void _csiHandleSetMargins() {
-    var top = 1;
-    int? bottom;
+    // A marker or intermediate byte makes it another command (`ESC[?2004r`
+    // restores modes); tmux ignores it here.
+    if (_csi.prefix != null || _csi.intermediate != 0) return;
 
-    if (_csi.params.length > 2) return;
+    // tmux reads a bottom of 0 as 1 (so `ESC[3;0r` is ignored) and an empty
+    // one as the last row. Both arrive as 0; the common empty form wins.
+    final params = _csi.params;
+    final top = params.isNotEmpty && params[0] > 0 ? params[0] : 1;
+    final bottom = params.length > 1 && params[1] > 0 ? params[1] : null;
 
-    if (_csi.params.isNotEmpty) {
-      top = _csi.params[0];
-
-      if (_csi.params.length == 2) {
-        bottom = _csi.params[1] - 1;
-      }
-    }
-
-    handler.setMargins(top - 1, bottom);
+    handler.setMargins(top - 1, bottom == null ? null : bottom - 1);
   }
 
   /// `ESC [ Ps t` Window operations [DISPATCH]
@@ -726,15 +999,10 @@ class EscapeParser {
       case 5: // Raise Terminal Window
       case 6: // Lower Terminal Window
       case 7: // Refresh/Redraw Terminal Window
-        return;
+      // AUTONOMOUS PATCH (#5817): ignored, as tmux 3.7 ignores it. The screen
+      // is the size of its view; a size a program asks for could be any
+      // number, up to two billion rows.
       case 8: // Set Terminal Window Size (in characters)
-        // This CSI contains 2 more parameters: width and height.
-        if (_csi.params.length != 3) {
-          return;
-        }
-        final rows = _csi.params[1];
-        final cols = _csi.params[2];
-        handler.resize(cols, rows);
         return;
       // Window handling is currently no in the scope of the package.
       case 9: // Maximize Terminal Window
@@ -864,7 +1132,7 @@ class EscapeParser {
   void _csiHandleEraseDisplay() {
     var cmd = 0;
 
-    if (_csi.params.length == 1) {
+    if (_csi.params.isNotEmpty) {
       cmd = _csi.params[0];
     }
 
@@ -886,7 +1154,7 @@ class EscapeParser {
   void _csiHandleEraseLine() {
     var cmd = 0;
 
-    if (_csi.params.length == 1) {
+    if (_csi.params.isNotEmpty) {
       cmd = _csi.params[0];
     }
 
@@ -908,6 +1176,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.insertLines(amount);
@@ -921,6 +1190,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.deleteLines(amount);
@@ -934,6 +1204,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.deleteChars(amount);
@@ -947,6 +1218,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.scrollUp(amount);
@@ -960,6 +1232,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.scrollDown(amount);
@@ -973,6 +1246,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.eraseChars(amount);
@@ -990,6 +1264,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.insertBlankChars(amount);
@@ -1098,16 +1373,21 @@ class EscapeParser {
     }
   }
 
-  /// Parse a OSC sequence from the queue. Returns true if a sequence was
-  /// found and handled.
+  /// `ESC ]` OSC: read by [_readString], then run by [_runOsc].
   bool _escHandleOSC() {
-    final consumed = _consumeOsc();
-    if (!consumed) {
-      return false;
-    }
+    _osc.clear();
+    _oscParam.clear();
+    _oscBytes = 0;
+    _string = Ascii.closeBracket;
+    _stringEsc = false;
+    _readString();
+    return true;
+  }
 
+  /// Runs the OSC read into [_osc].
+  void _runOsc() {
     if (_osc.isEmpty) {
-      return true;
+      return;
     }
 
     // Common OSCs
@@ -1119,84 +1399,163 @@ class EscapeParser {
         case '0':
           handler.setTitle(pt);
           handler.setIconName(pt);
-          return true;
+          return;
         case '1':
           handler.setIconName(pt);
-          return true;
+          return;
         case '2':
           handler.setTitle(pt);
-          return true;
+          return;
         case '8':
           // OSC 8 ; params ; URI — the URI is the rest, semicolons included.
           final uri = _osc.length > 2 ? _osc.sublist(2).join(';') : '';
           handler.setHyperlink(uri.isEmpty ? null : uri);
-          return true;
+          return;
       }
     }
 
     // Private extensions
     handler.unknownOSC(_osc[0], _osc.sublist(1));
 
-    return true;
+    return;
   }
 
+  /// The OSC's parameters, split at `;`, and the one being read.
   final _osc = <String>[];
+  final _oscParam = StringBuffer();
 
-  bool _consumeOsc() {
-    _osc.clear();
-    final param = StringBuffer();
-
-    while (true) {
-      if (_queue.isEmpty) {
-        return false;
-      }
-
-      final char = _queue.consume();
-
-      // OSC terminates with BEL
-      if (char == Ascii.BEL) {
-        _osc.add(param.toString());
-        return true;
-      }
-
-      /// OSC terminates with ST
-      if (char == Ascii.ESC) {
-        if (_queue.isEmpty) {
-          return false;
-        }
-
-        if (_queue.consume() == Ascii.backslash) {
-          _osc.add(param.toString());
-        }
-
-        return true;
-      }
-
-      /// Parse next parameter
-      if (char == Ascii.semicolon) {
-        _osc.add(param.toString());
-        param.clear();
-        continue;
-      }
-
-      param.writeCharCode(char);
-    }
-  }
+  /// The UTF-8 bytes of the OSC read so far.
+  var _oscBytes = 0;
 }
 
+// A CSI command's size limits are tmux 3.7's, so a pane draws what the same
+// bytes draw in tmux, and no command, however long, is kept or read twice.
+// Past one, the command is read to its final byte and does nothing: a colour
+// or move in it is not applied, and the text after it draws as it would have
+// without it.
+
+/// The longest run of parameter bytes (digits, `:` and `;`) tmux 3.7 reads:
+/// its buffer is 64 bytes with the NUL.
+const _csiMaxParamBytes = 63;
+
+/// The most parameters tmux 3.7 reads: it has 24 slots and drops a command
+/// that fills them all.
+const _csiMaxParams = 23;
+
+/// The largest number tmux 3.7 reads (INT_MAX); a larger one drops the
+/// command, or, within a parameter split by `:`, that parameter.
+const _csiMaxNumber = 0x7fffffff;
+
+/// The parameters a CSI command's handler reads, one bit each: the first for
+/// most commands, the first two for a cursor position (`H`, `f`) or a scroll
+/// region (`r`), the first three for a window command (`t`). None for SGR and
+/// the modes, which skip a parameter split by `:` one by one.
+int _csiReads(int finalByte) => switch (finalByte) {
+      Ascii.m || Ascii.h || Ascii.l => 0,
+      Ascii.H || Ascii.f || Ascii.r => 0x3,
+      Ascii.t => 0x7,
+      _ => 0x1,
+    };
+
+/// The longest OSC body tmux 3.7 keeps, in UTF-8 bytes after `ESC ]`: its
+/// input-buffer-size is 1048576 bytes with the NUL. A longer OSC is read to
+/// its end and does nothing (a title it sets stays as it was, and the text
+/// after it draws); only this much of it is ever held.
+const _oscMaxBytes = 1048575;
+
+/// How a DCS that wraps a copy request for tmux begins, its ESC no longer
+/// doubled.
+const _wrappedCopy = 'tmux;\x1b]52;';
+
 class _Csi {
-  _Csi({
-    required this.params,
-    required this.finalByte,
-    // required this.intermediates,
-  });
+  /// Whether the last write ended inside this command: the next write goes on
+  /// reading it.
+  bool open = false;
 
   int? prefix;
 
-  List<int> params;
+  /// The byte from space to `/` that came between the numbers, 0 for none
+  /// and -1 for more than one.
+  int intermediate = 0;
 
-  int finalByte;
-  // final List<int> intermediates;
+  /// One number per `;`-separated parameter. An empty one is 0, with its bit
+  /// set in [missing]; one split by `:` has its bit set in [colons] and holds
+  /// the index of its parts in [parts].
+  final params = <int>[];
+
+  int missing = 0;
+
+  int colons = 0;
+
+  /// Each parameter split by `:`: its part count, then its parts, -1 for an
+  /// empty one. Bounded, as the parameter bytes are.
+  final parts = <int>[];
+
+  /// Past one of tmux's limits: the command is read to its end and dropped.
+  bool dropped = false;
+
+  int finalByte = 0;
+
+  // Where the reading stopped when a write ended inside the command.
+  int number = 0;
+  bool digits = false;
+  int paramBytes = 0;
+  bool atStart = true;
+
+  /// The index in [parts] of the parameter being read, or -1 while it has no
+  /// `:`.
+  int _partsAt = -1;
+
+  void begin() {
+    prefix = null;
+    intermediate = 0;
+    params.clear();
+    missing = 0;
+    colons = 0;
+    parts.clear();
+    dropped = false;
+    number = 0;
+    digits = false;
+    paramBytes = 0;
+    atStart = true;
+    _partsAt = -1;
+  }
+
+  bool isMissing(int index) => (missing >> index) & 1 != 0;
+
+  bool isColon(int index) => (colons >> index) & 1 != 0;
+
+  void addPart(int value, bool hasDigits) {
+    if (_partsAt < 0) {
+      _partsAt = parts.length;
+      parts.add(0);
+    }
+    parts.add(hasDigits ? value : -1);
+  }
+
+  // Runs for every parameter of every CSI, so it is inlined.
+  @pragma('vm:prefer-inline')
+  void addParam(int value, bool hasDigits) {
+    final index = params.length;
+    if (index == _csiMaxParams) {
+      dropped = true;
+      return;
+    }
+    if (_partsAt >= 0) {
+      addPart(value, hasDigits);
+      parts[_partsAt] = parts.length - _partsAt - 1;
+      colons |= 1 << index;
+      params.add(_partsAt);
+      _partsAt = -1;
+      return;
+    }
+    if (!hasDigits) {
+      missing |= 1 << index;
+    } else if (value > _csiMaxNumber) {
+      dropped = true;
+    }
+    params.add(value);
+  }
 
   @override
   String toString() {

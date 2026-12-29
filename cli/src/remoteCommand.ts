@@ -263,7 +263,7 @@ export function remoteFailureLine(error: unknown, machine: RemoteMachineChoice):
       case 'NO_PEER_LINK': return `${machine.label} is not linked to this computer yet. Run: harness link connect ${machine.machineId}`
       case 'DAEMON_UNREACHABLE': return 'The Harness daemon is not answering. Run `harness start` and try again.'
       case 'MACHINE_UNAVAILABLE': return `${machine.label} cannot be reached right now (${error.message}).`
-      case 'NOT_A_HARNESS_PANE': return 'This shell is not one of the app\'s terminal tiles, so there is no tile to switch. Run `harness remote` inside a Harness terminal.'
+      case 'NOT_A_HARNESS_PANE': return 'This shell is not one of the app\'s terminal tiles, so there is no tile to switch. Run `harness remote` inside a Tim terminal tile.'
       case 'TIMEOUT': return `${machine.label} did not answer in time (${error.message}).`
       default: return `${error.code}${error.message && error.message !== error.code ? `: ${error.message}` : ''}`
     }
@@ -288,7 +288,7 @@ async function linkNow(deps: RemoteCommandDeps, choice: RemoteMachineChoice): Pr
 export async function remoteCommand(deps: RemoteCommandDeps): Promise<number> {
   const { tmuxPane, output, error } = deps
   if (!tmuxPane || !HANDOFF_PANE_RE.test(tmuxPane)) {
-    error('`harness remote` runs inside a Harness terminal tile (New Harness ▸ Terminal).')
+    error('`harness remote` runs inside a Tim terminal tile (New Harness ▸ Terminal).')
     error('Open one and run it there.')
     return 1
   }
@@ -331,7 +331,7 @@ export async function remoteCommand(deps: RemoteCommandDeps): Promise<number> {
   try {
     const { windows } = await handoffTerminal(deps, deps.localMachineId, { tmuxPane, machineId: choice.machineId, agentId })
     if (windows === 0) {
-      output.write(`  ✓ Terminal opened on ${choice.label}. No Harness window is open here to switch this tile — find it in the app's agent list.\n`)
+      output.write(`  ✓ Terminal opened on ${choice.label}. No Tim window is open here to switch this tile — find it in the app's agent list.\n`)
       return 0
     }
     output.write(`  ✓ Terminal opened on ${choice.label}. Switching this tile…\n`)

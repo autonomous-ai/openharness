@@ -37,40 +37,47 @@ afterEach(() => {
 })
 
 describe('the stored Notifications mode', () => {
-  it('full with no file', () => {
-    expect(new NotifyModeStore(join(aFolder(), NOTIFY_MODE_FILE)).get()).toBe('full')
+  it('Needs you with no file', () => {
+    expect(new NotifyModeStore(join(aFolder(), NOTIFY_MODE_FILE)).get()).toBe('you')
+  })
+
+  // A choice saved before Needs you became the default keeps its All.
+  it('a saved full stays full', () => {
+    const file = join(aFolder(), NOTIFY_MODE_FILE)
+    writeFileSync(file, '{"mode":"full"}\n')
+    expect(new NotifyModeStore(file).get()).toBe('full')
   })
 
   it('a mode set is read by the next store', () => {
     const folder = aFolder()
     const file = join(folder, NOTIFY_MODE_FILE)
     const store = new NotifyModeStore(file)
-    expect(store.set('you')).toBeUndefined()
-    expect(store.get()).toBe('you')
-    expect(readFileSync(file, 'utf8')).toBe('{"mode":"you"}\n')
+    expect(store.set('full')).toBeUndefined()
+    expect(store.get()).toBe('full')
+    expect(readFileSync(file, 'utf8')).toBe('{"mode":"full"}\n')
     expect(statSync(file).mode & 0o777).toBe(0o600)
-    expect(new NotifyModeStore(file).get()).toBe('you')
+    expect(new NotifyModeStore(file).get()).toBe('full')
     expect(readdirSync(folder)).toEqual([NOTIFY_MODE_FILE])
   })
 
   it('the same mode again writes nothing', () => {
     const file = join(aFolder(), NOTIFY_MODE_FILE)
     const store = new NotifyModeStore(file)
-    store.set('you')
+    store.set('full')
     const before = statSync(file).ino
-    expect(store.set('you')).toBeUndefined()
+    expect(store.set('full')).toBeUndefined()
     expect(statSync(file).ino).toBe(before)
   })
 
-  it('anything else reads as full', () => {
-    // The last is a valid `you` padded past 1 KiB: only the size makes it full.
-    for (const text of ['{not json', '{"mode":"loud"}', '["you"]', `{"mode":"you"}${' '.repeat(2048)}`]) {
+  it('anything else reads as Needs you', () => {
+    // The last is a valid `full` padded past 1 KiB: only the size makes it Needs you.
+    for (const text of ['{not json', '{"mode":"loud"}', '["full"]', `{"mode":"full"}${' '.repeat(2048)}`]) {
       const file = join(aFolder(), NOTIFY_MODE_FILE)
       writeFileSync(file, text)
       const store = new NotifyModeStore(file)
-      expect(store.get()).toBe('full')
-      expect(store.set('you')).toBeUndefined()
-      expect(readFileSync(file, 'utf8')).toBe('{"mode":"you"}\n')
+      expect(store.get()).toBe('you')
+      expect(store.set('full')).toBeUndefined()
+      expect(readFileSync(file, 'utf8')).toBe('{"mode":"full"}\n')
     }
   })
 
@@ -80,14 +87,14 @@ describe('the stored Notifications mode', () => {
     const file = join(folder, NOTIFY_MODE_FILE)
     mkdirSync(file)
     const store = new NotifyModeStore(file)
-    expect(store.set('you')).toBe('EISDIR')
-    expect(store.get()).toBe('full')
+    expect(store.set('full')).toBe('EISDIR')
+    expect(store.get()).toBe('you')
     expect(readdirSync(folder)).toEqual([NOTIFY_MODE_FILE])
   })
 
   it('the save goes through a temporary file of its own renamed onto the target', () => {
     const file = join(aFolder(), NOTIFY_MODE_FILE)
-    new NotifyModeStore(file).set('you')
+    new NotifyModeStore(file).set('full')
     const renames = fsCalls.filter(({ call, to }) => call === 'rename' && to === file)
     expect(renames).toHaveLength(1)
     // Made new and exclusive: never a file another writer or a planted link holds.
@@ -100,9 +107,9 @@ describe('the stored Notifications mode', () => {
   it('a file at the old temporary name is left alone', () => {
     const file = join(aFolder(), NOTIFY_MODE_FILE)
     writeFileSync(`${file}.${process.pid}.tmp`, 'another writer\'s')
-    expect(new NotifyModeStore(file).set('you')).toBeUndefined()
+    expect(new NotifyModeStore(file).set('full')).toBeUndefined()
     expect(readFileSync(`${file}.${process.pid}.tmp`, 'utf8')).toBe('another writer\'s')
-    expect(readFileSync(file, 'utf8')).toBe('{"mode":"you"}\n')
+    expect(readFileSync(file, 'utf8')).toBe('{"mode":"full"}\n')
   })
 
   it('isNotifyMode takes full and you only', () => {

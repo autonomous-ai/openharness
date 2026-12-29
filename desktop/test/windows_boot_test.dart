@@ -100,11 +100,13 @@ void main() {
       );
     });
 
-    test('says Harness, by Autonomous, in its version resource', () {
+    // Task Manager and the taskbar read the app's name, Tim; the file keeps
+    // harness-desktop.exe until the install moves (#5407).
+    test('says Tim, by Autonomous, in its version resource', () {
       final rc = File('windows/runner/Runner.rc').readAsStringSync();
       for (final value in [
-        r'VALUE "FileDescription", "Harness" "\0"',
-        r'VALUE "ProductName", "Harness" "\0"',
+        r'VALUE "FileDescription", "Tim" "\0"',
+        r'VALUE "ProductName", "Tim" "\0"',
         r'VALUE "CompanyName", "Autonomous" "\0"',
         r'VALUE "InternalName", "harness-desktop" "\0"',
         r'VALUE "OriginalFilename", "harness-desktop.exe" "\0"',

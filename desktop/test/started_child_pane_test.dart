@@ -32,7 +32,7 @@ class _Machine extends WsConn {
         onStatus: (_) {},
       );
 
-  List<Map<String, dynamic>> listed = [_agent('a0', name: 'lead')];
+  List<Map<String, dynamic>> listedAgents = [_agent('a0', name: 'lead')];
 
   @override
   Future<void> waitUntilReady({required Duration timeout}) async {}
@@ -45,7 +45,7 @@ class _Machine extends WsConn {
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) async => type == 'agents_list' ? {'agents': listed} : {};
+  }) async => type == 'agents_list' ? {'agents': listedAgents} : {};
 }
 
 Map<String, dynamic> _agent(
@@ -79,7 +79,7 @@ void main() {
     final machine = _Machine();
     final app = createApp(connectionForTest: (_) => machine, connected: true);
     addTearDown(app.dispose);
-    machine.listed = [
+    machine.listedAgents = [
       _agent('a0', name: 'lead'),
       _agent('a1', name: 'notes'),
       _agent('a2', name: 'elsewhere'),
@@ -134,7 +134,7 @@ void main() {
       // The first load failed; pushes alone made the list, and the safety-net
       // read finds nothing to change.
       final lead = _agent('a0', name: 'lead', createdAt: DateTime.now());
-      machine.listed = [lead];
+      machine.listedAgents = [lead];
       app.stateOf('m')!.agents = [];
       await _push(app, lead);
       await app.syncAgentsIfChangedForTest('m');
@@ -152,7 +152,10 @@ void main() {
       addTearDown(app.dispose);
       await app.reloadMachineData('m');
       await app.addAgentToSwarm('m', 'a0');
-      machine.listed = [...machine.listed, _agent('kid', parent: 'a0')];
+      machine.listedAgents = [
+        ...machine.listedAgents,
+        _agent('kid', parent: 'a0'),
+      ];
       await app.reloadMachineData('m');
       expect(_agents(app.activeSwarm), ['a0', 'kid']);
     },
@@ -167,7 +170,10 @@ void main() {
           ..panes.add(TerminalPane(id: 1, machineId: 'm', agentId: 'a0')),
       ], 'work');
       final machine = _Machine()
-        ..listed = [_agent('a0', name: 'lead'), _agent('kid', parent: 'a0')];
+        ..listedAgents = [
+          _agent('a0', name: 'lead'),
+          _agent('kid', parent: 'a0'),
+        ];
       final app = createApp(store: storage, connectionForTest: (_) => machine);
       addTearDown(app.dispose);
       await app.restorePaneLayoutForTest();
@@ -193,7 +199,10 @@ void main() {
     await app.closePane(app.paneOfAgent('m', 'kid')!.id);
     expect(_agents(app.activeSwarm), ['a0']);
     await _push(app, _agent('kid', name: 'renamed', parent: 'a0'));
-    machine.listed = [...machine.listed, _agent('kid', parent: 'a0')];
+    machine.listedAgents = [
+      ...machine.listedAgents,
+      _agent('kid', parent: 'a0'),
+    ];
     await app.reloadMachineData('m');
     // Stopped and started again, it is still the one the person closed.
     await app.handleMachineEventForTest('m', {
@@ -254,12 +263,15 @@ void main() {
       machineId: 'm',
       child: agent,
       now: now,
-      maxPanes: 2,
+      room: (tab) => 2 - tab.panes.length,
     );
 
     // Not a tab for harnesses, nor a full one: the next that shows it.
     expect(place([store, full, work], child())?.tab, same(work));
     expect(place([store, full, work], child())?.parent.id, 4);
+    // Only a full one shows it: that one, so the window can say it is full.
+    expect(place([store, full], child())?.tab, same(full));
+    expect(place([store, full], child())?.parent.id, 2);
     // The same agent id on another machine is another harness.
     expect(place([elsewhere], child()), isNull);
     expect(place([work], child(parent: null)), isNull);

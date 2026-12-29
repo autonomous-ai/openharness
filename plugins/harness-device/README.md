@@ -37,8 +37,9 @@ for the daemon (its process check up to 3 s, then 1 s for the post).
 ## Codex
 
 The same folder is a Codex plugin too (`.codex-plugin/plugin.json`, Codex 0.172.0 or later). Its hooks are in
-`hooks/codex.json`: `PermissionRequest`, on every tool, and `PreToolUse`, on `request_user_input`. Both run
-`harness device codex asked` (off Windows through `hooks/codex-asked`), which tells the daemon and decides nothing.
+`hooks/codex.json`: `PermissionRequest`, on every tool, `PreToolUse`, on `request_user_input`, and `PostToolUse`, on
+`request_user_input_async`. All three run `harness device codex asked` (off Windows through `hooks/codex-asked`), which
+tells the daemon and decides nothing.
 Claude Code's `hooks/hooks.json` and its mod stay Claude Code's.
 
 Codex runs these hooks before its own automatic review, and their input does not say whether the person is asked. So
@@ -46,11 +47,14 @@ the command reads the turn's setting from the session's rollout (`transcript_pat
 its end, at most 16 MiB, the `turn_context` line of the hook's turn, and of it only `approvals_reviewer` and
 `collaboration_mode.mode`. It reads only a regular file inside the session's Codex home. A permission ask is told when
 the reviewer is `user`, a question when the mode is `plan`. Anything else, a file it may not read, or no such line
-within the bound tells nothing. Nothing of the rollout is kept or sent.
+within the bound tells nothing. Nothing of the rollout is kept or sent. A question Codex queues and keeps working past
+(`request_user_input_async`) is told in any mode, with no rollout read, once its response says Codex accepted it. Its
+row stays until the turn ends, and comes back once an ask over it is answered: a question queued after it in that turn
+keeps the first's row and rings nothing more.
 
 The dial's line: for `Bash`, the command's first line; for `apply_patch`, the first file it adds, updates or deletes;
-for `request_user_input`, its first question; for any other tool, the tool's name. In a Harness pane, Harness hears the
-wait itself, and this one is dropped.
+for `request_user_input`, its first question; for `request_user_input_async`, its first question's title; for any
+other tool, the tool's name. In a Harness pane, Harness hears the wait itself, and this one is dropped.
 
 On Windows Codex runs these hooks before its dialog shows, so on a busy machine the dialog can open up to about 4 s
 later while `asked` waits for the daemon (see above).
@@ -66,7 +70,7 @@ Missed on purpose:
 - An organization's managed requirements for automatic review (`requirements.toml`): the command does not read them and
   goes by the turn's own setting.
 - A `request_user_input` Codex refuses with no form (questions that do not parse, none, or one without options): it
-  rings nothing.
+  rings nothing. Nor does a `request_user_input_async` Codex did not accept, or whose questions lack a title or options.
 - The same ask again: Codex checks a "don't ask again this session" approval after the hook has run, so the dial rings
   only the first ask of a session for the same tool and line, until the session ends. After a plain "Yes", the very
   same command asked again in that session is not rung again. After the Harness devices process restarts, a command
@@ -78,10 +82,21 @@ Missed on purpose:
 
 ## At session start
 
-When a session starts, resumes, is cleared or compacts, the plugin adds this one line to its context:
+When a session starts, resumes, is cleared or compacts, the plugin adds one line to its context. Claude Code's:
 
-> The person has a Harness dial. Before you end a turn that leaves them something to decide, answer or do, load the
-> dial skill and follow it. Not for finished work or progress.
+> The person has a Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load
+> the dial skill and follow it. Not for finished work or progress.
+
+Codex's, as its eval measured it with its skill, `ring-the-dial-when-you-need-the-person`:
+
+> The person has a Harness dial; the skill ring-the-dial-when-you-need-the-person says how to use it. A turn that ends
+> leaving them something to decide, answer or do, in any task, code or not, and also when the need turned up mid-work,
+> runs once: harness device notify "<the ask first, then why>" --suggest "<your pick>" --waiting (or --proceeding when
+> you go on with your pick). Finished work, progress and what the task already settles ring nothing. Anyone near the
+> dial can read the line, so it never holds a secret, a token or file content.
+
+Each line names its skill: a Codex home that holds Harness's skill as `dial` alone, such as one whose skills folder is
+Claude Code's too, gets Claude Code's line, which names that skill.
 
 In Claude Code it comes from the `SessionStart` hook in `hooks/hooks.json` (`hooks/start`), in Codex from the one in
 `hooks/codex.json` (`hooks/codex-start`), which Harness trusts as the plugin's other hooks. Each runs
@@ -99,8 +114,9 @@ turn's last answer and whether the stop already continues one. For Codex it also
 rollout, only a regular file inside the session's Codex home, to know a headless run.
 
 Not on Windows in this release: there the CLI writes both hooks files without the `Stop` entry, for Claude Code and
-Codex. The engine waits for the hook at every turn end, and on a Windows 11 ARM64 VM it added 0.7-1.5 s to each, most
-of it PowerShell starting and Node loading the CLI. It comes back with a faster start.
+Codex (Claude Code's `StopFailure` entry stays, below). The engine waits for the hook at every turn end, and on a
+Windows 11 ARM64 VM it added 0.7-1.5 s to each, most of it PowerShell starting and Node loading the CLI. It comes back
+with a faster start.
 
 It tells the devices nothing, and the turn ends as it would without Harness, for a headless run (`claude -p`,
 `codex exec`, Codex run as another agent's MCP tool), a session in Harness's data folder (Harness's own one-shots), or
@@ -110,20 +126,20 @@ asks. The answer asks when its last 400 characters hold a question mark (`?` or 
 continue one. Once a session has reported, the devices wait for its report, at most 6 s, before the dial hears its
 turn is done. A session's first stop does not wait.
 
-The devices say yes only when all five hold:
+The devices say yes only when all four hold:
 
 - a dial is attached;
 - the dial skill is on (the hook checks it);
 - the agent rang no notice in this turn: a notice rung in an earlier turn does not count, and another session's
   message to it starts no new turn;
-- the person is not with that agent;
 - the turn is not one the dial's Clarify started (Claude Code alone). That turn is the agent asking its question again,
   so nothing in it rings: `harness device notify` there answers `not needed`, exits 0, writes nothing on stderr and
   gives no id.
 
-On a yes, the hook stops the turn's end and gives the agent this reason:
+On a yes, the hook stops the turn's end and gives the agent this text, as the Stop hook's additional context in Claude
+Code and as a block's reason in Codex, whose Stop hook takes no additional context:
 
-> Your answer asks the person something, and they are not at this session. If the task cannot go on without them, run harness device notify now, as the dial skill says, and end your turn. If nothing is needed from them, end your turn.
+> Harness: if your question needs the person, ring their dial with harness device notify, then end your turn. If not, just end your turn.
 
 The agent decides. It is stopped once: no second yes for that agent until the person's next prompt to it (another
 session's message does not count), it leaves, or 10 minutes pass. The devices hold the turn's end while it goes on:
@@ -131,8 +147,24 @@ until its next stop, or 10 s with no activity, at most 120 s. The hook waits at 
 answer is a no. On Windows those 300 ms start once the hook has found the devices' process in the process table, which
 can take up to 3 s.
 
-What the person sees: one more round of the agent, and in Claude Code a "Stop hook feedback" line with the reason.
+What the person sees: one more round of the agent, and in Claude Code a plain "Stop hook says:" line with the text,
+not the problem line Claude Code shows for a block.
 `harness device claude disable` and `harness device codex disable` take it away.
+
+### A quota stop
+
+Claude Code's hook also runs on `StopFailure`, a turn ended by an API error (`hooks/hooks.json`, the same command;
+Claude Code ignores what it prints). On it and on `Stop`, with the same checks as above, a last message that is a
+usage-quota stop (`You've hit your weekly limit · resets Dec 17 at 3:50pm (UTC)`: it starts with the quota sentence and
+is at most 400 characters) is reported to the devices first, so the dial shows a Needs you row for the agent. The
+report holds the engine, the session's id, the limit's kind, a model's name for a model's own limit, and the reset as a
+time, nothing else: never the message. A `StopFailure` then ends, with no nudge; a `Stop` goes on as above. An API
+error that is not a quota stop, and an answer that only quotes the sentence, report nothing. The devices read a Codex
+pane's quota stop from its failed-turn card, so Codex's hook reports none.
+
+On Windows the `StopFailure` entry stays: it runs only on an API error. An install made before gets it at the first
+dial pass after the CLI update, which writes the plugin's folder again in place; a session already running keeps the
+hooks it loaded. `harness device claude disable` takes it away with the rest.
 
 ## Measured hook times
 
@@ -152,7 +184,8 @@ What the person sees: one more round of the agent, and in Claude Code a "Stop ho
   server and tool), the first question for a form, fixed words for a plan approval, whose plan never leaves the hook.
   The rest stays in the hook. The mod sends only the session's id.
 - It adds no other text to a session than that one line and, on a yes at a turn's end, that reason.
-- It never logs, keeps or sends the answer: the hook reads its last characters and tells the devices one bit.
+- It never logs, keeps or sends the answer: the hook reads its last characters and tells the devices one bit, and of a
+  quota stop only its kind, model and reset.
 
 ## Install and remove
 

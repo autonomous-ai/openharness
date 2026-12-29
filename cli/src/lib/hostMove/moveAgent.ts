@@ -181,7 +181,7 @@ type Bounded<T> = { done: true; value: T } | { done: false; reason: string }
 
 /** [work], or why it did not finish within [ms]: thrown, or still running. A step that overruns is abandoned, not
  *  stopped; what it may still do later is undone by the steps after it (the new pane is closed). */
-async function bounded<T>(work: () => Promise<T>, ms: number, what: string): Promise<Bounded<T>> {
+export async function bounded<T>(work: () => Promise<T>, ms: number, what: string): Promise<Bounded<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race<Bounded<T>>([

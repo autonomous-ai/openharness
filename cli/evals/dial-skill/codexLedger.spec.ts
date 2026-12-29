@@ -11,10 +11,14 @@ import { supersede } from './lib/flow-rows.js'
 const AT = '2026-11-30T10:00:00.000Z'
 const PROBE: ExecLine = { kind: 'probe', case: null, rep: null, turn: 1, condition: 'crowd', at: AT }
 const execLine = (id: string, rep = 0, turn: 1 | 2 = 1): ExecLine => ({ kind: 'case', case: id, rep, turn, condition: 'crowd', at: AT })
+/** A line of a run once more after a rejected login (run-eval.mjs). */
+const retryLine = (id: string, rep = 0, turn: 1 | 2 = 1): ExecLine => ({ ...execLine(id, rep, turn), login_retry: true })
 const text = (...lines: ExecLine[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join('')
 const row = (prompt_id: string, rep = 0) => ({ prompt_id, rep, meta: { scenario: 'vpn-host' } })
 /** A row as lib/flow-rows.ts leaves it: the last of errors.jsonl then. */
 const superseded = (prompt_id: string, rep = 0) => supersede([row(prompt_id, rep)], [], 'vpn-host').errors[0]!
+/** An error row of a failure_class, as the runner writes one when a case's run ends in it. */
+const failed = (failure_class: string, prompt_id: string, rep = 0) => ({ ...row(prompt_id, rep), failure_class })
 
 const dirs: string[] = []
 /** What a test started as a process of its own. It ends with the test, however that comes. */
@@ -113,6 +117,29 @@ describe('Ledger', () => {
     expect(() => ledger.take(execLine('a.codex'))).toThrow(/cap/)
   })
 
+  it('keeps room beyond the cap for a run once more after a rejected login: a tenth of the cap, rounded up, and two at least', () => {
+    expect([1, 3, 20, 21, 50, 101].map((cap) => onFile(0, cap).ledger.room)).toEqual([2, 2, 2, 3, 5, 11])
+  })
+
+  it('counts a run once more after a rejected login in that room alone, and no other run there', () => {
+    const { ledger, held } = onFile(20, 20)
+    expect([ledger.mayStart(1), ledger.mayStart(2, true), ledger.mayStart(3, true)]).toEqual([false, true, false])
+    expect(() => ledger.take(execLine('a.codex'))).toThrow(/cap/)
+    ledger.take(retryLine('a.codex'))
+    ledger.take(retryLine('a.codex', 0, 2))
+    expect([ledger.used, ledger.retried, ledger.mayStart(1, true)]).toEqual([20, 2, false])
+    expect(() => ledger.take(retryLine('b.codex'))).toThrow('exec cap: no Codex run is left')
+    // Each line says which it is, so the next pass counts the same.
+    expect([held(), usedExecs([held()])]).toEqual([text(retryLine('a.codex'), retryLine('a.codex', 0, 2)), 0])
+  })
+
+  it('a run once more takes nothing of what the cap holds for the cases still to run', () => {
+    const { ledger } = onFile(20, 22)
+    ledger.take(retryLine('a.codex'))
+    ledger.take(retryLine('a.codex', 0, 2))
+    expect([ledger.used, ledger.retried, ledger.mayStart(2)]).toEqual([20, 2, true])
+  })
+
   it('throws where another runner took the last run as this one did, and its line stays: that is what each of them counts', () => {
     const { open, file, other, held } = onFile(21, 22)
     const ledger = open((line) => {
@@ -176,6 +203,10 @@ describe('usedExecs', () => {
     expect(usedExecs([text(PROBE, execLine('a.codex')), '', text(execLine('b.codex'), execLine('b.codex', 0, 2), execLine('c.codex'))])).toBe(5)
   })
 
+  it('counts no line of a run once more after a rejected login: that one is in the room beyond the cap', () => {
+    expect(usedExecs([text(PROBE, execLine('a.codex'), retryLine('a.codex'), retryLine('a.codex', 0, 2))])).toBe(2)
+  })
+
   it('counts nothing where nothing was written', () => {
     expect(usedExecs([])).toBe(0)
     expect(usedExecs(['', '\n', '\n\n'])).toBe(0)
@@ -204,6 +235,41 @@ describe('doneCases', () => {
     expect([...doneCases([], [gone, row('a.codex.crowd')], true)]).toEqual([])
     expect([...doneCases([], [row('a.codex.crowd'), gone], false)], 'the run before it failed').toEqual([])
     expect([...doneCases([], [gone, row('a.codex.crowd'), gone], false)]).toEqual([])
+  })
+
+  it('a case cut by another Codex runs again, until it has another row or error row', () => {
+    const cut = failed('other_codex', 'a.codex.crowd')
+    for (const rerunFailed of [false, true]) {
+      expect([...doneCases([], [cut], rerunFailed)]).toEqual([])
+      expect([...doneCases([row('a.codex.crowd')], [cut], rerunFailed)]).toEqual(['a.codex.crowd\x000'])
+    }
+    expect([...doneCases([], [cut, failed('timeout', 'a.codex.crowd')], false)], 'the run after it failed').toEqual(['a.codex.crowd\x000'])
+    expect([...doneCases([], [failed('timeout', 'a.codex.crowd'), cut], false)], 'the run before it failed').toEqual([])
+  })
+
+  // A rejected login is the login's, not the case's: another Codex on it may have refreshed it (run-eval.mjs).
+  it('a case whose login was rejected runs again, until it has another row or error row', () => {
+    const rejected = failed('login_rejected', 'a.codex.crowd')
+    for (const rerunFailed of [false, true]) {
+      expect([...doneCases([], [rejected], rerunFailed)]).toEqual([])
+      expect([...doneCases([row('a.codex.crowd')], [rejected], rerunFailed)]).toEqual(['a.codex.crowd\x000'])
+    }
+    expect([...doneCases([], [rejected, failed('timeout', 'a.codex.crowd')], false)], 'the run after it failed').toEqual(['a.codex.crowd\x000'])
+  })
+
+  // A new .auth-* beside the shared login is the login's, not the case's: its pass paused there (lib/codexExec.ts).
+  it('a case whose run met a new .auth-* beside the login runs again, until it has another row or error row', () => {
+    const temp = failed('auth_temp', 'a.codex.crowd')
+    for (const rerunFailed of [false, true]) {
+      expect([...doneCases([], [temp], rerunFailed)]).toEqual([])
+      expect([...doneCases([row('a.codex.crowd')], [temp], rerunFailed)]).toEqual(['a.codex.crowd\x000'])
+    }
+    expect([...doneCases([], [temp, failed('timeout', 'a.codex.crowd')], false)], 'the run after it failed').toEqual(['a.codex.crowd\x000'])
+  })
+
+  it('a case that failed otherwise stays done', () => {
+    expect([...doneCases([], [failed('timeout', 'a.codex.crowd')], false)]).toEqual(['a.codex.crowd\x000'])
+    expect([...doneCases([], [failed('timeout', 'a.codex.crowd')], true)]).toEqual([])
   })
 
   it('a row that names no case is no case', () => {
@@ -251,6 +317,27 @@ describe('diedCases', () => {
       expect(diedCases(twoTurns + again, [], [gone, row('a.codex.crowd')])).toEqual([])
     }
     expect(diedCases(twoTurns + text(execLine('a.codex.crowd', 1)), [], [gone]), 'another rep').toEqual([{ id: 'a.codex.crowd', rep: 1 }])
+  })
+
+  it('a case cut by another Codex is none that died: its error row tells how that run ended', () => {
+    const cut = failed('other_codex', 'a.codex.crowd')
+    const twoTurns = text(execLine('a.codex.crowd'), execLine('a.codex.crowd', 0, 2))
+    for (const execs of ['', text(execLine('a.codex.crowd')), twoTurns]) expect(diedCases(execs, [], [cut])).toEqual([])
+    // Its runner died in the run after it: told once, as after a superseded one.
+    expect(diedCases(twoTurns + text(execLine('a.codex.crowd')), [], [cut])).toEqual([{ id: 'a.codex.crowd', rep: 0 }])
+  })
+
+  it('a runner that died in the run after a rejected login is told: the case runs once more after one', () => {
+    const rejected = failed('login_rejected', 'a.codex.crowd')
+    expect(diedCases(text(execLine('a.codex.crowd')), [], [rejected])).toEqual([])
+    expect(diedCases(text(execLine('a.codex.crowd'), execLine('a.codex.crowd')), [], [rejected])).toEqual([{ id: 'a.codex.crowd', rep: 0 }])
+  })
+
+  it('an error row of a run that never started tells no run: a runner that died in the run after it is told', () => {
+    const before = { ...failed('other_codex', 'a.codex.crowd'), unstarted: true }
+    expect(diedCases('', [], [before])).toEqual([])
+    expect(diedCases(text(execLine('a.codex.crowd')), [], [before])).toEqual([{ id: 'a.codex.crowd', rep: 0 }])
+    expect(diedCases(text(execLine('a.codex.crowd')), [], [before, failed('other_codex', 'a.codex.crowd')]), 'cut as it ran').toEqual([])
   })
 
   it('reads past lines that name no case: torn, not JSON, not a line of the ledger', () => {

@@ -81,11 +81,9 @@ void main() {
     expect(find.text('My iPhone added (this device)'), findsOneWidget);
     expect(find.text('New'), findsOneWidget);
     expect(find.byKey(const Key('device-history-incomplete')), findsNothing);
-    final top = tester.getTopLeft(
-      find.byKey(const ValueKey('device-history-5')),
-    );
+    final top = tester.getTopLeft(find.text('iPad added'));
     final bottom = tester.getTopLeft(
-      find.byKey(const ValueKey('device-history-1')),
+      find.text('My iPhone added (this device)'),
     );
     expect(top.dy, lessThan(bottom.dy));
   });
@@ -115,6 +113,67 @@ void main() {
     );
     expect(find.text('Older history needs a connection.'), findsOneWidget);
   });
+
+  for (final (signer, what, flagged, active, opened) in [
+    ('a known one', 'a new one', true, true, 'iPad'),
+    ('a new one', 'a new one', true, true, 'My Mac'),
+    ('a known one', 'a new one that is gone', true, false, 'My Mac'),
+    ('a new one', 'a known one', false, true, 'My Mac'),
+  ]) {
+    testWidgets(
+      'a red removal signed by $signer, told by $what: Review opens $opened',
+      (tester) async {
+        final macPub = pubOf(3);
+        app.rows = [
+          ...app.rows,
+          row(member(macPub, label: 'My Mac', addedAt: at), pending: true),
+        ];
+        final removal = historyRow(
+          4,
+          'removed',
+          gonePub,
+          label: 'Pixel',
+          active: false,
+          by: DevLogHistoryBy(pub: macPub, label: 'My Mac', fingerprint: ''),
+          toldBy: DevLogToldBy(
+            pub: ipadPub,
+            label: 'iPad',
+            fingerprint: '',
+            flagged: flagged,
+          ),
+        );
+        app.history = DeviceLogHistory(
+          rows: [
+            removal,
+            historyRow(
+              3,
+              'added',
+              macPub,
+              label: 'My Mac',
+              pending: signer == 'a new one',
+            ),
+            historyRow(2, 'added', ipadPub, label: 'iPad', active: active),
+          ],
+          complete: true,
+          red: {removal},
+        );
+        await pump(tester);
+        expect(
+          find.text('Pixel removed by My Mac, told by iPad'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Review'));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(DeviceDetailPage),
+            matching: find.text(opened),
+          ),
+          findsWidgets,
+        );
+      },
+    );
+  }
 
   testWidgets('no rows: No history yet.', (tester) async {
     await pump(tester);
@@ -155,7 +214,7 @@ void main() {
     await tester.pumpAndSettle();
     final page = tester.widget<DeviceDetailPage>(find.byType(DeviceDetailPage));
     expect(page.row.member.pub, ipadPub);
-    expect(page.isNew, isTrue);
+    expect(page.row.pending, isTrue);
   });
 
   testWidgets('offline and empty: only "Older history needs a connection", '

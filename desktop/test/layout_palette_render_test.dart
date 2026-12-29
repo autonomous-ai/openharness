@@ -9,6 +9,7 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/widgets/layout_palette.dart';
@@ -18,7 +19,8 @@ import 'support/real_fonts.dart';
 void main() {
   setUpAll(loadRealFonts);
   for (final (count, scale) in [
-    for (final count in [2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 32, 64]) (count, 1.0),
+    for (final count in [2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 20, 21, 64, 128])
+      (count, 1.0),
     (5, 2.0),
   ]) {
     testWidgets(
@@ -78,7 +80,17 @@ void main() {
           });
         }
         expect(tester.takeException(), isNull);
-        final choices = PanePreset.forCount(count);
+        final choices = PanePreset.paletteFor(count);
+        // Past 20 tiles (#5612) the palette is two cards: Main left, then List.
+        if (count > deskMaxArrangedTiles) {
+          expect(choices, [PanePreset.mainAndGrid, PanePreset.list]);
+        }
+        expect(
+          tester
+              .widgetList<LayoutChoiceCard>(find.byType(LayoutChoiceCard))
+              .map((card) => card.preset),
+          choices,
+        );
         Rect card(PanePreset preset) => tester.getRect(
           find.ancestor(
             of: find.text(preset.label),

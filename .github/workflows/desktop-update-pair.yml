@@ -1,0 +1,197 @@
+name: Desktop update pair
+# Which N-1 a run proved, in its record.
+run-name: Desktop update pair from ${{ inputs.old_tag || 'the newest release' }}
+
+# By hand (Actions -> Desktop update pair -> Run workflow): proves on macOS, Windows and Linux that an installed Tim
+# updates to this branch's Tim in place. Each job builds two unsigned releases, N-1 from a release tag and N from this
+# branch, serves a manifest that offers N on Tim's tim-* keys from 127.0.0.1, installs N-1 as a person has it, has
+# N-1's own updater install N, and checks what the person has then. desktop/scripts/update-pair/README.md has what each
+# job checks and why. It holds no secret and writes nothing anywhere but its runner and its logs artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      old_tag:
+        description: 'N-1, a desktop release tag, v1.4.77_desktop or newer (the first Tim); empty: the newest one this branch contains'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-update-pair-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # release-desktop.yml's FLUTTER_VERSION, the one toolchain pin for desktop artifacts. Bump both together.
+  FLUTTER_VERSION: '3.47.2'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      old_sha: ${{ steps.plan.outputs.old_sha }}
+    steps:
+      # Every commit and tag, no file contents but pair.py's.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout: /desktop/scripts/update-pair/pair.py
+          sparse-checkout-cone-mode: false
+      - id: plan
+        env:
+          OLD_TAG: ${{ inputs.old_tag }}
+        run: |
+          set -euo pipefail
+          tag="${OLD_TAG:-$(git tag --merged HEAD --list 'v*_desktop' --sort=-v:refname | sed -n 1p)}"
+          python3 -I desktop/scripts/update-pair/pair.py versions "$tag"
+          sha="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}")" || { echo "::error::no tag $tag"; exit 1; }
+          # N-1 is a release this commit grew from, never an unrelated tag: the update people get is from there.
+          git merge-base --is-ancestor "$sha" HEAD || { echo "::error::$tag is not a release this commit contains"; exit 1; }
+          { echo "tag=$tag"; echo "old_sha=$sha"; } >> "$GITHUB_OUTPUT"
+          echo "N-1 is $tag ($sha); N is $GITHUB_SHA"
+
+  macos:
+    needs: plan
+    # Xcode is on GitHub's macOS runners; release-desktop.yml builds on this one.
+    runs-on: macos-26
+    # Two release builds (about 15 min each) and the run.
+    timeout-minutes: 90
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.old_sha }}
+          path: update-pair-old
+          persist-credentials: false
+      - uses: ./.github/actions/desktop-flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - name: Build N-1 and N
+        run: bash desktop/scripts/update-pair/macos.sh build update-pair-old "$TAG" "$RUNNER_TEMP/update-pair"
+      - name: Install N-1, update it, check Tim
+        run: bash desktop/scripts/update-pair/macos.sh run update-pair-old "$RUNNER_TEMP/update-pair"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-pair-macos
+          path: ${{ runner.temp }}/update-pair/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  linux:
+    needs: plan
+    # release-desktop.yml's build-linux runner: N-1 and N are built and run where a release builds them.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.old_sha }}
+          path: update-pair-old
+          persist-credentials: false
+      # release-desktop.yml's build toolchain, then what the run needs: a display, xauth for xvfb-run, a session bus,
+      # Mesa's software GL for the app, and FUSE 3's fusermount3 for the AppImage runtime, where the image lacks it.
+      - name: Install the Linux desktop toolchain and a display
+        run: |
+          packages=(clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev liblzma-dev libstdc++-12-dev
+            xvfb xauth dbus-x11 libgl1-mesa-dri libegl1 libgles2)
+          command -v fusermount3 >/dev/null || packages+=(fuse3)
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh "${packages[@]}"
+      - uses: ./.github/actions/desktop-flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      # release-desktop.yml's pinned appimagetool, by the sha256 GitHub lists for 1.9.1. Bump both together.
+      - name: Download appimagetool
+        env:
+          APPIMAGETOOL_VERSION: '1.9.1'
+          APPIMAGETOOL_SHA256: 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'
+        run: |
+          set -euo pipefail
+          url="https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
+          curl -fL "$url" -o "$RUNNER_TEMP/appimagetool"
+          echo "$APPIMAGETOOL_SHA256  $RUNNER_TEMP/appimagetool" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+      # sign-desktop-linux.sh's one tool, pinned by its sha256.
+      - name: Install minisign
+        run: bash device-app/scripts/release-setup.sh minisign
+      - name: Build N-1 and N
+        run: bash desktop/scripts/update-pair/linux.sh build update-pair-old "$TAG" "$RUNNER_TEMP/update-pair"
+      - name: Install N-1, update it, check Tim
+        run: bash desktop/scripts/update-pair/linux.sh run update-pair-old "$RUNNER_TEMP/update-pair"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-pair-linux
+          path: ${{ runner.temp }}/update-pair/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  windows:
+    needs: plan
+    runs-on: windows-latest
+    # Two launchers and two app builds, then the run.
+    timeout-minutes: 90
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.old_sha }}
+          path: update-pair-old
+          persist-credentials: false
+      # A clone of the pinned tag, as windows-desktop.yml installs it.
+      - name: Install Flutter ${{ env.FLUTTER_VERSION }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          git clone --depth 1 --branch "$env:FLUTTER_VERSION" https://github.com/flutter/flutter.git flutter
+          if ($LASTEXITCODE -ne 0) { throw "Flutter clone failed ($LASTEXITCODE)" }
+          "$env:RUNNER_TEMP\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Check the Flutter pin
+        run: |
+          flutter config --no-analytics
+          $version = flutter --version --machine | ConvertFrom-Json
+          if ($version.frameworkVersion -ne $env:FLUTTER_VERSION) { throw "Flutter is $($version.frameworkVersion), not $env:FLUTTER_VERSION" }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Each launcher is its checkout's pty/src/desktop, the Windows-only Rust that installs and starts Tim.
+      - name: Build N-1 and N
+        run: |
+          & pwsh -NoProfile -File desktop/scripts/update-pair/windows.ps1 -Step build -Old update-pair-old -Tag $env:TAG -Out "$env:RUNNER_TEMP\update-pair"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install N-1, update it, check Tim
+        run: |
+          & pwsh -NoProfile -File desktop/scripts/update-pair/windows.ps1 -Step run -Old update-pair-old -Out "$env:RUNNER_TEMP\update-pair"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-pair-windows
+          path: ${{ runner.temp }}\update-pair\logs\
+          if-no-files-found: warn
+          retention-days: 7

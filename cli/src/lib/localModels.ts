@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile, readdir, stat, mkdir, statfs, symlink, lstat, readlink } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
 import { basename, dirname, join } from 'node:path'
-import { GridFleetRpc, type GridFleetResult } from './gridFleetRpc.js'
+import { GRID_INTERRUPTED, GridFleetRpc, type GridFleetResult } from './gridFleetRpc.js'
 import { gridCredentialsPath } from './gridCredentials.js'
 import { binaryOnPath } from './binaryOnPath.js'
 import { processExists } from './processLiveness.js'
@@ -409,6 +409,8 @@ export class LocalModels {
     this.home = dirname(gridCredentialsPath(this.processEnv))
     const rpc = new GridFleetRpc(this.processEnv)
     this.run = options.run ?? ((args, output, timeout = 30_000, signal) => {
+      // A Stop while the download's stage was saved aborted before this call: its 'abort' will not fire again.
+      if (signal?.aborted) return Promise.resolve({ ok: false, code: 124, stdout: '', stderr: '', error: GRID_INTERRUPTED })
       const id = randomUUID()
       signal?.addEventListener('abort', () => rpc.cancel('local-models', id), { once: true })
       return rpc.run('local-models', id, { args, timeoutMs: timeout, thinking: false }, output, 4 * 1024 * 1024)

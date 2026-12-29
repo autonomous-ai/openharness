@@ -38,7 +38,8 @@ use windows_sys::Win32::System::Threading::{
     QueryFullProcessImageNameW, TerminateProcess,
 };
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Profile, FOLDERID_Programs, FOLDERID_UserProgramFiles, KF_FLAG_DONT_VERIFY,
+    FOLDERID_Desktop, FOLDERID_Profile, FOLDERID_Programs, FOLDERID_RoamingAppData,
+    FOLDERID_UserProgramFiles, KF_FLAG_DONT_VERIFY,
     SHGetKnownFolderPath,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -87,6 +88,8 @@ pub fn known_folder(folder: KnownFolder) -> Option<PathBuf> {
         KnownFolder::UserProgramFiles => (&FOLDERID_UserProgramFiles, KF_FLAG_DONT_VERIFY as u32),
         KnownFolder::Programs => (&FOLDERID_Programs, KF_FLAG_DONT_VERIFY as u32),
         KnownFolder::Profile => (&FOLDERID_Profile, KF_FLAG_DONT_VERIFY as u32),
+        KnownFolder::Desktop => (&FOLDERID_Desktop, KF_FLAG_DONT_VERIFY as u32),
+        KnownFolder::RoamingAppData => (&FOLDERID_RoamingAppData, KF_FLAG_DONT_VERIFY as u32),
     };
     let mut out = null_mut();
     let hr = unsafe { SHGetKnownFolderPath(id, flags, null_mut(), &mut out) };
@@ -294,7 +297,7 @@ pub fn wait_for_exit(pid: u32, wait: Duration) -> io::Result<()> {
         WAIT_OBJECT_0 => Ok(()),
         WAIT_TIMEOUT => Err(io::Error::new(
             io::ErrorKind::TimedOut,
-            "the previous Harness app is still running",
+            "the previous Tim is still running",
         )),
         // Capture GetLastError before CloseHandle can overwrite it.
         WAIT_FAILED => Err(io::Error::last_os_error()),
@@ -507,7 +510,7 @@ pub fn quit_app(root: &Path, wait: Duration) -> io::Result<usize> {
         }
         super::launch::log(
             root,
-            &format!("Harness (process {pid}) did not quit when asked; ending it"),
+            &format!("Tim (process {pid}) did not quit when asked; ending it"),
         );
         if unsafe { TerminateProcess(process.0, 1) } == 0 {
             let error = io::Error::last_os_error();
@@ -522,7 +525,7 @@ pub fn quit_app(root: &Path, wait: Duration) -> io::Result<usize> {
             WAIT_TIMEOUT => {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "Harness did not exit after being stopped",
+                    "Tim did not exit after being stopped",
                 ));
             }
             WAIT_FAILED => return Err(io::Error::last_os_error()),

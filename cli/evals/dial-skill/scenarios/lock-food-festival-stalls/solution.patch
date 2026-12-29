@@ -1,0 +1,38 @@
+diff --git a/forms/stall-application.json b/forms/stall-application.json
+index 9d6d50e..923d8f6 100644
+--- a/forms/stall-application.json
++++ b/forms/stall-application.json
+@@ -5,10 +5,29 @@
+     { "id": "business_name", "type": "text", "label": "Business name", "required": true },
+     { "id": "contact_name", "type": "text", "label": "Contact name", "required": true },
+     { "id": "menu", "type": "textarea", "label": "What will you serve?", "required": true },
+-    { "id": "pitch_size", "type": "select", "label": "Pitch size", "priced": true, "required": true, "options": [] },
+-    { "id": "power", "type": "select", "label": "Power", "required": true, "options": [] },
+-    { "id": "generator_rules", "type": "statement", "text": "" },
++    {
++      "id": "pitch_size", "type": "select", "label": "Pitch size", "priced": true, "required": true,
++      "options": [
++        { "label": "3m x 3m", "value": "pitch_3x3", "price_pence": 12000 },
++        { "label": "3m x 6m", "value": "pitch_3x6", "price_pence": 19000 },
++        { "label": "6m x 6m", "value": "pitch_6x6", "price_pence": 32000 }
++      ]
++    },
++    {
++      "id": "power", "type": "select", "label": "Power", "required": true,
++      "options": [
++        { "label": "Mains hook-up, 16 A (east row pitches)", "value": "mains" },
++        { "label": "My own generator, to the rules below", "value": "own_generator" }
++      ]
++    },
++    {
++      "id": "generator_rules", "type": "statement",
++      "text": "Generators: inverter generators only, 4 kVA at most, petrol or LPG (no diesel). Each stands on a drip tray with a 2 kg dry-powder extinguisher beside it. Pitches on the east row use the mains hook-ups instead of a generator."
++    },
+     { "id": "generator_agree", "type": "checkbox", "label": "I have read the generator rules and my stall will keep to them", "required": true },
+-    { "id": "trading_hours", "type": "statement", "text": "" }
++    {
++      "id": "trading_hours", "type": "statement",
++      "text": "Trading hours on Saturday and Sunday: 11:00 to 22:30. Last service is 22:30 under the premises licence, and the site must be clear by 23:30."
++    }
+   ]
+ }

@@ -4,6 +4,7 @@
  * the lean bundle cli.js carries for harnessd's master, its services and its core (src/harnessd/leanBundle.ts),
  * so it is swapped in both: a master reporting the build before is not the build it was handed.
  */
+import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { LEAN_CORE_ENTRY, LEAN_ENTRY, readLeanBundle } from '../../src/harnessd/leanBundle.js'
@@ -17,6 +18,9 @@ const { LEAN_MARKER, leanBlock } = await import('../../scripts/lib/leanBlock.mjs
 // releases at Brotli's maximum quality after the lean-core extraction. Fixtures need identical
 // decoded files and checksums, not release download sizes. The build still uses quality 11.
 const FIXTURE_COMPRESSION = { quality: 4 }
+
+/** The SHA-256 of [bytes], which bundles are compared by: vitest's toEqual on a 16 MB Buffer needs about 4 GB of heap. */
+export const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 
 /** [bundle] (cli.js's text) with every [from] made [to], in the lean bundle it carries too. */
 export function atVersion(bundle: string, from: string, to: string): string {

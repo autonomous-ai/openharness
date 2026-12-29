@@ -25,6 +25,7 @@
 
 import type { FoundDialog, PaneView, QuestionRow } from '../../lib/askQuestion.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
+import { stripAnsi } from '../kit/pane.js'
 
 /** `↑↓ navigate · ␣ toggle · ↵ select · …` — the line that marks a dialog as open. */
 const FOOTER_RE = /navigate\s*·.*\bselect\b/i
@@ -42,10 +43,6 @@ const ROW_RE = /^\s*([❭❯›>·□■☑✔])\s+(?:(\d+)\s+)?(\S.*?)\s*$/
 const BARE_ROW_RE = /^\s*(\d+)\s+(\S.*?)\s*$/
 const OTHER_RE = /^other\s*\(type your own\)$/i
 const CHECKED = new Set(['■', '☑', '✔'])
-
-function stripAnsi(value: string): string {
-  return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
-}
 
 /**
  * The open devin dialog in `capture`, or null when there is none.

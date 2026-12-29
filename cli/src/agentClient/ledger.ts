@@ -17,10 +17,9 @@
  * (`forgetTold`), whose `probe` keeps the opening words of a `tell`. Every writer, an append and that rewrite alike,
  * takes one lock, `<file>.lock`: a rewrite in place once lost a line appended during it (the review of #1180).
  *
- * A harness the Hachi harness started is handed to the person when Hachi closes, however it closes
- * (docs/design/2026-11-12-hachi.md, "What Hachi started never closes with it"): a `Handed` line says so, and from it on
- * the harness has no starter here, so neither the cascade nor the idle cleanup closes it (services/agentCleanup.ts) and
- * Hachi may no longer tell or close it. Older readers skip that line too.
+ * What older CLIs wrote for Hachi, which left the product with its hand-over (#5466), is read as ordinary lines: a
+ * `Handed` line is skipped as any line this reader does not know, and a starter's `hachi` mark is dropped, so what the
+ * Hachi harness started is its own as any agent's harness is.
  */
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -28,10 +27,8 @@ import { FileLockBusy, withFileLockSync } from '../lib/fileLock.js'
 import { atomicWriteFile } from '../lib/secureState.js'
 
 export interface LedgerMember { machineId: string; agentId: string }
-/** A starter: the harness that ran `harness new`, its name and engine, and whether it is the Hachi harness
- *  (docs/design/2026-11-12-hachi.md), which the machine a harness runs on reads to let Hachi tell it while the account
- *  has Hachi on (messages/tell.ts), and to hand it to the person when Hachi closes (services/agentCleanup.ts). */
-export type Starter = LedgerMember & { name: string; engine: string; hachi?: true }
+/** A starter: the harness that ran `harness new`, its name and engine. */
+export type Starter = LedgerMember & { name: string; engine: string }
 export interface Started {
   at: number
   /** The harness that ran `harness new`. */
@@ -42,11 +39,12 @@ export interface Started {
   depth: number
 }
 
-/** A harness asked for that has not started yet: its creation on [creation.machineId], and the name it was given. */
+/** A harness asked for that has not started yet: its creation on [creation.machineId], the name it was given, and the
+ *  desk tab it opens in once it has started, when `--tab` named one (#5656). */
 export interface Pending {
   at: number
   by: Starter
-  creation: { machineId: string; creationId: string; name: string; engine: string }
+  creation: { machineId: string; creationId: string; name: string; engine: string; tabId?: string }
   depth: number
 }
 
@@ -67,13 +65,6 @@ export interface Told {
   by: LedgerMember
   told: LedgerMember
   probe: string
-}
-
-/** [handed], which [from] started, became the person's at [at]: a start of it before then is not [from]'s any more. */
-export interface Handed {
-  at: number
-  from: LedgerMember
-  handed: LedgerMember
 }
 
 /** How long a pending line is asked after. An install ends within twenty minutes (engines/kit/nativeInstall.ts). */
@@ -101,8 +92,11 @@ const member = (v: unknown): v is LedgerMember => {
   return !!m && typeof m.machineId === 'string' && !!m.machineId && typeof m.agentId === 'string' && !!m.agentId
 }
 
+/** A desk tab's id as the backend takes it: the file can be written by any process of this user. */
+const TAB_ID = /^[A-Za-z0-9_-]{1,64}$/
+
 const starter = (by: Record<string, unknown>): Starter => ({ machineId: by.machineId as string, agentId: by.agentId as string,
-  name: String(by.name ?? ''), engine: String(by.engine ?? ''), ...(by.hachi === true ? { hachi: true as const } : {}) })
+  name: String(by.name ?? ''), engine: String(by.engine ?? '') })
 
 export function parseStarted(line: string): Started | null {
   let v: Record<string, unknown>
@@ -129,7 +123,8 @@ export function parsePending(line: string): Pending | null {
   return {
     at: v.at,
     by: starter(by),
-    creation: { machineId: creation.machineId, creationId: creation.creationId, name: String(creation.name ?? ''), engine: String(creation.engine ?? '') },
+    creation: { machineId: creation.machineId, creationId: creation.creationId, name: String(creation.name ?? ''), engine: String(creation.engine ?? ''),
+      ...(typeof creation.tabId === 'string' && TAB_ID.test(creation.tabId) ? { tabId: creation.tabId } : {}) },
     depth: v.depth,
   }
 }
@@ -150,18 +145,10 @@ export function parseTold(line: string): Told | null {
   return { at: v.at, by: { machineId: by.machineId, agentId: by.agentId }, told: { machineId: told.machineId, agentId: told.agentId }, probe: v.probe }
 }
 
-export function parseHanded(line: string): Handed | null {
-  let v: Record<string, unknown>
-  try { v = JSON.parse(line) } catch { return null }
-  if (!v || typeof v !== 'object' || typeof v.at !== 'number' || !member(v.from) || !member(v.handed)) return null
-  const from = v.from as unknown as LedgerMember, handed = v.handed as unknown as LedgerMember
-  return { at: v.at, from: { machineId: from.machineId, agentId: from.agentId }, handed: { machineId: handed.machineId, agentId: handed.agentId } }
-}
-
 const same = (a: LedgerMember, b: LedgerMember): boolean => a.machineId === b.machineId && a.agentId === b.agentId
 
 export class Ledger {
-  private cache: { key: string; rows: Started[]; pending: Pending[]; closed: Closed[]; told: Told[]; handed: Handed[] } | null = null
+  private cache: { key: string; rows: Started[]; latest: Started[] | null; pending: Pending[]; closed: Closed[]; told: Told[] } | null = null
   constructor(readonly path: string, private readonly lockWaitMs = LEDGER_LOCK_WAIT_MS) {}
 
   /** Where the older lines went when the file passed its size. */
@@ -171,11 +158,20 @@ export class Ledger {
    *  only when either changed. */
   all(): Started[] { return this.read().rows }
 
-  private read(): { rows: Started[]; pending: Pending[]; closed: Closed[]; told: Told[]; handed: Handed[] } {
+  /** One line a harness, its latest, oldest first: the same array until either file changes. Its readers take it once
+   *  a pass rather than `parentOf` a harness, as the two files hold about 20,000 lines (#5693). Made at its first ask
+   *  after a read, as most readers never ask: 1.4 ms over 12,000 lines. */
+  latestLines(): readonly Started[] {
+    const read = this.read()
+    return read.latest ??= [...new Map(read.rows.map((row) => [`${row.child.machineId}/${row.child.agentId}`, row])).values()]
+      .sort((a, b) => a.at - b.at)
+  }
+
+  private read(): { rows: Started[]; latest: Started[] | null; pending: Pending[]; closed: Closed[]; told: Told[] } {
     const files = [this.previous, this.path].map((path) => { try { const st = statSync(path); return { path, key: `${st.mtimeMs}:${st.size}` } } catch { return null } })
     const key = files.map((f) => f?.key ?? '-').join('|')
     if (this.cache?.key === key) return this.cache
-    const rows: Started[] = [], pending: Pending[] = [], closed: Closed[] = [], told: Told[] = [], handed: Handed[] = []
+    const rows: Started[] = [], pending: Pending[] = [], closed: Closed[] = [], told: Told[] = []
     for (const file of files) {
       if (!file) continue
       let text = ''
@@ -189,16 +185,14 @@ export class Ledger {
         const close = parseClosed(line)
         if (close) { closed.push(close); continue }
         const tell = parseTold(line)
-        if (tell) { told.push(tell); continue }
-        const over = parseHanded(line)
-        if (over) handed.push(over)
+        if (tell) told.push(tell)
       }
     }
-    this.cache = { key, rows, pending, closed, told, handed }
+    this.cache = { key, rows, latest: null, pending, closed, told }
     return this.cache
   }
 
-  append(row: Started | Pending | Closed | Told | Handed): void {
+  append(row: Started | Pending | Closed | Told): void {
     this.locked(() => {
       // not a state file: rows appended under the lock; its reader skips a torn last row
       appendFileSync(this.path, `${JSON.stringify(row)}\n`, { mode: 0o600 })
@@ -247,35 +241,32 @@ export class Ledger {
   }
 
   /** Appends [row] unless [row.child] already has its line: a harness asked for and started later is recorded by
-   *  whichever of the agent's verbs sees it made first, and two at once would each count it toward the limits. */
+   *  whichever of the agent's verbs sees it made first, and two at once would each count it toward the limits. A line
+   *  that names no creation is completed by one that does: its start was still pending (`pendingOf`), as its tab was left
+   *  to who asked for it (agentClient/commands.ts `startedOfAnother`, #5656). */
   record(row: Started): void {
-    if (!this.parentOf(row.child)) this.append(row)
+    const kept = this.parentOf(row.child)
+    if (!kept || (row.child.creationId && !kept.child.creationId)) this.append(row)
   }
 
-  /** The line that says who started [m], or null when the person did, or it was handed to them since. */
+  /** The line that says who started [m], or null when the person did. */
   parentOf(m: LedgerMember): Started | null {
-    const row = this.all().findLast((each) => same(each.child, m)) ?? null
-    return row && !this.handedSince(row) ? row : null
+    return this.all().findLast((row) => same(row.child, m)) ?? null
   }
 
-  /** The harnesses [m] started and still has, newest last: none handed to the person since. */
+  /** The line of the harness [asked] became that names no creation yet (`record`), or null: written from the pending
+   *  line, it has its time and starter. */
+  madeOf(asked: Pending): Started | null {
+    return this.all().findLast((row) => !row.child.creationId && row.at === asked.at && same(row.by, asked.by)
+      && row.child.machineId === asked.creation.machineId) ?? null
+  }
+
+  /** The harnesses [m] started, newest last. */
   childrenOf(m: LedgerMember): Started[] {
     // One a harness, its latest line: two verbs recording the same start at once (`record`) both write it, and a child
     // counted twice met the limits early and matched no name (two rows for one).
     const children = new Map(this.all().filter((row) => same(row.by, m)).map((row) => [`${row.child.machineId}/${row.child.agentId}`, row]))
-    return [...children.values()].filter((row) => !this.handedSince(row)).sort((a, b) => a.at - b.at)
-  }
-
-  /** When [m] was handed to the person, or null while the start recorded last for it is still its starter's. */
-  handedAt(m: LedgerMember): number | null {
-    const row = this.all().findLast((each) => same(each.child, m))
-    const handed = this.read().handed.findLast((each) => same(each.handed, m))
-    return handed && (!row || handed.at >= row.at) ? handed.at : null
-  }
-
-  /** Whether [row]'s child was handed to the person at or after [row]'s start, by the harness that started it. */
-  private handedSince(row: Started): boolean {
-    return this.read().handed.some((each) => same(each.handed, row.child) && same(each.from, row.by) && each.at >= row.at)
+    return [...children.values()].sort((a, b) => a.at - b.at)
   }
 
   /** When [by] last closed [m] with `harness close`, or null when it did not. */

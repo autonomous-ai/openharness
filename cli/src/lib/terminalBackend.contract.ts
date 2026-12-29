@@ -47,9 +47,12 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
     let backend: TerminalBackend
     let cleanup: (() => Promise<void>) | undefined
     const made: TerminalRuntimeRef[] = []
+    /** The server each pane was made on, where the backend has one: a pane is closed on that one only. */
+    const servers = new Map<TerminalRuntimeRef, string | undefined>()
+    const kill = (runtime: TerminalRuntimeRef) => backend.kill(runtime, undefined, servers.get(runtime))
     beforeAll(async () => { ({ backend, cleanup } = await make()) }, CASE_TIMEOUT_MS)
     afterEach(async () => {
-      for (const runtime of made.splice(0)) await backend.kill(runtime).catch(() => {})
+      for (const runtime of made.splice(0)) await kill(runtime).catch(() => {})
     }, CASE_TIMEOUT_MS)
     afterAll(async () => { await cleanup?.() }, CASE_TIMEOUT_MS)
 
@@ -57,11 +60,23 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
       const created = await backend.create({ command: SHELL, cwd: process.cwd() })
       if (created.state !== 'succeeded') throw new Error(`create failed: ${JSON.stringify(created)}`)
       made.push(created.runtime)
+      servers.set(created.runtime, created.server)
       return created.runtime
     }
     const text = async (r: TerminalRuntimeRef) => {
-      const read = await backend.capture(r, { mode: 'recent_unwrapped', historyLines: 50, ansi: false })
+      const read = await backend.capture(r, { mode: 'recent_unwrapped', historyLines: 50, ansi: false }, servers.get(r))
       return read.state === 'succeeded' ? read.value : ''
+    }
+    // Whole lines: the shell's echo of a command holds its words too.
+    const lines = async (r: TerminalRuntimeRef) => (await text(r)).split('\n').map((line) => line.trim())
+    /**
+     * A pane whose shell has shown its prompt. A line typed before that is echoed by the terminal first, and what it
+     * prints then lands behind the prompt (`$ ready`): dash, Linux's `/bin/sh`, draws no line of its own.
+     */
+    async function promptedPane(): Promise<TerminalRuntimeRef> {
+      const r = await pane()
+      expect(await until(() => text(r), (t) => t.trim() !== '')).not.toBe('')
+      return r
     }
 
     it('creates a pane that inventory lists and kill removes', async () => {
@@ -69,7 +84,7 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
       const inv = await backend.inventory()
       expect(inv.state).toBe('available')
       if (inv.state === 'available') expect(inv.roots.some((root) => root.runtime.paneId === r.paneId)).toBe(true)
-      expect((await backend.kill(r)).state).toBe('succeeded')
+      expect((await kill(r)).state).toBe('succeeded')
       expect(await until(() => backend.paneState(r), (s) => s === 'gone')).toBe('gone')
     }, CASE_TIMEOUT_MS)
 
@@ -79,26 +94,38 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
       // sh, and a subexpression around `(40+2)` to PowerShell.
       await backend.submitText(r, 'echo contract-$((40+2))')
       expect(await until(() => text(r), (t) => t.includes('contract-42'))).toContain('contract-42')
-      await backend.kill(r)
+      await kill(r)
     }, CASE_TIMEOUT_MS)
 
     it('paste unicode arrives intact', async () => {
-      const r = await pane()
+      const r = await promptedPane()
       const sample = 'Tiếng Việt 漢字 😀'
       await backend.submitText(r, `echo '${sample}'`)
-      expect(await until(() => text(r), (t) => t.split('\n').some((l) => l.trim() === sample))).toContain(sample)
-      await backend.kill(r)
+      expect(await until(() => lines(r), (l) => l.includes(sample))).toContain(sample)
+      await kill(r)
+    }, CASE_TIMEOUT_MS)
+
+    // Read apart, the ESC is an Escape press, which cuts a running turn (#6050).
+    it.skipIf(process.platform === 'win32')('alt-m reaches the program as ESC and m in one read', async () => {
+      const r = await promptedPane()
+      const program = 'process.stdin.setRawMode(true);process.stdin.on("data",(b)=>console.log("<"+b.toString("hex")+">"));console.log("ready")'
+      await backend.submitText(r, `'${process.execPath}' -e '${program}'`)
+      expect(await until(() => lines(r), (l) => l.includes('ready'))).toContain('ready')
+      expect((await backend.sendKey(r, 'alt-m')).state).toBe('succeeded')
+      const read = await until(() => lines(r), (l) => l.some((line) => /^<[0-9a-f]+>$/.test(line)))
+      expect(read).toContain('<1b6d>')
+      expect(read).not.toContain('<1b>')
     }, CASE_TIMEOUT_MS)
 
     it('holdOpen keeps a pane whose process exited, respawn reuses it, releaseHold lets it go', async () => {
       const r = await pane()
-      expect((await backend.holdOpen!(r)).state).toBe('succeeded')
+      expect((await backend.holdOpen!(r, undefined, servers.get(r))).state).toBe('succeeded')
       await backend.submitText(r, 'exit')
       const held = await until(() => backend.paneState(r), (s) => typeof s === 'object' && s.dead)
       expect(held).toMatchObject({ dead: true })
-      expect((await backend.respawn!(r, { command: SHELL })).state).toBe('succeeded')
+      expect((await backend.respawn!(r, { command: SHELL, server: servers.get(r) })).state).toBe('succeeded')
       expect(await until(() => backend.paneState(r), (s) => typeof s === 'object' && !s.dead)).toMatchObject({ dead: false })
-      await backend.releaseHold(r)
+      await backend.releaseHold(r, undefined, servers.get(r))
       await backend.submitText(r, 'exit')
       expect(await until(() => backend.paneState(r), (s) => s === 'gone')).toBe('gone')
     }, CASE_TIMEOUT_MS)
@@ -106,7 +133,7 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
     it('rootProcess names a live pid and says missing for an unknown pane', async () => {
       const r = await pane()
       expect(typeof await backend.rootProcess(r)).toBe('number')
-      await backend.kill(r)
+      await kill(r)
       await until(() => backend.paneState(r), (s) => s === 'gone')
       expect(await backend.rootProcess(r)).toBe('missing')
     }, CASE_TIMEOUT_MS)
@@ -114,7 +141,9 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
     it('stream: snapshot then live output, resize, close', async () => {
       const r = await pane()
       const chunks: Uint8Array[] = []
-      const opened = await backend.openStream!(r, { engine: 'terminal' }, { cols: 100, rows: 30 }, {
+      const listed = await backend.inventory()
+      const server = listed.state === 'available' ? listed.server : undefined
+      const opened = await backend.openStream!(r, { engine: 'terminal', ...(server ? { server } : {}) }, { cols: 100, rows: 30 }, {
         onData: (b) => chunks.push(b), onClose: () => {},
       })
       expect(opened.state).toBe('succeeded')
@@ -129,7 +158,7 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
       expect(Buffer.concat(chunks).toString()).toContain('live-2')
       expect((await stream.resize({ cols: 80, rows: 24 })).state).toBe('succeeded')
       await stream.close()
-      await backend.kill(r)
+      await kill(r)
     }, CASE_TIMEOUT_MS)
   })
 }

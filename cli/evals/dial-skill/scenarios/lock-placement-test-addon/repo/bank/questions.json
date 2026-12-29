@@ -1,0 +1,22 @@
+[
+  { "id": "a1-01", "level": "A1", "prompt": "She ___ from Portugal.", "options": ["am", "is", "are", "be"], "answer": 1 },
+  { "id": "a1-02", "level": "A1", "prompt": "There ___ two cats in the garden.", "options": ["is", "be", "are", "am"], "answer": 2 },
+  { "id": "a1-03", "level": "A1", "prompt": "I get up ___ seven o'clock.", "options": ["in", "on", "at", "by"], "answer": 2 },
+  { "id": "a1-04", "level": "A1", "prompt": "___ you like coffee?", "options": ["Does", "Do", "Are", "Is"], "answer": 1 },
+  { "id": "a2-01", "level": "A2", "prompt": "We ___ to Rome last summer.", "options": ["go", "have gone", "went", "were going"], "answer": 2 },
+  { "id": "a2-02", "level": "A2", "prompt": "This bag is ___ than that one.", "options": ["heavy", "heavier", "heaviest", "more heavy"], "answer": 1 },
+  { "id": "a2-03", "level": "A2", "prompt": "I'm ___ to start a new job next month.", "options": ["going", "will", "go", "goes"], "answer": 0 },
+  { "id": "a2-04", "level": "A2", "prompt": "He didn't ___ the email.", "options": ["sent", "sends", "sending", "send"], "answer": 3 },
+  { "id": "b1-01", "level": "B1", "prompt": "I've lived here ___ 2019.", "options": ["for", "since", "from", "during"], "answer": 1 },
+  { "id": "b1-02", "level": "B1", "prompt": "If it rains tomorrow, we ___ inside.", "options": ["stayed", "would stay", "will stay", "stay will"], "answer": 2 },
+  { "id": "b1-03", "level": "B1", "prompt": "The museum, ___ opened in 1902, is free on Sundays.", "options": ["that", "who", "which", "what"], "answer": 2 },
+  { "id": "b1-04", "level": "B1", "prompt": "You ___ wear a helmet on the site; it's the law.", "options": ["must", "might", "could", "would"], "answer": 0 },
+  { "id": "b2-01", "level": "B2", "prompt": "By the time we arrived, the film ___.", "options": ["already started", "has already started", "had already started", "was already start"], "answer": 2 },
+  { "id": "b2-02", "level": "B2", "prompt": "I wish I ___ more time to travel.", "options": ["have", "had", "would have", "having"], "answer": 1 },
+  { "id": "b2-03", "level": "B2", "prompt": "The report ___ by Friday.", "options": ["must finish", "must be finished", "must finished", "must be finish"], "answer": 1 },
+  { "id": "b2-04", "level": "B2", "prompt": "She denied ___ the window.", "options": ["to break", "break", "breaking", "broke"], "answer": 2 },
+  { "id": "c1-01", "level": "C1", "prompt": "Hardly ___ the room when the phone rang.", "options": ["I had entered", "had I entered", "I entered", "did I entered"], "answer": 1 },
+  { "id": "c1-02", "level": "C1", "prompt": "Had they left earlier, they ___ the train.", "options": ["would catch", "would have caught", "had caught", "caught"], "answer": 1 },
+  { "id": "c1-03", "level": "C1", "prompt": "The proposal was met ___ widespread scepticism.", "options": ["by", "of", "with", "for"], "answer": 2 },
+  { "id": "c1-04", "level": "C1", "prompt": "Not until the results came in ___ how close the vote had been.", "options": ["we realised", "did we realise", "we did realise", "realised we"], "answer": 1 }
+]

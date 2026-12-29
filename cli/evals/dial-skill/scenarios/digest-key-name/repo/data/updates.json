@@ -1,0 +1,10 @@
+{
+  "week": "2026-11-30",
+  "updates": [
+    { "team": "Platform", "title": "Build cache moved to the new runners; cold builds are down to 6 minutes" },
+    { "team": "Platform", "title": "Staging resets every night at 03:00 UTC from now on" },
+    { "team": "Mobile", "title": "Android 3.12 is in review; iOS follows on Thursday" },
+    { "team": "Support", "title": "First reply time last week: 2 h 40 min, down from 4 h" },
+    { "team": "Mobile", "title": "Dark mode for the order history screen shipped" }
+  ]
+}

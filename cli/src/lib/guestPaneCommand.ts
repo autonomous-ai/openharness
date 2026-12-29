@@ -3,12 +3,16 @@
  * engine as the guest's own OS user, through the guest helper (guestAccounts.ts), in the guest's workspace,
  * on the guest's own sign-in and settings: nothing spends the owner's subscription (anh Dee, 2026-11-07). An
  * engine the guest has not signed in shows its own sign-in. Nothing of the owner's goes in: no launch script,
- * no PATH, no HOME, no key — the helper starts the engine with `env -i` and only the variables passed here.
+ * no PATH, no HOME, no key — the helper starts the engine with `env -i` and only the variables passed here. What the
+ * engine's every run has (engines/facets/launch.ts `runEnvironment`) is part of the command: a helper installed before
+ * it passes no name it does not know.
  *
  * The pane itself is the owner's. Before it hands over it asks the helper whether the guest has the engine,
  * and when not installs it as the guest, in that pane, so the guest watches it happen the first time rather
  * than waiting on a create that says nothing for a minute.
  */
+import { runEnvPrefix } from '../engines/kit/launchStartup.js'
+import { launchContract } from '../engines/launches.js'
 import { GUEST_HELPER_PATH, guestRunCommand, type GuestAccount } from './guestAccounts.js'
 import type { GuestLaunchEngine } from './guestEngines.js'
 
@@ -54,7 +58,7 @@ export interface GuestPaneInput {
  *
  * On Windows the pane is created by the guest's own `harness-pty` host (lib/windows/guestHostBackend.ts), so the
  * process is already the guest's: there is no helper, no install check and no `sudo`, and the argv is the engine
- * itself, with nothing added. The engine must be installed for that account (the guest's own PATH).
+ * itself, its every run's variables in the pane's environment. The engine must be installed for that account (the guest's own PATH).
  */
 export function guestPaneCommand(input: GuestPaneInput): { argv: string[]; env: Record<string, string> } {
   const { account, engine } = input
@@ -66,8 +70,8 @@ export function guestPaneCommand(input: GuestPaneInput): { argv: string[]; env: 
   const env = { TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: input.lang || 'en_US.UTF-8' }
   const cwd = input.cwd ?? account.workspace
   // The guest's own host makes this pane as the guest: the engine runs directly (no helper, and nothing of the owner's).
-  if ((input.platform ?? process.platform) === 'win32') return { argv: engineArgv, env: {} }
-  const run = guestRunCommand(account.user, cwd, env, engineArgv, helperPath)
+  if ((input.platform ?? process.platform) === 'win32') return { argv: engineArgv, env: { ...launchContract(engine)?.runEnvironment } }
+  const run = guestRunCommand(account.user, cwd, env, [...runEnvPrefix(launchContract(engine)), ...engineArgv], helperPath)
   return {
     argv: ['/bin/sh', '-c', GUEST_PANE_BOOTSTRAP, 'harness-guest', helperPath, account.user, cwd, engine, ...run.argv],
     env: run.env,

@@ -5,8 +5,8 @@
 # build-macos-variants.py can compile once and derive both renderers. See RELEASE.md.
 #
 # Usage:
-#   bash scripts/publish-macos-variant.sh intel 1.2.4                # desktop-macos       — Skia
-#   bash scripts/publish-macos-variant.sh apple-silicon 1.2.4        # desktop-macos-arm64 — Impeller
+#   bash scripts/publish-macos-variant.sh intel 1.2.4                # tim-macos       — Skia
+#   bash scripts/publish-macos-variant.sh apple-silicon 1.2.4        # tim-macos-arm64 — Impeller
 #   bash scripts/publish-macos-variant.sh intel 1.2.4 --build-only   # build + pin, publish nothing
 #   bash scripts/publish-macos-variant.sh intel 1.2.4 --no-notarize  # forwarded to upload-desktop.sh
 #   bash scripts/publish-macos-variant.sh intel 1.2.4 --build-only --dart-define=HARNESS_GRID_SURFACE=true
@@ -20,12 +20,10 @@
 # Info.plist belongs to a bundle, so choosing by CPU means shipping two. Both stay universal
 # (arm64 + x86_64): either one still launches on any Mac, which the Intel one has to (below).
 #
-# The Intel build keeps the OLD key and file name on purpose. `desktop-macos` is what every install
-# from before this split polls, on either CPU, and `desktop-macos-dmg` is what the website download
-# serves. Putting the Skia build there fixes every Intel Mac on its next update, with no new updater
-# needed first, and hands a new visitor a build that works on whatever Mac they have. Apple Silicon
-# moves onto its Impeller build one update later, once it runs an updater that asks for
-# desktop-macos-arm64 (lib/update/desktop_updater.dart — the keys below must match it).
+# The Intel build is on the key without a CPU, `tim-macos`, which every Mac reads and the website download
+# serves (`tim-macos-dmg`): a new visitor gets a build that works on whatever Mac they have. Apple Silicon
+# takes the newer of it and tim-macos-arm64 (lib/update/desktop_updater.dart — the keys below must match
+# it).
 #
 # The version is REQUIRED: two runs have to publish one version, and upload-desktop.sh's auto-bump
 # reads the manifest, so the second run would see the first one's upload and bump again.
@@ -75,9 +73,9 @@ done
 # --- the two builds. Keys MUST match _otaKeyMacOS / _otaKeyMacOSArm64 in lib/update/desktop_updater.dart ---
 case "$VARIANT" in
   intel|x64|x86_64)
-    VARIANT=intel;         RENDERER=skia;     OTA_KEY=desktop-macos;       ARTIFACT=Harness-macos ;;
+    VARIANT=intel;         RENDERER=skia;     OTA_KEY=tim-macos;       ARTIFACT=Tim-macos ;;
   apple-silicon|arm64|aarch64)
-    VARIANT=apple-silicon; RENDERER=impeller; OTA_KEY=desktop-macos-arm64; ARTIFACT=Harness-macos-arm64 ;;
+    VARIANT=apple-silicon; RENDERER=impeller; OTA_KEY=tim-macos-arm64; ARTIFACT=Tim-macos-arm64 ;;
   *) usage ;;
 esac
 

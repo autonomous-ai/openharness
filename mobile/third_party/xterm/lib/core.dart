@@ -20,3 +20,5 @@ export 'src/core/mouse/mode.dart';
 export 'src/core/platform.dart';
 export 'src/core/state.dart';
 export 'src/terminal.dart';
+// The cells a letter takes, for a reader of the screen's text that counts as the terminal draws (#6254).
+export 'src/utils/unicode_v11.dart' show unicodeV11;

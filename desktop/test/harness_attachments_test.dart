@@ -12,6 +12,7 @@ import 'package:harness/logging/log_stream_sinks.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/attached_task_delivery.dart';
 import 'package:harness/state/harness_attachments.dart';
+import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
 
 HarnessAttachment _file(String name, [int size = 4]) =>
@@ -49,27 +50,40 @@ const _codexHooksReview =
 
 /// Records what a harness's terminal was handed, in order.
 class _RecordingSession extends TerminalSession {
-  _RecordingSession({this.refuse = const {}})
-    : super(
-        machineId: 'box',
-        agentId: 'a1',
-        agentName: 'Weather',
-        engineId: 'claude',
-        send: (_, _) async => true,
-        sendBinary: (_) async => true,
-      ) {
+  _RecordingSession({
+    this.refuse = const {},
+    super.agentId = 'a1',
+    List<Map<String, dynamic>>? opens,
+  }) : super(
+         machineId: 'box',
+         agentName: 'Weather',
+         engineId: 'claude',
+         send: (type, payload) async {
+           if (type == 'terminal_open') opens?.add(payload);
+           return true;
+         },
+         sendBinary: (_) async => true,
+       ) {
     status = TerminalSessionStatus.controlling;
     streamId = 's1';
   }
 
   final calls = <String>[];
 
+  /// Those of [calls] the app put in itself, not a person (#6217).
+  final apps = <String>[];
+
   /// Files this terminal fails to take.
   final Set<String> refuse;
 
   @override
-  Future<bool> pasteFile(String filename, Uint8List content) async {
+  Future<bool> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
     calls.add('file:$filename');
+    if (app) apps.add('file:$filename');
     return !refuse.contains(filename);
   }
 
@@ -80,7 +94,18 @@ class _RecordingSession extends TerminalSession {
   }
 
   @override
-  Future<bool> sendComposerText(String text) async {
+  Future<bool> appPaste(String text) async {
+    calls.add('paste:$text');
+    apps.add('paste:$text');
+    return true;
+  }
+
+  /// The engine the last message was meant for.
+  String? meantFor;
+
+  @override
+  Future<bool> sendComposerText(String text, {String? engine}) async {
+    meantFor = engine;
     calls.add('send:$text');
     return true;
   }
@@ -89,6 +114,8 @@ class _RecordingSession extends TerminalSession {
   @override
   Future<void> reopen({bool force = false, bool redial = true}) async {
     calls.add('reopen:$force');
+    status = TerminalSessionStatus.controlling;
+    streamId ??= 's2';
     watching = false;
     notifyListeners();
   }
@@ -110,11 +137,35 @@ AppNotifier _app({
         )
         ..terminalPasteFileAvailable = canPasteFiles
         ..terminalPasteRawAvailable = true
+        ..terminalCapabilityAvailable = true
         ..agents = [
-          Agent(id: 'a1', name: 'Weather', launchState: launch, engine: engine),
+          Agent(
+            id: 'a1',
+            name: 'Weather',
+            launchState: launch,
+            engine: engine,
+            terminalAvailable: true,
+          ),
+          const Agent(id: 'a2', name: 'Tide', terminalAvailable: true),
         ];
   return app;
 }
+
+/// The machine says [engine] runs in `a1`'s pane now.
+Future<void> _runs(AppNotifier app, String engine) =>
+    app.handleEventForTest('box', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': 'a1',
+          'name': 'Weather',
+          'engine': engine,
+          'status': 'active',
+          'launch': {'state': 'ready'},
+          'terminal': {'available': true},
+        },
+      },
+    });
 
 void main() {
   group('HarnessAttachments', () {
@@ -431,6 +482,29 @@ void main() {
       ]);
     });
 
+    // The files and the space after each are the app's own puts: the task goes in with them, and waits for anyone
+    // else's words in the box (#6217).
+    test("New Agent with files: each space is the app's", () async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession();
+      app.adoptSessionForTest(session);
+      final problem = await deliverAttachedTask(
+        app,
+        machineId: 'box',
+        agentId: 'a1',
+        files: [_file('shot.png'), _file('notes.md')],
+        task: 'Summarise these',
+      );
+      expect(problem, isNull);
+      expect(session.apps, [
+        'file:shot.png',
+        'paste: ',
+        'file:notes.md',
+        'paste: ',
+      ]);
+    });
+
     test(
       'a file that did not arrive is logged by its place, not its name',
       () async {
@@ -517,6 +591,379 @@ void main() {
       ]);
     });
 
+    // Taken at once, as Take control takes it (#5327, the phone's #5322): another window took the
+    // pane and said who, so it has no stream left, and was never asked for.
+    testWidgets('takes a pane another window took from this one', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()
+        ..status = TerminalSessionStatus.takenOver
+        ..streamId = null
+        ..takenOverBy = const TerminalClientDescriptor(
+          kind: 'desktop',
+          name: 'MacBook Pro',
+        );
+      app.adoptSessionForTest(session);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls, [
+        'reopen:true',
+        'file:shot.png',
+        'paste: ',
+        'send:Look',
+      ]);
+    });
+
+    // A polite open refused with `CONTROL_LEASE_HELD` names no holder, who may
+    // be a guest: the take asks first, and a guest keeps it (#5358).
+    testWidgets('asks for a pane nobody named took, and leaves a guest it', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      app.machineStates['box']!.terminalNoTakeoverAvailable = true;
+      final opens = <Map<String, dynamic>>[];
+      final session = TerminalSession(
+        machineId: 'box',
+        agentId: 'a1',
+        agentName: 'Weather',
+        engineId: 'claude',
+        send: (type, payload) async {
+          if (type == 'terminal_open') opens.add(payload);
+          return true;
+        },
+        sendBinary: (_) async => true,
+      );
+      app.adoptSessionForTest(session);
+      session.takeover = false;
+      await session.open();
+      await session.handleFrame('terminal_error', {
+        'requestId': opens.last['requestId'],
+        'code': 'CONTROL_LEASE_HELD',
+      });
+      expect(session.status, TerminalSessionStatus.takenOver);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+
+      expect(opens, hasLength(2));
+      expect(opens.last['takeover'], isFalse);
+
+      // The answer names a guest: the pane watches her, and takes nothing.
+      await session.handleFrame('terminal_ready', {
+        'requestId': opens.last['requestId'],
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': 's2',
+        'agentId': 'a1',
+        'readOnly': true,
+        'heldBy': const {'kind': 'guest', 'name': 'Lan'},
+      });
+      await session.handleBinary(
+        TerminalBinaryFrame(
+          kind: TerminalBinaryKind.keyframe,
+          streamId: 's2',
+          seq: 0,
+          bytes: Uint8List(0),
+          compressed: false,
+          cols: 80,
+          rows: 24,
+        ),
+      );
+      await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
+
+      expect(opens.where((open) => open['takeover'] == true), isEmpty);
+      expect(
+        problem,
+        'A guest controls the harness. Attach the files in its pane.',
+      );
+      await session.close();
+    });
+
+    // A watcher is `opening` from its `terminal_ready` until its first screen: the take sends its
+    // open then too, rather than spending itself on an open never sent (#5358).
+    testWidgets('takes a watcher before its first screen', (tester) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final opens = <Map<String, dynamic>>[];
+      final session = TerminalSession(
+        machineId: 'box',
+        agentId: 'a1',
+        agentName: 'Weather',
+        engineId: 'claude',
+        send: (type, payload) async {
+          if (type == 'terminal_open') opens.add(payload);
+          return true;
+        },
+        sendBinary: (_) async => true,
+      );
+      final pane = app.adoptSessionForTest(session);
+      session.takeover = false;
+      await session.open();
+      await session.handleFrame('terminal_ready', {
+        'requestId': opens.last['requestId'],
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': 's1',
+        'agentId': 'a1',
+        'readOnly': true,
+        'heldBy': const {'kind': 'desktop', 'name': 'MacBook Pro'},
+      });
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(session.watching, isTrue);
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+
+      expect(opens, hasLength(2));
+      expect(opens.last['takeover'], isTrue);
+
+      // Nobody answers the take: closing the pane ends the wait.
+      await app.closePane(pane.id);
+      await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
+    });
+
+    // Its pane is a terminal then, which would run the task (#6067).
+    testWidgets('a task whose agent ends in the wait is still meant for it', (
+      tester,
+    ) async {
+      final app = _app(engine: 'claude');
+      addTearDown(app.dispose);
+      final session = _RecordingSession();
+      app.adoptSessionForTest(session);
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      await _runs(app, 'terminal');
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(session.engineId, 'terminal');
+      expect(session.calls.last, 'send:Look');
+      expect(session.meantFor, 'claude');
+    });
+
+    testWidgets('takes the terminal without moving focus', (tester) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()..watching = true;
+      app.adoptSessionForTest(session);
+      // The person has moved on to another harness by now.
+      final other = app.adoptSessionForTest(_RecordingSession(agentId: 'a2'));
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(session.calls.first, 'reopen:true');
+      expect(app.focusedPaneId, other.id);
+      expect(app.stateOf('box')!.activeAgentId, isNull);
+    });
+
+    testWidgets('takes a pane in another tab, and stays on this one', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()..watching = true;
+      app.adoptSessionForTest(session);
+      // The person opened another tab while the harness started.
+      app.newSwarm(name: 'Other');
+      final here = app.activeSwarmId;
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls.first, 'reopen:true');
+      expect(app.activeSwarmId, here);
+    });
+
+    testWidgets('takes the pane once its machine can open it again', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      app.machineStates['box']!.nodeOnline = false;
+      final session = _RecordingSession()..watching = true;
+      app.adoptSessionForTest(session);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(session.calls, isEmpty);
+      app.machineStates['box']!.nodeOnline = true;
+      app.notifyListeners();
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls.first, 'reopen:true');
+    });
+
+    // A watcher whose stream died names a holder from before: a guest may have taken the terminal
+    // since. The take waits for the reconnect to say who holds it now.
+    testWidgets('takes a dead watcher only once its stream is live again', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final opens = <Map<String, dynamic>>[];
+      final session = _RecordingSession(opens: opens);
+      app.adoptSessionForTest(session);
+      // The daemon answers the latest open: watching, held by another of the
+      // person's apps.
+      Future<void> answerAsWatcher(String streamId) async {
+        await session.handleFrame('terminal_ready', {
+          'requestId': opens.last['requestId'],
+          'protocolVersion': TerminalSession.protocolVersion,
+          'streamId': streamId,
+          'agentId': 'a1',
+          'readOnly': true,
+          'heldBy': const {'kind': 'desktop', 'name': 'MacBook Pro'},
+        });
+        await session.handleBinary(
+          TerminalBinaryFrame(
+            kind: TerminalBinaryKind.keyframe,
+            streamId: streamId,
+            seq: 0,
+            bytes: Uint8List(0),
+            compressed: false,
+            cols: 80,
+            rows: 24,
+          ),
+        );
+      }
+
+      await session.open();
+      await answerAsWatcher('s2');
+      expect(session.watching, isTrue);
+      session.transportLost();
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(session.calls, isEmpty);
+      // The reconnect answers.
+      await session.open();
+      await answerAsWatcher('s3');
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls.where((call) => call.startsWith('reopen')), [
+        'reopen:true',
+      ]);
+      await session.close();
+    });
+
+    // Only Take control on the page takes from a guest of a write-shared harness (#5035).
+    for (final (how, guestHolds) in <(String, void Function(TerminalSession))>[
+      (
+        'drives',
+        (session) => session
+          ..watching = true
+          ..heldBy = const TerminalClientDescriptor(kind: 'guest', name: 'Lan'),
+      ),
+      (
+        'took',
+        (session) => session
+          ..status = TerminalSessionStatus.takenOver
+          ..streamId = null
+          ..takenOverBy = const TerminalClientDescriptor(
+            kind: 'guest',
+            name: 'Lan',
+          ),
+      ),
+    ]) {
+      testWidgets(
+        'leaves a terminal a guest $how with the guest, and says so',
+        (tester) async {
+          final app = _app();
+          addTearDown(app.dispose);
+          final session = _RecordingSession();
+          guestHolds(session);
+          app.adoptSessionForTest(session);
+          String? problem;
+          unawaited(
+            deliverAttachedTask(
+              app,
+              machineId: 'box',
+              agentId: 'a1',
+              files: [_file('shot.png')],
+              task: 'Look',
+            ).then((value) => problem = value),
+          );
+          await tester.pump(
+            kAttachedTaskOpenTimeout + const Duration(seconds: 1),
+          );
+          await tester.pump();
+          expect(session.calls, isEmpty);
+          expect(
+            problem,
+            'A guest controls the harness. Attach the files in its pane.',
+          );
+        },
+      );
+    }
+
     testWidgets('gives up with a message when the harness never opens', (
       tester,
     ) async {
@@ -535,6 +982,71 @@ void main() {
       await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
       await tester.pump();
       expect(problem, contains('did not open in time'));
+    });
+  });
+
+  group('deliverTask', () {
+    // A terminal refuses a message that names no engine, and would run one that names `terminal` (#6067).
+    for (final (what, before, named) in [
+      ('its agent', 'claude', 'claude'),
+      ('none where the agent is not known', null, null),
+      ('none where the agent has ended already', 'terminal', null),
+    ]) {
+      testWidgets('names $what, whatever its pane has become', (tester) async {
+        final app = _app(engine: before);
+        addTearDown(app.dispose);
+        final messages = <Map<String, dynamic>>[];
+        app.adoptSessionForTest(
+          TerminalSession(
+              machineId: 'box',
+              agentId: 'a1',
+              agentName: 'Weather',
+              engineId: before,
+              send: (type, payload) async {
+                if (type == 'message') messages.add(payload);
+                return true;
+              },
+              sendBinary: (_) async => true,
+            )
+            ..status = TerminalSessionStatus.controlling
+            ..streamId = 's1',
+        );
+        unawaited(
+          deliverTask(app, machineId: 'box', agentId: 'a1', task: 'Look'),
+        );
+        await _runs(app, 'terminal');
+        await tester.pump(
+          kAttachedTaskSettle + const Duration(milliseconds: 10),
+        );
+        await tester.pump();
+        expect(messages.single['content'], 'Look');
+        expect(messages.single['engine'], named);
+        expect(messages.single.containsKey('engine'), named != null);
+      });
+    }
+
+    testWidgets('leaves a guest\'s terminal with the guest, and says so', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()
+        ..watching = true
+        ..heldBy = const TerminalClientDescriptor(kind: 'guest', name: 'Lan');
+      app.adoptSessionForTest(session);
+      String? problem;
+      unawaited(
+        deliverTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
+      await tester.pump();
+      expect(session.calls, isEmpty);
+      expect(problem, 'A guest controls the harness. Nothing was sent.');
     });
   });
 

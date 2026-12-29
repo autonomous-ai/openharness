@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { locateProject } from './project.js'
 import { CodingMemoryStore } from './store.js'
+import { removeRoot } from '../../../cli/src/testing/removeRoot.js'
 
 const exec = promisify(execFile)
 let directory: string
@@ -16,7 +17,7 @@ beforeEach(async () => {
   if (!opened.ok) throw new Error(opened.reason)
   store = opened.store
 })
-afterEach(async () => { store.close(); await rm(directory, { recursive: true, force: true }) })
+afterEach(async () => { store.close(); await removeRoot(directory) })
 
 it('resolves nested workspaces, worktrees, and symlinks to one opaque persistent project ID', async () => {
   const repo = join(directory, 'repo')

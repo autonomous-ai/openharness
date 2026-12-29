@@ -1,3 +1,5 @@
+import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
+import { isSubagentId, runningList, type RunningList } from '../engines/kit/runningSubagents.js'
 import { ENGINES, type AgentEngine } from '../engines/types.js'
 
 /**
@@ -21,6 +23,14 @@ export interface ObservedHookEvent {
   relayed?: boolean
   /** On session-start and turn-start only: the session's own name for itself, handed on and kept nowhere here. */
   title?: string
+  /** On subagent-start and subagent-stop only: which one. */
+  subagentId?: string
+  /** On turn-stop only: which run, as Claude Code lists them. */
+  running?: RunningList
+  /** When the engine ran the hook, beside either: hooks can arrive out of order. */
+  firedAt?: number
+  /** Codex's only: the home it runs under, null for its default, as its own hook read it (hook/notify.mjs). */
+  codexHome?: string | null
 }
 
 /**
@@ -70,7 +80,7 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export function parseObservedHook(body: unknown): ObservedEvent | null {
   if (!isRecord(body)) return null
-  const { engine, sessionId, event, cwd, callerPid, transcriptPath, hostHints, tool, summary, relayed, title } = body
+  const { engine, sessionId, event, cwd, callerPid, transcriptPath, hostHints, tool, summary, relayed, title, subagentId, firedAt, codexHome } = body
   if (typeof engine !== 'string' || !(ENGINES as readonly string[]).includes(engine)) return null
   if (!bounded(sessionId, MAX_SESSION_ID) || sessionId === '') return null
   if (typeof event !== 'string' || !EVENTS.includes(event)) return null
@@ -79,6 +89,9 @@ export function parseObservedHook(body: unknown): ObservedEvent | null {
   if (relayed !== undefined && (event !== 'turn-start' || typeof relayed !== 'boolean')) return null
   // Only the two events the hook says a title on carry one: anything else that does is forged.
   if (title !== undefined && ((event !== 'session-start' && event !== 'turn-start') || !bounded(title, MAX_TITLE) || title === '')) return null
+  // Only a Codex hook says its home, a whole path or null: anything else that does is forged.
+  if (codexHome !== undefined && (engine !== 'codex' || event === 'asked'
+    || codexHome !== null && !(bounded(codexHome, MAX_PATH) && homeIsAbsolute(codexHome)))) return null
   if (event === 'asked') {
     if (tool !== undefined && !bounded(tool, MAX_TOOL)) return null
     if (summary !== undefined && (!bounded(summary, MAX_SUMMARY_BYTES) || Buffer.byteLength(summary) > MAX_SUMMARY_BYTES)) return null
@@ -97,11 +110,16 @@ export function parseObservedHook(body: unknown): ObservedEvent | null {
     if (!bounded(key, MAX_HINT_VALUE) || !bounded(value, MAX_HINT_VALUE)) return null
     hints[key] = value
   }
+  // What is not what it should be is as if absent: it never costs the Stop it came with.
+  const running = event === 'turn-stop' ? runningList(body.running) : undefined
   return {
     engine: engine as AgentEngine, sessionId, event: event as ObservedEventName,
     ...(cwd === undefined ? {} : { cwd }), callerPid,
     ...(transcriptPath === undefined ? {} : { transcriptPath }), hostHints: hints,
     ...(relayed === undefined ? {} : { relayed }), ...(title === undefined ? {} : { title }),
+    ...(isSubagentId(subagentId) && event.startsWith('subagent-') ? { subagentId } : {}), ...(running ? { running } : {}),
+    ...(Number.isSafeInteger(firedAt) && (firedAt as number) > 0 ? { firedAt: firedAt as number } : {}),
+    ...(codexHome === undefined ? {} : { codexHome }),
   }
 }
 

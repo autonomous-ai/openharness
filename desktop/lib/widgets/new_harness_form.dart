@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:xterm/xterm.dart' show TerminalTheme;
 
+import '../accounts/account_lines.dart';
+import '../clipboard/native_clipboard.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
 import '../core/dsh_catalog.dart';
@@ -38,7 +40,6 @@ class NewHarnessForm extends StatefulWidget {
     required this.onCreated,
     this.onBrowse,
     this.onStore,
-    this.onLinkProfile,
     this.onNeedsForm,
     this.devicePort,
     this.desktop = false,
@@ -50,7 +51,7 @@ class NewHarnessForm extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onCreated;
   final FutureOr<void> Function()? onBrowse;
-  final VoidCallback? onStore, onLinkProfile, onNeedsForm;
+  final VoidCallback? onStore, onNeedsForm;
   final DeviceFormPort? devicePort;
   final bool desktop;
 
@@ -87,10 +88,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
   final _headerMachineFocus = FocusNode(debugLabel: 'New harness computer');
   final _headerMachineAnchor = GlobalKey();
   bool get _desktopStartEnabled =>
-      !box.busy &&
-      !box.linkingProfile &&
-      box.requiredChoice == null &&
-      !box.taskTooLong;
+      !box.busy && box.requiredChoice == null && !box.taskTooLong;
   FocusNode get _desktopDefaultFocus => box.takesTask
       ? _taskFocus
       : _desktopStartEnabled
@@ -383,7 +381,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     _Row.branch => 'Branch',
     _Row.worktree => 'Worktree',
     _Row.approvals => 'Approvals',
-    _Row.profile => widget.desktop ? 'Account' : 'Profile',
+    _Row.profile => 'Account',
     _Row.start => box.actionLabel,
   };
 
@@ -399,8 +397,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     _Row.branch => box.branchRowLabel,
     _Row.worktree => box.worktree ? '[x]' : '[ ]',
     _Row.approvals => box.modeLabel,
-    _Row.profile =>
-      box.profileLabel ?? (widget.desktop ? 'Default account' : 'Default'),
+    _Row.profile => box.profileLabel ?? kSystemDefault,
     _Row.start => box.checking ? box.pendingActionLabel : _label(row),
   };
 
@@ -408,7 +405,6 @@ class NewHarnessFormState extends State<NewHarnessForm> {
   // Until those surfaces have a semantic remote, keep them explicit on desktop.
   static const _desktopDoors = {
     NewHarnessController.browseId,
-    NewHarnessController.linkProfileId,
     NewHarnessController.storeId,
     NewHarnessController.manageModelsId,
   };
@@ -453,7 +449,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
       'next': at(index + 1),
       'position': index < 0 ? 0 : index + 1,
       'total': count,
-      'busy': box.busy || box.linkingProfile,
+      'busy': box.busy,
       'canQuery':
           !box.locked &&
           !_isComposing() &&
@@ -463,7 +459,6 @@ class NewHarnessFormState extends State<NewHarnessForm> {
       'query': box.query,
       'enabled':
           !box.busy &&
-          !box.linkingProfile &&
           blocked == null &&
           !desktop &&
           (!_picking || option?.enabled == true),
@@ -553,7 +548,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
   }
 
   void _moveRow(int delta) {
-    if (box.busy || box.linkingProfile) return;
+    if (box.busy) return;
     final rows = _rows;
     setState(() {
       _row = rows[(rows.indexOf(_row) + delta) % rows.length];
@@ -787,11 +782,10 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     NewHarnessController.repositoryId,
     NewHarnessController.existingProjectId,
     NewHarnessController.changeMachineId,
-    NewHarnessController.linkProfileId,
-    NewHarnessController.refreshProfilesId,
     NewHarnessController.storeId,
     NewHarnessController.manageModelsId,
     NewHarnessController.refreshModelsId,
+    NewHarnessController.retryProfilesId,
   };
   bool _isDoor(NewHarnessOption option) => _doors.contains(option.id);
 
@@ -818,16 +812,12 @@ class NewHarnessFormState extends State<NewHarnessForm> {
       unawaited(box.refreshModels());
       return;
     }
+    if (option.id == NewHarnessController.retryProfilesId) {
+      unawaited(box.loadProfiles());
+      return;
+    }
     if (option.id == NewHarnessController.storeId) {
       widget.onStore?.call();
-      return;
-    }
-    if (option.id == NewHarnessController.linkProfileId) {
-      widget.onLinkProfile?.call();
-      return;
-    }
-    if (option.id == NewHarnessController.refreshProfilesId) {
-      unawaited(box.refreshProfiles());
       return;
     }
     if (option.id == NewHarnessController.browseId) {
@@ -903,7 +893,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
   /// starts in the folder the typed project name found
   /// ([NewHarnessController.useExistingFolder]).
   Future<void> _start({bool existingFolder = false}) async {
-    if (box.busy) return;
+    if (box.busy || NativeClipboard.reading) return;
     _restoreChoiceFocus = false;
     if (box.requiredChoice case final choice?) {
       box.focusField(choice.field);
@@ -2736,12 +2726,9 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     if (option.id == NewHarnessController.changeMachineId) {
       return AppIcons.monitor;
     }
-    if (option.id == NewHarnessController.refreshProfilesId ||
-        option.id == NewHarnessController.refreshModelsId) {
+    if (option.id == NewHarnessController.refreshModelsId ||
+        option.id == NewHarnessController.retryProfilesId) {
       return AppIcons.refreshCw;
-    }
-    if (option.id == NewHarnessController.linkProfileId) {
-      return AppIcons.plus;
     }
     if (option.id == NewHarnessController.storeId) return AppIcons.layoutGrid;
     return switch (box.field) {
@@ -2787,7 +2774,8 @@ class NewHarnessFormState extends State<NewHarnessForm> {
               : null
         : !option.enabled && !refused
         ? option.why
-        : null;
+        // An account the person paused is picked as any other, and says so where another says why it can't be (#5904).
+        : option.profile?.note;
     return Semantics(
       key: ValueKey('new-harness-option-${option.id}'),
       selected: highlighted,
@@ -3114,10 +3102,8 @@ class NewHarnessFormState extends State<NewHarnessForm> {
       liveRegion: box.busy,
       excludeSemantics: true,
       selected: on,
-      enabled: !box.busy && !box.linkingProfile && box.requiredChoice == null,
-      onTap: !box.busy && !box.linkingProfile && box.requiredChoice == null
-          ? _start
-          : null,
+      enabled: !box.busy && box.requiredChoice == null,
+      onTap: !box.busy && box.requiredChoice == null ? _start : null,
       child: Padding(
         key: _itemKeys[_Row.start],
         // One blank row between the last field and the action.
@@ -3125,9 +3111,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           excludeFromSemantics: true,
-          onTap: !box.busy && !box.linkingProfile && box.requiredChoice == null
-              ? _start
-              : null,
+          onTap: !box.busy && box.requiredChoice == null ? _start : null,
           child: Container(
             color: on ? _activeFill : Colors.transparent,
             padding: EdgeInsets.symmetric(horizontal: _margin),

@@ -8,7 +8,6 @@
  * own process; elsewhere never the core's.
  */
 import { existsSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } from '../lib/engineBin.js'
 import { engineRunner, notOver, type EngineAnswer, type EngineRun } from '../lib/engineCommand.js'
@@ -16,11 +15,15 @@ import { listed as asListed, type EngineName } from '../lib/engineLines.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
 import { DIAL_PLUGIN_ID, readClaudePlugin } from './dialSkill.js'
 import { ensurePluginFolder } from './pluginFolder.js'
+import { accountHome } from '../lib/accountHome.js'
 
 declare const __CLAUDE_PLUGIN__: string | undefined
 
 export const MARKETPLACE = 'openharness'
 export const MIN_CLAUDE = '2.1.287'
+/** The newest Claude Code whose waiting screens were read (docs/engines.md, "Verifying a new Claude Code or Codex
+ *  version"), this exact version, as `engines/waitingScreens/claude.spec.ts` checks. Raised after checking a newer one. */
+export const NEWEST_VERIFIED_CLAUDE = '2.1.351'
 
 /** [timedOut] alone: a call that was not made, as its step's time was up. */
 export type ClaudeAnswer = EngineAnswer
@@ -98,7 +101,7 @@ export function claudeRunner(
   bin: string, env = process.env, platform: NodeJS.Platform = process.platform, cwd?: string, engine: EngineName = 'claude', log?: (line: string) => void,
 ): ClaudeRun {
   const home = engine === 'claude' ? env.CLAUDE_CONFIG_DIR : env.CODEX_HOME
-  const folder = home ? (isAbsolute(home) && existsSync(home) ? home : undefined) : homedir()
+  const folder = home ? (isAbsolute(home) && existsSync(home) ? home : undefined) : accountHome()
   return engineRunner({ engine, bin, env, platform, cwd: cwd ?? folder, maxBytes: MAX_OUTPUT_BYTES, log })
 }
 
@@ -123,7 +126,7 @@ function claudeInstalled(): string | null {
 /** [env] for a child pointed at [home]: ~/.claude is Claude Code's own default, which it reads with no CLAUDE_CONFIG_DIR. */
 function pointedAt(home: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const pointed = { ...env }
-  if (home === join(homedir(), '.claude')) delete pointed.CLAUDE_CONFIG_DIR
+  if (home === join(accountHome(), '.claude')) delete pointed.CLAUDE_CONFIG_DIR
   else pointed.CLAUDE_CONFIG_DIR = home
   return pointed
 }

@@ -18,14 +18,13 @@ import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { extensionVersion } from '../scripts/lib/vscodeExtensionBundle.mjs'
 import { harnessPath, thisComputer } from '../src/config/harnessHome.js'
 import { readSetup, writeSetup } from '../src/devices/dialSkillFiles.js'
 import { fakeOrcaCli, type FakeOrcaCli } from '../src/testing/fakeOrcaCli.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import { fileBundle } from './harness/fileBundle.js'
-
-const { extensionVersion } = await import('../scripts/lib/vscodeExtensionBundle.mjs') as { extensionVersion: (version: string) => string }
 
 const KEY = 'local.harness-device'
 const FP = 'ap1-0123456789abcdef0123456789abcdef'

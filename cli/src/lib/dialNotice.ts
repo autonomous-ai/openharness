@@ -11,6 +11,8 @@ export const NOTICE_LINE_MAX_BYTES = 239
 export const NOTICE_FULL_MAX_CHARS = 480
 export const NOTICE_FULL_MAX_BYTES = 956
 export const NOTICE_SUGGEST_MAX = 40
+/** The whole text's suggestion: twice the line's, so a dial that shows the whole text reads it whole (#5498). */
+export const NOTICE_FULL_SUGGEST_MAX = 80
 export const NOTICE_FOLDER_MAX = 64
 export const NOTICE_SESSION = /^[A-Za-z0-9._-]{1,128}$/
 
@@ -39,20 +41,20 @@ const ROWS: Record<NoticeKind, { opening: string; label: string }> = {
   plain: { opening: '', label: ' · Suggest: ' },
 }
 
-export interface NoticeSize { chars: number; bytes: number }
-export const NOTICE_LINE: NoticeSize = { chars: NOTICE_MAX_CHARS, bytes: NOTICE_LINE_MAX_BYTES }
-export const NOTICE_FULL: NoticeSize = { chars: NOTICE_FULL_MAX_CHARS, bytes: NOTICE_FULL_MAX_BYTES }
+export interface NoticeSize { chars: number; bytes: number; suggest: number }
+export const NOTICE_LINE: NoticeSize = { chars: NOTICE_MAX_CHARS, bytes: NOTICE_LINE_MAX_BYTES, suggest: NOTICE_SUGGEST_MAX }
+export const NOTICE_FULL: NoticeSize = { chars: NOTICE_FULL_MAX_CHARS, bytes: NOTICE_FULL_MAX_BYTES, suggest: NOTICE_FULL_SUGGEST_MAX }
 
 /** The text of a question, its suggestion and the agent's state: each part cleaned as noticeLine cleans, the
- *  suggestion 40 letters at most, then the question cut so the text is [size]'s letters and bytes at most, the line's
- *  by default. '' when the question is empty. */
+ *  suggestion [size]'s letters at most (the line's 40, the whole text's 80), then the question cut so the text is
+ *  [size]'s letters and bytes at most, the line's by default. '' when the question is empty. */
 export function composeNotice(question: string, suggest?: string, state?: NoticeState, size: NoticeSize = NOTICE_LINE): string {
   const q = clean(question)
   if (q.length === 0) return ''
   const row = ROWS[state ?? 'plain']
   const s = clean(suggest ?? '')
   const tail = s.length === 0 ? ''
-    : `${row.label}${s.length > NOTICE_SUGGEST_MAX ? `${s.slice(0, NOTICE_SUGGEST_MAX - 1).join('').trimEnd()}…` : s.join('')}`
+    : `${row.label}${s.length > size.suggest ? `${s.slice(0, size.suggest - 1).join('').trimEnd()}…` : s.join('')}`
   const fixed = row.opening + tail
   const room = size.chars - [...fixed].length
   const bytes = size.bytes - Buffer.byteLength(fixed)
@@ -95,8 +97,10 @@ export function parseNotice(words: readonly string[]): NoticeWords {
 
 /** A card's id, as `--done` names it. */
 export const NOTICE_CARD_ID = /^[0-9a-f]{8}$/
-/** The bytes of a `noticeList` answer: 6 cards of 239-byte lines, JSON-escaped. */
-export const NOTICE_LIST_ANSWER_MAX = 8192
+/** The bytes of a `noticeList` answer: an agent rings eleven cards (ten waiting and plain, one proceeding), but a look
+ *  can move a session's cards onto it, up to the devices' forty (cable/notices.ts NOTICES_PENDING_MAX), and forty of
+ *  239-byte lines, JSON-escaped, are about 22 KB. */
+export const NOTICE_LIST_ANSWER_MAX = 24 * 1024
 
 export interface NoticeCard { id: string; ageS: number; kind: NoticeKind; line: string }
 
@@ -146,45 +150,33 @@ export const NOTICE_SAME_MS = 600_000
 export const NOTICE_HOUR_MS = 3_600_000
 export const NOTICE_HOUR_MAX = 20
 
-/** No [agent]: a rouse's entry, counted for the hour alone. */
-interface Counted { agent?: string; line?: string; at: number; hour: boolean }
+interface Counted { agent: string; line: string; at: number }
 
+/** Whether a card sounds, never whether it shows (docs/plans/2026-12-08-dial-needs-list-design.md): an agent's cards
+ *  within its minute, its same line within 10 minutes and a twenty-first in the hour are shown quiet, so a burst sounds
+ *  once and no need is lost to it. */
 export class NoticeLimits {
-  // What was counted, oldest first: an hour's entries for the last hour, never more than NOTICE_HOUR_MAX as a
-  // twenty-first is refused; a quiet one for NOTICE_SAME_MS, the longest its agent's own checks read it. A quiet entry is
-  // a card that rings nothing: its agent present, or the card queued behind its agent's waiting card. An agent takes one
-  // a minute, so ten an agent at most; the agents with a waiting card are at most the twenty cards pending, and the person
-  // is with a few, so about twenty agents' ten.
+  // What sounded in the last hour, the longest any check reads it, oldest first: never more than NOTICE_HOUR_MAX, as a
+  // twenty-first is quiet, and a quiet card is not counted.
   private counted: Counted[] = []
 
   constructor(private readonly now: () => number) {}
 
-  /** True when [agent]'s [line] may show now; it is then counted. A refusal counts nothing. [hour] false is a card that
-   *  rings nothing, quiet or queued behind its agent's waiting card: the agent's own limits bound a loop and still apply,
-   *  but the hour's twenty bound beeps, and it makes none. */
-  take(agent: string, line: string, hour = true): boolean {
+  /** True when [agent]'s [line] may sound now; it is then counted. A quiet one counts nothing. */
+  take(agent: string, line: string): boolean {
     const at = this.now()
-    if (!this.hourLeft(at) && hour) return false
+    this.counted = this.counted.filter((c) => at - c.at < NOTICE_HOUR_MS)
+    if (this.counted.length >= NOTICE_HOUR_MAX) return false
     const refused = this.counted.some((c) => c.agent === agent
       && (at - c.at < NOTICE_AGENT_MS || (c.line === line && at - c.at < NOTICE_SAME_MS)))
     if (refused) return false
-    this.counted.push({ agent, line, at, hour })
+    this.counted.push({ agent, line, at })
     return true
   }
 
-  /** One of the hour's NOTICE_HOUR_MAX for a quiet card asked at its turn's end (Notices.rouse): true when one is left,
-   *  and it is then counted for the hour alone, read by no agent's own checks, as its agent's were taken when it was
-   *  shown. A refusal counts nothing. */
-  takeHour(): boolean {
-    const at = this.now()
-    if (!this.hourLeft(at)) return false
-    this.counted.push({ at, hour: true })
-    return true
-  }
-
-  /** Drops what no check reads any more; whether the hour has one left. */
-  private hourLeft(at: number): boolean {
-    this.counted = this.counted.filter((c) => at - c.at < (c.hour ? NOTICE_HOUR_MS : NOTICE_SAME_MS))
-    return this.counted.filter((c) => c.hour).length < NOTICE_HOUR_MAX
+  /** The newest sound counted for [agent]'s [line] is forgotten: its card was withdrawn, unheard. */
+  untake(agent: string, line: string): void {
+    const i = this.counted.findLastIndex((c) => c.agent === agent && c.line === line)
+    if (i >= 0) this.counted.splice(i, 1)
   }
 }

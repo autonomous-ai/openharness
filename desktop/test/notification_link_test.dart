@@ -21,13 +21,10 @@ void main() {
       expect(url, 'harness://notification/m-1/agent%2F7%20%C3%BC');
       final link = NotificationLink.parse(url)!;
       expect((link.machineId, link.agentId), ('m-1', 'agent/7 ü'));
-      final device = NotificationLink.parse(
-        NotificationLink.build(
-          SystemNotifications.deviceNoticeMachine,
-          'pub+k=',
-        ),
+      final marked = NotificationLink.parse(
+        NotificationLink.build('@m', 'agent+k='),
       )!;
-      expect((device.machineId, device.agentId), ('@device', 'pub+k='));
+      expect((marked.machineId, marked.agentId), ('@m', 'agent+k='));
     });
 
     test('the bare link names no agent', () {

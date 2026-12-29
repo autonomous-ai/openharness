@@ -27,8 +27,8 @@ words on the notice page, scrolled to read.
 - The green button reads **Reply**, not Voice, on the notice page.
 - A horizontal swipe still turns pages, ✕ still closes, a tap on the text still opens the agent's app. A vertical drag
   must be told apart from a tap and from the edge gestures.
-- The list behind the bell, the agent's face and the Harness Pro keep the short line (239 bytes, ending in `…`); only the
-  notice page shows the whole text. The list still shows the machine and the age.
+- The list behind the bell and the Harness Pro keep the short line (239 bytes, ending in `…`); only the notice page shows
+  the whole text. The round dial's agent face shows no card (D2). The list still shows the machine and the age.
 - Reply and Clarify quote the whole text (up to 480 letters) to the agent.
 - Scrolling counts as a person having seen the page (C7).
 - The list frame (8 rows, under 7,936 B) cannot carry long texts: the whole text travels in a frame of its own, only for
@@ -66,7 +66,7 @@ words on the notice page, scrolled to read.
 `harness device notify` composes **two lines** from the same question, suggestion and state:
 
 - **the line**: today's, `composeNotice` at 120 letters and 239 bytes, unchanged. It is what the drawer, the bell's list,
-  the agent's face, the Harness Pro, `--list`, the old `question` frames and every older dial show.
+  the Harness Pro, `--list`, the old `question` frames and every older dial show.
 - **the whole text** (`full`): the same composition at 480 letters and 956 bytes. Sent only when it differs from the line: a
   notice the line cut, by letters or by bytes (120 letters can pass 239 bytes, `dialNotice.ts:8,51`).
 
@@ -262,21 +262,17 @@ today's present rule, as D1 names notices alone.
 - `docs/product-measurement.md`: `dial_notice_present` still counts a notice held quiet; on a dial that says `needs` it
   now takes the screen with no ring. No count is added.
 
-**D2. At its agent's next turn start, the agent's face stops showing the notice's bubble.** The card stays behind the
-bell and on its page until it is answered, `--done`, or closed for any reason there is today; only the agent's face lets
-it go from the new turn on.
+**D2. The agent's face never shows a card (Diego, 2026-12-03, replaces the first D2: "at its agent's next turn start,
+the face stops showing the notice's bubble").** The face always shows the agent's last recap; an agent with no recap
+shows none, as today. The card stays behind the bell and on its page until it is answered, `--done`, or closed for any
+reason there is today.
 
-- A dial that says `needs` is never sent the card as a question frame: its face draws the card from the card's `needs`
-  row (`question_prompt` and `is_question` in `ui_habitat.c` fall back to `ht_needs_of`). So D2 is the firmware's alone;
-  the daemon does not change and no row gains a field (PM, 2026-12-02, after T20 found the first design could not work).
-- When the dial hears `turn.started` for an agent, that agent's face stops drawing the `needs` cards it holds then: each
-  such row carries an `off` flag in `needs.c`, kept by id across frames. One comes back on the face only when its row rings again (the rouse at a
-  turn's end with the person gone) or as a new row (a new id). The bell's count and the notice page do not change. A mark
-  goes with its row: when the row leaves a frame, on a replug, or at `ui_needs_forget`. Only a new turn marks: the daemon
-  sends `turn.started` again within a turn (each processing card, the footer, `remind`), and those do not mark. One
-  still marks when the dial holds no turn under way for that agent (after a reboot, or past the 25 s busy fuse).
-- Old and new: D2 needs the new firmware. A round dial on 0.1.7 with the new daemon keeps the bubble through new turns,
-  as today; D1 and D3 need only the new daemon.
+- A dial that says `needs` is never sent the card as a question frame, so D2 is the firmware's alone: `ht_needs_of` in
+  `needs.c` skips card rows, and `question_prompt` and `is_question` in `ui_habitat.c` fall back to it. The face's
+  "Needs your answer" and its asking pose come from cards no more. An agent's own wait and pane rows show on its face as
+  today. The daemon does not change and no row gains a field.
+- Old and new: D2 needs the new firmware. A round dial on 0.1.7 with the new daemon keeps the bubble, as today; D1 and D3
+  need only the new daemon.
 
 **D3. Clarify is on (Diego, 2026-12-02 ~14:00, his pick "A").** Without running the wording trial again on a real
 Claude: the Clarify words are the ones there are (C1, the 2026-12-01 mockup), which Diego accepted. It follows task 4.6 of

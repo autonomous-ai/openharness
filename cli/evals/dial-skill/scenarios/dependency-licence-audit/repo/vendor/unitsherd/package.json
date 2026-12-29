@@ -1,0 +1,8 @@
+{
+  "name": "unitsherd",
+  "version": "2.1.0",
+  "description": "Convert and format distances and heights in metric and imperial units",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "index.js"
+}

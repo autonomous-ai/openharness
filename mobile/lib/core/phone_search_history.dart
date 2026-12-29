@@ -48,11 +48,7 @@ class PhoneSearchHistory {
     await _read(_commandsKey, _commands);
   }
 
-  Future<void> _read(
-    String key,
-    List<String> into, {
-    String? prefix,
-  }) async {
+  Future<void> _read(String key, List<String> into, {String? prefix}) async {
     try {
       final raw = await _storage?.read(key);
       if (raw == null || _disposed) return;

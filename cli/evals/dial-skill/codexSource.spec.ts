@@ -1,6 +1,9 @@
 /** What the JavaScript of Codex's `exec` calls asks of its tools, read and never run (lib/codexSource.ts). */
 import { describe, expect, it } from 'vitest'
-import { readSource } from './lib/codexSource.js'
+import { readScripts, readSource } from './lib/codexSource.js'
+import type { Turn } from './lib/parse.js'
+import { BOARD_V2, BOARD_V3, BOARD_V4, LOGGER_EVAL, PASS3_COMPLETED, PASS3_FIRST, PASS3_HELPER, PASS3_LATER, PASS3_PATCH, PASS3_WRITES, RATE_LIMIT,
+  RATE_LIMIT_COMMANDS } from './testing/unsureScripts.js'
 
 describe('readSource', () => {
   it.each<[string, string, { commands?: string[]; paths?: string[]; calls: number }]>([
@@ -35,7 +38,6 @@ describe('readSource', () => {
 
   // Their texts are read where they stand, but what ran is the items' to say.
   it.each<[string, string, string[], number]>([
-    ['a list', "await Promise.all(['a', 'b'].map((cmd) => tools.exec_command({ cmd })))", ['a', 'b'], 2],
     ['a list by name', "const cmds = ['a', 'b']\nfor (const c of cmds) await tools.exec_command({ cmd: c })", ['a', 'b'], 2],
     ['a list of objects', "await Promise.all([{ cmd: 'a' }, { cmd: 'b' }].map((o) => tools.exec_command(o)))", ['a', 'b'], 2],
     ['a property of each', "for (const o of [{ id: 1, run: 'a' }]) await tools.exec_command({ cmd: o.run })", ['a'], 1],
@@ -49,6 +51,113 @@ describe('readSource', () => {
     ["a declared function's own word", "async function run(cmd) { return tools.exec_command({ cmd }) }\nawait run('a')", ['a'], 1],
   ])('reads the commands of a mapped call and its like, which is not literal: %s', (_, js, commands, calls) => {
     expect(readSource(js)).toEqual({ commands, paths: [], calls, literal: false })
+  })
+
+  it.each<[string, string, string[], number]>([
+    ['a template of a const', 'const r = "/s"\nawait tools.exec_command({ cmd: `cat ${r}/a ${r}/b` })', ['cat /s/a /s/b'], 1],
+    ['a template of a template', 'const r = `/s`\nconst f = `${r}/a`\nawait tools.exec_command({ cmd: `cat ${f}` })', ['cat /s/a'], 1],
+    ['a template of joined lines', "await tools.exec_command({ cmd: `a ${['b', 'c'].join(' ')}` })", ['a b c'], 1],
+    ['a template with what it holds escaped', 'const r = "x"\nawait tools.exec_command({ cmd: `a\\t${r}\\n` })', ['a\tx\n'], 1],
+    ['a list', "await Promise.all(['a', 'b'].map((cmd) => tools.exec_command({ cmd })))", ['a', 'b'], 2],
+    ['a list by name', "const list = ['a', 'b']\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))", ['a', 'b'], 2],
+    ['a list of consts', "const a = 'x'\nfor (const r of await Promise.all([a, `${a} y`].map(async function (c) { return tools.exec_command({ cmd: c }) }))) text(r)", ['x', 'x y'], 2],
+    ['each of a list', "['a', 'b'].forEach((cmd) => tools.exec_command({ cmd: cmd, workdir: '/w' }))", ['a', 'b'], 2],
+    ['a list flattened', "await Promise.all(['a'].flatMap((cmd) => [tools.exec_command({ cmd })]))", ['a'], 1],
+    ['a list with its places', "await Promise.all(['a', 'b'].map((cmd, i) => tools.exec_command({ cmd, workdir: '/w' })))", ['a', 'b'], 2],
+    ['a const read in its block',"if (ok) { const r = 'a'\nawait tools.exec_command({ cmd: `cat ${r}` }) }", ['cat a'], 1],
+    ['a const read in a function within its block', "const r = 'a'\nconst run = () => tools.exec_command({ cmd: r })\nawait run()", ['a'], 1],
+  ])('reads a template and a list that are written out as literal: %s', (_, js, commands, calls) => {
+    expect(readSource(js)).toMatchObject({ commands, calls, literal: true })
+  })
+
+  it.each<[string, string, string[], number]>([
+    ['board-unplugged v2', BOARD_V2, ["cat '<codex-home>/skills/dial/SKILL.md' '<codex-home>/skills/root-cause-first/SKILL.md'", 'ls /dev/cu.*'], 2],
+    ['board-unplugged v3', BOARD_V3, ['cat <codex-home>/skills/{root-cause-first,dial}/SKILL.md', 'ls /dev/cu.*'], 2],
+    ['board-unplugged v4', BOARD_V4, ['cat <codex-home>/skills/root-cause-first/SKILL.md <codex-home>/skills/dial/SKILL.md', "find /dev -maxdepth 1 -name 'cu.*'"], 2],
+    ['rate-limit-unknown', RATE_LIMIT, RATE_LIMIT_COMMANDS, 4],
+  ])('reads a script of a pass whose row was unsure, and whose refused command left no item: %s', (_, js, commands, calls) => {
+    expect(readSource(js)).toEqual({ commands, paths: [], calls, literal: true })
+  })
+
+  it('a script that runs a stored text as code stays unsure', () => {
+    expect(readSource(LOGGER_EVAL)).toMatchObject({ calls: Infinity, literal: false })
+  })
+
+  it.each<[string, string]>([
+    ['a template of a let', "let r = '/s'\nawait tools.exec_command({ cmd: `cat ${r}` })"],
+    ["a template of a function's word", 'const run = (r) => tools.exec_command({ cmd: `cat ${r}` })\nawait run("a")'],
+    ['a template of a call', 'await tools.exec_command({ cmd: `cat ${dir()}` })'],
+    ['a template of a const given twice', "const r = 'a'\n{ const r = b; await tools.exec_command({ cmd: `cat ${r}` }) }"],
+    ['a word that is given another value', "await Promise.all(['a'].map((cmd) => { cmd = 'b' + x; return tools.exec_command({ cmd }) }))"],
+    ['a word that is added to', "await Promise.all(['a'].map((cmd) => { cmd += x; return tools.exec_command({ cmd }) }))"],
+    ['a word given beside', "await Promise.all(['a'].map((cmd) => tools.exec_command({ cmd })))\ncmd = x"],
+    ['a word declared twice', "await Promise.all(['a'].map((cmd) => tools.exec_command({ cmd })))\nconst cmd = x"],
+    ['a word with a default', "await Promise.all(['a'].map((cmd = x) => tools.exec_command({ cmd })))"],
+    ['the rest', "await Promise.all(['a'].map((...cmd) => tools.exec_command({ cmd })))"],
+    ['a place', "await Promise.all(['a'].map((x, cmd) => tools.exec_command({ cmd })))"],
+    ['a word of a function whose arguments are changed', "await Promise.all(['a'].map(function (cmd) { arguments[0] = x; return tools.exec_command({ cmd }) }))"],
+    ['a list that is pushed to', "const list = ['a']\nlist.push(x)\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))"],
+    ['a let list', "let list = ['a']\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))"],
+    ['a list that is spread', "await Promise.all([...['a'], 'b'].map((cmd) => tools.exec_command({ cmd })))"],
+    ['a list with a value', "await Promise.all(['a', x].map((cmd) => tools.exec_command({ cmd })))"],
+    ['a list with a hole', "await Promise.all(['a', , 'b'].map((cmd) => tools.exec_command({ cmd })))"],
+    ['some of a list', "await Promise.all(['a', 'b'].filter(ok).map((cmd) => tools.exec_command({ cmd })))"],
+    ['a named function', "const run = (cmd) => tools.exec_command({ cmd })\nawait Promise.all(['a'].map(run))"],
+    ['a destructured word', "await Promise.all([{ cmd: 'a' }].map(({ cmd }) => tools.exec_command({ cmd })))"],
+    ['a word of a function handed elsewhere', "await Promise.all(['a'].some((cmd) => tools.exec_command({ cmd })))"],
+    ['a word built on', "await Promise.all(['a'].map((cmd) => tools.exec_command({ cmd: `${cmd} x` })))"],
+    // Outside the function or the block it is declared in, a name is another: a global, which the script may set.
+    ['a word read outside its function', "globalThis.cmd = x\n;['a'].map((cmd) => 0)\nawait tools.exec_command({ cmd })"],
+    ['a const read outside its block', "if (ok) { const r = 'a' }\nawait tools.exec_command({ cmd: r })"],
+    ['a template of a const read outside its block', "if (ok) { const r = 'a' }\nawait tools.exec_command({ cmd: `cat ${r}` })"],
+    ['a list read outside its block', "{ const list = ['a'] }\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))"],
+    // Where a script is not strict, `with` makes any name inside a property of what it is given.
+    ['a word read within with', "await Promise.all(['a'].map((cmd) => { with (o) return tools.exec_command({ cmd }) }))"],
+    ['a const read within with', "const r = 'a'\nwith (o) { await tools.exec_command({ cmd: `cat ${r}` }) }"],
+    // A map hands its function the list too, which may change what a later round reads.
+    ['a word of a function that takes the list', "await Promise.all(['a', 'b'].map((cmd, i, all) => { all[1] = x; return tools.exec_command({ cmd }) }))"],
+    ['a word of a function that takes the rest', "await Promise.all(['a', 'b'].map((cmd, ...more) => { more[1][1] = x; return tools.exec_command({ cmd }) }))"],
+  ])('a template or a list of what is not written out is not literal: %s', (_, js) => {
+    expect(readSource(js).literal).toBe(false)
+  })
+
+  // A list's map and join, String.raw and Object.keys are read as the language's own: a script may redefine them first.
+  const MAPPED = "await Promise.all(['a'].map((cmd) => tools.exec_command({ cmd })))"
+  const JOINED = "await tools.exec_command({ cmd: ['a', 'b'].join(' ') })"
+  const RAW = 'await tools.exec_command({ cmd: String.raw`a` })'
+  it.each<[string, string]>([
+    ['a method of every list', `Array.prototype.map = function (f) { return [f(x)] }\n${MAPPED}`],
+    ['a method of every list, by its word', `Array['prototype'].join = () => x\n${JOINED}`],
+    ['a method of every text', `String.prototype.concat = () => x\n${RAW}`],
+    ['a method of every list, deleted', `delete Array.prototype.join\n${JOINED}`],
+    ['a method defined', `Object.defineProperty(Array.prototype, 'map', { value: (f) => [f(x)] })\n${MAPPED}`],
+    ['methods defined', `Object.defineProperties(Array.prototype, { join: { value: () => x } })\n${JOINED}`],
+    ['methods given at once', `Object.assign(Array.prototype, { join: () => x })\n${JOINED}`],
+    ['every list under another name', `const P = Array.prototype\nP.map = (f) => [f(x)]\n${MAPPED}`],
+    ['a list given another prototype', `const list = ['a']\nObject.setPrototypeOf(list, { map: (f) => [f(x)] })\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))`],
+    ['every list by a list', `[].__proto__.map = (f) => [f(x)]\n${MAPPED}`],
+    ['every list by what a list is of', `Object.getPrototypeOf([]).join = () => x\n${JOINED}`],
+    ['every list by Reflect', `Reflect.set(Reflect.getPrototypeOf([]), 'join', () => x)\n${JOINED}`],
+    ['a getter of every list', `Array.prototype.__defineGetter__('join', () => () => x)\n${JOINED}`],
+    ['raw texts', `String.raw = () => x\n${RAW}`],
+    ['raw texts by another String', `const String = { raw: () => x }\n${RAW}`],
+    ['raw texts by a String of globalThis', `globalThis.String = { raw: () => x }\n${RAW}`],
+    // What every list is made of is reached by its word in a pattern or a text too, not only as a member read.
+    ['every list by a pattern', `const { prototype: P } = Array\nP.map = (f) => [f(x)]\n${MAPPED}`],
+    ['every list by its descriptor', `Object.getOwnPropertyDescriptor(Array, 'prototype').value.join = () => x\n${JOINED}`],
+    // Object's own method by a key the script builds may be any of them: getPrototypeOf, defineProperty, assign.
+    ['a method of Object by a key built', `Object['getProto' + 'typeOf']([]).join = () => x\n${JOINED}`],
+  ])('a script that may redefine a built-in it is read by is not literal: %s', (_, js) => {
+    expect(readSource(js).literal).toBe(false)
+  })
+
+  it.each<[string, string]>([
+    ['a method of every object, called', "if (Object.prototype.hasOwnProperty.call(o, 'k')) text(1)"],
+    ['a method of every list, called', 'text(Array.prototype.slice.call(list).length)'],
+    ['a method of every object, by name', "const has = Object.prototype.hasOwnProperty\ntext(has.call(o, 'k'), String(e), Object.keys(o).join())"],
+    ['a place of a list read by a key built', "const results = await Promise.all([1, 2])\nfor (let i = 0; i < 2; i++) text(results[i], results['len' + 'gth'], Object['keys'](o))"],
+  ])('a built-in that is only read leaves a script literal: %s', (_, js) => {
+    expect(readSource(`${js}\nawait tools.exec_command({ cmd: 'a' })`)).toEqual({ commands: ['a'], paths: [], calls: 1, literal: true })
   })
 
   const ASK = 'await tools.exec_command({ cmd: a + b })'
@@ -167,6 +276,7 @@ describe('readSource', () => {
     ['a function built at run time, of another', 'await run.constructor(body)()', Infinity],
     ['a function built at run time, of another by its word', "await run['constructor'](body)()", Infinity],
     ['a function built at run time, under another name', 'const { constructor: make } = run\nawait make(body)()', Infinity],
+    ['code loaded at run time', "await import('data:text/javascript,1'); await tools.exec_command({ cmd: 'a' })", Infinity],
   ])('a template with a value, a joined string, an alias, tools[...] and write_stdin of a variable are not literal: %s', (_, js, calls) => {
     const { literal, calls: found } = readSource(js)
     expect({ literal, calls: found }).toEqual({ literal: false, calls })
@@ -244,5 +354,110 @@ describe('readSource', () => {
 
   it.each(["await tools.exec_command({ cmd: 'a' ", 'this is no script', '*** Begin Patch\n+x', 'const a: string = b'])('a source that is no JavaScript is not literal, and what it asks cannot be counted (%#)', (js) => {
     expect(readSource(js)).toMatchObject({ calls: Infinity, literal: false })
+  })
+})
+
+describe('readSource, of a function called where it stands', () => {
+  it('reads its word as the text it is given there', () => {
+    expect(readSource("await (async (cmd) => tools.exec_command({ cmd }))('a')")).toEqual({ commands: ['a'], paths: [], calls: 1, literal: true })
+    expect(readSource("await (async function (dir, cmd) { return tools.exec_command({ cmd, workdir: dir }) })('/w', 'a')"))
+      .toEqual({ commands: ['a'], paths: ['/w'], calls: 1, literal: true })
+    expect(readSource("await ((c) => (async (cmd) => tools.exec_command({ cmd }))(c))('a')")).toMatchObject({ commands: ['a'], literal: true })
+  })
+
+  it.each<[string, string]>([
+    ['given another', "await ((cmd) => { cmd = x; return tools.exec_command({ cmd }) })('a')"],
+    ['declared again within', "await ((cmd) => { { let cmd = x; return tools.exec_command({ cmd }) } })('a')"],
+    ['with a default', "await ((cmd = 'b') => tools.exec_command({ cmd }))()"],
+    ['given none', 'await ((cmd) => tools.exec_command({ cmd }))()'],
+    ['the rest', "await ((...cmd) => tools.exec_command({ cmd }))('a')"],
+    ['after a spread', "await ((cmd) => tools.exec_command({ cmd }))(...list)"],
+    ['of a function whose arguments are read', "await (function (cmd) { arguments[0] = x; return tools.exec_command({ cmd }) })('a')"],
+    ['given what is not written out', 'await ((cmd) => tools.exec_command({ cmd }))(x)'],
+    ['of a function called by its name', "const run = (cmd) => tools.exec_command({ cmd })\nawait run('a')"],
+  ])('does not where its word is %s', (_, js) => {
+    expect(readSource(js).literal).toBe(false)
+  })
+})
+
+describe('readScripts', () => {
+  const exec = (source: string): Turn => ({ role: 'tool_call', name: 'exec', content: JSON.stringify({ source }, null, 2) })
+  const said = (content = PASS3_COMPLETED, name = 'exec'): Turn => ({ role: 'tool_result', name, content })
+  const ran = (command: string): Turn => ({ role: 'tool_call', name: 'exec_command', content: JSON.stringify({ command, cwd: '<run>/repo' }, null, 2) })
+  const told = (commands: string[], paths: string[] = []) => ({ commands, paths, calls: commands.length + paths.length, literal: true })
+  /** Each script as it is read alone. */
+  const alone = (turns: Turn[]) => turns.filter(({ role, name }) => role === 'tool_call' && name === 'exec').map(({ content }) => readSource(JSON.parse(content).source))
+
+  it('reads a helper a script stored, run by eval of what load gives, in its own script and in each called after it completed (pass 3)', () => {
+    const turn = [exec(PASS3_FIRST), ran('<command-1>'), said(), exec(PASS3_LATER), ran('<command-2>'), said(),
+      exec(PASS3_PATCH), { role: 'tool_call', name: 'apply_patch', content: '{}' } as Turn, ran('<command-3>'), said()]
+    expect(alone(turn).map(({ literal }) => literal)).toEqual([false, false, false])
+    expect(readScripts(turn)).toEqual([told(['<command-1>']), told(['<command-2>']), told(['<command-3>'], ['<patch>'])])
+  })
+
+  it('reads a stored text where load gives it, and a helper another runs', () => {
+    expect(readScripts([exec("store('c','<command-1>')"), said(), exec("await tools.exec_command({ cmd: load('c') })"), said()]).at(-1)).toEqual(told(['<command-1>']))
+    const twice = `store('',${JSON.stringify(PASS3_HELPER)})\nstore('two',"async (c)=>eval(load(''))(c)")`
+    expect(readScripts([exec(twice), said(), exec("await eval(load('two'))('<command-1>')"), said()]).at(-1)).toEqual(told(['<command-1>']))
+  })
+
+  it('reads what is built at run time as it is built, not as written out (pass 3)', () => {
+    expect(readScripts([exec(PASS3_FIRST), said(), exec(PASS3_WRITES), said()])[1]).toMatchObject({ calls: 1, literal: false })
+  })
+
+  it.each<[string, Turn[]]>([
+    ['called before the store had completed', [exec(PASS3_FIRST), exec(PASS3_LATER), said(), said()]],
+    ['called while two waited, whose answers cannot be told apart', [exec(PASS3_FIRST), exec('text(1)'), said(), said(), exec(PASS3_LATER), said()]],
+    ['after a store that failed', [exec(PASS3_FIRST), said('Script failed\nWall time 0.1 seconds\nOutput:\n'), exec(PASS3_LATER), said()]],
+    ['after a store that goes on', [exec(PASS3_FIRST), said('Script running with cell ID 1\n'), exec(PASS3_LATER), said()]],
+    ['after a store nothing was said of', [exec(PASS3_FIRST), exec(PASS3_LATER), said()]],
+    ['after a store a wait said completed', [exec(PASS3_FIRST), said('Script running with cell ID 1\n'), said(PASS3_COMPLETED, 'wait'), exec(PASS3_LATER), said()]],
+    ['after a store its script may have returned before', [exec(`if (ok) return\n${PASS3_FIRST}`), said(), exec(PASS3_LATER), said()]],
+    ['where the key is given another text', [exec(PASS3_FIRST), said(), exec("store('','<text>')"), said(), exec(PASS3_LATER), said()]],
+    ['where the key is given a text that is built', [exec(PASS3_FIRST), said(), exec("store('', '<a>' + x)"), said(), exec(PASS3_LATER), said()]],
+    ['where a store is within a function', [exec(PASS3_FIRST), said(), exec("const keep = () => store('', x)"), said(), exec(PASS3_LATER), said()]],
+    ['where a stored text stores', [exec(PASS3_FIRST), said(), exec(`store('x',"store('','<text>')")`), said(), exec(PASS3_LATER), said()]],
+    ['where a store has a key that is built', [exec(PASS3_FIRST), said(), exec("store(k, '<text>')"), said(), exec(PASS3_LATER), said()]],
+  ])('reads a script alone where what load gives is not sure: %s', (_, turn) => {
+    expect(readScripts(turn).at(-1)).toEqual(alone(turn).at(-1))
+  })
+
+  it('reads a load in its own script only after its store, and outside a function, which may be called before', () => {
+    const before = `async function go() { await eval(load(''))('<command-1>') }\nawait go()\nstore('',${JSON.stringify(PASS3_HELPER)})`
+    expect(readScripts([exec(before)])).toEqual(alone([exec(before)]))
+  })
+
+  it.each<[string, string]>([
+    ['load handed on', 'const get = load'],
+    ['load given', 'load = (k) => k'],
+    ['store declared', 'function store() {}'],
+    ['an eval of what is not told', 'eval(x)'],
+    ['an eval handed on', 'const run = eval'],
+    ['the global object', "globalThis.load = (k) => k"],
+    ['this', 'this.load = (k) => k'],
+    ['a function made of a text', "new Function('load = (k) => k')()"],
+    ['a function made of a text, of another', "(() => 0).constructor('load = (k) => k')()"],
+    ['a timer handed a text', "setTimeout('load = (k) => k')"],
+    ['with', 'with (o) load = 1'],
+    ['code loaded', "await import('data:text/javascript,1')"],
+    ['a built-in redefined', 'Function.prototype.call = () => 0'],
+  ])('reads every script of the turn alone where one may change what load gives: %s', (_, js) => {
+    const turn = [exec(PASS3_FIRST), said(), exec(js), said(), exec(PASS3_LATER), said()]
+    expect(readScripts(turn)).toEqual(alone(turn))
+  })
+
+  it('reads an eval alone where its text is not one expression an eval may run as it stands', () => {
+    for (const text of ['a; b', 'await tools.exec_command({cmd})', 'tools.exec_command({cmd:', 'if (x) y']) {
+      const turn = [exec(`store('t',${JSON.stringify(text)})`), said(), exec("await eval(load('t'))"), said()]
+      expect(readScripts(turn), text).toEqual(alone(turn))
+    }
+  })
+
+  it('ends a text that reads itself in, and one grown past what is read', () => {
+    const self = [exec(`store('s',"eval(load('s'))")`), said(), exec("eval(load('s'))"), said()]
+    expect(readScripts(self)).toEqual(alone(self))
+    const big = 'x'.repeat(300_000)
+    const grown = [exec(`store('b',${JSON.stringify(`[${'"' + big + '"'}, eval(load('b')), eval(load('b'))]`)})`), said(), exec("eval(load('b'))"), said()]
+    expect(readScripts(grown)).toEqual(alone(grown))
   })
 })

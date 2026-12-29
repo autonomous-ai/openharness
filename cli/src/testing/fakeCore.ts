@@ -41,11 +41,11 @@ export function fakeCore(over: Overrides = {}): CoreApi {
       ...over.agents,
     },
     turns: {
-      send: vi.fn(), stop: vi.fn(), recent: vi.fn(async () => []), asks: vi.fn(async () => []),
+      send: vi.fn(), stop: vi.fn(async () => true), recent: vi.fn(async () => []), asks: vi.fn(async () => []),
       deliver: vi.fn(), cancelDelivery: vi.fn(() => false), onDelivery: vi.fn(() => () => {}),
       ...over.turns,
     },
-    questions: { answer: vi.fn(), answerReviewed: vi.fn(async () => false), ...over.questions },
+    questions: { answer: vi.fn(), answerReviewed: vi.fn(async () => false), open: vi.fn(async () => null), ...over.questions },
     transcripts: { databaseHistory: vi.fn(() => undefined), lastTurn: vi.fn(async () => null), ...over.transcripts },
 
     account: {
@@ -74,7 +74,7 @@ export function fakeCore(over: Overrides = {}): CoreApi {
       ...over.account,
     },
     clients: {
-      viewerChanged: vi.fn(), viewerFrame: vi.fn(() => false), gridNamed: vi.fn(), gridModelsChanged: vi.fn(), dshInstallStatus: vi.fn(), windows: vi.fn(), observer: vi.fn(() => true),
+      viewerChanged: vi.fn(), viewerFrame: vi.fn(() => false), gridNamed: vi.fn(), dshInstallStatus: vi.fn(), windows: vi.fn(), observer: vi.fn(() => true),
       sendLocal: vi.fn(), sendToWindow: vi.fn(() => true), hasWindow: vi.fn(() => true), devicesChanged: vi.fn(), dialWatching: vi.fn(),
       turnCard: vi.fn(), turnSummary: vi.fn(),
       ...over.clients,

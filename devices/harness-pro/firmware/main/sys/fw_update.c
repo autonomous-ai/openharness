@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "hal/efuse_hal.h"
 #include "mbedtls/sha256.h"
+#include "config_store.h"
 #include "last_words.h"
 
 static const char *TAG = "fw";
@@ -42,6 +43,9 @@ static char                   s_sha_hex[65];
 static char                   s_version[32];
 // Set by fw_mark_valid when this boot was a fresh install (PENDING_VERIFY); read by fw_was_updated.
 static bool                   s_updated;
+// fw_update_unconfirmed's answer: the running image's state, read once; fw_mark_valid's confirm makes it VALID.
+enum { FW_IMAGE_UNREAD, FW_IMAGE_UNCONFIRMED, FW_IMAGE_VALID };
+static atomic_int             s_image;
 
 // The hooks (fw_update_send_*, fw_update_ui_*) have no default here: pro_cable.c and pro_app.c define them, so a
 // missing or renamed one fails the link instead of silently doing nothing. The host test records its own.
@@ -96,8 +100,22 @@ void fw_mark_valid(void)
         return;
     }
     s_updated = true;
+    atomic_store(&s_image, FW_IMAGE_VALID);
     const esp_app_desc_t *me = esp_app_get_description();
     ESP_LOGW(TAG, "image confirmed (%s): rollback cancelled", me ? me->version : "?");
+}
+
+bool fw_update_unconfirmed(void)
+{
+    int image = atomic_load(&s_image);
+    if (image == FW_IMAGE_UNREAD) {
+        const esp_partition_t *run = esp_ota_get_running_partition();
+        esp_ota_img_states_t st;
+        const bool pending = run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+        const int read = pending ? FW_IMAGE_UNCONFIRMED : FW_IMAGE_VALID;
+        if (atomic_compare_exchange_strong(&s_image, &image, read)) image = read;   // else fw_mark_valid's answer stands
+    }
+    return image == FW_IMAGE_UNCONFIRMED;
 }
 
 // ---- when a fresh image is confirmed ---------------------------------------------------------------------------
@@ -123,10 +141,33 @@ bool fw_confirm_tick(uint32_t uptime_ms)
 {
     if (!atomic_load(&s_painted) || !fw_confirm_due(uptime_ms, atomic_load(&s_session_since))) return false;
     if (atomic_exchange(&s_confirmed, true)) return false;
+    last_words_good();   // a good boot: the boot-loop guard's count starts over (#5470)
     fw_mark_valid();
     return true;
 }
 bool fw_confirm_pending(void) { return !atomic_load(&s_confirmed); }
+
+bg_act_t fw_boot_guard(void)
+{
+    const uint32_t n = last_words_boots_in_a_row();
+    const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
+    esp_ota_img_states_t st;
+    esp_app_desc_t desc;
+    const bool other_valid = other && esp_ota_get_state_partition(other, &st) == ESP_OK && st == ESP_OTA_IMG_VALID
+                             && esp_ota_get_partition_description(other, &desc) == ESP_OK;
+    const bg_act_t act = bg_act(n, other_valid);
+    if (act == BG_FALLBACK) {
+        ESP_LOGE(TAG, "boot.fallback: %u abnormal boots in a row: falling back to %s in the other slot", (unsigned)n, desc.version);
+        if (esp_ota_set_boot_partition(other) != ESP_OK) {
+            ESP_LOGE(TAG, "boot.fallback: could not switch slots");
+            return BG_HOLD;
+        }
+        esp_restart();   // a clean end: the other image starts at zero; it does not return
+        return BG_FALLBACK;
+    }
+    if (act == BG_HOLD) ESP_LOGE(TAG, "boot guard: %u abnormal boots in a row and no valid image in the other slot: holding", (unsigned)n);
+    return act;
+}
 
 void fw_no_frame(void)
 {
@@ -135,6 +176,7 @@ void fw_no_frame(void)
     esp_ota_img_states_t st;
     if (!run || esp_ota_get_state_partition(run, &st) != ESP_OK || st != ESP_OTA_IMG_PENDING_VERIFY) return;
     ESP_LOGE(TAG, "no first frame: rolling back");
+    config_store_flush();   // as before any planned restart (#5477)
     esp_ota_mark_app_invalid_rollback_and_reboot();   // returns only if it could not
 }
 
@@ -142,6 +184,7 @@ void fw_no_frame(void)
 void fw_confirm_test_reset(void)
 {
     atomic_store(&s_painted, false); atomic_store(&s_session_since, 0); atomic_store(&s_confirmed, false);
+    atomic_store(&s_image, FW_IMAGE_UNREAD);
 }
 #endif
 
@@ -325,5 +368,6 @@ void fw_update_slice(const uint8_t *payload, size_t plen)
     reset_state();
     fw_update_ui_restarting(to);
     fw_update_send_done();
+    config_store_flush();   // a brightness held back by its bound goes in before the restart (#5477)
     fw_update_restart();
 }

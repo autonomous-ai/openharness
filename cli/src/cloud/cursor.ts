@@ -6,7 +6,7 @@
  */
 import { CLOUD_AGENTS, type CloudState } from '../lib/cloudAgents.js'
 import { refusal, type Bridge } from './bridge.js'
-import type { CloudAdapter, CloudLink, CloudUpdate } from './types.js'
+import { CloudError, type CloudAdapter, type CloudLink, type CloudUpdate } from './types.js'
 
 const NAME = CLOUD_AGENTS['cursor-cloud'].name
 type Json = Record<string, unknown>
@@ -43,7 +43,7 @@ export function cursorLinks(agent: Json, run: Json): CloudLink[] {
 export function cursorAdapter(bridge: Bridge, code: () => Promise<string>): CloudAdapter {
   const call = async (method: string, path: string, body?: unknown): Promise<Json> => {
     const answer = await bridge.api(await code(), method, path, body)
-    if (answer.status >= 300) throw refusal(NAME, answer.status, answer.json)
+    if (answer.status >= 300) throw refusal(NAME, answer.status)
     return answer.json
   }
   const runOf = (answer: Json): Json => (answer.run && typeof answer.run === 'object' ? answer.run as Json : answer)
@@ -60,7 +60,7 @@ export function cursorAdapter(bridge: Bridge, code: () => Promise<string>): Clou
       const agent = (answer.agent && typeof answer.agent === 'object' ? answer.agent : answer) as Json
       const run = runOf(answer)
       const id = str(agent.id)
-      if (!id) throw refusal(NAME, 502, { detail: 'No agent was made.' })
+      if (!id) throw new CloudError('CLOUD_FAILED', `${NAME} answered 502: No agent was made.`)
       return { remote: { id, ...(str(run.id) ? { run: str(run.id)! } : {}) }, links: cursorLinks(agent, run), update: { messages: [], state: cursorState(run.status ?? 'CREATING') } }
     },
     async send(remote, text) {

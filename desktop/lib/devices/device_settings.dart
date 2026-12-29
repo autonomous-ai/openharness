@@ -105,7 +105,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                 : device.status.updating != null
                 ? 'Updating to ${device.status.updating}. Keep your device connected.'
                 : device.status.attached
-                ? 'Update the Harness app and reconnect to change settings.'
+                ? 'Update Tim and reconnect to change settings.'
                 : 'Showing saved settings. Connect this device to ${device.machineName} to make changes.',
             style: DesktopChrome.text(color: DesktopChrome.muted),
           ),
@@ -137,8 +137,8 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
         ),
         const SizedBox(height: 10),
-        // A Pro has no companion artwork, so nothing here for it to still or follow.
-        if (!device.status.isPro &&
+        // A P4 board has no companion artwork, so nothing here for it to still or follow.
+        if (!device.status.isP4 &&
             kDeviceCompanionSkins &&
             widget.showCompanion &&
             settings.followCompanion != null) ...[
@@ -158,7 +158,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
           const SizedBox(height: 10),
         ],
-        if (!device.status.isPro) ...[
+        if (!device.status.isP4) ...[
           SettingRow(
             title: 'Still companion',
             detail: 'Stops the artwork animating. Nothing else changes.',
@@ -171,18 +171,21 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
           const SizedBox(height: 10),
         ],
-        SettingRow(
-          title: 'Sound',
-          detail: 'A quiet chime when your attention is needed.',
-          controlSemanticLabel: 'Device sound',
-          control: Switch(
-            key: ValueKey('devices-sound-${device.key}'),
-            value: !settings.muted,
-            onChanged: enabled ? (value) => change({'muted': !value}) : null,
+        // A Max has no chime until M3.
+        if (!device.status.isMax) ...[
+          SettingRow(
+            title: 'Sound',
+            detail: 'A quiet chime when your attention is needed.',
+            controlSemanticLabel: 'Device sound',
+            control: Switch(
+              key: ValueKey('devices-sound-${device.key}'),
+              value: !settings.muted,
+              onChanged: enabled ? (value) => change({'muted': !value}) : null,
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        if (!device.status.isPro) ...[
+          const SizedBox(height: 10),
+        ],
+        if (!device.status.isP4) ...[
           SettingRow(
             title: 'Reverse scrolling',
             detail: 'Change the direction of a vertical swipe.',
@@ -224,7 +227,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                   ),
           ),
         ),
-        if (!device.status.isPro) ...[
+        if (!device.status.isP4) ...[
           SizedBox(height: 10 + widget.petGap),
           KeyedSubtree(
             key: widget.petKey,

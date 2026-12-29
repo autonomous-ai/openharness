@@ -52,6 +52,8 @@ it.each(['linux', 'darwin'])('preserves versioned native hook selection on %s', 
       const path = join(root, name); mkdirSync(path, { recursive: true }); vi.stubEnv(name, path)
     }
     vi.stubEnv('OPENCODE_PATH', '/fixture/bin/opencode'); vi.stubEnv('TZ', 'UTC')
+    // Not the port of the environment this runs in, the person's or CI's: it names the daemon's socket the plugins call.
+    vi.stubEnv('PORT', undefined)
     vi.resetModules()
     const { installOpencodePluginBeforeSpawn } = await import('../core/engines/hooks.js')
     const { opencodeMajorVersion } = await import('./launchControl.js')

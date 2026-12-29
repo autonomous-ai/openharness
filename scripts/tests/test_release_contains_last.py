@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -52,8 +53,8 @@ class ReleaseContainsLastTests(unittest.TestCase):
         self.git('push', '-q', 'origin', 'main')
         # The live manifest, and a signed-in gh that names the repository: all a dry run asks of either.
         for name, body in {
-            'curl': '#!/usr/bin/env python3\nimport os\nprint(open(os.environ["RELEASE_FIXTURE_MANIFEST"]).read())\n',
-            'gh': '#!/usr/bin/env python3\nimport sys\nif sys.argv[1:3] == ["repo", "view"]: print("fixture/repo")\n',
+            'curl': f'#!{sys.executable} -I\nimport os\nprint(open(os.environ["RELEASE_FIXTURE_MANIFEST"]).read())\n',
+            'gh': f'#!{sys.executable} -I\nimport sys\nif sys.argv[1:3] == ["repo", "view"]: print("fixture/repo")\n',
         }.items():
             path = self.bin / name
             path.write_text(body)
@@ -132,6 +133,18 @@ class ReleaseContainsLastTests(unittest.TestCase):
                 self.git('reset', '-q', '--hard', self.newer)
                 result = self.release(kind, '--dry-run')
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_after_the_bridge_tims_keys_carry_the_version_being_served(self):
+        # The old desktop-* keys stay frozen at the bridge, 1.2.65; Tim's moved on to 1.2.70 without a tag here.
+        self.manifest.write_text(json.dumps({'desktop-macos': {'version': '1.2.65'}, 'tim-linux-x64': {'version': '1.2.70'}}))
+        self.tag('desktop', '1.2.65', self.newer)
+        result = self.release('desktop', '--dry-run')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('1.2.71', result.stdout)
+        self.assertIn('tim-linux-x64', result.stdout + result.stderr)
+        # The generated notes are titled as the GitHub Release is.
+        self.assertIn('Tim 1.2.71\n', result.stdout)
+        self.assertNotIn('Harness Desktop', result.stdout)
 
     def test_a_backend_patch_stays_within_1_to_99(self):
         # v1.2.100_backend was cut on October 21, 2026: the backend lacked the rollover Desktop already had.

@@ -2,7 +2,7 @@
  * `E2E_ARTIFACTS_DIR=<folder>`: keep the whole log of every daemon a failing test ran, as files, for
  * CI to upload (.github/workflows/cli-e2e.yml). A failing test prints the tail of a daemon's log to the
  * console (`onTestFailed` in each file), which is what a developer at the terminal reads; a CI run has
- * eight runners' worth of console and no machine to look at afterwards, and the line that explains a
+ * ten runners' worth of console and no machine to look at afterwards, and the line that explains a
  * failure is often hundreds of lines above that tail.
  *
  * Every daemon writes its output here as it goes (`IsolatedDaemon` calls `artifactLog`), into the

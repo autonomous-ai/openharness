@@ -102,9 +102,9 @@ pub fn linux_desktop_app(
     (target.is_absolute() && is_file(&target)).then_some(target)
 }
 
-/// The launcher the desktop app's per-user install leaves in `<user programs>\Harness`: the shell's
-/// FOLDERID_UserProgramFiles, as Desktop's own installer resolves it, else `%LOCALAPPDATA%\Programs`, each only when
-/// absolute.
+/// The launcher the desktop app's per-user install leaves in `<user programs>\Tim`, or `<user programs>\Harness` for
+/// an install that has not moved to Tim yet (#5407): the shell's FOLDERID_UserProgramFiles, as Desktop's own installer
+/// resolves it, else `%LOCALAPPDATA%\Programs`, each only when absolute.
 pub fn windows_desktop_app(
     user_programs: Option<&Path>,
     local_app_data: Option<&OsStr>,
@@ -114,8 +114,10 @@ pub fn windows_desktop_app(
         Some(programs) => programs.to_path_buf(),
         None => Path::new(local_app_data?).join("Programs"),
     };
-    let launcher = programs.join("Harness").join("Harness.exe");
-    (launcher.is_absolute() && is_file(&launcher)).then_some(launcher)
+    ["Tim", "Harness"]
+        .into_iter()
+        .map(|name| programs.join(name).join(format!("{name}.exe")))
+        .find(|launcher| launcher.is_absolute() && is_file(launcher))
 }
 
 /// FOLDERID_UserProgramFiles, there or not yet, as Desktop's Harness.exe asks for it. Redirected on some managed PCs.
@@ -248,7 +250,7 @@ mod tests {
     }
 
     fn entry(exec: &str) -> String {
-        format!("[Desktop Entry]\nType=Application\nName=Harness\n{exec}\nTerminal=false\n")
+        format!("[Desktop Entry]\nType=Application\nName=Tim\n{exec}\nTerminal=false\n")
     }
 
     #[test]
@@ -296,7 +298,7 @@ mod tests {
     fn the_windows_desktop_app_is_its_launcher_in_the_shells_user_programs_folder() {
         // Absolute on each OS the test runs on.
         let (programs, local) = (std::env::temp_dir().join("Redirected"), std::env::temp_dir().join("Local"));
-        let launcher = |folder: &Path| folder.join("Harness").join("Harness.exe");
+        let launcher = |folder: &Path| folder.join("Tim").join("Tim.exe");
         let there = |path: &Path| path == launcher(&programs) || path == launcher(&local.join("Programs"));
         let found = |programs: Option<&Path>, local: Option<&OsStr>| windows_desktop_app(programs, local, &there);
         // FOLDERID_UserProgramFiles, which a managed PC may redirect away from LOCALAPPDATA.
@@ -308,5 +310,14 @@ mod tests {
         for relative in [None, Some(OsStr::new("")), Some(OsStr::new(r"AppData\Local"))] {
             assert_eq!(windows_desktop_app(Some(Path::new("Programs")), relative, &|_: &Path| true), None);
         }
+    }
+
+    #[test]
+    fn the_windows_desktop_app_is_tims_launcher_first_then_the_harness_one_of_an_install_not_moved_yet() {
+        let programs = std::env::temp_dir().join("Programs");
+        let (tim, harness) = (programs.join("Tim").join("Tim.exe"), programs.join("Harness").join("Harness.exe"));
+        let found = |there: &dyn Fn(&Path) -> bool| windows_desktop_app(Some(&programs), None, there);
+        assert_eq!(found(&|path: &Path| path == harness), Some(harness.clone()));
+        assert_eq!(found(&|path: &Path| path == tim || path == harness), Some(tim.clone()));
     }
 }

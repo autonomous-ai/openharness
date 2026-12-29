@@ -1,0 +1,59 @@
+diff --git a/src/email.js b/src/email.js
+index 8b2d84a..1ee3dd7 100644
+--- a/src/email.js
++++ b/src/email.js
+@@ -1,7 +1,8 @@
+-function when(startsAt) {
+-  const start = new Date(startsAt)
+-  const day = start.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+-  return `${day}, ${start.toISOString().slice(11, 16)} UTC`
++// Courtpennant sends UTC; members read the club's own clock, which moves an hour at each daylight saving change.
++function when(startsAt, timeZone) {
++  return new Intl.DateTimeFormat('en-GB', {
++    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone,
++  }).format(new Date(startsAt))
+ }
+ 
+ // The confirmation a member gets once Courtpennant tells us of a booking (booking.created). The mailer looks up the
+@@ -10,11 +11,11 @@ function confirmation(booking, club) {
+   const { court, starts_at: startsAt, duration_min: minutes, member } = booking
+   return {
+     to: member.id,
+-    subject: `${court} booked: ${when(startsAt)}`,
++    subject: `${court} booked: ${when(startsAt, club.timeZone)}`,
+     body: [
+       `Hello ${member.name.split(' ')[0]},`,
+       '',
+-      `${court} is booked for you on ${when(startsAt)}, for ${minutes} minutes.`,
++      `${court} is booked for you on ${when(startsAt, club.timeZone)}, for ${minutes} minutes.`,
+       'Cancel up to 24 hours before through the club app to free the court for others.',
+       '',
+       club.name,
+diff --git a/test/email.test.js b/test/email.test.js
+index 53eaffe..47327cb 100644
+--- a/test/email.test.js
++++ b/test/email.test.js
+@@ -3,10 +3,20 @@ const { test } = require('node:test')
+ const { confirmation } = require('../src/email')
+ 
+ const club = { name: 'Netcord Hill Lawn Tennis Club', timeZone: 'Europe/London', replyTo: 'bookings@netcordhill.io' }
+-const booking = { court: 'Court 1', starts_at: '2026-01-17T18:30:00Z', duration_min: 90, member: { name: 'Owen Castell' } }
++const booking = { court: 'Court 1', starts_at: '2026-01-17T18:30:00Z', duration_min: 90, member: { id: 'mb_0412', name: 'Owen Castell' } }
+ 
+-test('names the court, the day and the time in the subject', () => {
+-  assert.equal(confirmation(booking, club).subject, 'Court 1 booked: Sat, 17 Jan 2026, 18:30 UTC')
++test('names the court, the day and the club time in the subject', () => {
++  assert.equal(confirmation(booking, club).subject, 'Court 1 booked: Sat, 17 Jan 2026, 18:30')
++})
++
++test('gives the club time once the clocks have gone forward', () => {
++  const morning = { ...booking, court: 'Court 3', starts_at: '2026-03-29T08:00:00Z' }
++  assert.match(confirmation(morning, club).body, /Court 3 is booked for you on Sun, 29 Mar 2026, 09:00,/)
++})
++
++test('keeps the club day when the UTC day differs', () => {
++  const late = { ...booking, starts_at: '2026-07-04T23:30:00Z' }
++  assert.equal(confirmation(late, club).subject, 'Court 1 booked: Sun, 5 Jul 2026, 00:30')
+ })
+ 
+ test('greets the member by first name and gives the length of the booking', () => {

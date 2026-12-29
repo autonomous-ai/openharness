@@ -9,6 +9,8 @@ import 'package:harness/core/project_folder.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'no_accounts.dart';
+
 class ModelManagerConnection extends WsConn {
   ModelManagerConnection()
     : super(
@@ -58,6 +60,7 @@ class ModelManagerConnection extends WsConn {
         },
       };
     }
+    if (type == 'accounts_list') noAccounts();
     return {};
   }
 }
@@ -148,6 +151,7 @@ class ModelManagerTestApp extends AppNotifier {
   }
 
   bool localReadFails = false, actionReplyLost = false;
+
   /// A refusal the daemon gives the local inventory for good (a computer shared with this account).
   String? localRefusal;
   Completer<Map<String, dynamic>>? actionReply;

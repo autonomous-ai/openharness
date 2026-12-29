@@ -1,6 +1,7 @@
 import type { InlineRuntimeContext, InlineRuntimeReader } from '../facets/inlineRuntime.js'
 import type { ProfileEvidence, RuntimeModelOption } from '../facets/runtime.js'
-import { currentPaneUi, effortLabel, encodeRuntimeProfile, stripAnsi, text } from '../kit/runtime.js'
+import { currentPaneUi, effortLabel, encodeRuntimeProfile, text } from '../kit/runtime.js'
+import { stripAnsi } from '../kit/pane.js'
 import { env } from '../../config/env.js'
 import { errorKind } from '../../lib/log.js'
 import { join } from 'node:path'

@@ -19,6 +19,7 @@
 
 import type { FoundDialog, PaneView, QuestionRow } from '../../lib/askQuestion.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
+import { stripAnsi } from '../kit/pane.js'
 
 const ROW_RE = /^\s*[›>]?\s*(\d+)[.)]\s+(.+?)\s*$/
 /**
@@ -39,11 +40,6 @@ const ROW_RE = /^\s*[›>]?\s*(\d+)[.)]\s+(.+?)\s*$/
 const FOOTER_RE = /enter to select|↑\/↓ to move/i
 /** Opens a free-text editor; the device's question screen cannot type, so it is never an answer. */
 const NOT_AN_ANSWER = /^none of the above\b/i
-
-function stripAnsi(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/\[[0-9;?]*[A-Za-z]/g, '')
-}
 
 /** A row's visible label, without the description column glued on by a run of 2+ spaces. */
 function labelOf(rest: string): string {

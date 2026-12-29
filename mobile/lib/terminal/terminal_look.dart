@@ -31,30 +31,35 @@ class TerminalLook extends StatelessWidget {
 
   final Widget child;
 
-  /// Whether [context] stands on a terminal's page. Read without a dependency: whether a widget is
-  /// under one does not change while it is mounted, and the palettes it reads come with
-  /// [AppTheme.watch].
+  /// Whether [context] stands on a terminal's page, and not in an [AppLook] there. A dependency:
+  /// going from the chat to the terminal changes it under what stays mounted ([AppLook.applies]).
+  /// The palettes themselves come with [AppTheme.watch].
   static bool on(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<_TerminalLookScope>() != null;
+      InheritedModel.inheritFrom<_LookScope>(
+        context,
+        aspect: #terminal,
+      )?.terminal ??
+      false;
 
   /// Where a sheet or a dialog opened from [context] takes its look from: the place just above the
-  /// terminal's page when [context] is on one, else [context] itself.
+  /// terminal's page when [context] is on one, in an [AppLook] or not, else [context] itself.
   ///
   /// A sheet is the app's, not the page's, so it follows the Theme like every other screen. Opened
   /// from the page's own context it would be drawn half and half: Material's sheet routes carry
   /// the opener's [Theme] across (`InheritedTheme.capture`), and this page's is the terminal's,
   /// while what the sheet draws itself reads the app's palette.
   static BuildContext outside(BuildContext context) {
-    final scope = context
-        .getElementForInheritedWidgetOfExactType<_TerminalLookScope>();
+    final scope = context.getElementForInheritedWidgetOfExactType<_LookScope>();
     if (scope == null) return context;
-    // The scope's parent is the [TerminalLook] itself: above its Theme, and not under its scope.
+    // The scope's parent is the [TerminalLook] itself: above its Theme, and not under its scope. Or
+    // the [AppLook], and the terminal's page is further up: a sheet takes the Themes between it and
+    // the app along as they are when it opens, and would stay on them as the app's changes.
     BuildContext? look;
     scope.visitAncestorElements((element) {
       look = element;
       return false;
     });
-    return look ?? context;
+    return look == null ? context : outside(look!);
   }
 
   /// The palette [context] is drawn on: the terminal's on a terminal's page, else the app's.
@@ -76,7 +81,9 @@ class TerminalLook extends StatelessWidget {
     AppTheme.watch(context);
     final palette = AppTheme.terminalPalette;
     final app = Theme.of(context);
-    return _TerminalLookScope(
+    return _LookScope(
+      terminal: true,
+      app: app,
       child: Theme(
         data: palette == AppTheme.palette.value ? app : _themeFor(palette, app),
         child: AnnotatedRegion<SystemUiOverlayStyle>(
@@ -106,9 +113,63 @@ class TerminalLook extends StatelessWidget {
   }
 }
 
-class _TerminalLookScope extends InheritedWidget {
-  const _TerminalLookScope({required super.child});
+/// An agent's page on a [TerminalLook], whose chat is the app's, not the terminal's. The chat's
+/// colours are the app's tokens; without this, what it leaves to Material (a field's ground, the
+/// keyboard, a quote, a table's lines) and to [Tty] would be the terminal's, dark in a light app:
+/// near-black words on a near-black box (#6151). Under it all of them are the app's again, and the
+/// status bar.
+///
+/// The same tree whether or not the palettes differ, as [TerminalLook]'s: a Theme switched while a
+/// message is typed keeps the words, the cursor and the keyboard.
+class AppLook extends StatelessWidget {
+  const AppLook({super.key, required this.applies, required this.child});
+
+  /// Whether the page shows its chat. False leaves it the look of what is round it, in the same
+  /// tree: it goes from its chat to its terminal and back, and keeps all it holds.
+  final bool applies;
+
+  final Widget child;
 
   @override
-  bool updateShouldNotify(_TerminalLookScope oldWidget) => false;
+  Widget build(BuildContext context) {
+    final around = context.dependOnInheritedWidgetOfExactType<_LookScope>();
+    final here = Theme.of(context);
+    final app = around?.app ?? here;
+    final theme = applies ? app : here;
+    return _LookScope(
+      terminal: !applies && (around?.terminal ?? false),
+      app: app,
+      child: Theme(
+        data: theme,
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: systemBarsFor(theme.brightness),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Whose look what is under it has, the terminal's or the app's, and the app's theme for the
+/// [AppLook] further down.
+///
+/// [TerminalLook.on] hears only of [terminal], by an aspect of its own: a Theme switched fades [app]
+/// over a dozen frames, and each would build every page and its terminal again.
+class _LookScope extends InheritedModel<Object> {
+  const _LookScope({
+    required this.terminal,
+    required this.app,
+    required super.child,
+  });
+
+  final bool terminal;
+  final ThemeData app;
+
+  @override
+  bool updateShouldNotify(_LookScope oldWidget) =>
+      terminal != oldWidget.terminal || app != oldWidget.app;
+
+  @override
+  bool updateShouldNotifyDependent(_LookScope oldWidget, Set<Object> aspects) =>
+      terminal != oldWidget.terminal;
 }

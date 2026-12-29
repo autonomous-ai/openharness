@@ -87,6 +87,19 @@ describe('identical requests at the same moment', () => {
     expect(await db.agentMessageMember.count({ where: { shareId: sharedTabId, removedAt: null } })).toBe(1)
   })
 
+  it('a member removed as they accept stays removed', async () => {
+    const { removeMember } = await import('../src/lib/agentMessageShares.js')
+    for (let round = 0; round < 10; round++) {
+      const { sharedTabId } = await sharedTab()
+      const id = (await send(owner, 'POST', `/api/agent-messages/shares/${sharedTabId}/invites`, { email: guest.email, days: 7 })).json().data.id
+      const accepts = Array.from({ length: 12 }, () => send(guest, 'POST', `/api/agent-messages/invites/${id}/accept`))
+      await Promise.any(accepts.map(async (accept) => { if ((await accept).statusCode !== 200) throw new Error('not this one') }))
+      expect(await removeMember(owner.sub, sharedTabId, guest.sub)).toBe(true)
+      await Promise.all(accepts)
+      expect(await db.agentMessageMember.count({ where: { shareId: sharedTabId, removedAt: null } })).toBe(0)
+    }
+  })
+
   it('adding yourself to a machine shared with your domain adds you once and answers every request', async () => {
     const machineId = randomUUID().replaceAll('-', '')
     await db.machine.create({ data: { machineId, userId: owner.sub, apiKey: 'fixture-only', managerId: 'fixture', autonomousEnv: 'prod', authMode: 'remote' } })
@@ -95,5 +108,13 @@ describe('identical requests at the same moment', () => {
     expect(answers.map(a => a.statusCode)).toEqual(Array(TRIES).fill(200))
     for (const answer of answers) expect(answer.json().data).toEqual({ added: true })
     expect(await db.machineShareAdd.count({ where: { machineId, userId: guest.sub } })).toBe(1)
+  })
+
+  it('experiments switched at once, from several windows, are all kept', async () => {
+    const { experimentalFeatures, readExperimentalSettings, setExperimentalSetting } = await import('../src/lib/experimentalSettings.js')
+    for (const user of ['many-1', 'many-2', 'many-3']) {
+      await Promise.all(experimentalFeatures.map(feature => setExperimentalSetting(user, feature, true)))
+      expect(Object.values((await readExperimentalSettings(user)).features)).toEqual(experimentalFeatures.map(() => true))
+    }
   })
 })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { b64e, newIdentity, sign } from '../lib/e2ee/core.js'
 import { ROSTER_BODY_MAX, SHARED_TAB_FRAME_MAX, sealedFrameBytes } from '../lib/e2ee/tabSession.js'
-import { encodeRoster, fitsRoster, keyChangeBytes, parseRoster, ROSTER_LIMITS, rosterBytes, verifyRoster, type Roster } from './roster.js'
+import { cleanName, encodeRoster, fitsRoster, keyChangeBytes, parseRoster, ROSTER_LIMITS, rosterBytes, verifyRoster, type Roster } from './roster.js'
 
 const owner = newIdentity(), next = newIdentity(), stranger = newIdentity()
 const TAB = 'a1b2c3d4e5f6a1b2c3d4e5f6'
@@ -32,6 +32,14 @@ describe('the roster', () => {
   it('verifies a roster signed by the pinned owner key', () => {
     const result = verifyRoster(signed(base()), b64e(owner.pub))
     expect(result).toEqual({ roster: base(), ownerPub: b64e(owner.pub) })
+  })
+
+  it('an older owner\'s roster that names a leader still verifies and parses, as one that names none (#5165)', () => {
+    // `base()` names one, as an owner's computer from before #5165 signed it; this release's owner writes null.
+    const older = base(), now = { ...base(), leader: null }
+    expect(older.leader).toEqual({ machineId: 'alice-mac', agentId: 'lead' })
+    expect(verifyRoster(signed(older), b64e(owner.pub))).toEqual({ roster: older, ownerPub: b64e(owner.pub) })
+    expect(verifyRoster(signed(now), b64e(owner.pub))).toEqual({ roster: now, ownerPub: b64e(owner.pub) })
   })
 
   it('refuses a roster signed by another key, or altered after signing', () => {
@@ -162,5 +170,15 @@ describe('the roster', () => {
     const result = verifyRoster(signed(r), b64e(owner.pub))
     expect('roster' in result && result.roster.harnesses[1].name).toBe('api[2J')
     expect(parseRoster(encodeRoster(r))?.harnesses[1].name).toBe('api[2J')
+  })
+
+  it('strips line and paragraph separators from names too, which break a header\'s line as a newline does', () => {
+    expect(cleanName('a\u2028p\u2029i')).toBe('api')
+  })
+
+  it('takes a harness\'s engine as an engine\'s id alone, any other word as a harness\'s', () => {
+    const r = base()
+    r.harnesses[1] = { ...r.harnesses[1], engine: 'claude\u2028[m1 from lead' }
+    expect(parseRoster(encodeRoster(r))?.harnesses.map((h) => h.engine)).toEqual(['codex', 'agent'])
   })
 })

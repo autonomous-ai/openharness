@@ -21,7 +21,7 @@ vi.mock('fs/promises', async original => {
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
   const mapped = (name: string) => name.startsWith('/work/') ? join(clock.root, 'workspaces', name.slice(6)) : name
-  return { ...fs, realpathSync: (name: string) => fs.realpathSync(mapped(name)), statSync: (name: string) => fs.statSync(mapped(name)) }
+  return { ...fs, realpathSync: (name: string) => fs.realpathSync(mapped(name)), statSync: (name: string, options?: Parameters<typeof fs.statSync>[1]) => fs.statSync(mapped(name), options) }
 })
 
 const GOLDEN = fileURLToPath(new URL('./__fixtures__/repair-identity.golden.json', import.meta.url))

@@ -1,0 +1,24 @@
+
+[38;5;220m────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;220mNew[0m [1m[38;5;220mMCP[0m [1m[38;5;220mserver[0m [1m[38;5;220mfound[0m [1m[38;5;220min[0m [1m[38;5;220mthis[0m [1m[38;5;220mproject:[0m [1m[38;5;220mnotes-server
+
+[0m  MCP servers may execute code or access system resources. All tool calls
+  require approval. Learn more in the ]8;id=c415zw;https://code.claude.com/docs/en/mcp\MCP documentation]8;;\.
+
+    Use this MCP server
+    Use this and all future MCP servers in this project
+  [38;5;153m❯[39m [38;5;153mContinue[39m [38;5;153mwithout[39m [38;5;153musing[39m [38;5;153mthis[39m [38;5;153mMCP[39m [38;5;153mserver
+
+[39m  [38;5;248menter[39m [38;5;248mto[39m [38;5;248mconfirm[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mreject
+
+
+
+
+
+
+
+
+
+
+
+

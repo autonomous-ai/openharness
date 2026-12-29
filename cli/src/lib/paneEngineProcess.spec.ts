@@ -1,16 +1,27 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { checkSessionRuntime, EngineRenamed, lookupPaneEngineProcess, publishEngine, renamedEngine } from './paneEngineProcess.js'
+import { paneServers } from './paneServers.js'
 import { setProcessTableSource } from './processTable.js'
 import { registry, RegistryOwnershipChanged, type LaunchPublication, type ProcessIdentity, type RegisteredSession } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS, RegistryPersistenceUnavailable } from './registryPersistence.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TmuxRuntimeRef } from './terminalTypes.js'
 
+// The rows' pids are made up: the real image probe would read whatever process has them on the machine running the
+// spec (#4985). It stands in with what that gave for a pid no process has: no image.
+vi.mock('./processTable.js', async (real) => ({ ...await real<typeof import('./processTable.js')>(), enrichProcessRows: vi.fn(async (rows: unknown) => rows) }))
+
 const runtime = { backend: 'tmux' as const, paneId: '%1' }
 function backendWithRoot(root: number | 'missing' | null): TerminalBackend {
   return { rootProcess: async () => root } as unknown as TerminalBackend
 }
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('lookupPaneEngineProcess', () => {
   it('reads the table a backend holds (a guest host) rather than the machine\'s own', async () => {
@@ -75,9 +86,10 @@ describe('checkSessionRuntime', () => {
 
   it('asks about the runtime it is given, not the row\'s first one', async () => {
     const pty = { backend: 'ptyhost' as const, instance: 'p1', paneId: '%4' }
-    const rootProcess = vi.fn(async () => 'missing' as const)
-    const found = await checkSessionRuntime({ rootProcess }, session({ runtimes: [pty, runtime] }), runtime)
-    expect(rootProcess).toHaveBeenCalledExactlyOnceWith(runtime)
+    const rootProcess = vi.fn(async () => 'missing' as const), row = session({ runtimes: [pty, runtime] })
+    vi.spyOn(paneServers, 'of').mockImplementation((agentId, on) => agentId === row.agentId && on === runtime ? '41:9' : undefined)
+    const found = await checkSessionRuntime({ rootProcess }, row, runtime)
+    expect(rootProcess).toHaveBeenCalledExactlyOnceWith(runtime, '41:9')
     expect(found).toEqual({ state: 'gone', reason: 'tmux:%1 has no pane' })
   })
 

@@ -8,8 +8,9 @@ import { MAX_CATALOG_HOMES, readHomeCatalog, type HomeCatalog, type HomeCatalogR
 import { IdentityReadUnavailable } from './identityScan.js'
 import { NATIVE_EVIDENCE_MS } from './nativeEvidence.js'
 import { removeQuietly } from '../../lib/removePath.js'
-import { directorySyncSupported } from '../../lib/secureState.js'
+import { directorySyncSupported, realWindowsStateRoots, requireWindowsStateDirectory, requireWindowsStateFile } from '../../lib/secureState.js'
 import { hostPlatform, journalFlushFlags } from './windowsFiles.js'
+import { refusedPath } from '../../config/localPath.js'
 
 const MAX_RECORDS = MAX_CATALOG_HOMES * 2 + 2
 const MAX_BYTES = 64 * 1024
@@ -18,6 +19,8 @@ type FileRead = { text: string; version: string }
 type RecordValue = { version: 1; previous: string | null; legacyRequired: boolean; homes: HomeCatalog }
 type Entry = { path: string; digest: string; value: RecordValue; sealed: boolean }
 type State = { homes: HomeCatalog; legacy: HomeCatalogRead; entries: Entry[]; directory: string; initialized: boolean; confirmations: string; marker: string; version: string }
+/** An operation's deadline check; a read's also carries the Windows state roots it resolved for its entry checks. */
+type Check = (() => void) & { roots?: readonly string[] }
 const unavailable = (reason: string) => new IdentityReadUnavailable(`the saved engine-home adoption journal ${reason}`)
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -28,26 +31,35 @@ const deadline = () => {
   return () => { if (performance.now() > until) throw unavailable('exceeded its work deadline') }
 }
 /**
- * A journal entry is a plain file or folder of this account's that no one else can write. Windows: NTFS gives Node no
- * owner (uid 0) and reports every file 0o100666 and folder 0o40666, so only the type is checked. The data folder's place in
- * the profile (secureState.ts `windowsStateRoots`) is what protects it there. A link or junction is neither to lstat,
- * so it is still refused.
+ * A journal entry at [path] is a plain file or folder of this account's that no one else can write. Windows: NTFS gives
+ * Node no owner (uid 0) and reports every file 0o100666 and folder 0o40666, so the owner and mode say nothing there. The
+ * entry is trusted by where it is instead, as Harness's other state is (#4919): its real path must be inside the profile
+ * or the data folder (secureState.ts `windowsStateRoots`), whose ACLs protect it. A link or junction is neither a file
+ * nor a folder to lstat, so the type check still refuses it. A refusal names no path: the journal's own words.
+ * [roots]: the real state roots, resolved once by the read the entry is part of; resolved by the check otherwise.
  */
-export function inspectJournalEntry(info: BigIntStats, directory = false, platform: NodeJS.Platform = hostPlatform()): void {
+export function inspectJournalEntry(path: string, info: BigIntStats, directory = false, platform: NodeJS.Platform = hostPlatform(),
+  roots?: readonly string[]): void {
   if (!(directory ? info.isDirectory() : info.isFile())) throw unavailable('has an unsafe owner, type or write permission')
-  if (platform === 'win32') return
+  if (platform === 'win32') {
+    try { if (directory) requireWindowsStateDirectory(path, roots); else requireWindowsStateFile(path, roots) }
+    catch { throw unavailable('has an unsafe owner, type or write permission') }
+    return
+  }
   if ((typeof process.getuid === 'function' && info.uid !== BigInt(process.getuid()))
     || (info.mode & 0o022n)) throw unavailable('has an unsafe owner, type or write permission')
 }
-const inspect = (info: BigIntStats, directory = false): void => inspectJournalEntry(info, directory)
+const inspect = (path: string, info: BigIntStats, directory = false, roots?: readonly string[]): void =>
+  inspectJournalEntry(path, info, directory, hostPlatform(), roots)
 
 /** A home folder as the catalog stores it: absolute, as this platform spells one. */
 export function homeIsAbsolute(home: string, platform: NodeJS.Platform = hostPlatform()): boolean {
   return platform === 'win32' ? /^[A-Za-z]:\\/.test(home) : home.startsWith('/')
 }
-/** A Windows home that is a network share (`\\server\share`) or a device path (`\\?\`, `\\.\`): `homeIsAbsolute` refuses it. */
+/** A Windows home off this computer (`\\server\share`), a device path (`\\?\`, `\\.\`, `\??\`) or a drive's current
+ *  folder (`C:x`), by Harness's one rule (config/localPath.ts): `homeIsAbsolute` refuses it. */
 export function homeIsNetworkOrDevice(home: string, platform: NodeJS.Platform = hostPlatform()): boolean {
-  return platform === 'win32' && /^[\\/]{2}/.test(home)
+  return refusedPath(home, platform)
 }
 const FOLDER_OF: Record<string, string> = { CODEX_HOME: '.codex', CLAUDE_CONFIG_DIR: '.claude' }
 const HOME_NAMES = new Set(['HOME'])
@@ -58,12 +70,12 @@ export function networkHomeSentence(variable: string, profile: string): string {
   return `${variable} names a network or device path, which Harness does not use for an engine home on Windows. `
     + `Set it to a folder on this computer's drive${folder ? `, such as ${winPath.join(profile, folder)}` : ''}.`
 }
-function read(file: string, check: () => void, max = MAX_BYTES + 1024): FileRead | null {
+function read(file: string, check: Check, max = MAX_BYTES + 1024): FileRead | null {
   check()
   let before: BigIntStats
   try { before = lstatSync(file, { bigint: true }) }
   catch (error) { if (missing(error)) return null; throw unavailable('could not be inspected') }
-  inspect(before)
+  inspect(file, before, false, check.roots)
   if (before.size > max) throw unavailable('exceeds its byte limit')
   let fd: number | undefined
   try {
@@ -129,12 +141,8 @@ function parse(text: string, previous: string | null): RecordValue {
   }
   return value
 }
-function names(directory: string, check: () => void, confirmations = false): string[] | null {
-  check()
-  let info: BigIntStats
-  try { info = lstatSync(directory, { bigint: true }) }
-  catch (error) { if (missing(error)) return null; throw unavailable('could not inspect its directory') }
-  inspect(info, true)
+/** One listing of a journal folder by its path, bounded, of the names a journal folder may hold: sorted. */
+function list(directory: string, check: Check, confirmations: boolean): string[] {
   const dir = opendirSync(directory)
   const result: string[] = []
   try {
@@ -145,31 +153,49 @@ function names(directory: string, check: () => void, confirmations = false): str
       if (result.length >= MAX_RECORDS * 2 + 1) throw unavailable('exceeded its entry limit')
       if (confirmations ? !/^\d{3}\.committed$/.test(entry.name)
         : entry.name !== '.staging' && !/^\d{3}\.json$/.test(entry.name)) throw unavailable('contains an unknown entry')
-      if (entry.name === '.staging') inspect(lstatSync(join(directory, entry.name), { bigint: true }), true)
       result.push(entry.name)
     }
-    // Directory iterators have no public descriptor in Node. Validate every possible numbered
-    // slot directly, so an iterator redirected to an older copied directory cannot hide a tail.
-    const suffix = confirmations ? '.committed' : '.json'
-    for (let index = 0; index < MAX_RECORDS; index++) {
-      check()
-      const name = String(index).padStart(3, '0') + suffix
-      let present = true
-      try { present = lstatSync(join(directory, name), { bigint: true, throwIfNoEntry: false }) !== undefined }
-      catch (error) { if (missing(error)) present = false; else throw unavailable('could not inspect a numbered entry') }
-      if (present !== result.includes(name)) throw unavailable('changed its numbered entry pool')
-    }
   } finally { dir.closeSync() }
-  const after = lstatSync(directory, { bigint: true })
-  if (stamp(after) !== stamp(info)) throw unavailable('changed its directory during enumeration')
   return result.sort()
 }
-function state(file: string, check: () => void, recover = false): State {
+function names(directory: string, check: Check, confirmations = false): string[] | null {
   check()
-  const legacy = readHomeCatalog(file), directory = file + '.adoptions', marker = file + '.adopted', confirmations = file + '.confirmations'
+  let info: BigIntStats
+  try { info = lstatSync(directory, { bigint: true }) }
+  catch (error) { if (missing(error)) return null; throw unavailable('could not inspect its directory') }
+  inspect(directory, info, true, check.roots)
+  const result = list(directory, check, confirmations)
+  if (result.includes('.staging')) {
+    const staging = join(directory, '.staging')
+    inspect(staging, lstatSync(staging, { bigint: true }), true, check.roots)
+  }
+  // Directory iterators have no public descriptor in Node: one that an ancestor swapped during its opening redirected to
+  // an older copy could hide a tail. A hidden tail starts at the first numbered slot the listing lacks, as writers fill
+  // the slots in order and nothing removes one: the path's own lookup of that slot must find nothing. Confirmations start
+  // at 001, as the first record's is the marker beside the folder. A redirect held over that lookup still holds at the
+  // stamp, which then sees the copy, or has ended: so a second listing by the path, after the stamp, must name the same
+  // entries. These replaced an lstat of each of the 128 numbered slots: 512 of a 3-record read's 550 lstats (#4927).
+  const slot = (index: number) => String(index).padStart(3, '0') + (confirmations ? '.committed' : '.json')
+  let next = confirmations ? 1 : 0
+  while (result.includes(slot(next))) next++
+  let tail: BigIntStats | undefined
+  try { tail = lstatSync(join(directory, slot(next)), { bigint: true, throwIfNoEntry: false }) }
+  catch { throw unavailable('could not inspect a numbered entry') }
+  if (tail) throw unavailable('changed its numbered entry pool')
+  const after = lstatSync(directory, { bigint: true })
+  if (stamp(after) !== stamp(info)) throw unavailable('changed its directory during enumeration')
+  if (list(directory, check, confirmations).join('/') !== result.join('/')) throw unavailable('changed its numbered entry pool')
+  return result
+}
+function state(file: string, operation: () => void, recover = false): State {
+  // A read resolves the Windows state roots once, for every entry it checks (36 realpaths of a 3-record read were 24 of
+  // the same two roots, Dell 2026-12-09); the next read resolves them again, as the profile or data folder may change.
+  const check: Check = Object.assign(() => operation(), { roots: hostPlatform() === 'win32' ? realWindowsStateRoots() : undefined })
+  check()
+  const legacy = readHomeCatalog(file, hostPlatform(), check.roots), directory = file + '.adoptions', marker = file + '.adopted', confirmations = file + '.confirmations'
   const initialNames = names(directory, check), initialConfirmations = names(confirmations, check, true), genesis = read(marker, check, 128)
   const frontier = (): void => {
-    if (readHomeCatalog(file).version !== legacy.version
+    if (readHomeCatalog(file, hostPlatform(), check.roots).version !== legacy.version
       || names(confirmations, check, true)?.join(',') !== initialConfirmations?.join(',')
       || names(directory, check)?.join(',') !== initialNames?.join(',')) throw unavailable('changed during its catalog read')
   }
@@ -236,7 +262,7 @@ function syncDirectory(directory: string, check: () => void, ancestor = false): 
   try {
     const info = fstatSync(fd, { bigint: true })
     if (ancestor) { if (!info.isDirectory()) throw unavailable('has an unavailable ancestor directory') }
-    else inspect(info, true)
+    else inspect(directory, info, true)
     // Windows cannot flush a directory handle (secureState.ts `syncStateDirectory`); NTFS journals the names.
     if (directorySyncSupported()) fsyncSync(fd)
     check()
@@ -246,14 +272,14 @@ function syncDirectory(directory: string, check: () => void, ancestor = false): 
 function directory(path: string, check: () => void, depth = 0): void {
   check()
   if (depth > 32) throw unavailable('exceeded its parent-directory limit')
-  try { inspect(lstatSync(path, { bigint: true }), true) }
+  try { inspect(path, lstatSync(path, { bigint: true }), true) }
   catch (error) {
     if (!missing(error)) throw error
     directory(dirname(path), check, depth + 1)
     try { mkdirSync(path, { mode: 0o700 }) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
   }
-  inspect(lstatSync(path, { bigint: true }), true)
+  inspect(path, lstatSync(path, { bigint: true }), true)
   // Flush each newly created name before creating anything beneath it. A retry also completes a failed parent flush.
   syncDirectory(dirname(path), check, true)
 }

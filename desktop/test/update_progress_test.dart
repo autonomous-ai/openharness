@@ -114,8 +114,8 @@ void main() {
     expect(await installing, isFalse);
     expect(
       app.updateError,
-      'Could not install Harness 1.2.3: it is not signed by Autonomous Inc., '
-      'who made the Harness you are using, so it may not be genuine. You are '
+      'Could not install Tim 1.2.3: it is not signed by Autonomous Inc., '
+      'who made the Tim you are using, so it may not be genuine. You are '
       'still on your current version.',
     );
   });
@@ -182,7 +182,7 @@ void main() {
 
     expect(
       find.text(
-        'Could not install Harness 1.2.3: it is not signed by Harness, so it '
+        'Could not install Tim 1.2.3: it is not signed by Harness, so it '
         'may not be genuine. You are still on your current version.',
       ),
       findsOneWidget,
@@ -274,7 +274,7 @@ void main() {
     await tester.pump();
     expect(find.textContaining('Downloading…'), findsNothing);
     expect(
-      find.text('Don’t quit Harness. It will restart on its own.'),
+      find.text('Don’t quit Tim. It will restart on its own.'),
       findsOneWidget,
     );
 

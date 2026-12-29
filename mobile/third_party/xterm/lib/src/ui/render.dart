@@ -46,11 +46,13 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     void Function(int rows)? onRemoteScrollShift,
     bool mirrorRemoteScroll = false,
     bool mirrorPageKeys = false,
+    bool readOnly = false,
     RemoteScrollLink? remoteScrollLink,
     RemoteScrollMemory? remoteScrollMemory,
   })  : _terminal = terminal,
         _mirrorRemoteScroll = mirrorRemoteScroll,
         _mirrorPageKeys = mirrorPageKeys,
+        _readOnly = readOnly,
         _remoteScrollMemory = remoteScrollMemory,
         _remoteScrollLink = remoteScrollLink,
         _devicePixelRatio = devicePixelRatio,
@@ -312,6 +314,11 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   bool _mirrorPageKeys;
   set mirrorPageKeys(bool value) => _mirrorPageKeys = value;
 
+  /// `TerminalView.readOnly`: no input goes to the terminal, the mirror's page
+  /// keys included.
+  bool _readOnly;
+  set readOnly(bool value) => _readOnly = value;
+
   /// AUTONOMOUS PATCH: what the mirror knew of this program's rows, kept by the
   /// embedder across emulators and views — `TerminalView.altBufferScrollMemory`.
   RemoteScrollMemory? _remoteScrollMemory;
@@ -328,16 +335,6 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   @visibleForTesting
   RemoteScrollMirror? get debugRemoteScrollMirror => _mirror;
 
-  /// The screen for the mirror to fetch ahead from, when it can be read whole.
-  RemoteScreen? _mirrorScreen() {
-    if (!_canMirror || _terminal.synchronizedOutputHeld) return null;
-    return (
-      lines: _terminal.buffer.lines,
-      rowCount: _terminal.viewHeight,
-      lineHeight: _painter.cellSize.height,
-    );
-  }
-
   RemoteScrollMirror get _mirrorNow => _mirror ??= _newMirror();
 
   RemoteScrollMirror _newMirror() => RemoteScrollMirror(
@@ -346,10 +343,12 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         requestsIdle: () => _remoteScrollLink?.idle ?? true,
         cancelRequests: () => _remoteScrollLink?.cancel() ?? 0,
         pageKeysEnabled: () => _mirrorPageKeys,
+        // Refused while the terminal takes no input — the line down, say: a
+        // key sent then is lost, and the mirror would count it as gone.
         requestPage: (direction, count) =>
             _mirrorPageKeys &&
+            !_readOnly &&
             (_remoteScrollLink?.sendPage(direction, count: count) ?? false),
-        readScreen: _mirrorScreen,
       )..memory = _remoteScrollMemory;
 
   bool get _canMirror =>
@@ -415,8 +414,10 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// The screen was laid out again: a slide starts, carries on or ends here.
   void _updateRemoteScroll() {
     // A program whose page keys scroll it gets its mirror before the first
-    // scroll: it fetches ahead from the start, its scrolling rows remembered
-    // or read off its prompt box (`RemoteScrollMirror._seedScrollingRows`).
+    // scroll: it sees when the program last drew, for its scrolling rows to
+    // be read off its prompt box only while it is quiet
+    // (`RemoteScrollMirror._seedScrollingRows`), and is there to send what a
+    // scroll cut short still owes (`RemoteScrollMirror._owe`).
     if (_mirror == null &&
         _mirrorRemoteScroll &&
         _mirrorPageKeys &&
@@ -849,8 +850,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       _painter.paintLineCached(
         canvas,
         offset.translate(0, _snapLineTop(i * charHeight + _lineOffset)),
-        // The program's own rows as they were, while the mirror fetches ahead.
-        mirror?.heldRow(i) ?? lines[i],
+        lines[i],
       );
     }
 

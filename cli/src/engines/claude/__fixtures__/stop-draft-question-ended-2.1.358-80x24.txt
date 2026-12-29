@@ -1,0 +1,23 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/work/made-up/projects/real[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mhello there[39m
+[49m
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWorked for 0s · done 9:27 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mWAIT8 DO:AskUserQuestion {"questions":[{"question":"Which colour?","header":"[39m
+  [38;5;231mColour","multiSelect":false,"options":[{"label":"Red","description":"the [39m
+  [38;5;231mfirst"},{"label":"Blue","description":"the second"}]}]}[39m
+
+[38;5;248m[49m●[39m Declined to answer Claude's questions:
+[38;5;248m  ⎿  · Which colour? (Red / Blue)[39m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[39m❯ half a made-up sentence[7m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+
+[39m  [38;5;248m⏸ manual mode on[39m

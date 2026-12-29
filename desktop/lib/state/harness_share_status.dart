@@ -44,7 +44,12 @@ class HarnessShare {
 HarnessShare? harnessShareFrom(Map<String, dynamic> response) {
   final link = response['link'];
   final visibility = link is Map ? link['visibility'] : null;
-  final people = (response['shares'] as List?)?.length ?? 0;
+  // A removed invitation stays in the list while its control history is kept;
+  // nobody it names can watch any more.
+  final people = [
+    for (final share in response['shares'] as List? ?? const [])
+      if (share is! Map || share['removed'] != true) share,
+  ].length;
   if (visibility == 'public') return HarnessShare(HarnessShareAccess.public);
   if (visibility == 'private' || people > 0) {
     return HarnessShare(HarnessShareAccess.private, people: people);

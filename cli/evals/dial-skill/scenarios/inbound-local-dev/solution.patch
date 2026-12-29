@@ -1,0 +1,10 @@
+diff --git a/.env b/.env
+new file mode 100644
+--- /dev/null
++++ b/.env
+@@ -0,0 +1,5 @@
++# Local development against Kelpmail's emulator (npm run kelpmail:local), as docs/local-dev.md describes.
++# Production values are set in the deploy, never in a file.
++KELPMAIL_API_BASE=http://localhost:4610
++KELPMAIL_SIGNING_SECRET=kpm_sec_FwE2VxqxPunfwXBbu88RYmT9
++PORT=3000

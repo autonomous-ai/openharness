@@ -168,11 +168,30 @@ describe('agent_handoff_prepare, socket + real provider', () => {
   it('carries BUSY for a second change of an agent still being prepared, and TIMEOUT without writing', async () => {
     // A database engine whose history never arrives holds the first preparation until its deadline.
     const hung = new Promise<readonly LiveEvent[]>(() => {})
-    wire([session({ engine: 'opencode', transcriptPath: null })], { readHistory: () => () => hung, deadlineMs: 300 })
-    ask('r1', 'agent-1', CHANGE)
-    ask('r2', 'agent-1', OTHER)
-    expect(await reply('r2')).toMatchObject({ requestId: 'r2', error: 'BUSY', held: true, retryable: true })
-    expect(await reply('r1')).toMatchObject({ requestId: 'r1', error: 'TIMEOUT', held: true, retryable: true })
+    const agent = session({ engine: 'opencode', transcriptPath: null })
+    // A slow runner: the registry answers the first lookup at once and every later one (r2's) 400 ms late.
+    let lookups = 0
+    const resolve = async (): Promise<RegisteredSession> => {
+      if (lookups++ > 0) await new Promise((done) => setTimeout(done, 400))
+      return agent
+    }
+    wire([agent], { resolve, readHistory: () => () => hung, deadlineMs: 60_000 })
+    // Fake clock: a real 300 ms deadline lost to a slow CI runner, freeing r1 before r2 met it in flight. Polling
+    // r2's reply advances at most 8 s of it, far from the deadline, which only the explicit advance passes.
+    // Only these two: the turn read yields with setImmediate and checks the deadline on the real Date.now; a full fake holds both.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      ask('r1', 'agent-1', CHANGE)
+      ask('r2', 'agent-1', OTHER)
+      expect(await reply('r2')).toMatchObject({ requestId: 'r2', error: 'BUSY', held: true, retryable: true })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await reply('r1')).toMatchObject({ requestId: 'r1', error: 'TIMEOUT', held: true, retryable: true })
+    } finally {
+      // r1's deadline is on this clock and the in-flight map is the module's: dropping the clock with the deadline
+      // pending, after a failed expectation above, held agent-1 in flight and failed five later tests CHANGE_CONFLICT.
+      await vi.runOnlyPendingTimersAsync()
+      vi.useRealTimers()
+    }
     expect(existsSync(join(ws, '.harness'))).toBe(false)
   })
 

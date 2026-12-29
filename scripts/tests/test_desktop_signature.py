@@ -17,7 +17,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-import desktop_publication_fixture as fixture
+spec = importlib.util.spec_from_file_location("desktop_publication_fixture",
+                                              Path(__file__).resolve().parents[1] / "desktop_publication_fixture.py")
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
 
 SCRIPT = Path(__file__).resolve().parents[1] / "verify-desktop-release.py"
 spec = importlib.util.spec_from_file_location("verify_desktop_signature", SCRIPT)
@@ -145,6 +148,30 @@ class TauriSignatureTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertRefused("malformed", signature)
 
+    def test_base64_that_desktop_cannot_read_refuses_malformed(self):
+        # The bits before the padding must be zero: Dart refuses any other spelling of the same bytes, Python's decoder
+        # does not, so a release would go out that no Linux Desktop takes.
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+        def respelled(text):
+            bare = text.rstrip("=")
+            self.assertNotEqual(bare, text, "no padding, so one spelling only")
+            other = bare[:-1] + letters[letters.index(bare[-1]) + 1] + text[len(bare):]
+            self.assertEqual(base64.b64decode(other, validate=True), base64.b64decode(text, validate=True))
+            return other
+
+        lines = decoded_lines(self.good)
+        # The first line is a free comment: long enough that the whole text ends in padding.
+        while not encoded(lines).endswith("="):
+            lines[0] += "."
+        self.assertIsNone(verify.check_signature(encoded(lines), hashlib.blake2b(PAYLOAD).digest(), FILE, "1.2.3",
+                                                 self.signer.public_key))
+        for case, signature in {"the whole text": respelled(encoded(lines)),
+                                "the file's signature": encoded([lines[0], respelled(lines[1]), *lines[2:]]),
+                                "the comment's signature": encoded([*lines[:3], respelled(lines[3]), *lines[4:]])}.items():
+            with self.subTest(case=case):
+                self.assertRefused("malformed", signature)
+
     def test_the_pinned_key_verifies_the_live_device_signature(self):
         # Every step check_signature takes, the file's last, with the Device's own comment in place of a Desktop one.
         device_comment = ["timestamp:1795156839", "file:Harness Device.app.tar.gz", "version:0.1.11"]
@@ -186,7 +213,7 @@ class SignedCommandTests(unittest.TestCase):
         cls.signer = fixture.FixtureSigner(cls.folder / "signer")
         cls.appimages = []
         for arch in ("x64", "arm64"):
-            appimage = cls.folder / f"Harness-linux-{arch}.AppImage"
+            appimage = cls.folder / f"Tim-linux-{arch}.AppImage"
             appimage.write_bytes(PAYLOAD + arch.encode())
             appimage.with_name(appimage.name + ".sig").write_text(
                 cls.signer.sign(appimage.read_bytes(), fixture.desktop_comment(appimage.name, "1.2.3")))
@@ -203,32 +230,32 @@ class SignedCommandTests(unittest.TestCase):
     def test_an_appimage_signed_by_another_key_than_the_pinned_one_fails(self):
         code, output = self.run_main("--signed", self.appimages[0])
         self.assertEqual(code, 1)
-        self.assertIn("error: Harness-linux-x64.AppImage: signature refused (key)", output)
+        self.assertIn("error: Tim-linux-x64.AppImage: signature refused (key)", output)
 
     def test_appimages_signed_with_the_pinned_key_for_their_own_name_pass(self):
         with mock.patch.object(verify, "pinned_public_key", return_value=self.signer.public_key):
             code, output = self.run_main("--signed", *self.appimages)
         self.assertEqual(code, 0, output)
-        self.assertIn("Harness-linux-x64.AppImage: signature verified", output)
-        self.assertIn("Harness-linux-arm64.AppImage: signature verified", output)
+        self.assertIn("Tim-linux-x64.AppImage: signature verified", output)
+        self.assertIn("Tim-linux-arm64.AppImage: signature verified", output)
 
     def test_an_appimage_with_no_signature_file_fails_and_the_other_is_still_checked(self):
-        unsigned = self.folder / "unsigned" / "Harness-linux-arm64.AppImage"
+        unsigned = self.folder / "unsigned" / "Tim-linux-arm64.AppImage"
         unsigned.parent.mkdir()
         unsigned.write_bytes(PAYLOAD)
         with mock.patch.object(verify, "pinned_public_key", return_value=self.signer.public_key):
             code, output = self.run_main("--signed", str(unsigned), self.appimages[0])
         self.assertEqual(code, 1)
-        self.assertIn("error: Harness-linux-arm64.AppImage: signature refused (missing)", output)
-        self.assertIn("Harness-linux-x64.AppImage: signature verified", output)
+        self.assertIn("error: Tim-linux-arm64.AppImage: signature refused (missing)", output)
+        self.assertIn("Tim-linux-x64.AppImage: signature verified", output)
 
     def test_a_file_that_is_no_linux_appimage_of_the_release_is_refused(self):
         # The expected file: name comes from the release's own list, never from what was handed in.
         output = io.StringIO()
         with contextlib.redirect_stderr(output), self.assertRaises(SystemExit) as caught:
-            verify.main(["1.2.3", "--signed", str(self.folder / "Harness-macos.zip")])
+            verify.main(["1.2.3", "--signed", str(self.folder / "Tim-macos.zip")])
         self.assertEqual(caught.exception.code, 2)
-        self.assertIn("Harness-linux-x64.AppImage", output.getvalue())
+        self.assertIn("Tim-linux-x64.AppImage", output.getvalue())
 
     def test_the_command_takes_signed_files_and_no_key(self):
         output = io.StringIO()

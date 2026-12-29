@@ -69,7 +69,8 @@ describe('SerialLink over harness-serial (any OS, the stand-in)', () => {
       listAgents: async () => [], agentTotal: () => 0, activeSwarm: () => 'tab', describe: () => undefined,
       sendTurn: vi.fn(), stopTurn: vi.fn(), scrolled: vi.fn(), answer: vi.fn(), focus: vi.fn(),
       openAgent: vi.fn(), forkAgent: async () => ({ ok: true, agentId: 'fork' }), updateAgent: vi.fn(),
-      listModels: async () => [], recentSummaries: async () => [], transcribe: async () => '',
+      listModels: async () => [], recentSummaries: async () => [],
+      transcribe: async () => ({ transcript: '', fallback: false }),
       route: async () => ({ agentId: '', confidence: 0, reason: 'fixture' }), log: vi.fn(),
     }
     const logs = mkdtempSync(join(tmpdir(), 'windows-fleet-'))
@@ -117,7 +118,7 @@ describe.runIf(process.platform === 'win32' && !!process.env.HARNESS_SERIAL_BIN)
       const exe = join(dir, 'harness-serial.exe')
       copyFileSync(process.env.HARNESS_SERIAL_BIN!, exe)
       const { stdout } = await promisify(execFile)(exe, ['version'], { windowsHide: true })
-      expect(JSON.parse(stdout)).toMatchObject({ protocol: 1 })
+      expect(JSON.parse(stdout)).toMatchObject({ protocol: 2 })
     } finally { await removeRoot(root) }
   })
 })

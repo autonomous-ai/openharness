@@ -1,15 +1,20 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
-import { builtinSqlite, closeSqliteHandles } from './sqliteBuiltin.js'
+import { closeSqliteHandles } from './sqliteBuiltin.js'
+import { fixtureStore } from '../testing/fixtureStore.js'
 import type { WindowsFilesRead } from './windows/openFiles.js'
 import { nativeOpenFiles } from './nativeConversation.js'
 import { selectEngineProcess, type ProcessRow } from './processTable.js'
 import { openclawStateDir, openclawUserRowSince, stateDirOfOpenFiles } from './openclawStore.js'
 
-afterEach(() => { vi.restoreAllMocks() })
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 it('says once that a TUI\'s open files cannot be read, by the kind of failure, never its words', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -111,11 +116,7 @@ describe('whether OpenClaw\'s store holds a user row for a key', () => {
 
   function plainStore(): void {
     emptyStateDir()
-    const Database = builtinSqlite()!
-    const db = new Database(database(), { readOnly: false })
-    db.exec(readFileSync(join(fixtures, 'schema.sql'), 'utf8'))
-    db.exec(readFileSync(join(fixtures, 'plain.sql'), 'utf8'))
-    db.close()
+    fixtureStore(database(), readFileSync(join(fixtures, 'schema.sql'), 'utf8'), readFileSync(join(fixtures, 'plain.sql'), 'utf8')).close()
   }
 
   it('holds its key\'s user row since before it was written, and none since it was written', async () => {

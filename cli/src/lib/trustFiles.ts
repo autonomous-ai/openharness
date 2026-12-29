@@ -8,18 +8,19 @@ import { authSessionFiles } from './authSession.js'
 import { keptAccountDirs } from './e2ee/accountTrust.js'
 import { deviceLogFiles } from './e2ee/deviceLogStore.js'
 import { machinePeerFiles } from './e2ee/machinePeers.js'
+import { ownKeyFiles } from './e2ee/ownKeys.js'
 import { e2eeStoreFiles } from './e2ee/store.js'
 import { trustGroupFiles } from './e2ee/trustGroup.js'
 import { hookSecretFiles } from './hookAuth.js'
 import { probeState, type TrustFile } from './secureState.js'
 
 /** What an account switch keeps of each account (accountTrust.ts `stashTrust`). */
-const KEPT = ['group.json', 'group-blocked.json', 'machinePeers.json', 'paired.json']
+const KEPT = ['group.json', 'group-blocked.json', 'machinePeers.json', 'machinePeers-former.json', 'paired.json']
 
 /** The live files, then each kept account's copies, read with the parse of the live file of the same name. */
 export function trustFiles(): TrustFile[] {
   const live = [
-    ...e2eeStoreFiles(), ...trustGroupFiles(), ...machinePeerFiles(), ...deviceLogFiles(), ...authSessionFiles(),
+    ...e2eeStoreFiles(), ...trustGroupFiles(), ...machinePeerFiles(), ...deviceLogFiles(), ...ownKeyFiles(), ...authSessionFiles(),
     ...hookSecretFiles(env.ADAPTER_DATA_DIR),
   ]
   const parseOf = new Map(live.map((entry) => [basename(entry.file), entry.parse]))

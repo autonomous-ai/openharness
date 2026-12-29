@@ -148,7 +148,8 @@ export interface SupervisorOptions {
   heapLimitMiB: number
   /** Past this share of `heapLimitMiB` the core is restarted cleanly, before V8 aborts it. */
   heapRestartPercent: number
-  /** Resident memory past which a core is restarted, MiB — buffers V8 does not count included; 0: off. */
+  /** Memory past which a core is restarted, MiB: its resident memory, or its heap and the buffers V8 keeps
+   *  outside it when that is more (`overResidentBudget`); 0: off. */
   rssLimitMiB: number
   /** How long a core started on a new bundle must stay up, from ready, before the update is kept. */
   updateProbationMs: number
@@ -227,6 +228,22 @@ export function namesTheDisk(reason: string): boolean {
   return /\b(ENOSPC|EDQUOT|EROFS)\b|no space left on device|disk quota exceeded|read-only file system/i.test(reason)
 }
 const MIB = 1024 * 1024
+
+/**
+ * Why the process that sent this beat is over its resident budget, or null when it is not (or has none).
+ * RSS alone misses what the OS took out of it: under memory pressure macOS compresses and swaps a leak's
+ * untouched Buffers out of RSS (measured: 5 GB held at 240 MiB resident), and the leak was never restarted.
+ * So what the process holds itself, its heap and the memory outside it, is judged too: the larger of the two
+ * figures, never their sum, as a Buffer in use counts in both. A child from before `externalBytes` is judged
+ * by its RSS and its heap.
+ */
+export function overResidentBudget(beat: Extract<CoreMessage, { type: 'harnessd:heartbeat' }>, limitMiB: number): string | null {
+  const limit = limitMiB * MIB
+  const held = beat.heapUsedBytes + (beat.externalBytes ?? 0)
+  if (!limit || Math.max(beat.rssBytes, held) <= limit) return null
+  const what = beat.rssBytes >= held ? `${Math.round(beat.rssBytes / MIB)} MiB resident` : `${Math.round(held / MIB)} MiB in its heap and outside it`
+  return `it is using ${what}, over its ${limitMiB} MiB budget`
+}
 
 export class Supervisor {
   private state: SupervisorState = 'idle'
@@ -501,10 +518,11 @@ export class Supervisor {
         this.watchHeartbeat()
         if (this.ending) return
         const heapBudget = this.options.heapLimitMiB * MIB * this.options.heapRestartPercent / 100
+        const overBudget = overResidentBudget(message, this.options.rssLimitMiB)
         if (heapBudget && message.heapUsedBytes > heapBudget) {
           this.restartForMemory(`its heap is at ${Math.round(message.heapUsedBytes / MIB)} MiB, past ${this.options.heapRestartPercent}% of its ${this.options.heapLimitMiB} MiB limit`)
-        } else if (this.options.rssLimitMiB && message.rssBytes > this.options.rssLimitMiB * MIB) {
-          this.restartForMemory(`it is using ${Math.round(message.rssBytes / MIB)} MiB, over its ${this.options.rssLimitMiB} MiB budget`)
+        } else if (overBudget) {
+          this.restartForMemory(overBudget)
         }
         return
       }

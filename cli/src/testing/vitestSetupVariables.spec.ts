@@ -45,7 +45,8 @@ async function runInside(test: string, variables: Record<string, string>): Promi
 
 /** Variables that name a path, or could, and that a spec may have from outside, each with why. */
 const FROM_OUTSIDE: Record<string, string> = {
-  HARNESS_PTY_BIN: 'ci.yml and windows.yml name the harness-pty they built: the real host\'s specs run on it and skip without it',
+  HARNESS_PTY_BIN: 'ci.yml, windows.yml and the cli-pty local check name the harness-pty they built: the real host\'s specs '
+    + 'run on it; the terminal contract fails without it under RUN_TERMINAL_CONTRACT=1, the others skip',
   HARNESS_SERIAL_BIN: 'windows.yml names the harness-serial.exe it built: serialWindows.spec.ts runs on it and skips without it',
   LOCALAPPDATA: 'Windows\' own variable, which its programs need',
   ADAPTER_COMPUTER_ID: 'an id',
@@ -54,7 +55,6 @@ const FROM_OUTSIDE: Record<string, string> = {
   ADAPTER_UPDATE_KEY: 'a key in a manifest',
   ADAPTER_UPDATE_URL: 'an address',
   BACKEND_WS_URL: 'an address',
-  CABLE_FW_MANIFEST_URL: 'an address',
   CABLE_STT_PATH: 'the path of an address',
   HARNESS_FS_BROWSE_UNRESTRICTED: 'a switch, \'1\' or unset',
   HARNESS_STORE_REF: 'a git ref',

@@ -28,7 +28,8 @@ export function parseGrokFooterProfile(capture: string): { model: string; effort
   const lines = capture.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '').split('\n')
   // The composer box's bottom edge, nearest the prompt: `╰──… <model> [(effort)] [· …] ─╯`.
   for (let i = lines.length - 1; i >= 0; i--) {
-    const edge = /^\s*╰[─╌]*\s*([A-Za-z0-9][A-Za-z0-9 ._-]*?)\s*(?:\((low|medium|high|xhigh)\))?\s*(?:·[^╯]*?)?\s*[─╌]*╯\s*$/i
+    // The name is spelled as words with space between, so each character has one place in the pattern and is read once.
+    const edge = /^\s*╰[─╌]*\s*([A-Za-z0-9][A-Za-z0-9._-]*(?: +[A-Za-z0-9._-]+)*)\s*(?:\((low|medium|high|xhigh)\)\s*)?(?:·[^╯]*|[─╌]*)╯\s*$/i
       .exec(lines[i])
     if (!edge) continue
     return {

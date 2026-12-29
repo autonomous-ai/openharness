@@ -1,0 +1,26 @@
+# Slots search smoke test: slot search alone at a quarter of the peak plan.
+name: slots-search-smoke
+target: https://staging-api.plovergate.com
+generators: 2
+
+stages:
+  - duration: 2m
+    target: 60
+  - duration: 10m
+    target: 60
+  - duration: 2m
+    target: 0
+
+variables:
+  clinic: [clin_lt_01, clin_lt_02, clin_lt_03, clin_lt_04, clin_lt_05, clin_lt_06]
+  date: date +1d..+14d
+
+requests:
+  - name: slot search
+    weight: 100
+    method: GET
+    path: /v1/clinics/{clinic}/slots?date={date}
+
+thresholds:
+  - request: slot search
+    p95: 300ms

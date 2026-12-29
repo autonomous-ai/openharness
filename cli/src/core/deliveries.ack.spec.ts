@@ -46,6 +46,24 @@ describe('acknowledged input (input_ack, #4393)', () => {
     expect(t.deps.log).toHaveBeenCalledWith('[input-ack] agent-1 rejected in 0ms (pre-paste 0ms)')
   })
 
+  // #4850: typed into a working Claude Code's or Codex's running turn, the words are held as its follow-up and no turn of
+  // their own starts (#4836): the input says them `unknown`, `typed_mid_turn`. `harness reply` to an agent still on its
+  // first task heard that as unconfirmed and printed TIMEOUT.
+  it('answers taken for words typed into the running turn, and unknown for any other unconfirmed turn', () => {
+    const t = acked()
+    t.ack.acknowledged({ agentId: 'agent-1', text: 'a' }, t.answer)
+    t.ack.settled(event('program:n1', 'delivered'))
+    t.tick(5)
+    t.ack.settled(event('program:n1', 'unknown', 'typed_mid_turn'))
+    t.ack.acknowledged({ agentId: 'agent-1', text: 'b' }, t.answer)
+    t.ack.settled(event('program:n2', 'delivered'))
+    t.ack.settled(event('program:n2', 'unknown', 'dispatch_ambiguous'))
+    expect(t.answers).toEqual([
+      { inputId: 'program:n1', state: 'taken', takenAt: 1_005 },
+      { inputId: 'program:n2', state: 'unknown', reason: 'dispatch_ambiguous' },
+    ])
+  })
+
   it('takes the words back at the pre-paste deadline when nothing was typed, so the program may send them again', () => {
     vi.useFakeTimers()
     const t = acked(() => true)

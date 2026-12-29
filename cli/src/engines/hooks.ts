@@ -3,6 +3,7 @@ import { hooks as claude } from './claude/hookContract.js'
 import { hooks as codex } from './codex/hookContract.js'
 import { installHookSettings, type HookEngine } from './kit/hookSettings.js'
 import { isChildSession, knownTranscript } from './kit/hookRules.js'
+import { newestWrite } from './kit/runningSubagents.js'
 import { closeTurnOnStop } from './kit/stopHook.js'
 import { errorKind } from '../lib/log.js'
 
@@ -14,7 +15,7 @@ import { errorKind } from '../lib/log.js'
 export const hookContracts = { claude, codex } satisfies Record<string, HookContract>
 
 /** An engine's hooks as core calls them: the kit's mechanics, run on that engine's declaration. */
-function composed(engine: HookEngine, { settings, children, sessionFile, stopClosesTurns }: HookContract): EngineHooks {
+function composed(engine: HookEngine, { settings, children, sessionFile, stopClosesTurns, subagentFiles }: HookContract): EngineHooks {
   return {
     install: (port, options) => installHookSettings(engine, settings, port, undefined, options),
     installIn: (port, home, options) => installHookSettings(engine, settings, port, home, options),
@@ -25,6 +26,7 @@ function composed(engine: HookEngine, { settings, children, sessionFile, stopClo
         : { accepted: true },
     } : {}),
     ...(stopClosesTurns ? { onStop: closeTurnOnStop } : {}),
+    ...(subagentFiles ? { subagentsWroteAt: (transcriptPath: string, ids: string[]) => newestWrite(subagentFiles, transcriptPath, ids) } : {}),
   }
 }
 

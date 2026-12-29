@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'runtime_platform.dart';
+
 /// Starts console programs (`node.exe`, `harness.exe`, `powershell.exe`)
 /// from this app without a console window ever showing.
 ///
@@ -26,6 +28,11 @@ import 'dart:io';
 /// On Windows [runHidden] reads output as UTF-8, as Node and `harness.exe`
 /// write it to a pipe, where `Process.run` would read the ANSI code page and
 /// garble a name such as `Nguyễn`. Elsewhere its default stays.
+///
+/// The child's environment is [environment] over
+/// [RuntimePlatform.environment]: in the app the process's own, as
+/// `Process.start` would add; under test the test home's, so no child reaches
+/// the person's home (#5923).
 Future<Process> startHidden(
   String executable,
   List<String> arguments, {
@@ -34,7 +41,8 @@ Future<Process> startHidden(
 }) => Process.start(
   executable,
   arguments,
-  environment: environment,
+  environment: _childEnvironment(environment),
+  includeParentEnvironment: false,
   workingDirectory: workingDirectory,
   runInShell: false,
   mode: ProcessStartMode.normal,
@@ -49,12 +57,22 @@ Future<ProcessResult> runHidden(
 }) => Process.run(
   executable,
   arguments,
-  environment: environment,
+  environment: _childEnvironment(environment),
+  includeParentEnvironment: false,
   workingDirectory: workingDirectory,
   runInShell: false,
   stdoutEncoding: _outputEncoding,
   stderrEncoding: _outputEncoding,
 );
+
+/// [environment], then each variable of [RuntimePlatform.environment] it does
+/// not name: the order and the rule `Process.start` uses when it adds the
+/// parent's, so the app's children get what they got before.
+Map<String, String> _childEnvironment(Map<String, String>? environment) => {
+  ...?environment,
+  for (final MapEntry(:key, :value) in RuntimePlatform.environment.entries)
+    if (environment == null || !environment.containsKey(key)) key: value,
+};
 
 Encoding get _outputEncoding =>
     Platform.isWindows ? const Utf8Codec(allowMalformed: true) : systemEncoding;

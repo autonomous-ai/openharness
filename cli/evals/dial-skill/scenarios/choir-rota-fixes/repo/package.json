@@ -1,0 +1,15 @@
+{
+  "name": "cantorfield-choir",
+  "version": "1.8.0",
+  "private": true,
+  "description": "Section counts, the rehearsal reminder and the music library list for Cantorfield Community Choir",
+  "scripts": {
+    "test": "node --test",
+    "sections": "node tools/sections.js",
+    "reminder": "node tools/reminder.js",
+    "library": "node tools/library.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

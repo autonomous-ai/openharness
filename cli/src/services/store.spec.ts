@@ -1,8 +1,8 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { agentSettingsPath } from '../lib/agentSettings.js'
+import type { AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest } from '../testing/agentSettings.js'
 import type { DshInstallProgress } from '../dsh/install.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -22,7 +22,6 @@ function setup(over: Partial<StoreDeps> = {}, dataDir = '/data') {
     rows: vi.fn((_installed, catalog) => (catalog ?? []).map((entry: { id: string }) => ({ id: entry.id, installed: false }))),
     remove: vi.fn(() => ({ ok: true as const })),
     mutate: vi.fn(async ({ id }: { id?: string }) => ({ ok: true as const, id: id ?? 'acme/from-url' })),
-    watch: vi.fn(() => () => {}),
     ...over,
   }
   const core = fakeCore({ dataDir })
@@ -30,9 +29,14 @@ function setup(over: Partial<StoreDeps> = {}, dataDir = '/data') {
 }
 
 describe('the store service', () => {
-  it('prepares the release-owned harnesses before answering requests', () => {
-    const { deps } = setup()
-    expect(deps.prepare).toHaveBeenCalledExactlyOnceWith({ hachi: false })
+  it('prepares the release-owned harnesses before answering requests, with no Hachi among them (#5466)', () => {
+    // An account whose switch this computer still keeps on changes nothing.
+    const dataDir = mkdtempSync(join(tmpdir(), 'store-'))
+    try {
+      setAgentSettingsForTest(dataDir, { hachi: true } as Partial<AgentSettings>)
+      const { deps } = setup({}, dataDir)
+      expect(deps.prepare).toHaveBeenCalledExactlyOnceWith()
+    } finally { rmSync(dataDir, { recursive: true, force: true }) }
   })
   it('sets up again what the move left, after it puts the built-ins in place', () => {
     const order: string[] = []
@@ -76,30 +80,6 @@ describe('the store service', () => {
       await new Promise((done) => setImmediate(done))
       expect(warn).toHaveBeenCalledExactlyOnceWith('[dsh] setting harnesses up again stopped · unknown')
     } finally { warn.mockRestore() }
-  })
-  it('puts Hachi in place when its switch turns on while it runs, and generates nothing of it while off', () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'store-hachi-'))
-    let changed = (): void => {}
-    const watch = vi.fn((_path: string, listener: () => void) => { changed = listener; return () => {} })
-    const { deps } = setup({ watch }, dataDir)
-    expect(watch).toHaveBeenCalledWith(agentSettingsPath(dataDir), expect.any(Function))
-    changed()
-    expect(deps.prepare).toHaveBeenCalledExactlyOnceWith({ hachi: false })
-    setAgentSettingsForTest(dataDir, { hachi: true })
-    changed()
-    expect(deps.prepare).toHaveBeenLastCalledWith({ hachi: true })
-    // Another setting written while it stays on prepares nothing more.
-    changed()
-    expect(deps.prepare).toHaveBeenCalledTimes(2)
-    // Turned off, nothing is removed or prepared; on again, it is looked at again.
-    setAgentSettingsForTest(dataDir, { hachi: false })
-    changed()
-    expect(deps.prepare).toHaveBeenCalledTimes(2)
-    setAgentSettingsForTest(dataDir, { hachi: true })
-    changed()
-    expect(deps.prepare).toHaveBeenCalledTimes(3)
-    // Started with it on, it prepares Hachi with the rest.
-    expect(setup({}, dataDir).deps.prepare).toHaveBeenCalledExactlyOnceWith({ hachi: true })
   })
   it('installs the same launch port in the explicit inline mode', () => {
     const ports = emptyPorts()

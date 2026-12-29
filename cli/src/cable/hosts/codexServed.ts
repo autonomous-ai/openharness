@@ -29,10 +29,10 @@
  * Asked only for a Codex hook from a caller not yet told, a daemon's session's start, a turn's while it has no client or
  * no tab, and a Codex session the scan finds on no terminal (observed.ts).
  */
-import { agentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
+import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { commandOf, engineProcessMatch } from '../../lib/processTable.js'
 import { codexServer } from '../../lib/sessionSearch/externals/codex.js'
-import { folderKey, listProcesses, processCwds } from '../../lib/sessionSearch/externals/support.js'
+import { engineFiles, folderKey, listProcesses, processCwds } from '../../lib/sessionSearch/externals/support.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import type { Outer, Pane } from './adapter.js'
 import type { Nested, NestedLookup, NestedPlace } from './outer.js'
@@ -58,7 +58,8 @@ export interface ServedAsk { pid: number; cwd?: string }
  *  that TUI's tab and process. Several TUIs all in one app give that app alone, and their processes beside it: the app
  *  is certain only while every one of them runs (observed.ts tick). A TUI in tmux or herdr gives the app holding the
  *  multiplexer's client, that multiplexer and the TUI's pane in it, and the TUI beside them; `nest` and `pane` come only
- *  with a client. */
+ *  with a client. With no app known, the TUIs found are beside no client: one of them is its client, which the dialog
+ *  look never reads (#5624). */
 export interface Served { client?: Outer; clients?: readonly ServedClient[]; nest?: Nest; pane?: Pane }
 
 /** A TUI that may be a session's client, with its start as the table read it (RunningProcess.generation), so a later
@@ -70,6 +71,8 @@ export interface CodexServedDeps {
   /** The machine's processes with their arguments, and on Windows their starts (externals/support.ts listProcesses);
    *  none when unreadable. */
   processes(): Promise<readonly (RunningProcess & { startMarker?: string })[]>
+  /** Which files each engine's commands are (externals/support.ts engineFiles). */
+  ownership(): Promise<AgentCommandOwnershipSnapshot>
   /** The folder of each of these processes, as the kernel resolved it (externals/support.ts processCwds); a process whose
    *  folder cannot be read is left out. */
   cwds(pids: readonly number[]): Promise<ReadonlyMap<number, string>>
@@ -102,7 +105,7 @@ export async function codexServed(asks: readonly ServedAsk[], deps: CodexServedD
   // caller would be no server, and the daemon's hooks placed by the first TUI's hints.
   if (!rows.length) throw new Error('process table not read')
   const byPid = new Map(rows.map((row) => [row.pid, row]))
-  const ownership = agentCommandOwnershipSnapshot()
+  const ownership = await deps.ownership()
   const codex = new Set(rows.filter((row) => engineProcessMatch(row, 'codex', ownership).score > 0).map((row) => row.pid))
   // The hook's own shell, where it did not exec, is passed: its caller is the server still.
   const servers = asks.map(({ pid }) => {
@@ -140,7 +143,9 @@ export async function codexServed(asks: readonly ServedAsk[], deps: CodexServedD
       const tui = found.length === 1 ? found[0]!.pid : undefined
       const place = tui === undefined ? undefined : nestedAt.get(tui)
       // The multiplexer's client is the tab, and the TUI is beside it: either gone, so is the place (observed.ts tick).
-      return place ? { ...place, clients: [servedClient(tui!)] } : {}
+      if (place) return { ...place, clients: [servedClient(tui!)] }
+      // No place, and the TUIs found beside, as one of them is its client: the dialog look reads none of them (#5624).
+      return found.length ? { clients: found.map(({ pid }) => servedClient(pid)) } : {}
     }
     // Several TUIs in one app: that app holds whichever is the client, but which one it is stays unknown, so neither a
     // tab nor a process is given and a tap only brings the app forward (Ken's VM, 2026-11-27, #4663 step 10).
@@ -223,7 +228,8 @@ export function servedLookup(
   platform: NodeJS.Platform, nesting: Pick<CodexServedDeps, 'madeBy' | 'nested'> = {},
 ): (asks: readonly ServedAsk[]) => Promise<(Served | undefined)[]> {
   const deps: CodexServedDeps = {
-    platform, processes: listProcesses, cwds: processCwds, tty: readTtyName, apps: learnApps, folder: folderKey, ...nesting,
+    platform, processes: listProcesses, cwds: processCwds, tty: readTtyName, apps: learnApps, folder: folderKey,
+    ownership: engineFiles(platform), ...nesting,
   }
   return (asks) => codexServed(asks, deps)
 }

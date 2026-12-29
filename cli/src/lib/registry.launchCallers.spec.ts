@@ -232,7 +232,7 @@ it('retarget keeps provider success and terminal release behind the complete dur
   const held = holdImage(rows => rows.some(entry => entry.agentId === row.agentId && entry.processIdentity?.pid === newProcess.pid))
   const grid = { networkId: 'fixture-grid', networkName: 'Fixture', baseUrl: 'https://fixture.invalid/v1', apiKey: 'fixture-key', model: 'fixture-model' }
   const deps: RetargetDeps = {
-    registry, terminals: { backendFor: () => terminal, instances: () => [terminal] }, sessionTurnOpen: () => false, purgeBusy: () => false,
+    registry, terminals: { backendFor: () => terminal, instances: () => [terminal], serverOf: async () => '41:9' }, sessionTurnOpen: () => false, purgeBusy: () => false,
     runtimeProfiles: { selectedModel: () => null }, launchOverridesDeps: {} as never, acquireTerminalControl: () => () => {},
     relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [], gridLaunchRecord: { override: grid, webSearch: 'on' } } }),
     downgradedPermission: async () => ({ bypassPermission: false, permissionMode: null }), agentReconciler: { holdRoute: () => () => {} },
@@ -284,7 +284,8 @@ it.each([false, true])('new-pane engine exit publishes its shell before release,
   const held = holdImage(rows => rows.some(entry => entry.engine === 'terminal' && (entry.agentId === row.agentId || entry.previousAgentId === row.agentId)))
   const store = new StoppedAgentStore(join(directory, 'stopped')), send = vi.fn()
   const retain = createRetainExitedSession({ registry, stoppedAgents: store, send, publishStoppedAgent: async () => {}, announceSession: announce,
-    invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(), syncRecapPool: vi.fn(), warn: vi.fn() })
+    invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(), syncRecapPool: vi.fn(), warn: vi.fn(),
+    turnOpen: () => false, turnHeld: () => false, endTurn: vi.fn() })
   const watch = createPaneWatcher({ registry, announceSession: announce, triggerHint: async () => {}, captureTerminal: async () => 'engine exited',
     retainExitedSession: retain, terminals: { backendFor: () => terminal }, holdRoute: () => () => {} })
   const result = watch('claude', structuredClone(row), { runtime }, ['fixture-engine'], undefined)
@@ -374,13 +375,13 @@ it('binding revalidation cannot change Stop evidence while its prepared image wa
   const store = new StoppedAgentStore(join(directory, 'revalidation-stop')), jobs = new Map<string, Promise<void>>()
   const binding = createBinding({ registry, mirror: { inheritSummary: vi.fn() }, forgetSession: vi.fn(), clients: { send: vi.fn() },
     attachSession: vi.fn(async () => true), announceSession: announce, stoppedAgents: store, syncRecapPool: vi.fn(),
-    input: { forget: vi.fn(), awaitingConfirmation: () => false, waitsForPane: () => false, firstTaskWaiting: () => false, typeCommand: async () => false, expectFirstTask: vi.fn(), ownsBox: () => false, adoptTypedFirstTask: () => false, firstTaskConfirmed: vi.fn() }, submitFirstTask: vi.fn(), deviceInput: { forget: vi.fn() },
+    input: { forget: vi.fn(), awaitingConfirmation: () => false, waitsForPane: () => false, firstTaskWaiting: () => false, typeCommand: async () => 'refused', expectFirstTask: () => true, isStopping: () => false, ownsBox: () => false, adoptTypedFirstTask: () => false, firstTaskConfirmed: vi.fn() }, submitFirstTask: vi.fn(), deviceInput: { forget: vi.fn() },
     homes: { copilot: directory, grok: directory, agy: directory }, capturePane: async () => null, activityRevision: () => undefined,
     openclawPaneRead: vi.fn(), openclawPaneDue: () => false, openclawStateDir: async () => null, openclawUserRowSince: async () => null, followsLive: () => false })
   binding.whileChanging(id => jobs.has(id))
   const nativeEntered = deferred(), nativeDone = deferred(), deleted = vi.fn()
   const stop = createStopAgentService({ registry, stoppedAgents: store, restartJobs: new AgentRestartCoordinator(), stopJobs: jobs,
-    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }) }),
+    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }), paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: () => {} },
     forgetSession: async (_id, options) => { await registry.confirmEngineExit(row.agentId, 'remove', options?.authority); deleted() },
     markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: async () => { nativeEntered.resolve(); await nativeDone.promise } })
@@ -409,11 +410,11 @@ it('Stop keeps its reply, deletion and resume reservation pending until removal 
   const send = vi.fn(), nextDeletion = vi.fn()
   const forgetSession = createForgetSession({ registry, stoppedAgents: store, syncRecapPool: vi.fn(), normalizers: { forget: vi.fn() },
     forgetAttach: vi.fn(), turnStartedAt: new Map(), prompts: new Map(), neverFoldedHistory: new Set(), replayedFirstTurn: new Set(),
-    clearAgyIdleWatch: vi.fn(), cursorDiscovery: { remove: vi.fn() }, runtimeProfiles: { forget: vi.fn() },
-    watcher: { removeSession: vi.fn(async () => {}) }, stopHeartbeat: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() },
+    clearWaitWatch: vi.fn(), cursorDiscovery: { remove: vi.fn() }, runtimeProfiles: { forget: vi.fn() },
+    watcher: { removeSession: vi.fn(async () => {}) }, stopHeartbeat: vi.fn(), input: { forget: vi.fn(), rebound: vi.fn() }, deviceInput: { forget: vi.fn(), rebound: vi.fn() },
     ended: vi.fn(), mirror: { forget: vi.fn() }, clients: { send, sendCommander: vi.fn() } })
   const stop = createStopAgentService({ registry, stoppedAgents: store, restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(),
-    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }) }),
+    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }), paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: () => {} },
     forgetSession, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: async () => {} })
   const held = holdImage(rows => !rows.some(entry => entry.agentId === row.agentId))
@@ -439,11 +440,11 @@ it.each(['prepare', 'directory sync'] as const)('Stop keeps a failed %s removal 
   store.save(row); store.beginResume(row.agentId)
   const forgetSession = createForgetSession({ registry, stoppedAgents: store, syncRecapPool: vi.fn(), normalizers: { forget: vi.fn() },
     forgetAttach: vi.fn(), turnStartedAt: new Map(), prompts: new Map(), neverFoldedHistory: new Set(), replayedFirstTurn: new Set(),
-    clearAgyIdleWatch: vi.fn(), cursorDiscovery: { remove: vi.fn() }, runtimeProfiles: { forget: vi.fn() },
-    watcher: { removeSession: vi.fn(async () => {}) }, stopHeartbeat: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() },
+    clearWaitWatch: vi.fn(), cursorDiscovery: { remove: vi.fn() }, runtimeProfiles: { forget: vi.fn() },
+    watcher: { removeSession: vi.fn(async () => {}) }, stopHeartbeat: vi.fn(), input: { forget: vi.fn(), rebound: vi.fn() }, deviceInput: { forget: vi.fn(), rebound: vi.fn() },
     ended: vi.fn(), mirror: { forget: vi.fn() }, clients: { send, sendCommander: vi.fn() } })
   const stop = createStopAgentService({ registry, stoppedAgents: store, restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(),
-    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }) }),
+    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }), paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: () => {} },
     forgetSession, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: async () => {} })
   if (phase === 'prepare') {
@@ -471,9 +472,9 @@ it.each((['new owner', 'adopted shell', 'archived owner', 'starting owner'] as c
   const observed = { engine: 'claude', cwd: directory, runtimes: [runtime], primaryRuntimeKey: current.primaryRuntimeKey,
     processIdentity: identity, args: '/fixture/claude', resumeSessionId: null } as DiscoveredTerminalAgent
   const deps: DiscoveryDeps = { registry, attach: vi.fn(), taken: moved, forgetSession: forgotten,
-    announceSession: announce, bindObservedAgent: vi.fn(async () => {}), syncRecapPool: vi.fn(), attachSession: async () => true,
+    announceSession: announce, bindObservedAgent: vi.fn(async () => {}), bindDue: async () => true, syncRecapPool: vi.fn(), attachSession: async () => true,
     invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
-    stopHeartbeat: vi.fn(), retainExitedSession: vi.fn(), stoppedAgents: store, send, restoreDegraded: () => false,
+    stopHeartbeat: vi.fn(), retainExitedSession: vi.fn(), stoppedAgents: store, send, sendCommander: vi.fn(), publishStoppedAgent: async () => {}, restoreDegraded: () => false,
     terminals: { backendFor: () => terminal } }
   const handlers = createDiscoveryHandlers(deps)
   const failed = deferred()
@@ -515,10 +516,10 @@ it.each([false, true])('discovery cleans every fully displaced owner (selected=%
     send({ type: 'agent_deleted', payload: { agentId: options?.agentId, id } })
   })
   const handlers = createDiscoveryHandlers({ registry, attach: vi.fn(), taken: moved,
-    forgetSession: forgotten, announceSession: announce, bindObservedAgent: vi.fn(async () => {}), syncRecapPool: vi.fn(),
+    forgetSession: forgotten, announceSession: announce, bindObservedAgent: vi.fn(async () => {}), bindDue: async () => true, syncRecapPool: vi.fn(),
     attachSession: async () => true, invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() },
     questionWatcher: { stop: vi.fn() }, stopHeartbeat: vi.fn(), retainExitedSession: vi.fn(), stoppedAgents: store,
-    send, restoreDegraded: () => false, terminals: { backendFor: () => terminal } })
+    send, sendCommander: vi.fn(), publishStoppedAgent: async () => {}, restoreDegraded: () => false, terminals: { backendFor: () => terminal } })
   await registry.transaction(() => handlers.onDiscovered({ engine: 'claude', cwd: directory,
     runtimes: [runtime, secondRoute, ...(selected ? [destination] : [])], primaryRuntimeKey: 'tmux:%70',
     processIdentity: newProcess, args: '/fixture/claude', resumeSessionId: null } as DiscoveredTerminalAgent))
@@ -613,11 +614,12 @@ it('discovery cannot retire an engine that appeared while its exit image was pre
   await registry.flush()
   const store = new StoppedAgentStore(join(directory, 'dormant-archive')), send = vi.fn()
   const retain = createRetainExitedSession({ registry, stoppedAgents: store, send, publishStoppedAgent: async () => {}, announceSession: announce,
-    invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(), syncRecapPool: vi.fn(), warn: vi.fn() })
+    invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(), syncRecapPool: vi.fn(), warn: vi.fn(),
+    turnOpen: () => false, turnHeld: () => false, endTurn: vi.fn() })
   const handlers = createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(),
-    forgetSession: vi.fn(), announceSession: announce, bindObservedAgent: async () => {}, syncRecapPool: vi.fn(), attachSession: async () => true,
+    forgetSession: vi.fn(), announceSession: announce, bindObservedAgent: async () => {}, bindDue: async () => true, syncRecapPool: vi.fn(), attachSession: async () => true,
     invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
-    stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, restoreDegraded: () => false,
+    stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, sendCommander: vi.fn(), publishStoppedAgent: async () => {}, restoreDegraded: () => false,
     terminals: { backendFor: () => terminal } })
   vi.mocked(resolvePaneEngineProcess).mockResolvedValue(null)
   const held = holdImage(rows => rows.some(entry => entry.engine === 'terminal'))

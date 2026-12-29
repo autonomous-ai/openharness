@@ -48,6 +48,7 @@ static struct { uint64_t before; cable_agent_t rows[CABLE_MAX_AGENTS]; uint64_t 
 static cable_agent_t *s_agents=storage.rows;
 static int s_agents_lock=1,s_agent_count,held;
 static bool s_agents_building=true;
+static int s_needs_list=-1;
 static int s_models_sem=2,s_models_n,s_models_max;
 static bool s_models_replied;
 static char s_models_agent[ID_MAX]="agent";

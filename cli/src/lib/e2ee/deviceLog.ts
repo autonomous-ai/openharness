@@ -19,11 +19,18 @@
  */
 import { ed25519 } from '@noble/curves/ed25519'
 import { sha256 } from '@noble/hashes/sha2'
+import type { KnownLines } from '../knownLine.js'
 
 export const DEVLOG_VERSION = 1
 /** How many keys one account may have active at once. */
 export const DEVLOG_MAX_ACTIVE = 256
 export const DEVLOG_LABEL_MAX = 60
+
+/** Marks that move or hide the text around them, and letters that draw a blank. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]/gu
+
+/** A name another device gave itself, as what is seen of it; '' when that is nothing. */
+export const seenName = (label: string): string => label.replace(UNSEEN, '').trim()
 
 export type DevLogOp = 'add' | 'remove'
 export type DevLogKind = 'machine' | 'viewer'
@@ -90,6 +97,24 @@ export type DevLogErrorCode =
   | 'TOO_MANY'
   | 'SIGNER_NOT_ACTIVE'
   | 'NOT_ACTIVE'
+
+/** The codes the backend refuses a device-log append with (backend lib/deviceKeyLog.ts's DevLogError codes and
+ *  lib/adapterWs.ts): the only ones the syncer passes on, and the Desktop and the CLI show. Any other is outside text,
+ *  though shaped as a code (#5366). */
+export const DEVLOG_REFUSALS: ReadonlySet<string> = new Set<DevLogErrorCode | 'WRONG_CHANNEL' | 'RATE_LIMITED' | 'UNAVAILABLE'>([
+  'BAD_ENTRY', 'WRONG_ACCOUNT', 'OUT_OF_ORDER', 'BROKEN_CHAIN', 'BAD_SIGNATURE', 'NOT_SELF_SIGNED', 'KEY_REMOVED',
+  'KIND_CHANGED', 'NO_CHANGE', 'MACHINE_TAKEN', 'TOO_MANY', 'SIGNER_NOT_ACTIVE', 'NOT_ACTIVE',
+  'WRONG_CHANNEL', 'RATE_LIMITED', 'UNAVAILABLE',
+])
+
+/** The device log's own lines, by the code the syncer answers with: the advice in our words, never an error's
+ *  sentence, which names what the parse found (#5366). */
+export type DevLogLineKind = 'STATE_UNREADABLE'
+export const DEVLOG_LINES: KnownLines<DevLogLineKind> = {
+  // secureState.ts StateFileUnreadable: devlog.json is there and does not parse. Never set aside on its own: an empty
+  // log would drop the freeze and the rollback protection, so the person moves it.
+  STATE_UNREADABLE: 'devlog.json can\'t be read. Move it aside to start over.',
+}
 
 export class DevLogError extends Error {
   constructor(readonly code: DevLogErrorCode, readonly seq: number) {

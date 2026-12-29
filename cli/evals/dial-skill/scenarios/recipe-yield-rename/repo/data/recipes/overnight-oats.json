@@ -1,0 +1,38 @@
+{
+  "slug": "overnight-oats",
+  "title": "Overnight oats",
+  "servings": 2,
+  "minutes": 5,
+  "ingredients": [
+    {
+      "item": "rolled oats",
+      "qty": 100,
+      "unit": "g"
+    },
+    {
+      "item": "milk",
+      "qty": 300,
+      "unit": "ml"
+    },
+    {
+      "item": "natural yoghurt",
+      "qty": 100,
+      "unit": "g"
+    },
+    {
+      "item": "honey",
+      "qty": 1,
+      "unit": "tbsp"
+    },
+    {
+      "item": "blueberries",
+      "qty": 80,
+      "unit": "g"
+    }
+  ],
+  "steps": [
+    "Prepare the ingredients.",
+    "Cook as the card says.",
+    "Serve."
+  ]
+}

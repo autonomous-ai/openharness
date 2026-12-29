@@ -18,6 +18,7 @@ def function(name):
 
 code = r'''
 #include "terminal.h"
+#include "needs.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -51,7 +52,7 @@ static cJSON object(cJSON *children,int n) {
     for (int i=0;i<n;i++) children[i].next=i+1<n ? &children[i+1] : NULL;
     return (cJSON){.type=JOBJECT,.child=n ? children : NULL};
 }
-static struct { question_t q; bool voice_open,voice_waiting,touch_down; uint32_t voice_question_revision; int voice_question_index; view_t voice_return; char title[80],message[256]; view_t view; int offset,pressed,hit_count,active,notice_count; char pending_focus[ID_MAX],opening_notice[ID_MAX]; bool connected; hit_t hits[24]; notice_receipt_t notice_reads[NOTICES]; } s;
+static struct { question_t q; bool voice_open,voice_waiting,touch_down; uint32_t voice_question_revision; int voice_question_index; view_t voice_return; char title[80],message[256]; view_t view; int offset,pressed,hit_count,active; char pending_focus[ID_MAX]; bool connected; hit_t hits[24]; notice_receipt_t notice_reads[NOTICES]; } s;
 typedef struct { char id[64],name[96]; } agent_t;
 static agent_t agents[2]={{.id="a",.name="Research helper"},{.id="b",.name="Remote helper"}};
 static bool b_known;
@@ -64,7 +65,7 @@ static int find(const char *id) { return !strcmp(id,"a") ? 0 : b_known && !strcm
 static question_submit_t packet;
 static uint32_t now=100,random_value=1;
 static int gesture;
-static void ht_gesture_guard(int *g,uint32_t time) { (void)g;(void)time; }
+static void ht_gesture_guard(int *g,uint32_t time) { *g=(int)time; }
 static bool congested,transport_ok=true,pending_receipt;
 static action_t queued;
 static int queued_answers,sent_answers,removed,notices,reads;
@@ -77,6 +78,10 @@ static void change(void) {}
 static void input_cancel(void) { s.pressed=-1; }
 static void view(view_t v) { input_cancel(); s.view=v; s.offset=0; }
 static void voice_close(void) { s.voice_open=s.voice_waiting=false; }
+// open_asked reads the agent's newest Needs you row. None is filed here, so a focus opens the question screen;
+// test_touch_ui runs a wait's row through the real needs_enter.
+static ht_needs_t needs;
+static void needs_enter(const char *id,bool by_itself,uint32_t at) { (void)id;(void)by_itself;(void)at;assert(!"no needs row"); }
 static void display_lock(void) {}
 static void display_unlock(void) {}
 static int wakes;
@@ -95,7 +100,6 @@ static cable_notif_t *notice_add(const char *id,const char *name,const char *mac
 }
 static void notice_forget_read(const char *id,bool questions_too) { assert(id && *id && questions_too);forgets++; }
 static void notice_remove_question(const char *id) { assert(id && *id);removed++; }
-static int notice_pages(void) { return s.notice_count; }
 static void cable_client_question_read(const char *id,const char *fetch) { assert(id && fetch);reads++; }
 static bool cable_client_answer_reviewed(const char *id,const char *fetch,const char *token,const uint8_t *choices,const char drafts[][48],int n) {
     assert(!strcmp(id,"a") && fetch[0] && !strcmp(token,"token-a") && n>0 && n<=4);
@@ -115,9 +119,9 @@ code += '#include <limits.h>\n#include "focus_faces.h"\n'
 for name in ['focus_face_for','focus_chord','focus_put','focus_span','focus_take','focus_rows','ui_rows','ui_can_display','ui_wrap','text_in']:
     code += function(name)
 code += 'static void dispatch(action_t a);\n'
-for name in ['notice_sync_view','copy','control','text','center','heading','question_view','question_rows',
+for name in ['copy','control','text','center','heading','question_view','question_rows',
              'question_text','render_question','render_choices','render_answer_review',
-             'open_question','question_answer','question_move','send_answer',
+             'open_question','open_asked','question_answer','question_move','send_answer',
              'question_load','notice_question_read','ui_question_show','ui_question_state','ui_answer_receipt','ui_question_close','ui_focus_project','ui_voice_question']:
     code += function(name)
 actions = source.split('    case A_QUESTION_CHOICES:\n',1)[1].split('    case A_INBOX:',1)[0]
@@ -230,14 +234,18 @@ int main(int argc,char **argv) {
     congested=false;act(A_ANSWER,0);assert(s.q.pending && queued_answers==1);
     act(A_ANSWER,0);assert(queued_answers==1);work(queued);
     assert(sent_answers==1 && sent_choices[0]==2 && s.q.pending && s.q.valid); // USB write is not completion.
-    receipt("old-token",true);assert(s.q.pending && !removed);
+    gesture=0;receipt("old-token",true);assert(s.q.pending && !removed);
     pending_receipt=true;receipt("token-a",true);assert(s.q.pending && s.q.valid && !removed);pending_receipt=false;
     receipt("token-a",false);assert(s.q.pending && s.q.uncertain && s.q.error[0]);render(dir,"refused");
+    assert(!gesture); // None of these moved the screen, so none guards it.
     act(A_ANSWER,0);assert(queued_answers==1);
     reset(true);act(A_QUESTION_CHOICES,0);act(A_CHOICE,0);act(A_CHOICE,2);
     act(A_QUESTION_REVIEW,0);assert(!strcmp(s.q.item[0].answer,"This file only\n\nLeave it as it is"));
     render(dir,"multi-review");act(A_ANSWER,0);work(queued);assert(sent_choices[0]==5);
-    receipt("token-a",true);assert(!s.q.valid && s.view==HOME && removed==1);
+    gesture=0;receipt("token-a",true);assert(!s.q.valid && s.view==HOME && removed==1);
+    assert(gesture==(int)now); // The receipt moved the screen home: a tap on its way must not start a voice.
+    reset(false);act(A_QUESTION_CHOICES,0);act(A_CHOICE,1);act(A_QUESTION_REVIEW,0);act(A_ANSWER,0);work(queued);
+    view(HOME);gesture=0;receipt("token-a",true);assert(!s.q.valid && s.view==HOME && !gesture); // Already left.
     reset(false);act(A_QUESTION_CHOICES,0);act(A_CHOICE,1);act(A_QUESTION_REVIEW,0);act(A_ANSWER,0);
     action_t old=queued;ui_question_close("a","old-question");assert(s.q.valid);
     ui_question_show("b","Other","M2","q-b",NULL,false);assert(s.q.valid && s.q.pending && !strcmp(s.q.agent,"a"));
@@ -255,13 +263,14 @@ int main(int argc,char **argv) {
     spoken("token-a","Late");assert(s.view==HOME && !s.q.item[0].draft[0]);
     // A new question of the agent replacing it still says "Question changed": the alert to open again is the new one.
     reset(false);recording();ui_question_show("a","Research","M2","q-new",NULL,false);
-    spoken("token-a","Late");assert(s.view==MESSAGE && !strcmp(s.title,"Question changed") && !s.voice_open);
+    gesture=0;spoken("token-a","Late");assert(s.view==MESSAGE && !strcmp(s.title,"Question changed") && !s.voice_open);
+    assert(gesture==(int)now); // The screen moved by itself: a finger already on its way must not act on it.
     reset(false);view(HOME);state("a",s.q.fetch,"token-a",false,long_question);assert(s.view==HOME);
     reset(false);s.view=MESSAGE;visit.available=true;strcpy(visit.agent,"b");b_known=false;
     ui_focus_project("b");assert(!strcmp(s.pending_focus,"b") && s.view==MESSAGE);
     b_known=true;ui_focus_project("b");assert(s.view==QUESTION && s.q.loading && !strcmp(s.q.agent,"b"));
     // A question does NOT change the screen — the home face shows it in the recap's place — but it
-    // does wake the display, and it still counts in the bell until it is answered.
+    // does wake the display and files a notice. The round counts it nowhere: the pill counts only Needs you rows.
     reset(false);view(HOME);wakes=0;notices=0;
     assert(ui_question_show("b","Other","M2","q-b2",NULL,false) && s.view==HOME && wakes==1 && notices==1);
     // Filed again with no ring (tier list: a question the dial was told, back on its drawer): no wake, no beep, the
@@ -356,7 +365,7 @@ with tempfile.TemporaryDirectory(prefix='harness-question-ui-') as tmp:
     out=Path(tmp);(out/'question_ui.c').write_text(code)
     subprocess.run(['cc','-std=c11', '-D_POSIX_C_SOURCE=200809L','-Wall','-Wextra','-Werror','-O1','-g',
         '-fsanitize='+os.environ.get('SANITIZERS','undefined,bounds'),'-I',str(native),
-        str(out/'question_ui.c'),str(native/'terminal.c'),str(native/'fonts.c'),str(native/'focus_faces.c'),str(native/'lvgl_fonts.c'),'-o',str(out/'test')],check=True)
+        str(out/'question_ui.c'),str(native/'terminal.c'),str(native/'needs.c'),str(native/'fonts.c'),str(native/'focus_faces.c'),str(native/'lvgl_fonts.c'),'-o',str(out/'test')],check=True)
     args=[str(out/'test')]
     if os.environ.get('HABITAT_PREVIEW_DIR'):
         dest=Path(os.environ['HABITAT_PREVIEW_DIR']);dest.mkdir(parents=True,exist_ok=True);args.append(str(dest))

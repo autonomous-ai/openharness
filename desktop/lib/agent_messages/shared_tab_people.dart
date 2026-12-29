@@ -6,6 +6,7 @@ import '../core/models.dart' show ConnectionStatus;
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/skeleton.dart';
 import '../state/app_state.dart';
+import '../state/harness_activity.dart';
 import '../widgets/desktop_chrome.dart';
 import 'shared_tab_dialogs.dart';
 import 'shared_tab_errors.dart';
@@ -26,20 +27,6 @@ String sharedTabAlertText(String code) => switch (code) {
   'share_id_mismatch' => 'The Harness service named this tab differently than expected, so this computer didn\'t sign for it.',
   _ => 'Something about this tab couldn\'t be verified.',
 };
-
-/// Make Leader or Remove Leader as the app says, answering the words of a new
-/// failure (the app keeps the old leader and sets [AppNotifier.lastError]), or
-/// null. One path for the shared and the unshared People.
-Future<String?> toggleLeaderReportingError(
-  AppNotifier app,
-  String machineId,
-  String agentId,
-) async {
-  final before = app.lastError;
-  await app.toggleLeaderOf(machineId, agentId);
-  final after = app.lastError;
-  return after != null && after != before ? after : null;
-}
 
 const _onlyOwner = 'Only the computer that shares this tab can change it.';
 const _ownerElsewhere =
@@ -72,8 +59,8 @@ class _SharedTabPeopleState extends State<SharedTabPeople> {
   bool _busy = false;
   late final _listenable = Listenable.merge([
     widget.app,
+    widget.app.agentUnread,
     widget.app.sharedTabs,
-    widget.app.experimentalFeatures,
   ]);
 
   @override
@@ -102,24 +89,6 @@ class _SharedTabPeopleState extends State<SharedTabPeople> {
       if (mounted) {
         setState(() => _error = sharedTabErrorText(f, machine: machine));
       }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _toggleLeader(String machineId, String agentId) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final error = await toggleLeaderReportingError(
-        widget.app,
-        machineId,
-        agentId,
-      );
-      if (mounted && error != null) setState(() => _error = error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -454,8 +423,7 @@ class _SharedTabPeopleState extends State<SharedTabPeople> {
   }) {
     final shares = widget.app.sharedTabs;
     final machineState = widget.app.machineStates[h.machineId];
-    final working =
-        machineState?.processingAgentIds.contains(h.agentId) == true;
+    final activity = tabMemberActivity(widget.app, h.machineId, h.agentId);
     // Idle only when the machine is known and connected; otherwise no claim.
     final known =
         machineState != null &&
@@ -470,14 +438,10 @@ class _SharedTabPeopleState extends State<SharedTabPeople> {
         shortSharedText(b, 40),
     ].join('/');
     final engine = shortSharedText(h.engine, 24);
-    final leader = widget.app.tabLeader(widget.deskTabId);
-    final isLeader =
-        leader?.machineId == h.machineId && leader?.agentId == h.agentId;
-    final leaderAction = widget.app.leaderActionFor(h.machineId, h.agentId);
     final details = [
       if (engine.isNotEmpty) engine,
       _machineName(h.machineId, mine: ownMachines.contains(h.machineId)),
-      if (working) 'working' else if (known) 'idle',
+      if (activity != HarnessActivity.idle || known) activity.name,
       if (repo.isNotEmpty) repo,
     ].join(' · ');
     final name = shortSharedText(h.name, 40);
@@ -485,18 +449,9 @@ class _SharedTabPeopleState extends State<SharedTabPeople> {
       key: ValueKey('people-harness:${h.machineId}/${h.agentId}'),
       indent: 24,
       title: name.isEmpty ? h.agentId : name,
-      badge: isLeader ? 'leader' : null,
       detail: details,
       detailSkeleton: _who == null,
       trailing: [
-        // The setting lives with the tab's owner (`setTabLeader`), so it holds
-        // while the sharing computer sleeps; only where the app says it may.
-        if (leaderAction != null)
-          PeopleRowAction(
-            key: ValueKey('people-leader:${h.machineId}/${h.agentId}'),
-            label: leaderAction == 'remove' ? 'Remove Leader' : 'Make Leader',
-            onPressed: () => _toggleLeader(h.machineId, h.agentId),
-          ),
         // A member's harness only: the owner's own are in the tab by being in
         // its desk tab, and the sharing computer refuses to take one out
         // (`OWNER_PANE`; final review of 1c, I2). The pane moves out instead.

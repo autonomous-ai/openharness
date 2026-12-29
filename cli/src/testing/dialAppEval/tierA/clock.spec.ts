@@ -1,7 +1,8 @@
 // Tier A's clock (clock.ts): virtual time moves only while the world is quiet, to the next timer, never by a fixed step,
 // and a world whose timers never let it reach its end stops with a name rather than spinning for good.
 import { pbkdf2 } from 'node:crypto'
-import { open, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -33,6 +34,8 @@ describe("tier A's clock", () => {
   })
 
   it('quiet waits for a file that is closing, the last step of every read', async () => {
+    // A handle no counted `open` gave, so only the close's own request says it is under way.
+    const { open } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
     const handle = await open(fileURLToPath(import.meta.url))
     // Work queued ahead of the close on the thread pool holds it for many real turns, as a loaded host does.
     const backlog = Array.from({ length: 64 }, () => promisify(pbkdf2)('eval', 'salt', 20_000, 32, 'sha256'))
@@ -53,6 +56,42 @@ describe("tier A's clock", () => {
     } finally {
       land()
     }
+  })
+
+  // Two reads in flight at one virtual instant: which lands first in real time must not decide what the world does next.
+  // The first read's continuation takes several turns of microtasks, as a reader's nested awaits do: the second's waits
+  // for all of them.
+  const inCallOrder = async (first: () => Promise<string>, second: () => Promise<string>): Promise<string[]> => {
+    const seen: string[] = []
+    const after = async (read: Promise<string>): Promise<void> => {
+      const name = await read
+      seen.push(`${name} landed`)
+      for (let hop = 0; hop < 3; hop++) await Promise.resolve()
+      seen.push(`${name} done`)
+    }
+    await Promise.all([after(first()), after(second())])
+    return seen
+  }
+
+  it('two reads at one instant are released in the order they were called, the first slowed 5 ms of real time', async () => {
+    const fs = countFsCalls({ first: () => sleep(5).then(() => 'first'), second: async () => 'second' })
+    expect(await inCallOrder(fs.first, fs.second)).toEqual(['first landed', 'first done', 'second landed', 'second done'])
+  })
+
+  it("a file handle's read is released in call order too", async () => {
+    const fs = countFsCalls({
+      open: async () => ({ read: () => sleep(5).then(() => 'first'), close: async () => {} }),
+      second: async () => 'second',
+    })
+    const handle = await fs.open()
+    expect(await inCallOrder(() => handle.read(), fs.second)).toEqual(['first landed', 'first done', 'second landed', 'second done'])
+  })
+
+  // A read that fails, as the lstat of a store not made yet does, waits its turn as one that lands does.
+  it('a read that fails is released in call order too', async () => {
+    const fs = countFsCalls({ first: () => sleep(5).then(() => 'first'), second: async () => { throw new Error('second') } })
+    const failed = (): Promise<string> => fs.second().catch((error: Error) => error.message)
+    expect(await inCallOrder(fs.first, failed)).toEqual(['first landed', 'first done', 'second landed', 'second done'])
   })
 
   it('settle stops at its limit, and as soon as until holds', async () => {

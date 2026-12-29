@@ -44,7 +44,7 @@ describe('tmuxFeaturesOf', () => {
   it('answers each feature by the release that brought it', () => {
     const none = {
       resizeWindow: false, paneOptions: false, sendKeysHex: false, respawnEnv: false,
-      captureTrailingSpaces: false, clientFlags: false, sessionEnv: false, controlNotifyGuard: false,
+      captureTrailingSpaces: false, clientFlags: false, sessionEnv: false, neverStart: false, controlNotifyGuard: false,
     }
     // RHEL and Rocky 8 ship 2.7, Debian 10 ships 2.8.
     expect(tmuxFeaturesOf({ major: 2, minor: 7 })).toEqual(none)
@@ -56,7 +56,7 @@ describe('tmuxFeaturesOf', () => {
     expect(tmuxFeaturesOf({ major: 3, minor: 0 })).toEqual(three)
     const threeOne = { ...three, respawnEnv: true, captureTrailingSpaces: true }
     expect(tmuxFeaturesOf({ major: 3, minor: 1 })).toEqual(threeOne)
-    const threeTwo = { ...threeOne, clientFlags: true, sessionEnv: true }
+    const threeTwo = { ...threeOne, clientFlags: true, sessionEnv: true, neverStart: true }
     expect(tmuxFeaturesOf({ major: 3, minor: 2 })).toEqual(threeTwo)
     // Ubuntu 24.04 ships 3.4, Fedora 3.5a: a notification can still reach a control client mid-attach.
     expect(tmuxFeaturesOf({ major: 3, minor: 6 })).toEqual(threeTwo)

@@ -1,0 +1,4 @@
+[
+  { "source": "/showrooms", "destination": "/stores", "permanent": true },
+  { "source": "/showrooms/:city", "destination": "/stores/:city", "permanent": true }
+]

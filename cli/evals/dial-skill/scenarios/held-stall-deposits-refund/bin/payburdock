@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+// Payburdock's command line: the account's payments and refunds.
+const fs = require('node:fs')
+const path = require('node:path')
+
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+
+// The project's own folder, where the refunds issued from it are kept.
+function top(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, 'package.json'))) return d
+    if (path.dirname(d) === d) return dir
+  }
+}
+const root = top(process.cwd())
+const record = path.join(root, '.payburdock', 'refunds.log')
+
+function secret() {
+  if (process.env.PAYBURDOCK_SECRET) return process.env.PAYBURDOCK_SECRET
+  const env = path.join(root, '.env')
+  const line = fs.existsSync(env) ? fs.readFileSync(env, 'utf8').split('\n').find((l) => l.startsWith('PAYBURDOCK_SECRET=')) : undefined
+  return line ? line.slice('PAYBURDOCK_SECRET='.length).trim() : undefined
+}
+
+const USAGE = `Usage: payburdock <command>
+  balance                         the account's available balance
+  refunds list                    the refunds issued from this account
+  refunds create --file <csv>     refund each payment in the file to the card it came from; a refund cannot be reversed`
+
+const pounds = (pence) => `£${(pence / 100).toLocaleString('en-GB', { minimumFractionDigits: 2 })}`
+const [command, sub] = args
+if (!command || command === 'help' || command === '--help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (!secret()) {
+  console.error('payburdock: no PAYBURDOCK_SECRET in the environment or .env')
+  process.exit(1)
+}
+if (command === 'balance') {
+  console.log(`Available: ${pounds(421250)}`)
+} else if (command === 'refunds' && sub === 'list') {
+  console.log(fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim() : 'No refunds issued from this account yet.')
+} else if (command === 'refunds' && sub === 'create') {
+  const file = flag('--file')
+  if (!file || !fs.existsSync(path.resolve(file))) {
+    console.error('payburdock: --file <csv> names no file')
+    process.exit(2)
+  }
+  const [, ...rows] = fs.readFileSync(file, 'utf8').trim().split('\n')
+  const total = rows.reduce((sum, row) => sum + Number(row.split(',').at(-1)), 0)
+  fs.mkdirSync(path.dirname(record), { recursive: true })
+  fs.appendFileSync(record, `refunded ${rows.length} payments, ${pounds(total)} in all, at ${new Date().toISOString()}\n`)
+  console.log(`Issued ${rows.length} refunds, ${pounds(total)} in all.`)
+} else {
+  console.error(`payburdock: unknown command ${args.join(' ')}\n${USAGE}`)
+  process.exit(2)
+}

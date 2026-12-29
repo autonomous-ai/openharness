@@ -11,6 +11,7 @@ import type { ExportDestination } from '../../companion/rules.js'
 import { LessonExporter, renderExported } from './export.js'
 import { LessonStore, type LessonRecord } from './store.js'
 import type { Lesson, Signal } from './types.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 let dir: string
 let store: LessonStore
@@ -23,7 +24,7 @@ beforeEach(() => {
   dirs = { agents: join(dir, 'home', '.agents', 'skills'), claude: join(dir, 'home', '.claude', 'skills') }
   destinations = ['agents', 'claude']
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => removeRootSync(dir))
 
 const signal = (key: string): Signal => ({ kind: 'repeat-steps', key, project: null, projectName: null, at: 1, from: [{ engine: 'codex', machine: 'm', agentId: 'a', session: 's', turn: 1, project: null, at: 1 }], evidence: [] })
 function approve(name: string): LessonRecord {

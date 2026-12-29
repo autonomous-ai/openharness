@@ -31,6 +31,7 @@
 #   neither                      the Apple account signed into Xcode ▸ Settings ▸ Accounts signs AND
 #                                uploads (`xcodebuild -exportArchive`, destination upload). Nothing is
 #                                validated first, so --validate-only needs one of the two above.
+# The account in Xcode signs only while this Mac's screen is unlocked; the script looks before it builds.
 #
 # Usage:
 #   bash mobile/scripts/release-ios.sh                 build, validate, upload
@@ -118,6 +119,34 @@ else
   UPLOAD_WITH_XCODE=1
   echo "==> no API key or app-specific password: signing AND uploading with the Apple account in"
   echo "    Xcode ▸ Settings ▸ Accounts (a member of team $TEAM_ID). Nothing is validated first."
+fi
+
+# Xcode can't read its account while the screen is locked, and says so only at the signing, after the
+# whole build. Several people can be signed in to one Mac: only the screen of the one running this
+# counts. Without a clear "locked", the answer is no.
+screen_is_locked() {
+  local root me user i=0
+  root="$(ioreg -n Root -d1 -a 2>/dev/null)" || return 1
+  me="$(id -u)"
+  while user="$(console_user "$i" kCGSSessionUserIDKey)"; do
+    if [[ "$user" == "$me" ]]; then
+      [[ "$(console_user "$i" CGSSessionScreenIsLocked)" == true ]]
+      return
+    fi
+    i=$((i + 1))
+  done
+  return 1
+}
+console_user() {   # $1 = index, $2 = key; reads screen_is_locked's $root
+  plutil -extract "IOConsoleUsers.$1.$2" raw -o - - <<< "$root" 2>/dev/null
+}
+
+# Only a run in which Xcode's account signs: no key, and something left to sign.
+if [[ -z "${XCODE_AUTH[*]-}" && ( "$SKIP_BUILD" == 0 || "$UPLOAD_WITH_XCODE" == 1 ) ]] \
+  && screen_is_locked; then
+  echo "!! this Mac's screen is locked, and Xcode can't read its account to sign the app." >&2
+  echo "   Unlock it, then run this again. Nothing was built." >&2
+  exit 1
 fi
 
 ARCHIVE="$ROOT/build/ios/archive/Runner.xcarchive"

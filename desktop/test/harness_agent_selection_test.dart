@@ -21,6 +21,7 @@ import 'box_render_preview_test.dart' show loadPreviewFonts;
 import 'support/agent_picker.dart';
 import 'support/launch_menu.dart';
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show MemoryStore, createApp;
 
 class _DelayedPreferences extends MemoryStore {
@@ -93,6 +94,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'dsh_list') {
       await catalogGate?.future;
       return {
@@ -197,7 +199,7 @@ void main() {
     expect(box.error, contains('compatible with Blender'));
     expect(box.engine, 'codex');
     box.toggleAdvanced();
-    box.openLaunchSetting(NewHarnessField.mode);
+    box.focusField(NewHarnessField.mode);
     box.setQuery('ask');
     box.toggleAdvanced();
     expect(box.field, NewHarnessField.launch);

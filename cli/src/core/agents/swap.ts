@@ -5,24 +5,30 @@
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
-import { homedir } from 'node:os'
 import { checkPidRuntime, terminateDeletedAgent } from '../../lib/deleteAgentFallback.js'
+import { engineDescendants, treeSurvivors } from '../../lib/processTree.js'
 import { buildEngineCommandArgv, buildEngineLaunchArgv, engineLaunchEnv } from '../../lib/engineLaunch.js'
 import { engineBin } from '../../lib/engineBin.js'
 import type { ClearBackgroundJob } from '../../engines/facets/backgroundJob.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { mergedLaunchEnv } from './launchEnv.js'
-import type { RegisteredSession } from '../../lib/registry.js'
-import { AgentRestartCoordinator, type RelaunchArgvOptions, type RestartAgentDeps } from '../../lib/restartAgent.js'
+import type { ProcessIdentity, RegisteredSession } from '../../lib/registry.js'
+import { AgentRestartCoordinator, engineEnded, type RelaunchArgvOptions, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
 import type { RestartTarget } from '../../lib/terminalBackend.js'
-import { ENGINE_SETTLE_MS, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { ENGINE_SETTLE_MS, lookupPaneEngineProcess, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { bypassPermissionActive } from '../../lib/processTable.js'
 import { sameProcessIdentity } from '../../lib/terminalRuntime.js'
 import { signalAgentProcess } from '../../lib/processSignals.js'
 import type { StopAgentServiceDeps } from '../../lib/stopAgentService.js'
 import { paneReadIdentity } from '../transcripts/readIdentity.js'
+import { transcriptSize, type RelaunchMarks } from '../transcripts/relaunch.js'
+import { isOtherEngine, keepsStore } from '../../engines/otherEngines.js'
+import { accountHome } from '../../lib/accountHome.js'
+import { keptArgs, type RestartAnswer } from '../../engines/worker/restartProtocol.js'
+import type { LaunchOverrides } from '../../lib/launchOverrides.js'
+import type { RunningLaunch } from './launch.js'
 
 export interface PaneSwapDeps {
   restartJobs?: AgentRestartCoordinator
@@ -30,13 +36,19 @@ export interface PaneSwapDeps {
   prepareSessionResume: (session: RegisteredSession, current: () => boolean) => Promise<unknown>
   /** Keeps a conversation a swap had to leave for a new one as a stopped harness (lib/keepAbandonedConversation.ts). */
   keepAbandonedConversation: (left: RegisteredSession) => void
+  /** The tmux server the agent's pane is on (`terminals.serverOf`): the pane is held, and its engine replaced, on that one only. */
+  serverOf: StopAgentServiceDeps['serverOf']
   /** Release the conversation on its engine's server before replacing the terminal client. */
   stopNative: StopAgentServiceDeps['stopNative']
   /** Stops a Claude Code background job holding the session before it is resumed, in its worker (core/engines/backgroundJobs.ts). */
   stopBackgroundJob?: ClearBackgroundJob
+  /** Where a new engine's writing begins in its conversation, for the attach that follows (core/transcripts/relaunch.ts). */
+  relaunchMarks?: Pick<RelaunchMarks, 'note'>
+  /** What the conversation runs now, read from its own file once its old engine has stopped (core/agents/launch.ts). */
+  askRunning: (session: RegisteredSession, launch: RunningLaunch) => Promise<RestartAnswer | null>
 }
 
-export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
+export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, serverOf, stopNative, stopBackgroundJob, relaunchMarks, askRunning, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
   /**
    * The dependencies a pane-process swap needs, for both callers that do one.
    *
@@ -59,17 +71,51 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     launch: { native?: import('../../engines/nativeLaunch.js').NativeLaunch; env?: Record<string, string>; extraArgs?: readonly string[]; ownerArgs?: readonly string[]; clearEnv?: readonly string[]
       /** Names the respawn takes out of what the pane was created with, on a backend with no `clearEnv()` of its own
        *  (the pty host): a retarget home's grid variables. */
-      clearPaneEnv?: readonly string[] } = {},
+      clearPaneEnv?: readonly string[] } & Pick<LaunchOverrides, 'gridLaunchRecord'> = {},
     /** The mode this swap may actually ask for — the row's own, unless the engine on disk has since
      *  stopped taking its flag and the caller dropped it (`dropPermissionFlagIfUnsupported`). */
     permissionMode: string | null = session.permissionMode ?? null,
     current?: () => boolean,
+    /** A swap into another home of the engine, its record already written. */
+    into?: {
+      /** The process to stop: the record before the stop leaves none on the row. */
+      process: ProcessIdentity | null
+      /** The row as it is in the home this launch goes to: its history is prepared and its size marks the new engine. */
+      row: RegisteredSession
+      /** Told once, right before anything of the old engine ends (its server's hold on the conversation included). */
+      stopping: () => void
+      /** Told of each signal that went out to the old engine: it can leave at any moment from then on. */
+      signalled: () => void
+      /** Its background commands may end: what the old engine started ends with it, as at a Close. An engine that is killed,
+       *  or that leaves them, would otherwise have them run on beside the new one. */
+      endTree?: boolean
+    },
   ): RestartAgentDeps => {
     const target = { ...session, processIdentity: session.processIdentity && { ...session.processIdentity } }
+    const stopped = into ? { ...target, processIdentity: into.process && { ...into.process } } : target
+    const reopened = into?.row ?? session
     const heldToken = launch.native?.token
+    /** What the conversation ran when its engine stopped, in place of the launch's own model and effort words (#6038). */
+    let kept: RestartAnswer | null = null
+    const extraArgs = () => keptArgs(session.engine, launch.extraArgs ?? [], kept)
     const identity = paneReadIdentity(target)
     const ownsOriginal = () => current?.() !== false && sameRestartTarget(target)
       && paneReadIdentity(byAgent(target.agentId)) === identity
+    /** The server the agent's pane is on, `true` where it needs none (`TerminalBackend.server`). Null when the pane of its
+     *  number may be someone else's: another server answers, or none is on record. */
+    const server = async () => {
+      if (!backend.server) return true
+      const on = await serverOf(session.agentId, runtime)
+      if (!on || (stopped.awaitsEngine && on !== stopped.awaitsEngine)) return null
+      const now = await backend.server()
+      return now && now !== on ? null : on
+    }
+    /** Why the pane of a row that waits for its engine is left as it is: that engine has ended, and what the shell it left
+     *  runs is the person's (#6146), or it can't be told. */
+    const left = async () => {
+      const state = stopped.awaitsEngine ? await backend.paneState(runtime, await serverOf(session.agentId, runtime)) : null
+      return state === 'unknown' ? 'failed' : state && engineEnded(state) ? 'not-ours' : null
+    }
     const relaunchOptions = (opts: RelaunchArgvOptions) => ({
       ...opts,
       // A fresh start of an engine whose sessions Harness names reopens the agent's own (engineLaunch.ts `agentId`).
@@ -79,7 +125,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       // Plan or Accept edits would come back as Ask without it.
       ...(permissionMode ? { permissionMode } : {}),
       ...(session.cwd ? { cwd: session.cwd } : {}),
-      ...(launch.extraArgs?.length ? { extraArgs: launch.extraArgs } : {}),
+      ...(extraArgs().length ? { extraArgs: extraArgs() } : {}),
       // The owner's own words, which the argv builder puts last (engineLaunch.ts `ownerArgs`).
       ...(launch.ownerArgs?.length ? { ownerArgs: launch.ownerArgs } : {}),
       // A pane swap onto a grid has to clear the same vendor credentials a fresh create does, for the
@@ -97,29 +143,47 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     return {
       ...(current ? { isCurrent: current } : {}),
       // The history is replaced only while the swap holds, as `restartAgent` judges it (`isCurrent`).
-      prepareResume: async () => { await prepareSessionResume(session, () => current?.() !== false) },
+      // Then what it runs is read from that file, which no engine writes now: the relaunch passes it, whatever its account
+      // saves (#6038). A read that fails or passes its wait passes nothing, and the restart goes on.
+      prepareResume: async () => {
+        await prepareSessionResume(reopened, () => current?.() !== false)
+        kept = await askRunning(reopened, launch)
+      },
       // The conversation the swap meant to reopen: the one a fallback to a fresh start leaves behind.
-      keepAbandoned: () => keepAbandonedConversation(session),
+      keepAbandoned: () => keepAbandonedConversation(target),
+      engineEnded: async () => engineEnded(await backend.paneState(runtime, await serverOf(session.agentId, runtime))),
       // Only a backend that can refuse is asked (tmux, too old for `-e`); the pty host takes any environment.
-      ...(backend.respawnRefusal ? { respawnRefusal: () => backend.respawnRefusal!(launch.env ? { env: launch.env } : {}) } : {}),
+      ...(backend.respawnRefusal ? { respawnRefusal: async () => await server() ? backend.respawnRefusal!(launch.env ? { env: launch.env } : {}) : 'Its terminal did not answer.' } : {}),
+      server,
       holdOpen: async () => {
-        const result = await backend.holdOpen(runtime, current)
+        const result = await backend.holdOpen(runtime, current, await serverOf(session.agentId, runtime))
         return result.state === 'succeeded'
           ? { ok: true }
           : { ok: false, reason: 'reason' in result ? result.reason : 'could not re-arm remain-on-exit' }
       },
       terminate: async (checkAfterMs) => {
-        if (!ownsOriginal()) return 'not-ours'
+        const why = stopped.processIdentity ? null : await left()
+        if (why || !ownsOriginal()) return why ?? 'not-ours'
+        into?.stopping()
         // A failed native turn can leave the shared app-server holding its writer lock.
         // Release that conversation before stopping its terminal client.
-        await stopNative(target, ownsOriginal)
+        await stopNative(stopped, ownsOriginal)
         if (!ownsOriginal()) return 'not-ours'
-        return terminateDeletedAgent(target, {
+        // The row names none after a restart that did not see its engine (restart.ts `namingNone`): it can be up since.
+        if (!stopped.processIdentity) {
+          const found = await lookupPaneEngineProcess(backend, runtime, session.engine, await serverOf(session.agentId, runtime))
+          const since = await left()
+          if (since || !ownsOriginal()) return since ?? 'not-ours'
+          if (!found.ok) return found.unknown ? 'failed' : 'gone'
+          stopped.processIdentity = found.identity
+        }
+        return terminateDeletedAgent(stopped, {
           checkRuntime: checkPidRuntime,
-          kill: signalAgentProcess,
+          kill: (pid, signal) => { signalAgentProcess(pid, signal); into?.signalled() },
           sleep: (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.() }),
           log: (message) => console.log(message),
           current: ownsOriginal,
+          ...(into?.endTree ? { descendants: () => engineDescendants(stopped.processIdentity!), survivors: treeSurvivors } : {}),
         }, checkAfterMs)
       },
       respawn: async (argv) => {
@@ -128,7 +192,8 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         const result = await backend.respawn(runtime, {
           command: argv,
           ...(current ? { current } : {}),
-          cwd: homedir(),
+          server: await serverOf(session.agentId, runtime),
+          cwd: accountHome(),
           // Windows: the workspace to start in, what this launch alone must not inherit from the host (its own
           // `clearEnv`, a grid's keys: none for a swap that sets no grid), and the shell the pane becomes after the
           // engine (lib/windows/engineStart.ts). Never merged with `clearPaneEnv`, which only takes names out of
@@ -139,7 +204,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         })
         return result.state === 'succeeded'
           ? { ok: true }
-          : { ok: false, reason: 'reason' in result ? result.reason : 'tmux respawn-pane did not complete' }
+          : { ok: false, ...(result.state === 'failed' ? { untouched: true } : {}), reason: 'reason' in result ? result.reason : 'tmux respawn-pane did not complete' }
       },
       waitForProcess: async () => {
         // Mirrors onCreateAgent's own discovery budget/backoff shape for the same reason: the engine's
@@ -150,14 +215,14 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         while (waited < SWAP_DISCOVERY_BUDGET_MS) {
           await new Promise((resolve) => setTimeout(resolve, delayMs))
           waited += delayMs
-          const found = await resolvePaneEngineProcess(backend, runtime, session.engine)
+          const found = await resolvePaneEngineProcess(backend, runtime, session.engine, await serverOf(session.agentId, runtime))
           if (found) {
             // Up means still up a moment later: a launch the engine refuses (`codex resume` after an update
             // dropped it) runs for an instant, and seen then, the restart said "resumed" and never fell back
             // to a fresh start (e2e/updates.e2e.ts on Linux, whose faster start put it in the first look).
             await new Promise((resolve) => setTimeout(resolve, ENGINE_SETTLE_MS))
             waited += ENGINE_SETTLE_MS
-            const still = await resolvePaneEngineProcess(backend, runtime, session.engine)
+            const still = await resolvePaneEngineProcess(backend, runtime, session.engine, await serverOf(session.agentId, runtime))
             // The later look: a Node engine started as `node` (Claude Code installed with npm) renames itself
             // (process.title) while settling, which on Linux changes its `comm`, the row's executable, and the
             // publication's refresh compares the executable.
@@ -184,6 +249,13 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         // into it), and `engineLaunchEnv` adds Windows's own-process variables.
         stopBackgroundJob(session.engine, { bin: engineBin(session.engine), sessionId: session.sessionId,
           env: { ...process.env, ...launch.env, ...engineLaunchEnv(session.engine, launch.native) } }, line => console.log(`[resume] ${line}`)) } : {}),
+      // A file engine only: at a mark Claude Code's and Codex's parser closes the old turn silently, so the next prompt's
+      // record, which tells its end today, would not. A store engine's worker reads no bytes to mark.
+      // Into another home, theirs is marked too, as a resume marks it: the attach that follows reads another file.
+      ...(relaunchMarks && (into || isOtherEngine(session.engine) && !keepsStore(session.engine)) ? { relaunching: () => {
+        const offset = reopened.sessionId && reopened.transcriptPath ? transcriptSize(reopened.transcriptPath) : null
+        if (offset !== null) relaunchMarks.note(reopened.sessionId, offset, true)
+      } } : {}),
       log: (message) => console.log(message),
     }
   }

@@ -8,9 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/harness_cli_runner.dart';
 import 'package:harness/core/harness_home.dart';
+import 'package:harness/core/home_dir.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 
 import 'support/scratch_home_look.dart';
+import 'support/test_home.dart';
 
 void main() {
   HttpServer? server;
@@ -208,6 +210,15 @@ void main() {
         .computerId();
     expect(missing, isNull);
     expect(malformed, isNull);
+  });
+
+  test('with no environment handed in it reads the test home, never the real one (#5923)', () async {
+    useEnvironment({'HOME': scratch.path, 'USERPROFILE': scratch.path});
+    const computerId = '0123456789abcdef0123456789abcdef';
+    File(LocalMachineIdentity.defaultComputerIdPath())
+      ..createSync(recursive: true)
+      ..writeAsStringSync('$computerId\n');
+    expect(await LocalMachineIdentity().computerId(), computerId);
   });
 
   test('honors a pinned CLI computer id before the local file', () async {
@@ -408,7 +419,6 @@ void main() {
           ],
         },
       );
-      var readyCount = 0;
       var spawns = 0;
       final before = Completer<void>();
       final after = Completer<void>();
@@ -419,7 +429,6 @@ void main() {
       );
       final timer = discovery.startSupervising(
         checkInterval: const Duration(milliseconds: 20),
-        onReady: (_) => readyCount++,
         onSnapshot: (endpoint) {
           final name = endpoint.agentProjects['agent']?.name;
           if (name == 'before' && !before.isCompleted) before.complete();
@@ -430,7 +439,6 @@ void main() {
       await before.future.timeout(const Duration(seconds: 3));
       cwd = '${scratch.path}/after';
       await after.future.timeout(const Duration(seconds: 3));
-      expect(readyCount, 1);
       expect(spawns, 0, reason: 'A ready daemon must not be restarted');
     },
   );
@@ -606,7 +614,11 @@ void main() {
     ).ensureRunning(readyTimeout: const Duration(seconds: 5));
     expect(probe.state, LocalCliProbeState.ready);
     expect(probe.endpoint!.scanning, isTrue);
-    expect(asked, 1, reason: 'the first probe is the answer: no wait for another');
+    expect(
+      asked,
+      1,
+      reason: 'the first probe is the answer: no wait for another',
+    );
   });
 
   test('ensureRunning waits for a daemon that answers but is not ready, without spawning', () async {
@@ -813,7 +825,11 @@ void main() {
   });
 
   test('runHarnessStart treats a non-zero exit as a failed spawn', () async {
+    // The test's own home and no PATH: on Windows the CLI is looked for in PATH's folders, and a
+    // runner's has some in the real home (#6047).
+    final environment = {'HOME': homeDir(), 'USERPROFILE': homeDir()};
     final failing = HarnessCliRunner(
+      environment: environment,
       runProcess: (exe, args, {environment}) async =>
           ProcessResult(1, 1, '', 'daemon spawn lock is held'),
     );
@@ -822,6 +838,7 @@ void main() {
       throwsA(isA<ProcessException>()),
     );
     final fine = HarnessCliRunner(
+      environment: environment,
       runProcess: (exe, args, {environment}) async =>
           ProcessResult(1, 0, 'already running', ''),
     );
@@ -888,34 +905,37 @@ void main() {
 
   // `harness uninstall` stops the daemon, then removes its files (on Windows after it has exited): a daemon
   // started in between holds them and undoes the uninstall.
-  test('startSupervising starts no daemon while harness uninstall is at work', () {
-    fakeAsync((async) {
-      var uninstalling = true;
-      var spawnCount = 0;
-      final discovery = _SupervisionProbe(
-        readProbe: () async =>
-            const LocalCliProbe.down('fixture daemon is down'),
-        spawnCommand: () async => spawnCount++,
-        uninstalling: () => uninstalling,
-        monotonicClock: () => async.elapsed,
-      );
-      final timer = discovery.startSupervising(
-        checkInterval: const Duration(milliseconds: 20),
-        graceStep: const Duration(milliseconds: 10),
-        graceWindow: const Duration(milliseconds: 20),
-      );
-      try {
-        async.elapse(const Duration(milliseconds: 150));
-        expect(spawnCount, 0);
+  test(
+    'startSupervising starts no daemon while harness uninstall is at work',
+    () {
+      fakeAsync((async) {
+        var uninstalling = true;
+        var spawnCount = 0;
+        final discovery = _SupervisionProbe(
+          readProbe: () async =>
+              const LocalCliProbe.down('fixture daemon is down'),
+          spawnCommand: () async => spawnCount++,
+          uninstalling: () => uninstalling,
+          monotonicClock: () => async.elapsed,
+        );
+        final timer = discovery.startSupervising(
+          checkInterval: const Duration(milliseconds: 20),
+          graceStep: const Duration(milliseconds: 10),
+          graceWindow: const Duration(milliseconds: 20),
+        );
+        try {
+          async.elapse(const Duration(milliseconds: 150));
+          expect(spawnCount, 0);
 
-        uninstalling = false;
-        async.elapse(const Duration(milliseconds: 150));
-        expect(spawnCount, greaterThan(0));
-      } finally {
-        timer.cancel();
-      }
-    });
-  });
+          uninstalling = false;
+          async.elapse(const Duration(milliseconds: 150));
+          expect(spawnCount, greaterThan(0));
+        } finally {
+          timer.cancel();
+        }
+      });
+    },
+  );
 
   // A probe takes time: `harness uninstall` can stop the daemon and take its marker while the probe
   // that finds it down is still being answered.
@@ -944,6 +964,83 @@ void main() {
       }
     });
   });
+
+  // #5407: Tim and an old Harness open side by side each restarted a daemon the other owned, 39
+  // times in 3.5 minutes. While the old one is open, it supervises; Tim touches nothing.
+  test('startSupervising steps back while another copy of the app is open', () {
+    fakeAsync((async) {
+      var otherOpen = false;
+      var daemonPid = 200;
+      var probes = 0;
+      var spawns = 0;
+      var stops = 0;
+      final checked = <int>[];
+      final discovery = _SupervisionProbe(
+        readProbe: () async {
+          probes++;
+          return LocalCliProbe.ready(
+            LocalCliEndpoint(
+              computerId: '0123456789abcdef0123456789abcdef',
+              wsUri: Uri.parse('ws://127.0.0.1/api/local-ws'),
+              protocolVersion: localWsProtocolVersion,
+              terminalProtocolVersion: localTerminalProtocolVersion,
+            ),
+            pid: daemonPid,
+          );
+        },
+        spawnCommand: () async => spawns++,
+        stopCommand: () async => stops++,
+        otherCopyOpen: () => otherOpen,
+        monotonicClock: () => async.elapsed,
+      );
+      const interval = Duration(milliseconds: 20);
+      final timer = discovery.startSupervising(
+        checkInterval: interval,
+        checkOwner: (pid) async => checked.add(pid),
+      );
+      try {
+        async.elapse(interval * 3);
+        expect(checked, [200]);
+
+        // Harness opens and restarts the daemon under itself.
+        otherOpen = true;
+        daemonPid = 201;
+        final probesBefore = probes;
+        async.elapse(interval * 10);
+        expect(probes, probesBefore, reason: 'not even a probe');
+        expect(checked, [200], reason: 'no owner check, so no restart');
+        expect(discovery.spawnHeld(), isTrue);
+
+        // Harness quits: supervision resumes and judges the daemon it left.
+        otherOpen = false;
+        async.elapse(interval * 2);
+        expect(checked, [200, 201]);
+        expect(spawns, 0);
+        expect(stops, 0);
+      } finally {
+        timer.cancel();
+      }
+    });
+  });
+
+  test(
+    'ensureRunning spawns nothing while another copy of the app is open',
+    () {
+      fakeAsync((async) {
+        var spawnCount = 0;
+        final discovery = _SupervisionProbe(
+          readProbe: () async =>
+              const LocalCliProbe.down('fixture daemon is down'),
+          spawnCommand: () async => spawnCount++,
+          otherCopyOpen: () => true,
+          monotonicClock: () => async.elapsed,
+        );
+        discovery.ensureRunning();
+        async.elapse(const Duration(seconds: 1));
+        expect(spawnCount, 0);
+      });
+    },
+  );
 
   // `harness flash` stops the daemon and hands the dial's serial port to esptool: a daemon started
   // meanwhile takes the port back mid-write.
@@ -1008,19 +1105,17 @@ void main() {
         graceWindow: const Duration(milliseconds: 100),
         initialBackoff: const Duration(milliseconds: 200),
         maxBackoff: const Duration(milliseconds: 200),
-        onReady: readies.add,
+        onSnapshot: readies.add,
       );
       try {
         async.elapse(const Duration(milliseconds: 120));
         expect(spawnCount, 1);
         expect(running, isTrue);
 
-        // Discovery now succeeds on every tick — no further spawn should ever happen, and the
-        // transition into ready was reported exactly once.
+        // Discovery now succeeds on every tick — no further spawn should ever happen.
         async.elapse(const Duration(milliseconds: 200));
         expect(spawnCount, 1);
-        expect(readies, hasLength(1));
-        expect(readies.single.computerId, computerId);
+        expect(readies.map((ready) => ready.computerId).toSet(), {computerId});
       } finally {
         timer.cancel();
       }
@@ -1071,37 +1166,40 @@ void main() {
     },
   );
 
-  test('startSupervising never spawns over a daemon that answers but is not ready', () {
-    fakeAsync((async) {
-      var spawnCount = 0;
-      final discovery = _SupervisionProbe(
-        readProbe: () async => const LocalCliProbe.notReady('startup scan'),
-        spawnCommand: () async {
-          spawnCount++;
-        },
-        monotonicClock: () => async.elapsed,
-      );
-
-      final timer = discovery.startSupervising(
-        checkInterval: const Duration(milliseconds: 20),
-        graceStep: const Duration(milliseconds: 10),
-        graceWindow: const Duration(milliseconds: 50),
-        initialBackoff: const Duration(milliseconds: 20),
-        maxBackoff: const Duration(milliseconds: 20),
-        stillSignedIn: () async => true,
-      );
-      try {
-        async.elapse(const Duration(milliseconds: 400));
-        expect(
-          spawnCount,
-          0,
-          reason: 'it is running; a second one can only fail on the port',
+  test(
+    'startSupervising never spawns over a daemon that answers but is not ready',
+    () {
+      fakeAsync((async) {
+        var spawnCount = 0;
+        final discovery = _SupervisionProbe(
+          readProbe: () async => const LocalCliProbe.notReady('startup scan'),
+          spawnCommand: () async {
+            spawnCount++;
+          },
+          monotonicClock: () => async.elapsed,
         );
-      } finally {
-        timer.cancel();
-      }
-    });
-  });
+
+        final timer = discovery.startSupervising(
+          checkInterval: const Duration(milliseconds: 20),
+          graceStep: const Duration(milliseconds: 10),
+          graceWindow: const Duration(milliseconds: 50),
+          initialBackoff: const Duration(milliseconds: 20),
+          maxBackoff: const Duration(milliseconds: 20),
+          stillSignedIn: () async => true,
+        );
+        try {
+          async.elapse(const Duration(milliseconds: 400));
+          expect(
+            spawnCount,
+            0,
+            reason: 'it is running; a second one can only fail on the port',
+          );
+        } finally {
+          timer.cancel();
+        }
+      });
+    },
+  );
 
   test('startSupervising waits for more than one quiet tick before spawning into an update gap', () {
     fakeAsync((clock) {
@@ -1323,40 +1421,43 @@ void main() {
     });
   });
 
-  test('startSupervising keeps respawning while the CLI is still signed in', () {
-    fakeAsync((async) {
-      var spawnCount = 0;
-      var signedOutCalls = 0;
-      final discovery = _SupervisionProbe(
-        readProbe: () async =>
-            const LocalCliProbe.down('fixture daemon is down'),
-        spawnCommand: () async {
-          spawnCount++;
-        },
-        monotonicClock: () => async.elapsed,
-      );
+  test(
+    'startSupervising keeps respawning while the CLI is still signed in',
+    () {
+      fakeAsync((async) {
+        var spawnCount = 0;
+        var signedOutCalls = 0;
+        final discovery = _SupervisionProbe(
+          readProbe: () async =>
+              const LocalCliProbe.down('fixture daemon is down'),
+          spawnCommand: () async {
+            spawnCount++;
+          },
+          monotonicClock: () => async.elapsed,
+        );
 
-      final timer = discovery.startSupervising(
-        checkInterval: const Duration(milliseconds: 20),
-        graceStep: const Duration(milliseconds: 10),
-        graceWindow: const Duration(milliseconds: 50),
-        initialBackoff: const Duration(milliseconds: 20),
-        maxBackoff: const Duration(milliseconds: 20),
-        stillSignedIn: () async => true,
-        onSignedOut: () => signedOutCalls++,
-      );
-      try {
-        async.elapse(const Duration(milliseconds: 300));
+        final timer = discovery.startSupervising(
+          checkInterval: const Duration(milliseconds: 20),
+          graceStep: const Duration(milliseconds: 10),
+          graceWindow: const Duration(milliseconds: 50),
+          initialBackoff: const Duration(milliseconds: 20),
+          maxBackoff: const Duration(milliseconds: 20),
+          stillSignedIn: () async => true,
+          onSignedOut: () => signedOutCalls++,
+        );
+        try {
+          async.elapse(const Duration(milliseconds: 300));
 
-        // A daemon that merely crashed, or was stopped by hand, must still be brought back.
-        expect(spawnCount, greaterThan(0));
-        expect(signedOutCalls, 0);
-        expect(timer.isActive, isTrue);
-      } finally {
-        timer.cancel();
-      }
-    });
-  });
+          // A daemon that merely crashed, or was stopped by hand, must still be brought back.
+          expect(spawnCount, greaterThan(0));
+          expect(signedOutCalls, 0);
+          expect(timer.isActive, isTrue);
+        } finally {
+          timer.cancel();
+        }
+      });
+    },
+  );
 
   // `harness auth status` sat out a refresh lock a dying daemon had left (30s) and threw on the app's
   // own timeout; the throw skipped the spawn and the local terminals stayed dark (2026-09-28 18:47).
@@ -1453,7 +1554,7 @@ void main() {
 
 /// A status client with no deadline. These tests ask what an answer means, and on a loaded machine
 /// the app's 400 ms budget turned a slow answer from a real loopback server into "timed out": a
-/// null endpoint, or a spurious second onReady.
+/// null endpoint.
 Dio _noDeadlineDio() => Dio();
 
 /// Control probe results while exercising the real supervisor, ensureRunning and restart, and their
@@ -1465,6 +1566,7 @@ class _SupervisionProbe extends LocalCliDiscovery {
     super.stopCommand,
     bool Function()? flashing,
     bool Function()? uninstalling,
+    bool Function()? otherCopyOpen,
     super.monotonicClock,
   }) : super(
          config: AppConfig.dev,
@@ -1472,6 +1574,7 @@ class _SupervisionProbe extends LocalCliDiscovery {
          // Never this computer's own: a dial really being flashed held every supervision test at once.
          flashing: flashing ?? () => false,
          uninstalling: uninstalling ?? () => false,
+         otherCopyOpen: otherCopyOpen ?? () => false,
        );
 
   final Future<LocalCliProbe> Function() readProbe;

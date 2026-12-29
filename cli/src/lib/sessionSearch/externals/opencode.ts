@@ -30,11 +30,11 @@ import { kiloMessagesToEvents, isPermissionRejection } from '../../../engines/ki
 import { readKiloMessages } from '../../../engines/kilo/reader.js'
 import { opencodeMessagesToEvents } from '../../../engines/opencode/normalizer.js'
 import { readOpencodeMessages } from '../../../engines/opencode/reader.js'
-import { agentCommandOwnershipSnapshot } from '../../engineBin.js'
+import type { AgentCommandOwnershipSnapshot } from '../../engineBin.js'
 import { hasSqliteReader } from '../../sqliteAvailability.js'
 import { sqliteReadAll, type SqliteParam, type SqliteReadResult, type SqliteRow } from '../../sqliteRead.js'
 import { argvTokens, engineProcessMatch, resumeSessionId } from '../../processTable.js'
-import { absoluteFolder, epochMs, fileStamp, text } from './support.js'
+import { absoluteFolder, epochMs, fileStamp, text, ownershipOf } from './support.js'
 import type { ExternalEngine, ExternalProvider, ExternalSession, OwnerClaim, ProcessView, RunningProcess, ScanContext } from './types.js'
 
 export interface OpencodeOptions {
@@ -207,7 +207,7 @@ export function opencodeProvider(options: OpencodeOptions): ExternalProvider & C
     },
     async owners(view: ProcessView): Promise<OwnerClaim[]> {
       const processes = await view.list()
-      const isEngine = engineProcess(engine)
+      const isEngine = engineProcess(engine, await ownershipOf(view))
       const claims: OwnerClaim[] = []
       for (const row of processes) {
         if (!isEngine(row)) continue
@@ -363,6 +363,6 @@ export function ancestry(processes: ReadonlyMap<number, RunningProcess>, pid: nu
 }
 
 /** Whether [row] is [engine]'s process, by its executable or package entrypoint, never by a word in its arguments. */
-export function engineProcess(engine: ExternalEngine, ownership = agentCommandOwnershipSnapshot()): (row: RunningProcess) => boolean {
+export function engineProcess(engine: ExternalEngine, ownership: AgentCommandOwnershipSnapshot): (row: RunningProcess) => boolean {
   return (row) => engineProcessMatch(row, engine, ownership).score > 0
 }

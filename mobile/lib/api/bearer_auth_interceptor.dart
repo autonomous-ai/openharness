@@ -15,6 +15,10 @@ class BearerAuthInterceptor extends Interceptor {
   static const _tokenKey = 'bearer.token';
   static const _retriedKey = 'bearer.retried';
 
+  /// Where a 401 that stands says, in its request's `extra`, what failed the refresh or the
+  /// second sending.
+  static const retryErrorKey = 'bearer.retryError';
+
   @override
   Future<void> onRequest(
     RequestOptions options,
@@ -48,8 +52,9 @@ class BearerAuthInterceptor extends Interceptor {
       );
       options.extra[_retriedKey] = true;
       handler.resolve(await _dio.fetch<dynamic>(options));
-    } catch (_) {
-      // The refresh itself failed, so the 401 is the honest answer to hand back.
+    } catch (error) {
+      options.extra[retryErrorKey] = error;
+      // The refresh failed, or the request sent again with the new token did: the 401 is handed back, with why.
       handler.next(response);
     }
   }

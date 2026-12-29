@@ -3,10 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/watch_rescan.dart';
 import 'package:harness/shortcuts/app_keymap.dart';
 import 'package:harness/shortcuts/keymap.dart';
 import 'package:harness/shortcuts/keymap_edit.dart';
 import 'package:harness/shortcuts/keymap_store.dart';
+import 'package:path/path.dart' as p;
+
+import 'support/fed_watches.dart';
+import 'support/test_home.dart';
 
 String config(String command) => jsonEncode({
   'bindings': [
@@ -28,14 +33,23 @@ String? selected(KeymapStore store) => store.current.match(
   [KeyStroke.parse('cmd+t')],
 ).command;
 
-Future<void> eventually(bool Function() condition) async {
-  final until = DateTime.now().add(const Duration(seconds: 5));
-  while (!condition()) {
-    if (DateTime.now().isAfter(until)) {
-      fail('Directory watch did not publish the expected keymap');
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+/// Completes when [store] publishes a state where [condition] holds.
+Future<void> published(KeymapStore store, bool Function() condition) {
+  if (condition()) return Future.value();
+  final done = Completer<void>();
+  void check() {
+    if (condition() && !done.isCompleted) done.complete();
   }
+
+  store.addListener(check);
+  return done.future.whenComplete(() => store.removeListener(check));
+}
+
+/// Runs [body] with [Directory.watch] answered by fresh [FedWatches].
+Future<void> _fed(Future<void> Function(FedWatches watches) body) async {
+  final watches = FedWatches();
+  addTearDown(watches.dispose);
+  await watches.run(() => body(watches));
 }
 
 class _ControlledFile extends Fake implements File {
@@ -72,12 +86,18 @@ class _PausedResolutionFile extends Fake implements File {
 }
 
 void main() {
+  late Directory root;
   late Directory directory;
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('harness-keymap-test-');
+    // The store watches resolved folders (macOS's temp is behind /var).
+    final temp = await Directory.systemTemp.createTemp('harness-keymap-test-');
+    root = Directory(await temp.resolveSymbolicLinks());
+    // A folder down: the store also looks at its folder's grandparent, which a folder right in the
+    // temp folder has in the real home on Windows, where the temp folder is (#6047).
+    directory = await Directory(p.join(root.path, 'config')).create();
   });
   tearDown(() async {
-    await directory.delete(recursive: true);
+    await root.delete(recursive: true);
   });
 
   test('Windows paths use AppData and keep the legacy path available', () {
@@ -285,21 +305,29 @@ void main() {
 
     test(
       'watch follows legacy edits then a canonical file created later',
-      () async {
+      () => _fed((watches) async {
         final store = storeFor(file, legacyFile: legacy, watch: true);
         addTearDown(store.dispose);
         await store.start();
         expect(selected(store), 'pane.focus_left');
         await legacy.writeAsString(config('swarm.new'));
-        await eventually(() => selected(store) == 'swarm.new');
+        watches.send(
+          legacy.parent.path,
+          FileSystemModifyEvent(legacy.path, false, true),
+        );
+        await published(store, () => selected(store) == 'swarm.new');
         await file.parent.create(recursive: true);
         await file.writeAsString(config('pane.focus_left'));
-        await eventually(() => selected(store) == 'pane.focus_left');
+        watches.send(
+          directory.path,
+          FileSystemCreateEvent('${directory.path}/roaming', true),
+        );
+        await published(store, () => selected(store) == 'pane.focus_left');
         await legacy.writeAsString(config('swarm.new'));
         await store.reload();
         expect(selected(store), 'pane.focus_left');
         expect(store.error, isNull);
-      },
+      }),
     );
   });
 
@@ -395,25 +423,33 @@ void main() {
 
   test(
     'watch discovers a new directory and an editor atomic replacement',
-    () async {
+    () => _fed((watches) async {
       final file = File('${directory.path}/config/keybindings.jsonc');
       final store = storeFor(file, watch: true);
       addTearDown(store.dispose);
       await store.start();
       await file.parent.create();
       await file.writeAsString(config('pane.focus_left'));
-      await eventually(() => selected(store) == 'pane.focus_left');
+      watches.send(
+        directory.path,
+        FileSystemCreateEvent(file.parent.path, true),
+      );
+      await published(store, () => selected(store) == 'pane.focus_left');
       final replacement = File('${file.path}.save');
       await replacement.writeAsString(config('swarm.new'));
       await replacement.rename(file.path);
-      await eventually(() => selected(store) == 'swarm.new');
+      watches.send(
+        file.parent.path,
+        FileSystemMoveEvent(replacement.path, false, file.path),
+      );
+      await published(store, () => selected(store) == 'swarm.new');
       expect(store.error, isNull);
-    },
+    }),
   );
 
   test(
     'watch follows a dotfiles symlink and its replacement target',
-    () async {
+    () => _fed((watches) async {
       final first = File('${directory.path}/repo1/keys.jsonc');
       final second = File('${directory.path}/repo2/keys.jsonc');
       await first.parent.create();
@@ -427,15 +463,36 @@ void main() {
       addTearDown(store.dispose);
       await store.start();
       await link.update(second.path);
-      await eventually(() => selected(store) == 'pane.focus_left');
+      watches.send(link.parent.path, FileSystemCreateEvent(link.path, false));
+      await published(store, () => selected(store) == 'pane.focus_left');
       final replacement = File('${second.path}.save');
       await replacement.writeAsString(config('swarm.new'));
       await replacement.rename(second.path);
-      await eventually(() => selected(store) == 'swarm.new');
-    },
+      // Heard only if the store moved its watch to the new target's folder.
+      watches.send(
+        second.parent.path,
+        FileSystemMoveEvent(replacement.path, false, second.path),
+      );
+      await published(store, () => selected(store) == 'swarm.new');
+    }),
     skip: Platform.isWindows
         ? 'Creating Windows symlinks requires host permission'
         : false,
+  );
+
+  test(
+    'with no environment handed in, the paths are in the test home (#5923)',
+    () {
+      useEnvironment({'HOME': '/h', 'USERPROFILE': '/h'});
+      expect(
+        KeymapStore.defaultPath(),
+        p.join('/h', '.config', 'harness', 'keybindings.jsonc'),
+      );
+      expect(
+        KeymapStore.legacyPath(isWindows: true),
+        p.windows.join('/h', '.config', 'harness', 'keybindings.jsonc'),
+      );
+    },
   );
 
   test('configuration path follows XDG and rejects a relative XDG root', () {
@@ -459,7 +516,7 @@ void main() {
 
   test(
     'an immediate save to a newly selected symlink target is not lost',
-    () async {
+    () => _fed((watches) async {
       final first = File('${directory.path}/repo1/keys.jsonc');
       final second = File('${directory.path}/repo2/keys.jsonc');
       await first.parent.create();
@@ -476,46 +533,49 @@ void main() {
       addTearDown(store.dispose);
       await store.start();
       var replaced = false;
-      final replacementDelivered = Completer<void>();
-      final replacementPaths = {
-        second.path,
-        await second.resolveSymbolicLinks(),
-      };
-      final witness = second.parent.watch().listen((event) {
-        if (replaced &&
-            (replacementPaths.contains(event.path) ||
-                event is FileSystemMoveEvent &&
-                    replacementPaths.contains(event.destination)) &&
-            !replacementDelivered.isCompleted) {
-          replacementDelivered.complete();
-        }
-      });
-      addTearDown(witness.cancel);
       final gate = Completer<void>();
       store.addListener(() {
         if (!replaced && selected(store) == 'pane.focus_left') {
-          // The editor saves again as soon as the new target's map is visible.
-          // Hold the next watch refresh until the filesystem delivered this
-          // replacement. A slow target discovery must not lose an editor save.
+          // The editor saves again as soon as the new target's map is visible,
+          // and the next watch refresh is held while that save is delivered.
+          // A slow target discovery must not lose an editor save.
           watchedFile.resolutionGate = gate;
           replacement.renameSync(second.path);
           replaced = true;
+          watches.send(
+            second.parent.path,
+            FileSystemMoveEvent(replacement.path, false, second.path),
+          );
         }
       });
       await link.update(second.path);
+      watches.send(link.parent.path, FileSystemCreateEvent(link.path, false));
       try {
-        await Future.wait([
-          watchedFile.resolutionPaused.future,
-          replacementDelivered.future,
-        ]).timeout(const Duration(seconds: 5));
+        await watchedFile.resolutionPaused.future;
       } finally {
         gate.complete();
       }
-      await eventually(() => replaced && selected(store) == 'swarm.new');
+      await published(store, () => replaced && selected(store) == 'swarm.new');
       expect(store.error, isNull);
-    },
+    }),
     skip: Platform.isWindows
         ? 'Creating Windows symlinks requires host permission'
         : false,
+  );
+
+  test(
+    'a save the watch never heard shows when the window comes to the front',
+    () => _fed((watches) async {
+      final file = File('${directory.path}/keybindings.jsonc');
+      await file.writeAsString(config('pane.focus_left'));
+      final store = storeFor(file, watch: true);
+      addTearDown(store.dispose);
+      await store.start();
+      expect(selected(store), 'pane.focus_left');
+      // Saved on disk; the watch delivers nothing, as FSEvents under load.
+      await file.writeAsString(config('swarm.new'));
+      await watchRescans.run();
+      expect(selected(store), 'swarm.new');
+    }),
   );
 }

@@ -68,10 +68,9 @@ class ScannedSource {
 
 /// What one scan produced.
 ///
-/// [status] is on the result rather than thrown, for the same reason
-/// `UsageSource.read` never throws: the panel has to draw *something*, and a
-/// scanner that threw would make its caller invent the sentence instead of the
-/// scanner that knows it.
+/// [status] is on the result rather than thrown: the panel has to draw
+/// *something*, and a scanner that threw would make its caller invent the
+/// sentence instead of the scanner that knows it.
 class LedgerScanResult {
   const LedgerScanResult({
     this.sources = const [],

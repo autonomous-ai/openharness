@@ -104,22 +104,28 @@ function processTree(table, roots) {
   return table.filter((row) => tree.has(row.pid))
 }
 
-/** The lines `ps -p` prints of [columns] for each of [pids] still running: never of a process not asked of. It exits 1
- *  once none of them runs, and what it printed is read whatever its status; C's dates, so each read prints a start alike. */
-function psLines(pids, columns) {
-  if (!pids.length) return []
+/** The lines `ps -p` prints of [columns] for each of [pids] still running, never of a process not asked of, and whether
+ *  the read itself failed: ps could not start, ran out of time or was killed, or refused it, saying why. It exits 1 once
+ *  none of them runs, saying nothing, and what it printed is read whatever its status; C's dates, so each read prints a
+ *  start alike. */
+function psRead(pids, columns) {
+  if (!pids.length) return { lines: [], failed: false }
   const listed = spawnSync('ps', ['-ww', '-o', columns, '-p', pids.join(',')],
     { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 5_000 })
-  return String(listed.stdout ?? '').split('\n')
+  const refused = listed.status !== 0 && String(listed.stderr ?? '').trim() !== ''
+  return { lines: String(listed.stdout ?? '').split('\n'), failed: listed.status === null || refused }
 }
 
+const psLines = (pids, columns) => psRead(pids, columns).lines
+
+/** The field after the pid on each of [lines], by pid. */
+const fieldsOf = (lines) => new Map(lines.flatMap((line) => {
+  const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
+  return match ? [[Number(match[1]), match[2]]] : []
+}))
+
 /** [field] of each of [pids] still running, by pid, as `ps -p` prints it. */
-function psOf(pids, field) {
-  return new Map(psLines(pids, `pid=,${field}=`).flatMap((line) => {
-    const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
-    return match ? [[Number(match[1]), match[2]]] : []
-  }))
-}
+const psOf = (pids, field) => fieldsOf(psLines(pids, `pid=,${field}=`))
 
 /** Each of [pids] still running, its group, account, start and command line, as one read gives it, so every field is of
  *  the same process (src/testing/spawnedRuns.ts identities). */
@@ -185,8 +191,9 @@ async function endOwned() {
   console.error(`[e2e reaper] the test worker ended with ${tree.length} processes it started, or theirs, still running: SIGKILL`)
   for (const pid of tree) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }
   const deadline = Date.now() + 5_000
-  while (tree.some(exists) && Date.now() < deadline) await sleep(100)
-  const left = tree.filter(exists)
+  // A zombie counts as ended: in the Codex hook trust workflow's container no init ever reaps one (#5584).
+  while (running(tree).length && Date.now() < deadline) await sleep(100)
+  const left = running(tree)
   if (left.length) console.error(`[e2e reaper] pids ${left.join(', ')} the worker started outlived SIGKILL by 5000 ms`)
 }
 
@@ -395,8 +402,9 @@ async function endRootProcesses(root, seen) {
   for (const row of codex) { try { process.kill(whole(row) ? -row.pid : row.pid, 'SIGKILL') } catch { /* gone */ } }
   const ended = [...all, ...codex.map((row) => row.pid)]
   const deadline = Date.now() + 5_000
-  while (ended.some(exists) && Date.now() < deadline) await sleep(100)
-  const left = ended.filter(exists)
+  // A zombie counts as ended: in the Codex hook trust workflow's container no init ever reaps one (#5584).
+  while (running(ended).length && Date.now() < deadline) await sleep(100)
+  const left = running(ended)
   if (left.length) console.error(`[e2e reaper] pids ${left.join(', ')} of ${root} outlived SIGKILL by 5000 ms`)
 }
 
@@ -425,6 +433,45 @@ function ownerWritable(folder) {
   for (const entry of entries) if (entry.isDirectory()) ownerWritable(join(folder, entry.name))
 }
 
+/**
+ * The pid of each pane still running on the tmux server at [socket], read before kill-server takes the list with it;
+ * none when no server answers. A pane kept after its process exited (remain-on-exit) is left out: its pid may be any
+ * process's by now. Then, as src/testing/spawnedRuns.ts panesEnded, they are waited for, at most 5 s, before the root is
+ * removed: kill-server returns before its panes have exited, and a zsh among them writes its history into the root's
+ * home as it ends (#5028). What is still running then is logged, and the removal tried all the same.
+ */
+function panePids(socket) {
+  try {
+    return execFileSync('tmux', ['-S', socket, 'list-panes', '-a', '-F', '#{pane_dead} #{pane_pid}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 })
+      .split('\n').flatMap((line) => {
+        const [dead, pid] = line.split(' ').map(Number)
+        return dead === 0 && Number.isSafeInteger(pid) && pid > 1 ? [pid] : []
+      })
+  } catch { return [] }
+}
+
+/** Those of [pids] still running: existing by kill -0, then printed by one `ps` read with a state other than a zombie's or
+ *  a dead one's, X or x as Linux shows one its parent is reaping (src/testing/spawnedRuns.ts running). A zombie has
+ *  exited, yet exists until its parent reaps it, and in a container with no init, whose pid 1 is the npx that runs vitest,
+ *  nobody does (#5584). A pid ps does not print, or shows dead, has ended, whatever kill -0 said: it was reaped between the
+ *  two (#5629). Only when the read itself failed does a pid keep kill -0's answer. */
+function running(pids) {
+  const live = pids.filter(exists)
+  const read = psRead(live, 'pid=,stat=')
+  const states = fieldsOf(read.lines)
+  return live.filter((pid) => {
+    const state = states.get(pid)
+    return state === undefined ? read.failed : !/^[ZXx]/.test(state)
+  })
+}
+
+async function panesEnded(panes, root) {
+  const deadline = Date.now() + 5_000
+  while (running(panes).length && Date.now() < deadline) await sleep(50)
+  const left = running(panes)
+  if (left.length) console.error(`[e2e reaper] tmux panes ${left.join(', ')} of ${root} still running 5000 ms after kill-server`)
+}
+
 async function reap() {
   const seen = seenNow()
   const left = [...groups.keys()].filter(ours)
@@ -442,12 +489,14 @@ async function reap() {
   for (const [socket, root] of tmuxServers) {
     // Stopped first, its panes with it, so the sweep meets only what they left, which was seen before. Swept before the
     // removal, so nothing that names the root writes into it as it goes.
+    const panes = panePids(socket)
     try { execFileSync('tmux', ['-S', socket, 'kill-server'], { stdio: 'ignore', timeout: 5_000 }) } catch { /* already gone */ }
     if (!isTestRoot(root)) {
       console.error(`[e2e reaper] not a test root, left alone: ${root}`)
       continue
     }
     await endRootProcesses(root, seen)
+    await panesEnded(panes, root)
     removeRoot(root)
   }
 }

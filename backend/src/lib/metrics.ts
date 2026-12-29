@@ -2,6 +2,7 @@ import http from 'node:http'
 import { collectDefaultMetrics, Counter, Histogram, Registry } from 'prom-client'
 import { createLastHour, type BusyWindow, type DbWindow, type LastHour } from './lastHour.js'
 import { logger } from '../utils/logger.js'
+import type { FrameSocket } from './wsFrame.js'
 
 /**
  * Prometheus metrics for this process. Node's defaults bring event-loop delay (perf_hooks
@@ -37,6 +38,8 @@ export function createMetrics(hour: LastHour = createLastHour()) {
     labelNames: ['work'] as const, registers: [registry] })
   const workBusy = new Counter({ name: 'work_busy_seconds_total', help: 'Main-thread busy time, by kind of work, while CPU_SELF_PROFILE=1',
     labelNames: ['work'] as const, registers: [registry] })
+  const framesDropped = new Counter({ name: 'ws_frames_dropped_total', help: 'Socket text frames dropped as not a JSON object, by socket',
+    labelNames: ['socket'] as const, registers: [registry] })
   const works = new Set<string>()
   const work = (kind: string) => {
     if (works.has(kind)) return kind
@@ -67,6 +70,8 @@ export function createMetrics(hour: LastHour = createLastHour()) {
       for (const [kind, ms] of window) workBusy.inc({ work: work(kind) }, ms / 1000)
       hour.busy(window)
     },
+    /** A socket text frame that is not a JSON object, dropped (lib/wsFrame.ts parseFrame). */
+    frameDropped(socket: FrameSocket) { framesDropped.inc({ socket }) },
   }
 }
 
@@ -81,10 +86,12 @@ export const metrics = createMetrics()
 
 /**
  * Where this worker serves /metrics: always on, with no switch; each pm2 worker binds base + its index (as the mesh
- * port does); loopback unless the deploy says otherwise. Never the public control port.
+ * port does); loopback unless the deploy says otherwise. Never the public control port. Base 0 is a port the system
+ * picks, for every worker: the e2e harness runs backends side by side, which all bound 9464 but the first, and reads
+ * the port each said (cli/e2e/harness/realBackend.ts).
  */
 export function metricsAddress({ portBase = 9464, host = '127.0.0.1' }: { portBase?: number; host?: string }, workerIndex: number) {
-  return { port: portBase + workerIndex, host }
+  return { port: portBase && portBase + workerIndex, host }
 }
 
 /** A listener of its own for the scraper: GET /metrics, and 404 for everything else. A failure to bind is logged. */

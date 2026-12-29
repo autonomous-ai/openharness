@@ -12,6 +12,7 @@ import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp, MemoryStore;
 
 class _Folders extends WsConn {
@@ -40,6 +41,7 @@ class _Folders extends WsConn {
   }) async {
     if (type == 'engines_probe') return {'engines': []};
     if (type == 'dsh_list') return {'dsh': []};
+    if (type == 'accounts_list') noAccounts();
     if (type != 'fs_list_dir') throw StateError('Unexpected request: $type');
     final path = payload['path'] as String?;
     paths.add(path);
@@ -767,8 +769,7 @@ void main() {
   testWidgets(
     'remote Windows home owns completion paths independently of this host',
     (tester) async {
-      final folders = _Folders('studio')
-        ..remoteHome = r'C:\Users\Remote';
+      final folders = _Folders('studio')..remoteHome = r'C:\Users\Remote';
       folders.entriesByPath[r'C:\Users\Remote\work'] = [
         {'name': 'payments', 'isDir': true},
       ];
@@ -792,7 +793,10 @@ void main() {
       expect(box.selected!.project!.folder, r'C:\Users\Remote\work\payments');
       expect(box.complete(), '~/work/payments/');
       expect(folders.paths, contains(r'C:\Users\Remote\work'));
-      expect(folders.paths.any((path) => path?.contains('/local-only-home') == true), isFalse);
+      expect(
+        folders.paths.any((path) => path?.contains('/local-only-home') == true),
+        isFalse,
+      );
       box.setQuery(r'C:\Users\Remote\work\pa');
       expect(box.isPathQuery, isTrue);
       expect(box.selected!.project!.folder, r'C:\Users\Remote\work\payments');

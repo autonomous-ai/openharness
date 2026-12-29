@@ -45,6 +45,11 @@ describe('every speech-to-text call', () => {
     expect(asked).toEqual([STT_TIMEOUT_MS])
   })
 
+  it('Deepgram, for the dial\'s WAV, ends by the shorter timeout its caller has left', async () => {
+    await expect(transcribeWavWithDeepgram(Buffer.from('wav'), 'audio/wav', 'en', 20_000)).rejects.toMatchObject({ name: 'TimeoutError' })
+    expect(asked).toEqual([20_000])
+  })
+
   // Gemini retries a busy answer: its attempts and their waits share one deadline, or slow answers would add up to minutes.
   it('gives all of Gemini\'s attempts one deadline', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })

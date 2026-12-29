@@ -9,6 +9,10 @@ result is not used, and where a task of G4 differs from group R, group R binds.
 with a real agent, no core file. What it starts is C7, and Diego lets the daemon's and the firmware's pull requests be
 opened once the PM says the real dial was tried and 0.7.8 is out. They are not merged by it.
 
+**Changed on 2026-12-03 (Diego): words that reached go to that agent's face.** `Continue in <app>` is gone: R.10's
+message, O25's screen, the copy's entry and its step in "Verification". The design's decision 8 and "Clarify, pressed"
+bind there, over group R.
+
 Nothing else starts before Diego's word, given through the PM; "TONIGHT" on a task is the word of 2026-11-30. No merge, no
 pull request, no release, no flash, no firmware upload, no core file, nothing sent to Ken. Branches may be pushed to be kept.
 
@@ -1372,6 +1376,9 @@ were, in the order they went'` with Clarify alone first. **Off:** with no `clari
 
 ### Task R.6b: Clarify goes only to an agent at rest (added while R.6 was built)
 
+> **Superseded 2026-12-03** (Diego): Clarify goes at once, in any state, and its turn is held quiet only where it was sent
+> to an agent at rest. The wait and its refusal below are gone; the design's "Clarify's turn" holds the rule.
+
 **Effort:** xhigh. **Depends on:** R.5, R.6, R.7. **Why:** R.6 found what it could not close, and nearly all of it is one
 case: Clarify taken while a turn is under way, its start told by the stop in between. A Stop another plugin blocks, a
 message typed during its hook, a cron's or a `/loop`'s round due as the turn ends: each can be taken for Clarify's start,
@@ -1528,6 +1535,9 @@ shipped:** the same script of events with the press refused: every notice rings,
   `services/`) is R.12's, so every branch this task adds to `devices.ts` has its case above.
 
 ### Task R.10: the round firmware, `Continue in <app>`
+
+Replaced on 2026-12-03 (top of this file): on ok the dial goes to the row's agent's face (`clarify_agent` in place of
+`clarify_where`); the message, its 3 s and `told` for it are gone. `mine` and `here` stand.
 
 **Effort:** high. **Depends on:** nothing. **Rests on:** C2, P15. Host tests alone: no build, no flash, no port.
 

@@ -182,21 +182,56 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
     (pager) => pager != this && pager._attached.contains(agent),
   );
 
-  /// Voice input for every page of this pager: a take in progress, and what has been heard so far,
-  /// survive a swipe the way a keyboard that is up does. Disposed with the pager, which is what
-  /// turns the microphone off on the way out.
+  /// Voice input for the page shown: its agent's, which `AgentVoices` keeps past this pager while something said there
+  /// is in hand. A pager that swipes has one for all its pages, disposed with it: a take in progress, and what has been
+  /// heard so far, survive a swipe the way a keyboard that is up does.
   ///
   /// Transcribes through `notifier.api` read at CALL time, not captured here: the notifier replaces
   /// its client when the session changes, and a captured one would sign with a token that is gone.
   ///
   /// A [VoiceInputScope] above the pager makes it instead — sample mode's, which records nothing
   /// and hears scripted words. Read on first use, in [build], where the scope can be looked up.
-  late final VoiceInputController _voice =
-      VoiceInputScope.maybeOf(context)?.create() ??
-      VoiceInputController(
-        transcriber: (wav, lang) =>
-            widget.notifier.api.transcribeVoice(wav, lang: lang),
-      );
+  late final VoiceInputController _voice = _controller == null
+      ? widget.notifier.agentVoices.open(_current, _newVoice)
+      : _newVoice();
+
+  VoiceInputController _newVoice() {
+    final notifier = widget.notifier;
+    return VoiceInputScope.maybeOf(context)?.create() ??
+        VoiceInputController(
+          transcriber: (wav, lang, {required fallback, required cancel}) =>
+              notifier.api.transcribeVoice(
+                wav,
+                lang: lang,
+                fallback: fallback,
+                cancel: cancel,
+              ),
+          stream: notifier.voiceStream,
+        );
+  }
+
+  /// The words that come once this page went go to its agent ([AppNotifier.sendOffScreen]), but not into a prompt where
+  /// the first session's task still stands: they would join it, and are held.
+  void _leaveVoice() {
+    final notifier = widget.notifier;
+    final voice = _voice;
+    final agent = _current;
+    final task = notifier
+        .paneOfAgent(agent.machineId, agent.agentId)
+        ?.session
+        ?.typedTask;
+    notifier.agentVoices.leave(
+      agent,
+      (text) async =>
+          task == null &&
+          await notifier.sendOffScreen(
+            agent.machineId,
+            agent.agentId,
+            text,
+            engine: voice.meantFor[agent] ?? '',
+          ),
+    );
+  }
 
   /// Tell the search this agent was reached.
   ///
@@ -311,7 +346,7 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
       if (!wait.isCompleted) wait.complete();
     }
     _pruner?.dispose();
-    _voice.dispose();
+    _controller == null ? _leaveVoice() : _voice.dispose();
     _controller?.dispose();
     // Out of the live set FIRST: [_detachAll] skips panes a live pager holds, and this one no
     // longer counts.

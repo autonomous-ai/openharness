@@ -39,7 +39,7 @@ const FILTER = { appFilter: 'v1' }
 /** Every line the sources say (the plan's Global Constraints): fixed words and counts, never a title, folder, path or id. */
 const CLAUDE_LINE = /^\[claude-app\] (watch · (on|none)|listed · \d+ sessions|read · \d+ ms · \d+ parsed · \d+ skipped|over · \d+)$/
 const CODEX_LINE = /^\[codex-app\] (watch · (on|none)|listed · \d+ threads · \d+ in projects|read · \d+ ms · \d+ rows · \d+ skipped|read · failed · [A-Za-z][A-Za-z0-9_$]*( [A-Z][A-Z0-9_]+)?)$/
-const THREAD_LINE = /^\[device\] thread · (moved|skipped · (echo|not in front|no match|ambiguous|no tile))$/
+const THREAD_LINE = /^\[device\] thread · (moved|skipped · (echo|not in front|no match|ambiguous|no tile|shown))$/
 /** How long a tap's program has to start, then to show its window, then to end once it is ended. */
 const STARTED_MS = 20_000
 const WINDOW_MS = 30_000
@@ -168,9 +168,7 @@ describe.runIf(process.platform === 'win32')("the Claude and ChatGPT apps' sessi
         ])
         const local = { projectKind: 'local', projectId: 'P' }
         codex.state({ projectOrder: ['P'], assignments: { [p1]: local, [p2]: local } })
-        codex.name(p2, 'Fixture Named')
-        codex.name(r1, 'Twice')
-        codex.name(r3, 'Twice')
+        codex.names([[p2, 'Fixture Named'], [r1, 'Twice'], [r3, 'Twice']])
 
         mkdirSync(win32.dirname(chatGpt[0]), { recursive: true })
         writeFileSync(chatGpt[0], '')

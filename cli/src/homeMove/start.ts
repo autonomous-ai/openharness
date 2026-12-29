@@ -7,10 +7,10 @@
 import { spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import { createConnection } from 'node:net'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { homePath } from '../config/envFields.js'
 import { HARNESS_ROOT_MARKER, harnessRoot, holdsMarker, legacyHarnessHome, thisComputer, xdgRoots } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 import { isBridge, procNow } from './bridge.js'
 import { checkMove, withEnvFile, type ConditionDeps, type Hold } from './conditions.js'
 import { readJournal } from './journal.js'
@@ -273,7 +273,7 @@ function runCommand(command: string, args: string[]): { status: number | null } 
 
 function thisStart(): StartDeps {
   return {
-    platform: process.platform, home: homedir(), io: fs, tmux: defaultTmux(), run: runCommand, now: Date.now, procNow,
+    platform: process.platform, home: accountHome(), io: fs, tmux: defaultTmux(), run: runCommand, now: Date.now, procNow,
     alive: processRuns, answers, ptyHostRuns,
     execve: (process as NodeJS.Process & { execve?: Execve }).execve?.bind(process), execPath: process.execPath, execArgv: process.execArgv,
     print: process.stdout.isTTY ? (line) => console.log(line) : null, exit: (code) => process.exit(code),

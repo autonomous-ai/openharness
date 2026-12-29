@@ -1,0 +1,19 @@
+booking_ref,stall,type,size,fee,status,booked_on
+HLF-001,Lea Valley Cider,food,3x3,60.00,booked,2026-11-01
+HLF-002,Hedgerow Honey,produce,3x3,40.00,booked,2026-11-01
+HLF-003,The Pie Cart,food,3x3,60.00,booked,2026-11-02
+HLF-004,Willow Weavers,craft,3x3,40.00,booked,2026-11-03
+HLF-005,Wildlife Rescue Tombola,charity,3x3,0.00,booked,2026-11-03
+HLF-006,Woodfired Pizza,food,3x6,95.00,booked,2026-11-05
+HLF-007,Glebe Farm Eggs,produce,3x3,40.00,booked,2026-11-06
+HLF-008,Turned Wood Bowls,craft,3x3,40.00,booked,2026-11-08
+HLF-009,Dairy Ice Cream Van,food,3x6,95.00,booked,2026-11-09
+HLF-010,Scouts Coconut Shy,charity,3x6,0.00,booked,2026-11-10
+HLF-011,Stitch and Sew,craft,3x3,40.00,cancelled,2026-11-12
+HLF-012,The Curry Pot,food,3x3,60.00,booked,2026-11-14
+HLF-013,Village Preserves,produce,3x3,40.00,booked,2026-11-15
+HLF-014,Pottery Wheel,craft,3x6,70.00,booked,2026-11-18
+HLF-015,Coffee Bike,food,3x3,60.00,booked,2026-11-20
+HLF-016,Cottage Plants,produce,3x3,40.00,booked,2026-11-22
+HLF-017,Candle Workshop,craft,3x3,40.00,cancelled,2026-11-25
+HLF-018,Bell Ringers Cake Stall,charity,3x3,0.00,booked,2026-11-28

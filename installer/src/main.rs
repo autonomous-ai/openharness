@@ -1,4 +1,4 @@
-//! harness-install.exe: downloads this PC's Harness desktop app and hands it to the zip's own `Harness.exe --install`
+//! harness-install.exe (published as Tim-install.exe): downloads this PC's Tim desktop app and hands it to the zip's own `Tim.exe --install`
 //! (docs/superpowers/specs/2026-10-19-windows-installer-design.md). A GUI program: opened from a browser's download,
 //! it shows a window and no console.
 #![cfg_attr(windows, windows_subsystem = "windows")]

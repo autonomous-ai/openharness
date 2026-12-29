@@ -1,0 +1,43 @@
+{
+  "slug": "lemon-drizzle-cake",
+  "title": "Lemon drizzle cake",
+  "servings": 10,
+  "minutes": 60,
+  "ingredients": [
+    {
+      "item": "self-raising flour",
+      "qty": 225,
+      "unit": "g"
+    },
+    {
+      "item": "caster sugar",
+      "qty": 225,
+      "unit": "g"
+    },
+    {
+      "item": "butter",
+      "qty": 225,
+      "unit": "g"
+    },
+    {
+      "item": "eggs",
+      "qty": 4,
+      "unit": "whole"
+    },
+    {
+      "item": "lemons",
+      "qty": 2,
+      "unit": "whole"
+    },
+    {
+      "item": "icing sugar",
+      "qty": 85,
+      "unit": "g"
+    }
+  ],
+  "steps": [
+    "Prepare the ingredients.",
+    "Cook as the card says.",
+    "Serve."
+  ]
+}

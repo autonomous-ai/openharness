@@ -1,0 +1,7 @@
+[
+  { "code": "PA-03", "name": "Beginners Pasta", "pence": 7500, "tags": ["evening"], "about": "Beginners Pasta is two shapes, two sauces and supper." },
+  { "code": "SD-14", "name": "Weekend Sourdough", "pence": 9500, "tags": ["weekend"], "about": "Two mornings, one starter to take home." },
+  { "code": "GF-02", "name": "Bread without Wheat", "pence": 8500, "tags": ["weekend", "gluten-free"], "about": "Buckwheat, teff and patience." },
+  { "code": "CU-07", "name": "Thali Night", "pence": 6500, "tags": ["evening", "gf"], "about": "Six small dishes, no flour in any of them." },
+  { "code": "KN-01", "name": "Knife Skills", "pence": 4500, "tags": ["evening"], "about": "Bring your own knife and go home with it sharp." }
+]

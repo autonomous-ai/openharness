@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import 'search_when.dart';
@@ -176,7 +177,7 @@ class SessionContentSearch extends ChangeNotifier {
     required this.ask,
     this.debounce = const Duration(milliseconds: 110),
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  }) : _now = now ?? clock.now;
 
   /// The machines to ask right now.
   final Iterable<String> Function() machines;

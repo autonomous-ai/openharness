@@ -56,6 +56,7 @@ class PhoneDestination {
     this.machineLabel = '',
     this.agentId,
     this.engine,
+    this.account,
     this.commandId,
     this.pickerQuery,
     this.shortcut,
@@ -103,6 +104,10 @@ class PhoneDestination {
 
   final String? machineId, agentId, engine;
   final String machineLabel;
+
+  /// The account an agent runs on, as the accounts list names it (`agentAccountLabel`). Null for none to name, and on
+  /// every kind but an agent.
+  final String? account;
 
   /// Set on [PhoneDestinationKind.command] — what running it asks the app for.
   final String? commandId;

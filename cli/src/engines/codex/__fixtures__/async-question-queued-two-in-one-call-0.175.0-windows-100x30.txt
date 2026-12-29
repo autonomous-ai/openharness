@@ -1,0 +1,30 @@
+     [2m<tmp>\work
+
+[0m  [1mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower
+  cost.
+
+
+[1;2m› [0mstart
+
+
+? Which database should I use?
+
+  • Postgres
+  • SQLite
+  • MySQL
+
+? Ship it today?
+
+  • Yes
+  • No
+
+• [2mWorking[0m [2m(0s • [0;1mesc[0;2m to interrupt) · Running hook
+
+• [0mQueued follow-up inputs
+[2m  ? [0;1m2 questions
+[0m    [1mshift+←[0;2m to answer
+
+[0;1m›[0m [2mAsk Codex to do anything
+
+[0m  [38;5;6mGPT-6.2-Sol default[39m · [38;5;2m<tmp>\work[39m · [38;5;5mstart
+[39m  [1m←[0m for agents · [1m?[0m for shortcuts                                           ⚠ 1 warning · [1mf2[0m to view

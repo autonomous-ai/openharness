@@ -1,0 +1,30 @@
+
+      [38;5;179m▄[38;5;208m[48;5;208m▀[38;5;203m[48;5;209m▀[49m▄[39m        [1m[94mAntigravity CLI 1.6.3
+[0m[39m[49m     [38;5;149m[48;5;113m▀[38;5;143m[48;5;107m▀[38;5;173m[48;5;173m▀[38;5;209m[48;5;209m▀[38;5;203m[48;5;167m▀▀[39m[49m       [90mGemini API key
+[39m    [38;5;107m[48;5;113m▀[38;5;71m[48;5;72m▀[38;5;72m[48;5;68m▀[38;5;67m[49m▀[38;5;103m▀[38;5;98m[48;5;68m▀[38;5;97m[48;5;62m▀[38;5;132m[48;5;97m▀[39m[49m      [90mGemini 4 Neon (High)
+[39m   [38;5;78m▄[48;5;74m▀[38;5;73m▀[39m[49m    [38;5;68m[48;5;69m▀▀[49m▄[39m     [90m/tmp/work
+[39m  [38;5;75m▄[38;5;79m[48;5;75m▀[38;5;75m[49m▀[39m      [38;5;69m▀[48;5;69m▀[49m▄
+
+[90m────────────────────────────────────────────────────────────[39m
+[1m[34m> CALL ask_question {"questions":[{"question":"Which colour should the new[0m[39m[49m
+[1m[34m  button on the settings page have, and should it follow the theme the person[0m[39m[49m
+[1m[34m  picked?","options":["Red, as the other buttons on that page have today,[0m[39m[49m
+[1m[34m  whichever theme is picked","Green, but only while the light theme is on, and[0m[39m[49m
+[1m[34m  the grey one otherwise"]}]}[0m[39m[49m
+
+[1m[33m?[0m[39m[49m Which colour should the new button on the settings page have, and should it
+follow the theme the person picked?
+
+[1m[33mQuestion[0m[39m[49m
+[90m────────────────────────────────────────────────────────────────────────────────
+
+[1m[39mQuestion 1/1: Which colour should the new button on the settings page have, and
+should it follow the theme the person picked?
+
+[0m[94m[49m> 1. Red, as the other buttons on that page have today, whichever theme is
+picked
+[39m  2. Green, but only while the light theme is on, and the grey one otherwise
+  3. Write-in...
+
+  [1m[94m↑/↓[0m[90m[49m Navigate · [1m[94menter[0m[90m[49m Select · [1m[94mesc[0m[90m[49m Skip
+esc to cancel[39m                [2mGemini 4 Neon · high · [0m[33m[49m⚑ 1 needs you[2m[39m · alt+[ agents

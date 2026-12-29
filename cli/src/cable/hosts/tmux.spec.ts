@@ -6,6 +6,9 @@ import type { TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
 import { FRESH_WITHIN_MS } from './outer.js'
 import { createTmuxAdapter, createTmuxNested, createTmuxOuter, heldAnswers, PANES_A_LISTING, tmuxPaneParts, type TmuxDeps, type TmuxOuterDeps } from './tmux.js'
 import type { PtyProcess } from './scannedApp.js'
+import { cutScreen, SCREEN_BOUNDS, type DialogFound } from './screenRead.js'
+import { screenFor } from '../../engines/screens.js'
+import { CLAUDE_TRUST_PROMPT } from '../../lib/__fixtures__/takeoverScreens.js'
 
 const OPEN = '/usr/bin/open'
 /** tmux on the process's PATH, as the core finds it. */
@@ -21,13 +24,19 @@ const TABLE: PtyProcess[] = [
 
 /** A recording runner that runs nothing, so no spec moves a tmux client or brings the developer's own apps forward: each
  *  call answers the next of [codes], then exit 0, and tmux prints what [said] gives it. The opener holds this adapter alone. */
-function recorder(over: Partial<TmuxDeps & { platform: NodeJS.Platform }> = {}, codes: Array<number | null> = [], said: { pane?: string; clients?: string } = {}) {
+function recorder(
+  over: Partial<TmuxDeps & { platform: NodeJS.Platform }> = {}, codes: Array<number | null> = [],
+  said: { pane?: string; clients?: string; panes?: string; screen?: string } = {},
+) {
   const calls: Call[] = []
   const logs: string[] = []
+  const answers: Record<string, string | undefined> = {
+    'display-message': said.pane, 'list-clients': said.clients, 'list-panes': said.panes, 'capture-pane': said.screen,
+  }
   const deps: TmuxDeps & { platform: NodeJS.Platform } = {
     run: async (file, args, timeoutMs) => {
       calls.push({ file, args, timeoutMs })
-      const stdout = args[0] === 'display-message' ? said.pane ?? '' : args[0] === 'list-clients' ? said.clients ?? '' : ''
+      const stdout = answers[args[0]] ?? ''
       return { code: codes.length ? codes.shift()! : 0, stdout }
     },
     processes: async () => TABLE,
@@ -492,23 +501,25 @@ describe('the outer place of an agent in the person\'s tmux', () => {
     }
   })
 
-  it('a terminal started from a tmux pane (code .), a pane Harness made, a pane holding no process of the caller\'s, and facts not read answer {} with no nest', async () => {
+  // A fact not read is no answer that tmux made no terminal of the caller's: it says so (`unread`), so an agent already on
+  // tmux's page stays there (backlog 2026-11-30, pro-app-swipe point 5).
+  it('a terminal started from a tmux pane (code .), a pane Harness made, a pane holding no process of the caller\'s answer {} with no nest; facts not read answer unread', async () => {
     const started = async () => [
       { pid: 100, ppid: 96, tty: 'ttys011', executable: 'claude' }, { pid: 96, ppid: 95, tty: 'ttys011', executable: 'zsh' },
       { pid: 95, ppid: 90, executable: 'Code Helper' }, ...TABLE.filter((p) => p.pid !== 100), ...CLIENT_CHAIN,
     ]
-    const cases: Array<[string, ReturnType<typeof lookup>]> = [
-      ['a terminal started from a tmux pane', lookup({ processes: started }, [], ONE)],
-      ['a pane Harness made', lookup({}, [], { ...ONE, pane: HARNESS_PANES[0] })],
-      ['a pane holding no process of the caller\'s', lookup({}, [], { ...ONE, pane: says(4242) })],
-      ['the pane\'s facts not read', lookup({}, [1], ONE)],
-      ['the table not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE)],
-      ['the caller\'s terminal not read', lookup({ tty: async () => { throw new Error('tty not read') } }, [], ONE)],
+    const cases: Array<[string, ReturnType<typeof lookup>, object]> = [
+      ['a terminal started from a tmux pane', lookup({ processes: started }, [], ONE), {}],
+      ['a pane Harness made', lookup({}, [], { ...ONE, pane: HARNESS_PANES[0] }), {}],
+      ['a pane holding no process of the caller\'s', lookup({}, [], { ...ONE, pane: says(4242) }), {}],
+      ['the pane\'s facts not read', lookup({}, [1], ONE), { unread: true }],
+      ['the table not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE), { unread: true }],
+      ['the caller\'s terminal not read', lookup({ tty: async () => { throw new Error('tty not read') } }, [], ONE), { unread: true }],
     ]
-    for (const [name, { outer }] of cases) {
+    for (const [name, { outer }, answer] of cases) {
       // An inherited pane id never puts the agent on tmux's page.
       const made = vi.fn()
-      expect(await outer(NESTED, 100, made), name).toStrictEqual({})
+      expect(await outer(NESTED, 100, made), name).toStrictEqual(answer)
       expect(made, name).not.toHaveBeenCalled()
     }
   })
@@ -634,17 +645,19 @@ describe('the outer place of an agent in the person\'s tmux', () => {
   it('tmux or ps that fails: no app and not read, with the step, never a rejection', async () => {
     const absent = async (): Promise<TmuxPathOutcome> => ({ state: 'absent', reason: 'tmux was not found' })
     const roots = Object.assign([], { some: () => { throw new Error('roots not read') } })
-    // Once tmux is known to have made the caller's terminal, a client step that fails still answers tmux.
+    // Once tmux is known to have made the caller's terminal, a client step that fails still answers tmux; before, a step
+    // that fails answers that it could not tell.
     const tmux = { nest: 'tmux' }
+    const unread = { unread: true }
     const cases: Array<[string, ReturnType<typeof lookup>, Call[], string[], object]> = [
-      ['no tmux is found', lookup({ tmux: absent }, [], ONE), [], notRead('tmux'), {}],
-      ['the finder throws', lookup({ tmux: async () => { throw new Error('finder under /Users/someone') } }, [], ONE), [], notRead('tmux'), {}],
-      ['tmux throws at once', lookup({ run: () => { throw new Error('spawn /x/bin/tmux EACCES') } }, [], ONE), [], notRead('tmux'), {}],
-      ['tmux does not start', lookup({ run: async () => { throw new Error('spawn /x/bin/tmux EACCES') } }, [], ONE), [], notRead('pane'), {}],
-      ['display-message fails', lookup({}, [1], ONE), [asked], notRead('pane'), {}],
-      ['display-message says no fact', lookup({}, [], { ...ONE, pane: 'abc\n' }), [asked], notRead('pane'), {}],
-      ['the table is not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE), [asked], notRead('processes'), {}],
-      ['the caller\'s terminal is not read', lookup({ tty: async () => { throw new Error('tty not read') } }, [], ONE), [asked], notRead('processes'), {}],
+      ['no tmux is found', lookup({ tmux: absent }, [], ONE), [], notRead('tmux'), unread],
+      ['the finder throws', lookup({ tmux: async () => { throw new Error('finder under /Users/someone') } }, [], ONE), [], notRead('tmux'), unread],
+      ['tmux throws at once', lookup({ run: () => { throw new Error('spawn /x/bin/tmux EACCES') } }, [], ONE), [], notRead('tmux'), unread],
+      ['tmux does not start', lookup({ run: async () => { throw new Error('spawn /x/bin/tmux EACCES') } }, [], ONE), [], notRead('pane'), unread],
+      ['display-message fails', lookup({}, [1], ONE), [asked], notRead('pane'), unread],
+      ['display-message says no fact', lookup({}, [], { ...ONE, pane: 'abc\n' }), [asked], notRead('pane'), unread],
+      ['the table is not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE), [asked], notRead('processes'), unread],
+      ['the caller\'s terminal is not read', lookup({ tty: async () => { throw new Error('tty not read') } }, [], ONE), [asked], notRead('processes'), unread],
       ['list-clients fails', lookup({}, [0, 1], ONE), [asked, clientsAsked], notRead('clients'), tmux],
       ['the app scan throws', lookup({ roots }, [], ONE), [asked, clientsAsked], notRead('app'), tmux],
       ['a client with no activity', lookup({}, [], { ...ONE, clients: 'soon|4300|/dev/ttys004\n' }), [asked, clientsAsked], none, tmux],
@@ -1066,6 +1079,101 @@ describe('the place of an agent the scan found in the person\'s tmux', () => {
     for (const line of lines) {
       for (const id of [PANE, '4300', '100', 'ttys004', 'ttys010', 'work', 'com.apple.Terminal', 'Terminal', 'terminal-app']) expect(line).not.toContain(id)
     }
+  })
+})
+
+/** An engine process the dialog look found on [tty], as the scan's table names it; its window and makers are not read
+ *  by tmux's lookup. */
+const dialogFound = (pid: number, tty: string): DialogFound => ({ pid, tty, window: 90, makers: [80, 1] })
+/** The visible screen as tmux is asked for it: no `-S`, so the visible rows alone, with their colours, wrapped rows joined. */
+const captured = (pane = PANE): Call => ({ file: 'tmux', args: ['capture-pane', '-p', '-e', '-J', '-t', pane], timeoutMs: 2_000 })
+
+// #5624: an agent the person started in their own tmux, at a startup dialog before its first hook, is found by its tty
+// in one listing for the whole look, and its pane's visible screen read in bounds.
+describe('a startup dialog\'s pane in the person\'s tmux', () => {
+  it('dialogPanes lists the panes once for every process found, and names each one\'s pane by its tty', async () => {
+    const { calls, logs, adapter } = recorder({}, [], { panes: PANES })
+    const panes = await adapter.dialogPanes([dialogFound(100, 'ttys010'), dialogFound(200, 'ttys003'), dialogFound(300, 'ttys010')])
+    expect(panes).toEqual(new Map<number, unknown>([[100, { adapter: 'tmux', id: '%3:100' }], [200, 'no pane'], [300, { adapter: 'tmux', id: '%3:300' }]]))
+    expect(calls).toEqual([panesListed])
+    expect(logs).toEqual([])
+    // Linux names its ttys pts/N.
+    const linux = recorder({ platform: 'linux' }, [], { panes: paneLine('%1', '/dev/pts/4', says(50)) + paneLine(PANE, '/dev/pts/5') })
+    expect(await linux.adapter.dialogPanes([dialogFound(100, 'pts/5')])).toEqual(new Map([[100, { adapter: 'tmux', id: '%3:100' }]]))
+  })
+
+  it('a process out of form has no pane, and none found lists nothing', async () => {
+    const { calls, adapter } = recorder({}, [], { panes: PANES })
+    const odd = [dialogFound(0, 'ttys010'), dialogFound(1.5, 'ttys010'), dialogFound(100, '/dev/ttys010'), dialogFound(101, 'ttys010|x'), dialogFound(102, '')]
+    expect([...(await adapter.dialogPanes(odd)).values()]).toEqual(['no pane', 'no pane', 'no pane', 'no pane', 'no pane'])
+    expect(calls).toEqual([panesListed])
+    const none = recorder({}, [], { panes: PANES })
+    expect(await none.adapter.dialogPanes([])).toEqual(new Map())
+    expect(none.calls).toEqual([])
+  })
+
+  it('a pane Harness made, or one in a harness- session, is the harness\'s', async () => {
+    for (const facts of HARNESS_PANES) {
+      const { adapter } = recorder({}, [], { panes: paneLine(PANE, '/dev/ttys010', facts) })
+      expect(await adapter.dialogPanes([dialogFound(100, 'ttys010')]), facts).toEqual(new Map([[100, 'harness']]))
+    }
+  })
+
+  it('no tmux, or tmux not answering: each process found is not read', async () => {
+    const both = [dialogFound(100, 'ttys010'), dialogFound(200, 'ttys003')]
+    const notRead = new Map([[100, 'not read'], [200, 'not read']])
+    const absent = recorder({ tmux: async () => ({ state: 'absent', reason: 'tmux was not found' }) }, [], { panes: PANES })
+    expect(await absent.adapter.dialogPanes(both)).toEqual(notRead)
+    expect(absent.calls).toEqual([])
+    for (const code of [1, null]) {
+      const failed = recorder({}, [code], { panes: PANES })
+      expect(await failed.adapter.dialogPanes(both), String(code)).toEqual(notRead)
+      expect(failed.calls).toEqual([panesListed])
+    }
+    const thrown = recorder({ tmux: () => Promise.reject(new Error('finder')) }, [], { panes: PANES })
+    expect(await thrown.adapter.dialogPanes(both)).toEqual(notRead)
+    for (const { logs } of [absent, thrown]) expect(logs).toEqual([])
+  })
+
+  it('a pane past the listing\'s bound is not found, as the scan\'s lookup passes it over', async () => {
+    const others = Array.from({ length: PANES_A_LISTING }, (_, i) => paneLine(`%${i + 10}`, '/dev/ttys999', says(50))).join('')
+    const { logs, adapter } = recorder({}, [], { panes: others + PANES })
+    expect(await adapter.dialogPanes([dialogFound(100, 'ttys010')])).toEqual(new Map([[100, 'no pane']]))
+    expect(logs).toEqual([over])
+  })
+
+  it('readScreen captures the visible screen with its colours, joined, cut to its bounds', async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => `\u001b[1mr${i + 1}\u001b[0m`).join('\n') + '\n\n'
+    const { calls, adapter } = recorder({}, [], { screen: rows })
+    expect(await adapter.readScreen!({ adapter: 'tmux', id: '%3:100' }, SCREEN_BOUNDS)).toBe(cutScreen(rows, SCREEN_BOUNDS))
+    // A pane with its app is the same pane.
+    expect(await adapter.readScreen!(WITH_APP, { rows: 2, bytes: 1_000, timeoutMs: 500 })).toBe('\u001b[1mr99\u001b[0m\n\u001b[1mr100\u001b[0m')
+    expect(calls).toEqual([captured(), { ...captured(), timeoutMs: 500 }])
+  })
+
+  it('readScreen of a pane out of form, a failed run, one past its time or no tmux is null', async () => {
+    const { calls, adapter } = recorder({}, [], { screen: 'r1' })
+    for (const id of ['%3', '%3:0', '%3:100; rm -rf /', '%3:100:nope', '-t:100']) {
+      expect(await adapter.readScreen!({ adapter: 'tmux', id }, SCREEN_BOUNDS), id).toBeNull()
+    }
+    expect(calls).toEqual([])
+    for (const code of [1, null]) {
+      const failed = recorder({}, [code], { screen: 'r1' })
+      expect(await failed.adapter.readScreen!({ adapter: 'tmux', id: '%3:100' }, SCREEN_BOUNDS), String(code)).toBeNull()
+      expect(failed.calls).toEqual([captured()])
+    }
+    for (const over of [{ run: () => Promise.reject(new Error('timed out')) }, { tmux: () => Promise.reject(new Error('finder')) }]) {
+      expect(await recorder(over).adapter.readScreen!({ adapter: 'tmux', id: '%3:100' }, SCREEN_BOUNDS)).toBeNull()
+    }
+    const absent = recorder({ tmux: async () => ({ state: 'absent', reason: 'tmux was not found' }) }, [], { screen: 'r1' })
+    expect(await absent.adapter.readScreen!({ adapter: 'tmux', id: '%3:100' }, SCREEN_BOUNDS)).toBeNull()
+    expect(absent.calls).toEqual([])
+  })
+
+  it('a pane showing Claude Code\'s trust dialog reads as it', async () => {
+    const { adapter } = recorder({}, [], { screen: CLAUDE_TRUST_PROMPT })
+    const text = await adapter.readScreen!({ adapter: 'tmux', id: '%3:100' }, SCREEN_BOUNDS)
+    expect(screenFor('claude').inspect(text!).dialog).toBe('trust')
   })
 })
 

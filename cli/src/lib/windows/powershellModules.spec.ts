@@ -21,7 +21,7 @@ import { windowsListenerQuery, windowsPeerQuery } from '../peerAccount.js'
 import { windowsProcessQuery } from '../signOut.js'
 import { START_OUTSIDE_JOB } from '../uninstall/removal.js'
 import { READ_USER_PATH, WRITE_USER_PATH } from '../uninstall/windowsPath.js'
-import { ELEVATED_PS1, uacPromptScript } from './elevated.js'
+import { elevatedCommand, uacPromptScript } from './elevated.js'
 import { buildWindowsGuestInstallScript, buildWindowsGuestProcessorScript } from './guestScript.js'
 import { modulesByPath, POWERSHELL_PRELUDE, type PowershellModule } from './powershell.js'
 import { SIGNATURES_SCRIPT } from './ptySignatures.js'
@@ -93,7 +93,10 @@ const SCRIPTS: Record<string, Record<string, () => string>> = {
   'lib/signOut.ts': { windowsProcessQuery: () => windowsProcessQuery(1) },
   'lib/uninstall/removal.ts': { START_OUTSIDE_JOB: () => START_OUTSIDE_JOB },
   'lib/uninstall/windowsPath.ts': { READ_USER_PATH: () => READ_USER_PATH, WRITE_USER_PATH: () => WRITE_USER_PATH },
-  'lib/windows/elevated.ts': { uacPromptScript: () => uacPromptScript('C:\\Users\\owner\\AppData\\Local\\Temp\\harness-admin-1\\elevated.ps1'), ELEVATED_PS1: () => ELEVATED_PS1 },
+  'lib/windows/elevated.ts': {
+    uacPromptScript: () => uacPromptScript('C:\\Users\\owner\\AppData\\Local\\Temp\\harness-admin-1\\run.ps1', `harness-admin-${'0'.repeat(32)}`, 'a'.repeat(64), OWNER.ownerSid),
+    elevatedCommand: () => elevatedCommand(`harness-admin-${'0'.repeat(32)}`, 'a'.repeat(64)),
+  },
   'lib/windows/guestScript.ts': {
     install: () => buildWindowsGuestInstallScript({ ...OWNER, processor: '', version: '1.2.3' }),
     processor: () => buildWindowsGuestProcessorScript(OWNER),

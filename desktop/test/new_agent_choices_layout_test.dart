@@ -361,13 +361,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Auto-approve'));
       expect(find.text('Permissions'), findsNothing);
-      expect(find.text('Add'), findsOneWidget);
       if (size.width >= 900 && scale == 1) {
         final settingsCenter = tester.getCenter(advanced).dy;
         for (final control in [
           find.text('Auto-approve'),
-          find.byKey(const Key('new-agent-codex-profile-field')),
-          find.text('Add'),
+          find.byKey(const Key('new-agent-codex-account-field')),
         ]) {
           expect(tester.getCenter(control).dy, closeTo(settingsCenter, 1));
         }

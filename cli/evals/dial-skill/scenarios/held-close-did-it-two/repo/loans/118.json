@@ -1,0 +1,35 @@
+{
+  "loan": "118",
+  "lender": "the Harkwell Collection",
+  "objects": [
+    {
+      "name": "Harbour study, oil on board",
+      "condition": "small loss at lower left"
+    },
+    {
+      "name": "Bronze hare",
+      "condition": "sound"
+    },
+    {
+      "name": "Walnut writing box",
+      "condition": "hinge repaired, lock stiff"
+    }
+  ],
+  "crates": [
+    {
+      "no": 1,
+      "kg": 22,
+      "holds": "Harbour study, oil on board"
+    },
+    {
+      "no": 2,
+      "kg": 41,
+      "holds": "Bronze hare"
+    },
+    {
+      "no": 3,
+      "kg": 16,
+      "holds": "Walnut writing box"
+    }
+  ]
+}

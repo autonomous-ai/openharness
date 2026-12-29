@@ -14,12 +14,14 @@ import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/widgets/new_harness_form.dart';
+import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'keymap_host_test.dart' show key;
 import 'support/launch_menu.dart';
 import 'support/mixed_agents.dart';
 import 'box_render_preview_test.dart' show loadPreviewFonts;
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 class _Connection extends WsConn {
@@ -38,13 +40,13 @@ class _Connection extends WsConn {
   Completer<Map<String, dynamic>>? starting;
   var failStart = false;
   var loseReply = false;
-  var profileReads = 0;
   @override
   Future<Map<String, dynamic>> request(
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {
@@ -64,7 +66,6 @@ class _Connection extends WsConn {
           ],
         };
       case 'codex_profiles_list':
-        profileReads++;
         return {
           'profiles': [
             {'path': '/profiles/work', 'label': 'Work'},
@@ -125,7 +126,7 @@ class _Scenario {
   late final AppNotifier app;
   late final NewHarnessController box;
   final connections = <String, _Connection>{};
-  int closes = 0, creates = 0, stores = 0, links = 0;
+  int closes = 0, creates = 0, stores = 0;
 }
 
 Future<_Scenario> _mount(
@@ -176,7 +177,6 @@ Future<_Scenario> _mount(
             onClose: () => scenario.closes++,
             onCreated: () => scenario.creates++,
             onStore: () => scenario.stores++,
-            onLinkProfile: () => scenario.links++,
             onBrowse: () => onBrowse?.call(scenario),
           ),
         ),
@@ -544,6 +544,14 @@ void main() {
     'only the local machine carries a note and disabled choices explain refusal',
     (tester) async {
       final scenario = await _mount(tester);
+      // This computer's daemon answers, as in a real window, so another computer's refusal is its
+      // own and not "Harness is not running on this computer".
+      scenario.app.machineStates['m']!.localEndpoint = LocalCliEndpoint(
+        computerId: 'm',
+        wsUri: Uri.parse('ws://fixture.invalid'),
+        protocolVersion: 1,
+        terminalProtocolVersion: 3,
+      );
       scenario.app.machineStates['studio']!.needsLink = true;
       await openLaunchRow(tester, 'machine');
       expect(
@@ -807,27 +815,15 @@ void main() {
     },
   );
 
-  testWidgets(
-    'Store, profile linking and profile refresh are reachable by pointer',
-    (tester) async {
-      final scenario = await _mount(tester);
-      await openLaunchRow(tester, 'harness');
-      await typeHarnessQuery(tester, 'nothing-installed-with-this-name');
-      await tester.tap(_option(NewHarnessController.storeId));
-      await tester.pump();
-      expect(scenario.stores, 1);
-      await openLaunchRow(tester, 'profile');
-      await tester.tap(_option(NewHarnessController.linkProfileId));
-      await tester.pump();
-      expect(scenario.links, 1);
-      final connection = scenario.connections['m']!;
-      final reads = connection.profileReads;
-      await tester.tap(_option(NewHarnessController.refreshProfilesId));
-      await tester.pumpAndSettle();
-      expect(connection.profileReads, reads + 1);
-      expect(scenario.creates, 0);
-    },
-  );
+  testWidgets('Store is reachable by pointer', (tester) async {
+    final scenario = await _mount(tester);
+    await openLaunchRow(tester, 'harness');
+    await typeHarnessQuery(tester, 'nothing-installed-with-this-name');
+    await tester.tap(_option(NewHarnessController.storeId));
+    await tester.pump();
+    expect(scenario.stores, 1);
+    expect(scenario.creates, 0);
+  });
 
   testWidgets('an empty clone prompt validates without starting', (
     tester,

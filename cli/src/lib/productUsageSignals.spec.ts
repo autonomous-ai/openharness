@@ -129,14 +129,6 @@ it('marks a launch an agent started, and only that one', () => {
   productUsageLaunch('agent_create', ID, emit, 'claude')
   expect(emit.mock.calls.flat()).toEqual([{ id: ID, phase: 'start', engine: 'claude', agentStarted: true }, { id: ID, phase: 'start', engine: 'claude' }])
 })
-it('marks a launch Hachi started as Hachi\'s, only as an agent\'s launch', () => {
-  const emit = vi.fn()
-  productUsageLaunch('agent_create', ID, emit, 'codex', true, true)
-  productUsageLaunch('agent_create', ID, emit, 'codex', false, true)
-  expect(emit.mock.calls.flat()).toEqual([{ id: ID, phase: 'start', engine: 'codex', agentStarted: true, hachiStarted: true },
-    { id: ID, phase: 'start', engine: 'codex' }])
-})
-
 it('keeps a setup refusal\'s fixed code for the separate setup diagnostic, leaving other kinds alone', () => {
   const emit = vi.fn()
   productUsageLaunch('agent_create_status', 'fixture-creation-one', emit)('TMUX_UNAVAILABLE', 'failed', false, undefined)
@@ -311,13 +303,18 @@ it('hands a created launch\'s starting agent on for its start, or says its start
   expect(JSON.stringify(emit.mock.calls)).not.toContain('PRIVATE_CANARY')
 })
 
+// A clone's own refusals (#5664), answered by the workspaces' clone registry, not a literal core/agents names.
+it('names the clone\'s own refusals', () => {
+  for (const code of ['CLONE_CANCELLED', 'CLONE_UNREACHABLE', 'CLONE_BUSY', 'CLONE_DISK_FULL']) expect(launchErrorCode(code)).toBe(code.toLowerCase())
+})
+
 it('keeps every refusal core/agents can answer named: in a fixed kind, or in the code list', () => {
   // A code missing from both reads as `unlisted` and says nothing again (production counters, 2026-10-16).
   const root = fileURLToPath(new URL('../core/agents/', import.meta.url))
   const codes = new Set<string>()
   for (const name of readdirSync(root)) {
     if (!name.endsWith('.ts') || name.endsWith('.spec.ts')) continue
-    for (const match of readFileSync(join(root, name), 'utf8').matchAll(/error: '([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1])
+    for (const match of readFileSync(join(root, name), 'utf8').matchAll(/(?:error: |\brefuse\()'([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1])
   }
   // These helpers answer through core/agents too. Scanning only that directory missed Windows' new
   // refusal and every Git worktree refusal (five unlisted launch failures on 2026-10-21).

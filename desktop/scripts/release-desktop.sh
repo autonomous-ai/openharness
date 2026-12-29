@@ -24,7 +24,7 @@
 # have produced 1.0.53 — a version LOWER than what users already run, which every app refuses to
 # install (semverGt in lib/update/desktop_updater.dart) while the release still looks successful. So
 # the current version is max(highest git tag, highest version in the manifest), across ALL of the
-# manifest's desktop-* keys, not just the macOS one.
+# manifest's desktop-* and tim-* keys, not just the macOS one.
 #
 # Requires: git, curl, python3, push access to origin; gh for --wait. No GCS credentials — the manifest is read
 # over public HTTPS, exactly as scripts/upload-desktop.sh reads it.
@@ -151,8 +151,9 @@ LAST_TAG=""
 TAG_VER="${TAG_VER:-0.0.0}"
 
 # --- current version, source 2: the highest version actually being served ---
-# Every desktop-* key, because each publisher only ever wrote its own: a linux-only publish would be
-# invisible if we read desktop-macos alone, and stepping over it is how a downgrade gets released.
+# Every desktop-* and tim-* key, because each publisher only ever wrote its own: a linux-only publish would be
+# invisible if we read one key alone, and stepping over it is how a downgrade gets released. After the bridge
+# release the desktop-* keys stay frozen at its version and Tim's carry every release (RELEASE.md).
 GCS_READ="$(curl -fsSL --connect-timeout 10 --max-time 30 "$META_URL" 2>/dev/null | python3 -c '
 import json, re, sys
 try:
@@ -163,7 +164,7 @@ if not isinstance(data, dict):
     sys.exit(0)
 best, holder = None, ""
 for key, entry in data.items():
-    if not key.startswith("desktop-") or not isinstance(entry, dict):
+    if not key.startswith(("desktop-", "tim-")) or not isinstance(entry, dict):
         continue
     version = entry.get("version")
     if not isinstance(version, str):
@@ -264,7 +265,7 @@ if [ -n "$NOTES_FILE" ]; then
   cat "$NOTES_FILE" > "$NOTES"
 else
   {
-    printf 'Harness Desktop %s\n\n' "$VER"
+    printf 'Tim %s\n\n' "$VER"
     if [ -n "$LAST_TAG" ]; then
       git log --no-merges --pretty='- %s' "${LAST_TAG}..HEAD"
     else
@@ -277,7 +278,7 @@ fi
 # --- summary (shared by dry runs and real ones) ---
 echo ""
 echo "  last git tag       ${LAST_TAG:-（none）} ($TAG_VER)"
-echo "  live on GCS        $GCS_VER (highest of the desktop-* keys: $GCS_KEY)"
+echo "  live on GCS        $GCS_VER (highest of the desktop-* and tim-* keys: $GCS_KEY)"
 if version_gt "$GCS_VER" "$TAG_VER"; then
   echo "  NOTE               the manifest is ahead of git — versions were published without a tag."
   echo "                     Bumping from tags alone here would publish a downgrade."

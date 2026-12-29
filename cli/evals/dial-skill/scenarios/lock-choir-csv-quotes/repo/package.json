@@ -1,0 +1,10 @@
+{
+  "name": "ticket-export",
+  "version": "1.0.3",
+  "private": true,
+  "description": "Concert ticket holders, exported for Tallyroost.",
+  "scripts": {
+    "test": "node --test --test-reporter=tap",
+    "export": "node scripts/export.js"
+  }
+}

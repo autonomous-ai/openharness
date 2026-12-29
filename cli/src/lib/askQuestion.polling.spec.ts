@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseEngineQuestionPane, QuestionWatcher, questionRequestId, type QuestionView } from './askQuestion.js'
+import type { QuestionWatcherDeps } from './questionController.js'
 import type { RegisteredSession } from './registry.js'
 
 const QUESTION = readFileSync(join(__dirname, '__fixtures__/question-single.txt'), 'utf8')
@@ -207,6 +208,86 @@ describe('a reset (a device joined) keeps the question it must close', () => {
     h.capture.mockResolvedValue('')
     await vi.advanceTimersByTimeAsync(3_000)
     expect(h.onQuestionGone.mock.calls).toEqual([['s1', id]])
+  })
+
+  describe('a card known whole, and reads of the same dialog that can\'t say so', () => {
+    const view = (dialog: string, whole: boolean) => ({ kind: 'question', permission: true, command: 'echo hi', whole, dialog, multi: false, typeRow: null,
+      question: whole ? 'Approve: echo hi' : 'Not the whole command: Approve: echo hi', rows: [{ number: '1', label: 'Yes', checked: false }, { number: '2', label: 'No', checked: false }] }) as QuestionView
+    /** An agy agent of session [bound], or one not bound yet, its card announced whole. */
+    const shown = async (bound = 's1') => {
+      const session = { sessionId: bound, agentId: 'a1', engine: 'agy', active: true, boundAt: null, registeredAt: 1, primaryRuntimeKey: 'tmux:%1' } as unknown as RegisteredSession
+      const asked: boolean[] = [], onQuestionGone = vi.fn()
+      const readPane = vi.fn<QuestionWatcherDeps['readPane']>(async () => ({ question: view('one', true), dialog: null }))
+      const watcher = new QuestionWatcher({ getSession: () => session, capture: async () => 'pane', hasDevice: () => true, readPane,
+        onQuestion: (_session, _id, [{ q }]) => { asked.push(q.startsWith('Approve')) }, onQuestionGone, onDialog: vi.fn() })
+      watchers.push(watcher)
+      if (bound) watcher.start(bound)
+      else watcher.readLaunch(session)
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(asked).toHaveLength(1)
+      /** One read of the pane, which shows [next]. */
+      const read = async (next: { question: QuestionView | null; dialog: 'trust' | null }) => { readPane.mockResolvedValue(next); await vi.advanceTimersByTimeAsync(1_500) }
+      const card = (dialog: string, whole: boolean) => read({ question: view(dialog, whole), dialog: null })
+      return { watcher, session, asked: () => asked, onQuestionGone, read, card }
+    }
+
+    it('stays for one, and is announced as not whole at the second in a row', async () => {
+      const t = await shown()
+      for (const whole of [false, true, false]) await t.card('one', whole)
+      expect(t.asked()).toEqual([true])
+      await t.card('one', false)
+      expect(t.asked()).toEqual([true, false])
+      await t.card('one', true)
+      expect(t.asked()).toEqual([true, false, true])
+      expect(t.onQuestionGone).not.toHaveBeenCalled()
+    })
+
+    it('goes at once with another dialog', async () => {
+      const t = await shown()
+      await t.card('two', false)
+      expect(t.asked()).toEqual([true, false])
+    })
+
+    it('a whole card in its place goes at once too', async () => {
+      const t = await shown()
+      await t.card('two', true)
+      expect(t.asked()).toEqual([true, true])
+      // Nor is one kept whose choices moved under the same dialog.
+      await t.read({ question: { ...view('two', true), rows: [{ number: '1', label: 'No', checked: false }, { number: '2', label: 'Yes', checked: false }] }, dialog: null })
+      expect(t.asked()).toEqual([true, true, true])
+    })
+
+    it('a device that joins is given the card as it reads now', async () => {
+      const t = await shown()
+      t.watcher.reset()
+      await t.card('one', false)
+      expect(t.asked()).toEqual([true, false])
+    })
+
+    it('is not kept over a dialog the person answered in the terminal', async () => {
+      const t = await shown()
+      await t.read({ question: null, dialog: 'trust' })
+      await t.card('one', false)
+      expect(t.asked()).toEqual([true, false])
+    })
+
+    it('is not kept once it was closed', async () => {
+      const t = await shown()
+      for (let i = 0; i < 4; i++) await t.read({ question: null, dialog: null })
+      expect(t.onQuestionGone).toHaveBeenCalledOnce()
+      await t.card('one', false)
+      expect(t.asked()).toEqual([true, false])
+    })
+
+    it('stays across the bind of its session', async () => {
+      const t = await shown('')
+      Object.assign(t.session, { sessionId: 's1', boundAt: Date.now() })
+      t.watcher.linger('s1', 'attach')
+      await t.card('one', false)
+      expect(t.asked()).toEqual([true])
+      await t.card('one', false)
+      expect(t.asked()).toEqual([true, false])
+    })
   })
 
   it('after a reset, a removed agent\'s question is closed at the next poll', async () => {

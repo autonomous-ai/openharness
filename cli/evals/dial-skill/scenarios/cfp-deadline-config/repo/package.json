@@ -1,0 +1,13 @@
+{
+  "name": "hazelwhin-site",
+  "version": "2027.0.3",
+  "private": true,
+  "description": "Hazelwhin, the community frontend conference: the website and our Speakerholm config",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

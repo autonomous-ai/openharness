@@ -6,6 +6,7 @@
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { delimiter, dirname, join, relative, sep } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +14,7 @@ import { env } from '../config/env.js'
 import { hooks } from '../engines/codex/hookContract.js'
 import { reviewHash } from '../engines/kit/hookReview.js'
 import type { EngineHold, RunningCommand } from '../lib/engineRuns.js'
+import * as secureState from '../lib/secureState.js'
 import { claudeRun, type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun } from './claudePlugin.js'
 import { filesContentHash, pluginContentHash, pluginTrustRecords } from './codexPluginTrust.js'
 import * as pluginFolder from './pluginFolder.js'
@@ -22,15 +24,17 @@ import { removeRoot } from '../testing/removeRoot.js'
 import { alive } from '../testing/spawnedRuns.js'
 import {
   carriedCodexHash, codexFailureWords, codexFound, codexHomeState, codexInstalled, codexMarketplace, codexMarketplaceRemove, codexPluginState,
-  codexPointed, codexRemove, codexRunIn, codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
+  codexPointed, codexRemove, codexRunIn, codexSetUp, codexUpdate, codexVersionBucket, installedRoot, MIN_CODEX, NEWEST_VERIFIED_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
 } from './codexPlugin.js'
 
 // A copy of the module, so a test can watch whether the marketplace folder was written.
 vi.mock('./pluginFolder.js', async (original) => ({ ...await original<object>() }))
+// And of this one, so a test can answer the engine-runs record's write late.
+vi.mock('../lib/secureState.js', async (original) => ({ ...await original<object>() }))
 
 // @ts-expect-error — plain ESM with no declaration file
 const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginBundle.mjs') as {
-  readClaudePluginBundle: (version: string) => string
+  readClaudePluginBundle: () => string
 }
 
 const onWindows = process.platform === 'win32'
@@ -305,7 +309,7 @@ describe('codexSetUp', () => {
 // On Windows the folder is written without the Stop hook (claudePlugin.spec.ts): the copy Codex installs from it, its
 // fingerprint and its trust records are that copy's.
 describe("the device plugin's Stop hook in Codex", () => {
-  const BUILT = JSON.parse(readClaudePluginBundle('1.2.3')) as ClaudePluginFiles
+  const BUILT = JSON.parse(readClaudePluginBundle()) as ClaudePluginFiles
   const REVIEWED = { ...hooks.settings.reviewed!, matcherEvents: ['PreToolUse', 'PermissionRequest', 'PostToolUse', 'SessionStart'] }
   const key = (label: string): string => `${PLUGIN}:hooks/codex.json:${label}:0:0`
   type Declared = Record<string, Array<{ matcher?: string; hooks: Array<{ command: string; timeout?: number }> }>>
@@ -322,7 +326,7 @@ describe("the device plugin's Stop hook in Codex", () => {
     expect(await codexSetUp({ ...deps(fakeCodex(home, folder).run, home, folder, BUILT), platform: 'win32' })).toMatchObject({ ok: true, outcome: 'installed' })
     const root = installedRoot(home)
     const declared = (JSON.parse(readFileSync(join(root, 'hooks', 'codex.json'), 'utf8')) as { hooks: Declared }).hooks
-    expect(Object.keys(declared)).toEqual(['PermissionRequest', 'PreToolUse', 'SessionStart'])
+    expect(Object.keys(declared)).toEqual(['PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionStart'])
     expect(filesContentHash(filesUnder(root), 'win32')).toBe(carriedCodexHash(BUILT, 'win32'))
     // What Codex's `hooks/list` holds each record to: the hash of the hook it declares.
     const hash = (event: string): string => {
@@ -333,6 +337,7 @@ describe("the device plugin's Stop hook in Codex", () => {
       [key('session_start'), hash('SessionStart')],
       [key('permission_request'), hash('PermissionRequest')],
       [key('pre_tool_use'), hash('PreToolUse')],
+      [key('post_tool_use'), hash('PostToolUse')],
     ])
   })
 
@@ -340,7 +345,8 @@ describe("the device plugin's Stop hook in Codex", () => {
     const home = codexHome()
     const folder = marketplaceFolder()
     expect(await codexSetUp(deps(fakeCodex(home, folder).run, home, folder, BUILT))).toEqual({ ok: true, outcome: 'installed', trusted: true })
-    const labels = onWindows ? ['session_start', 'permission_request', 'pre_tool_use'] : ['session_start', 'stop', 'permission_request', 'pre_tool_use']
+    const labels = onWindows ? ['session_start', 'permission_request', 'pre_tool_use', 'post_tool_use']
+      : ['session_start', 'stop', 'permission_request', 'pre_tool_use', 'post_tool_use']
     const records = pluginTrustRecords(installedRoot(home))
     expect(records.map((record) => record.key)).toEqual(labels.map(key))
     const content = carriedCodexHash(BUILT, process.platform)
@@ -497,6 +503,35 @@ describe('codexPluginState', () => {
     expect(codexPluginState(codexHome(`[plugins."${PLUGIN}"]\nenabled = true\n`))).toBe('on')
     expect(codexPluginState(codexHome(`[plugins."${PLUGIN}"]\nenabled = false\n`))).toBe('off')
     expect(codexPluginState(codexHome('not = = toml\n'))).toBe('unknown')
+  })
+})
+
+describe('codexVersionBucket', () => {
+  const said = (stdout: string): ClaudeAnswer => ({ code: 0, stdout, stderr: '' })
+
+  it('is below_min under MIN_CODEX', () => {
+    expect(MIN_CODEX).toBe('0.172.0')
+    expect(codexVersionBucket(said('codex-cli 0.171.9\n'))).toBe('below_min')
+  })
+
+  it('is known from MIN_CODEX through any patch of NEWEST_VERIFIED_CODEX\'s minor', () => {
+    expect(NEWEST_VERIFIED_CODEX).toBe('0.178.0')
+    for (const version of ['0.172.0', '0.174.0', '0.175.0', '0.177.4', '0.178.0', '0.178.3']) {
+      expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('known')
+    }
+  })
+
+  it('is newer above that minor, a pre-release of a newer one too', () => {
+    for (const version of ['0.179.0', '0.180.0-alpha.33', '1.0.0']) {
+      expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('newer')
+    }
+  })
+
+  it('is unknown with no version read: no codex, a --version that failed, hung or said none', () => {
+    expect(codexVersionBucket(null)).toBe('unknown')
+    expect(codexVersionBucket({ code: 1, stdout: 'codex-cli 0.174.0\n', stderr: 'Error\n' })).toBe('unknown')
+    expect(codexVersionBucket({ code: null, stdout: '', stderr: '', timedOut: true })).toBe('unknown')
+    expect(codexVersionBucket(said('codex-cli\n'))).toBe('unknown')
   })
 })
 
@@ -920,11 +955,27 @@ describe.skipIf(onWindows)('a codex past its time', () => {
     const { dir, fake } = codexWaits()
     const home = join(dir, 'profile-a')
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    // The record's write is answered 200 ms after it is on disk, as on a loaded Mac: a look at it can come first. The
+    // ended line is logged once the write that took the command out is answered, so a run is over with none unanswered.
+    let unanswered = 0
+    const write = secureState.atomicWriteFileAsync
+    vi.spyOn(secureState, 'atomicWriteFileAsync').mockImplementation(async (file, ...rest) => {
+      if (!file.endsWith('engine-runs.json')) return await write(file, ...rest)
+      unanswered++
+      try {
+        const done = await write(file, ...rest)
+        await sleep(200)
+        return done
+      } finally { unanswered-- }
+    })
     const leaves = async (run: CodexRun | null): Promise<number> => {
       const { running, timedOut } = await run!(WAIT, LIMIT_MS)
       expect(timedOut).toBe(true)
       fake.go()
-      await noneRecorded()
+      await vi.waitFor(() => {
+        expect(recorded()).toEqual([])
+        expect(unanswered).toBe(0)
+      }, { timeout: 10_000 })
       rmSync(join(dir, 'fake-codex', 'go'))
       return running!.pid!
     }

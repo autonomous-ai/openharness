@@ -19,7 +19,7 @@ class FakeChannel implements MasterChannel {
   send?: (message: CoreMessage) => unknown = (message) => { this.sent.push(message) }
   once(_event: 'disconnect', listener: () => void): void { this.disconnect.push(listener) }
   on(_event: 'message', listener: (message: unknown) => void): void { this.messageListeners.push(listener) }
-  memoryUsage(): { rss: number; heapUsed: number } { return { rss: this.rss, heapUsed: this.rss / 2 } }
+  memoryUsage(): { rss: number; heapUsed: number; external: number } { return { rss: this.rss, heapUsed: this.rss / 2, external: this.rss / 4 } }
   say(message: unknown): void { for (const listener of this.messageListeners) listener(message) }
   leave(): void { for (const listener of this.disconnect) listener() }
 }
@@ -74,8 +74,8 @@ describe('connectToMaster', () => {
     expect(channel.sent).toEqual([
       { type: 'harnessd:bound', protocol: HARNESSD_PROTOCOL, port: 18473 },
       { type: 'harnessd:ready' },
-      { type: 'harnessd:heartbeat', rssBytes: 100, heapUsedBytes: 50 },
-      { type: 'harnessd:heartbeat', rssBytes: 200, heapUsedBytes: 100 },
+      { type: 'harnessd:heartbeat', rssBytes: 100, heapUsedBytes: 50, externalBytes: 25 },
+      { type: 'harnessd:heartbeat', rssBytes: 200, heapUsedBytes: 100, externalBytes: 50 },
     ])
     // No event-loop delay monitor: its 20 ms timer cost an idle process 0.075% of a core, for a figure nobody read.
     expect(loopMonitors.started).toBe(0)

@@ -76,7 +76,7 @@ export const STARTUP_DIALOGS: ReadonlyArray<{ id: string; match: RegExp; keys: s
   // trust?" — and its default moved to **"No, exit"**: the old Enter would now quit the engine.
   // Down to "Yes, I trust this folder", then Enter. (The run pre-trusts its own folder, so this is
   // the fallback for when that does not take.)
-  { id: 'claude-trust-v2', match: /Yes, I trust this folder/, keys: ['Down', 'Enter'] },
+  { id: 'claude-trust-v2', match: /Yes, I trust this (?:folder|repository)/, keys: ['Down', 'Enter'] },
   // claude: a project .mcp.json must be approved — Enter accepts the highlighted "Use this and all future MCP servers"
   { id: 'claude-mcp-approve', match: /MCP server[s]? (found|configured) in \.mcp\.json|Use this and all future MCP servers|Use this MCP server/, keys: ['Enter'] },
   // claude, on `--dangerously-skip-permissions` (permission mode `full`): a full-screen Bypass

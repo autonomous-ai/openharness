@@ -5,7 +5,7 @@
  * own boot module (`hermes-boot.py`, lib/windows/hermesLaunch.ts) matched nothing, so a second Hermes pane was never
  * confirmed and sat on "Waiting to confirm the native engine process".
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentCommandOwnershipSnapshot } from './engineBin.js'
 import type { ProcessRow } from './processTable.js'
 
@@ -35,6 +35,12 @@ const PTY_HOST = row(24088, 13744, ['C:\\Users\\DELL\\.harness\\runtime\\pty\\0.
 const CLIENT = row(24240, 24088, [PYTHON, '-I', BOOT], { entrypointFileKey: BOOT_KEY })
 const GATEWAY = row(23704, 24240, [PYTHON, '-m', 'hermes_cli.main', '--profile', 'default', 'gateway', 'run', '--quiet', '--idle-exit'])
 const SECOND_CLIENT = row(24276, 24088, [PYTHON, '-I', BOOT], { entrypointFileKey: BOOT_KEY })
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('Hermes\' shared gateway', () => {
   it.each([

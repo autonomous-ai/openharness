@@ -244,3 +244,35 @@ it('a dispatch that carries a first task commits both together', async () => {
   expect((await again.beginExternalDispatch(row.agentId))).not.toHaveProperty('firstTask')
   expect(disk()[0]).not.toHaveProperty('firstTask')
 })
+
+/**
+ * [write] made while a reconcile pass applies inside its registry transaction, awaiting its handlers
+ * (terminalAgentReconciler.ts). A resume's admission made then was refused: 4 of 20 Copilot resumes on a daemon (2026-12-03).
+ */
+async function duringPass<T>(registry: Awaited<ReturnType<typeof load>>, write: () => Promise<T>): Promise<T> {
+  let release!: () => void
+  const pass = registry.transaction(() => new Promise<void>(resolve => { release = resolve }))
+  try { return await write() } finally { release(); await pass }
+}
+
+it('pins its conversation while a reconcile pass applies', async () => {
+  const { registry, row } = await pending()
+  expect(await duringPass(registry, () => registry.setExternalResume(row.agentId, intent({ session: fact() }))))
+    .toMatchObject({ externalResume: { session: { sessionId: 'canonical' } } })
+  expect(disk()[0].externalResume).toMatchObject({ session: { sessionId: 'canonical' } })
+})
+
+it('deletes a cancelled intent while a reconcile pass applies', async () => {
+  const { registry, row } = await pending()
+  expect(await registry.setExternalResume(row.agentId, intent({ phase: 'cancelled' }))).toBeTruthy()
+  expect(await duringPass(registry, () => registry.finishExternalCancellation(row.agentId))).toBe(true)
+  expect(disk()).toEqual([])
+})
+
+it('dispatches an admitted intent while a reconcile pass applies', async () => {
+  const { registry, row } = await pending()
+  expect(await registry.setExternalResume(row.agentId, intent({ session: fact(), phase: 'admitted' }))).toBeTruthy()
+  expect(await duringPass(registry, () => registry.beginExternalDispatch(row.agentId)))
+    .toMatchObject({ launch: { state: 'starting' }, externalResume: { dispatched: true } })
+  expect(disk()[0]).toMatchObject({ launch: { state: 'starting' }, externalResume: { dispatched: true } })
+})

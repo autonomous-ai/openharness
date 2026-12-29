@@ -14,6 +14,12 @@
  *
  * kitty's focused windows (docs/plans/2026-11-23-dial-wezterm-kitty-focus-follow-design.md): for the dial's focus poll
  * (focusPoll.ts), which of the agents' windows is each kitty's focused one, asked by `get-colors --match`.
+ *
+ * A window by its own process (docs/plans/2026-12-17-startup-dialogs-outside-pane-design.md, #5624): an agent at a startup
+ * dialog has had no hook to name its window or socket. Its window is matched by the window's own process, as the tab's
+ * is, on the socket the kitty that made its terminal listens on, read from that kitty's own sockets alone
+ * (listeningSockets), never its environment or `ls`. That window's screen is read and a tap focuses it; it takes no
+ * words.
  */
 import { join } from 'node:path'
 import { binaryOnPath, resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
@@ -21,9 +27,11 @@ import { binaryFinder } from '../../lib/binaryFinder.js'
 import { resolveViaLoginShell, tmuxInstallDirectories, type TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
 import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { FOCUS_READ_MS } from './focusPoll.js'
+import { procSockets } from './herdrOuter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import { parentChain, readPtyMaker, type ProcessName } from './scannedApp.js'
+import { cutScreen, SCREEN_BOUNDS, type DialogFound, type DialogMiss } from './screenRead.js'
 import { PID } from './tmux.js'
 import type { PaneSwitch } from './types.js'
 
@@ -39,6 +47,17 @@ const HELD = 'held:'
 const PANE = /^(held:)?([0-9]{1,9})@(.+)$/
 /** `<client's pid>@<socket>`: a tab of an outer place. */
 const TAB = /^([1-9][0-9]{0,9})@(.+)$/
+/** `pid:<the window's own process>@<socket>`: a window found by its process (#5624), on a socket at a path alone, as
+ *  only a path has an owner to check. */
+const BY_PROCESS = /^pid:([1-9][0-9]{0,9})@(.+)$/
+/** The socket paths one process is read as listening on at most. */
+export const LISTENING_MAX = 16
+/** The kittys one dialogPanes call reads the sockets of at most: each read has a screen read's 2 s, and the look that
+ *  asks has 20 s for all its hosts. */
+export const KITTYS_ASKED_MAX = 4
+/** One `ss -xlnH` row of a listening unix stream socket at a path: its path, with no space as kitty's socket form has
+ *  none, and its inode. An abstract socket's address starts with `@`. */
+const SS_LISTENING = /^u_str\s+LISTEN\s+[0-9]+\s+[0-9]+\s+(\/\S*)\s+([0-9]{1,20})\s+\*\s+[0-9]+\s*$/
 /** The calls one focus read makes at most. Also the refused sockets kept: one read asks of 16 sockets at most. */
 export const FOCUS_CALLS_MAX = 16
 /** The least time a focus call is started with: ~20x the recorded call (RECORDED_KITTY.focusedMatch.callMs), so one
@@ -61,6 +80,54 @@ export interface KittyDeps {
   now(): number
   /** The identity (`<dev>:<ino>`) of the socket at [path]; null when none is there, it is no socket, or on any error. */
   socketId(path: string): string | null
+  /** The unix socket paths a process listens on (listeningSockets); none when they cannot be read. This machine's,
+   *  by one listeningSockets reader a dialogPanes call, when not given. */
+  listening?(pid: number): Promise<readonly string[] | undefined>
+}
+
+/** What listeningSockets reads with. */
+export interface ListeningDeps {
+  run: OrcaDeps['run']
+  platform: NodeJS.Platform
+  /** Where Linux's `ss` is: NixOS has no /bin/ss. */
+  onPath: OrcaDeps['onPath']
+  /** The socket inodes among a process's descriptors (herdrOuter.ts procSockets); none when they cannot be read. */
+  sockets(pid: number): Promise<readonly string[] | undefined>
+}
+
+/** A reader of the unix socket paths a process listens on, at most LISTENING_MAX, from that process's own sockets alone:
+ *  never its environment, its arguments or kitty's `ls`, which holds every window's environment (#4227). macOS: lsof's
+ *  `n` rows that name a path, its listening socket's and each connection accepted on it; a connection the process made
+ *  names only its peer's address, `->0x…` (RECORDED_KITTY.byProcess.lsof). Linux: ss's listening rows whose inode is
+ *  among the process's descriptors, as ss names a socket's process only by reading every process of the account
+ *  (`-p`); ss lists the whole machine's, so it runs once a reader. Each command has a screen read's time, as the look
+ *  that asks has 20 s for all. None when they cannot be read: lsof or ss not run, ss failing, or the descriptors another
+ *  account's. */
+export function listeningSockets(deps: ListeningDeps): (pid: number) => Promise<readonly string[] | undefined> {
+  let listed: ReturnType<ListeningDeps['run']> | undefined
+  return async (pid) => {
+    let paths: string[]
+    if (deps.platform === 'darwin') {
+      const { code, stdout } = await deps.run('/usr/sbin/lsof', ['-a', '-p', String(pid), '-U', '-F', 'n'], SCREEN_BOUNDS.timeoutMs)
+      // lsof exits 1 having printed nothing for a process with no unix socket, or with none at all.
+      if (code === null) return undefined
+      paths = stdout.split('\n').filter((line) => line.startsWith('n/')).map((line) => line.slice(1))
+    } else {
+      const ss = deps.platform === 'linux' ? deps.onPath('ss') : null
+      const held = ss ? await deps.sockets(pid) : undefined
+      if (!ss || held === undefined) return undefined
+      if (held.length === 0) return []
+      listed ??= deps.run(ss, ['-xlnH'], SCREEN_BOUNDS.timeoutMs)
+      const { code, stdout } = await listed
+      if (code !== 0) return undefined
+      const inodes = new Set(held)
+      paths = stdout.split('\n').flatMap((line) => {
+        const row = SS_LISTENING.exec(line)
+        return row && inodes.has(row[2]) ? [row[1]] : []
+      })
+    }
+    return [...new Set(paths)].slice(0, LISTENING_MAX)
+  }
 }
 
 /** A kitten in a folder the core looks in for tmux without a shell, else on macOS kitty.app's own. */
@@ -92,6 +159,13 @@ function socketOf(platform: NodeJS.Platform, listenOn: string): { listenOn: stri
   return platform === 'linux' && ABSTRACT_SOCKET.test(listenOn) ? { listenOn } : undefined
 }
 
+/** A window found by its own process: its `--match`, and its socket, which has a path; none out of form. */
+function byProcess(pane: Pane): { match: string; listenOn: string; path: string } | undefined {
+  const parts = BY_PROCESS.exec(pane.id)
+  const path = parts ? PATH_SOCKET.exec(parts[2])?.[1] : undefined
+  return parts && path ? { match: `pid:${parts[1]}`, listenOn: parts[2], path } : undefined
+}
+
 // Another account's socket would take the dial's words to that account's kitty. An abstract socket has no owner to read,
 // and once kitty is gone any account may take its name: a tap there costs a look, words would run at that account's
 // prompt. So only a socket at a path that is this account's takes words.
@@ -110,16 +184,20 @@ async function remote(deps: KittyDeps, listenOn: string, args: string[], still: 
   return file !== undefined && still() && (await deps.run(file, ['@', '--to', listenOn, ...args], RUN_TIMEOUT_MS)).code === 0
 }
 
-export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick<HostAdapter, 'type' | 'canType'>> & {
+export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick<HostAdapter, 'type' | 'canType' | 'readScreen'>> & {
   /** Per socket (`listenOn`), which of [panes] on it is that kitty's focused window (its Pane.id), or null for none of
    *  them; undefined when any call failed or [signal] was aborted, after which no call starts. A refused socket has no
    *  entry and is not asked. */
   focusedWindows(panes: readonly Pane[], signal?: AbortSignal): Promise<Map<string, string | null> | undefined>
+  /** Per process found, by its pid, its window by the window's own process, on the socket of the first of its makers
+   *  that listens on one in form that is this account's; `no socket` when none does, `not read` when one of its makers
+   *  was past KITTYS_ASKED_MAX. Each maker is asked once a call. */
+  dialogPanes(found: readonly DialogFound[]): Promise<ReadonlyMap<number, Pane | DialogMiss>>
 } {
   // Per window, the words being typed: two sends at once would mix in its prompt. Busy queues nothing.
   const sending = new Set<string>()
   let toldOff = false
-  // The sockets whose focus read was refused or timed out, oldest first, each with its socket's identity then (null for
+  // The sockets whose focus read or screen read was refused or timed out, oldest first, each with its socket's identity then (null for
   // an abstract one). kitty 0.32.2 in password mode refused at once without asking the person
   // (RECORDED_KITTY.focusedMatch.password); a socket is still asked once a kitty start, so a refusing kitty is not asked
   // twice a second, and a prompt an unrecorded kitty version may show comes at most once a kitty start: until a new
@@ -137,11 +215,28 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
     const at = windowOf(pane)
     return at?.own && at.path !== undefined ? at : undefined
   }
+  /** The window a tap names to kitty: by its id for a window a hook named, by its own process for one found so. */
+  const matchOf = (pane: Pane): { match: string; listenOn: string; path?: string } | undefined => {
+    const at = windowOf(pane)
+    return at ? { match: `id:${at.id}`, listenOn: at.listenOn, path: at.path } : byProcess(pane)
+  }
+  // This machine's sockets when the caller gives none: lsof on macOS, ss on the PATH and /proc on Linux.
+  const machine = (): ((pid: number) => Promise<readonly string[] | undefined>) => listeningSockets({
+    run: (file, args, timeoutMs) => deps.run(file, args, timeoutMs), platform: deps.platform,
+    onPath: (name) => resolveBinaryOnPath(name, process.env), sockets: procSockets,
+  })
 
-  const refuse = (listenOn: string, path: string | undefined) => {
+  const refuse = (listenOn: string, path: string | undefined, what: 'focus' | 'read') => {
     if (refused.size === FOCUS_CALLS_MAX) refused.delete(refused.keys().next().value!)
     refused.set(listenOn, path === undefined ? null : deps.socketId(path))
-    deps.log('[device] kitty · focus refused')
+    deps.log(`[device] kitty · ${what} refused`)
+  }
+  /** Whether a socket at [path] is refused still: a new socket there is a new kitty, asked again. */
+  const refusing = (listenOn: string, path: string): boolean => {
+    if (!refused.has(listenOn)) return false
+    if (deps.socketId(path) === refused.get(listenOn)) return true
+    refused.delete(listenOn)
+    return false
   }
   // `get-colors`, as its output is kitty's colour table, discarded: `ls` holds the windows' environment (#4227). Only
   // its exit code and, on exit 1, whether kitty found no such window are read. `state:focused` is each kitty's focused
@@ -157,7 +252,7 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
     const { code, stderr } = await deps.run(file, ['@', '--to', socket.listenOn, 'get-colors', '--match', expr], left)
     if (code === 0) return 'match'
     if (code === 1 && stderr?.startsWith(NO_MATCH)) return 'none'
-    refuse(socket.listenOn, socket.path)
+    refuse(socket.listenOn, socket.path, 'focus')
     return 'failed'
   }
   /** The first of [ids] asked alone that is the socket's kitty's focused window, in order; null when none is. */
@@ -208,10 +303,49 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
       return place.ptyOwner === 'kitty' ? { adapter: 'kitty', id: windowId } : { adapter: 'kitty', id: `${HELD}${windowId}`, held: true }
     },
     // Whether kitty is found is asked at the verb, and a tap that finds none brings its app forward.
-    canFocus: (pane) => windowOf(pane) !== undefined,
+    canFocus: (pane) => matchOf(pane) !== undefined,
     async focus(pane) {
-      const at = windowOf(pane)
-      return !!at && ours(deps, at.path) && await remote(deps, at.listenOn, ['focus-window', '--match', `id:${at.id}`])
+      const at = matchOf(pane)
+      return !!at && ours(deps, at.path) && await remote(deps, at.listenOn, ['focus-window', '--match', at.match])
+    },
+    // Only a window found by its own process is read: a window a hook named is a listed agent's, which is never read
+    // (#5624). `get-text`'s default extent is the screen, and `--ansi` keeps the colours the screen readers read. A
+    // refused or timed-out read marks its socket as a focus read does, so the look's back-off asks a kitty in password
+    // mode once a kitty start; no window for the pid is kitty's answer, not a refusal.
+    async readScreen(pane, bounds) {
+      const at = byProcess(pane)
+      const file = at && !refusing(at.listenOn, at.path) && ours(deps, at.path) ? await kittenOf(deps) : undefined
+      if (!at || file === undefined) return null
+      const { code, stdout, stderr } = await deps.run(file, ['@', '--to', at.listenOn, 'get-text', '--match', at.match, '--ansi'], bounds.timeoutMs)
+      if (code === 0) return cutScreen(stdout, bounds)
+      if (code !== 1 || !stderr?.startsWith(NO_MATCH)) refuse(at.listenOn, at.path, 'read')
+      return null
+    },
+    async dialogPanes(found) {
+      // The windows of one kitty share its socket. A maker's paths come from its sockets, not a hook: each is held to the
+      // form a hook's socket is, then to this account.
+      const listening = deps.listening ?? machine()
+      const sockets = new Map<number, string | undefined>()
+      // Its socket; null past KITTYS_ASKED_MAX kittys this call.
+      const listenedAt = async (maker: number): Promise<string | undefined | null> => {
+        if (!sockets.has(maker)) {
+          if (sockets.size === KITTYS_ASKED_MAX) return null
+          const paths = await listening(maker)
+          sockets.set(maker, paths?.find((path) => PATH_SOCKET.test(`unix:${path}`) && ours(deps, path)))
+        }
+        return sockets.get(maker)
+      }
+      const panes = new Map<number, Pane | DialogMiss>()
+      for (const { pid, window, makers } of found) {
+        // A maker not asked stops the walk: a kitty above it would be taken before the maker's own socket.
+        let path: string | undefined | null
+        for (const maker of makers) {
+          path = await listenedAt(maker)
+          if (path !== undefined) break
+        }
+        panes.set(pid, path === null ? 'not read' : path === undefined ? 'no socket' : { adapter: 'kitty', id: `pid:${window}@unix:${path}` })
+      }
+      return panes
     },
     canType: (pane) => typable(pane) !== undefined,
     async type(pane, text, _engine, atPrompt, session) {

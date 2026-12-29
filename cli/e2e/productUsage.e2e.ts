@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, onTestFailed } from 'vitest'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
+import { acrossDays } from './harness/dialUsageDays.js'
 import { FakeBackend } from './harness/fakeBackend.js'
 
 let daemon: IsolatedDaemon | undefined, backend: FakeBackend | undefined, client: LocalClient | undefined
@@ -56,7 +57,14 @@ it('reports only local counters from a real turn, and the account switch stops t
   expect(backend.productUsage.reports).toContainEqual(appReport)
   await turn()
   await until('a reduced completed turn report', () => backend!.productUsage!.reports.some(r => ((r.counters as Record<string, number>).turns_ended ?? 0) > 0) || null, 75000)
-  const sum = (metric: string) => backend!.productUsage!.reports.reduce((n, r) => n + ((r.counters as Record<string, number>)[metric] ?? 0), 0)
+  const byDay: Record<string, Record<string, number>> = {}
+  for (const r of backend.productUsage.reports) for (const [metric, value] of Object.entries(r.counters as Record<string, number>)) {
+    const day = byDay[r.day as string] ??= {}
+    day[metric] = (day[metric] ?? 0) + value
+  }
+  // Set once a day (gateway/productUsage.ts add, gateway/productHealth.ts work): a run across midnight has each twice.
+  const counts = acrossDays(byDay, new Set(['measurement_v2_installation_days', 'health_cli_interactive_work_days']))
+  const sum = (metric: string) => counts[metric] ?? 0
   expect(sum('search_requests')).toBe(1)
   expect(sum('search_first_installations')).toBe(1)
   expect(sum('measurement_v2_installation_days')).toBe(1)

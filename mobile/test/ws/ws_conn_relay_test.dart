@@ -304,6 +304,23 @@ void main() {
   });
 
   group('frames from the machine', () {
+    test('a sealed frame moves both heard times; a relay frame of its own moves neither', () async {
+      final (conn, link) = await connected();
+      final heard = conn.lastHeardFromMachineAt;
+      final heardOverRelay = conn.lastHeardOverRelayAt;
+      link.send({
+        'type': 'node_status',
+        'payload': {'online': true},
+      });
+      expect(await eventually(() => events.isNotEmpty), isTrue);
+      expect(conn.lastHeardFromMachineAt, heard);
+      expect(conn.lastHeardOverRelayAt, heardOverRelay);
+      link.send(link.machine!.target('agent_synced', {'id': 'a'}));
+      expect(await eventually(() => events.length >= 2), isTrue);
+      expect(conn.lastHeardOverRelayAt, isNotNull);
+      expect(conn.lastHeardOverRelayAt, conn.lastHeardFromMachineAt);
+    });
+
     test('a sealed event opens once; a replay of it is dropped', () async {
       final (_, link) = await connected();
       final frame = link.machine!.target('agent_synced', {'id': 'a'});
@@ -372,6 +389,39 @@ void main() {
         );
       },
     );
+
+    test('the oldest request still waiting says since when, until each has its '
+        'answer', () async {
+      final (conn, link) = await connected();
+      expect(conn.waitingSince, isNull);
+      final arrived = {
+        'agent_restart': Completer<void>(),
+        'agents_list': Completer<void>(),
+      };
+      relay.onFrame = (_, frame) => arrived[frame['type']]?.complete();
+      final start = DateTime.now();
+      final restarted = conn.request('agent_restart');
+      final between = DateTime.now();
+      final listed = conn.request('agents_list');
+      expect(conn.waitingSince!.isBefore(start), isFalse);
+      expect(conn.waitingSince!.isAfter(between), isFalse);
+
+      Future<void> answer(String type, Future<Object?> reply) async {
+        await arrived[type]!.future;
+        final asked = link.opened(type).single;
+        link.send(
+          link.machine!.target('${type}_result', {
+            'requestId': asked['requestId'],
+          }),
+        );
+        await reply;
+      }
+
+      await answer('agent_restart', restarted);
+      expect(conn.waitingSince!.isBefore(between), isFalse);
+      await answer('agents_list', listed);
+      expect(conn.waitingSince, isNull);
+    });
 
     test('a request nobody answers times out', () async {
       final (conn, _) = await connected();

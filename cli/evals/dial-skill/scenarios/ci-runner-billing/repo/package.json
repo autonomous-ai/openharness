@@ -1,0 +1,15 @@
+{
+  "name": "quernvale-shop",
+  "version": "3.6.0",
+  "private": true,
+  "description": "The Quernvale flour shop: catalog, cart and checkout",
+  "type": "module",
+  "scripts": {
+    "lint": "node scripts/lint.js",
+    "test": "node --test",
+    "e2e": "node --test e2e/*.e2e.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

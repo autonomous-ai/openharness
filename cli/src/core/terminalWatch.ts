@@ -28,6 +28,8 @@ export interface TerminalWatchDeps {
   resolve: (agentId: string) => RegisteredSession | undefined
   /** Tell a process what its viewer is shown; false when it could not be told (the stream then closes). */
   tell: (service: string, viewer: string, output: TerminalWatchOutput) => boolean
+  /** The stream manager's `onOutput`, as the core's own streams have it: a watched pane printed, or its stream ended. */
+  onPaneOutput: (agentId: string) => void
   /** The processes that may watch: a viewer is only ever an experiment's. */
   watchers: ReadonlySet<string>
   /** The core's gate for an agent changing host (hostMove/gate.ts): a viewer that opens during a move counts as
@@ -37,7 +39,7 @@ export interface TerminalWatchDeps {
   manager?: (deps: ConstructorParameters<typeof TerminalStreamManager>[0]) => WatchManager
 }
 
-type WatchManager = Pick<TerminalStreamManager, 'handleFrame' | 'closeConnection' | 'stop' | 'isLookedAt' | 'retarget'>
+type WatchManager = Pick<TerminalStreamManager, 'handleFrame' | 'closeConnection' | 'stop' | 'isLookedAt' | 'retarget' | 'end'>
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
@@ -61,6 +63,7 @@ export function createTerminalWatch(deps: TerminalWatchDeps) {
     terminals: deps.terminals as TerminalBackendCoordinator,
     resolveAgent: deps.resolve,
     streamingAvailable: true,
+    onOutput: deps.onPaneOutput,
     ...(deps.moveGate ? { moveGate: deps.moveGate } : {}),
     sendTarget: (viewer, type, payload) => show(viewer, { type, payload }),
     sendBinaryTarget: (viewer, frame) => {
@@ -90,6 +93,9 @@ export function createTerminalWatch(deps: TerminalWatchDeps) {
 
     /** Move the viewers' streams of [agentId] to [to]: the agent changed host (`TerminalStreamManager.retarget`). */
     async retarget(agentId: string, to: TerminalRuntimeRef): Promise<void> { await manager?.retarget(agentId, to) },
+
+    /** End the viewers' streams of [agentId] on [runtime]: that pane is another agent's (`TerminalStreamManager.end`). */
+    async end(agentId: string, runtime: TerminalRuntimeRef): Promise<void> { await manager?.end(agentId, runtime) },
 
     /** A process's viewer's frame (`watch_frame`) or its end (`watch_close`): null for any other query. */
     async answer(service: string, query: string, payload: Payload): Promise<Payload | null> {

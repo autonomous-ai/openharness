@@ -38,13 +38,22 @@ def suite(path, number=0, behavior="pass"):
 
 
 def main():
-    if "--version" in sys.argv:
-        print('{"frameworkVersion":"fixture"}')
-        return 0
     root = Path.cwd().parent
     state = root / ".harness"
+    if "--version" in sys.argv:
+        # A slow version check after a test run (a loaded machine, #5276); the one
+        # before any run stays fast.
+        calls, delay = state / "calls.jsonl", state / "version-delay"
+        if delay.exists() and calls.exists() and calls.stat().st_size:
+            time.sleep(float(delay.read_text()))
+        print('{"frameworkVersion":"fixture"}')
+        return 0
     scenario = (state / "scenario").read_text()
     calls = state / "calls.jsonl"
+    # A slow start (a loaded machine) before the fake records its call (#5276).
+    delay = state / "delay"
+    if delay.exists():
+        time.sleep(float(delay.read_text()))
     prior = calls.read_text().splitlines() if calls.exists() else []
     with calls.open("a") as stream:
         stream.write(json.dumps(sys.argv[1:]) + "\n")

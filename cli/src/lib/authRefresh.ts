@@ -12,6 +12,7 @@ import {
   RETRY_LONGEST_MS, withLock, writeAuthSession, type AuthSession, type SignedOutMark, type TokenOptions,
 } from './authSession.js'
 import { computerName } from './computerName.js'
+import { errorKind } from './log.js'
 
 type RefreshResult = { token: string; refreshToken?: string; expiresIn?: number }
 
@@ -51,6 +52,17 @@ function unavailableMessage(said?: string): string {
     + 'like here — if it keeps happening, run `harness login` to sign in again.'
 }
 
+/** An `UNAVAILABLE` failure and why, in `errorKind`'s words or as `HTTP_503`. Never the error it came from: a command that
+ *  fails prints its error whole (lib/commandFailure.ts), and that one names the host or quotes the server. */
+const unavailable = (reason: string, said?: string): AuthSessionError & { reason: string } =>
+  Object.assign(new AuthSessionError(unavailableMessage(said), 'UNAVAILABLE'), { reason })
+
+/** Why a renewal failed, for a log line: the reason it carries, or the failure's own kind. */
+export function renewalReason(error: unknown): string {
+  const reason = error instanceof AuthSessionError ? (error as { reason?: unknown }).reason : undefined
+  return typeof reason === 'string' ? reason : errorKind(error)
+}
+
 async function refreshRequest(baseUrl: string, current: AuthSession, timeoutMs = REFRESH_TIMEOUT_MS): Promise<RefreshResult> {
   if (!current.refreshToken) throw new AuthSessionError('No SSO refresh token. Run `harness login`.', 'MISSING')
   let response: Response
@@ -66,10 +78,11 @@ async function refreshRequest(baseUrl: string, current: AuthSession, timeoutMs =
       }),
       signal: AbortSignal.timeout(timeoutMs),
     })
-  } catch {
-    throw new AuthSessionError(unavailableMessage(), 'UNAVAILABLE')
+  } catch (error) {
+    throw unavailable(errorKind(error))
   }
-  const body = await response.json().catch(() => ({})) as {
+  let unread: string | undefined
+  const body = await response.json().catch((error: unknown) => { unread = errorKind(error); return {} }) as {
     success?: boolean; data?: { token?: unknown; refreshToken?: unknown; expiresIn?: unknown }; error?: { code?: unknown; message?: unknown }
   }
   if (response.status === 401 || body.error?.code === 'REFRESH_TOKEN_INVALID') {
@@ -80,9 +93,10 @@ async function refreshRequest(baseUrl: string, current: AuthSession, timeoutMs =
       + 'for 7 days. Run `harness login`.', 'SIGN_IN_AGAIN')
   }
   if (!response.ok || body.success === false || typeof body.data?.token !== 'string' || !body.data.token) {
-    throw new AuthSessionError(
-      unavailableMessage(typeof body.error?.message === 'string' && body.error.message ? body.error.message : undefined),
-      'UNAVAILABLE',
+    // A refusal is told by its status, whatever its body; a success by why its body could not be read.
+    throw unavailable(
+      response.ok && unread ? unread : `HTTP_${response.status}`,
+      typeof body.error?.message === 'string' && body.error.message ? body.error.message : undefined,
     )
   }
   return {

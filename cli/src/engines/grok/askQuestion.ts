@@ -1,9 +1,6 @@
 import type { PaneView, QuestionRow, QuestionView } from '../../lib/askQuestion.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
-
-function stripAnsi(value: string): string {
-  return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
-}
+import { stripAnsi } from '../kit/pane.js'
 
 /**
  * Parse Grok 1.0.0's live questionnaire.

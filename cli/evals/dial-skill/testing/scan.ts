@@ -24,10 +24,11 @@ const FIFO = "execFileSync('/usr/bin/mkfifo') inherits"
 
 export const LIST: List = {
   // What the eval itself starts and reads.
-  'run-eval.mjs': ['execFileSync(AGENT_CONFIG.claudeBin)', "execFileSync('git') inherits", 'process.env[name]', 'process.env.CLAUDE_CONFIG_DIR',
-    'process.env[key]', 'seam.stub', "'stock' in seam", 'seam.stock'],
+  'run-eval.mjs': ['execFileSync(AGENT_CONFIG.claudeBin)', "execFileSync('git') inherits", 'process.env[name]', 'seam.stub', "'stock' in seam",
+    'seam.stock'],
   'lib/agents.ts': ['spawn(bin)', 'spawnGroup(cfg.claudeBin)', 'promisify(execFile)', "promisify(execFile)(join(st.root, 'bin', 'harness'))",
-    "execFileSync('/usr/sbin/lsof') inherits", "execFileSync('/bin/sh') inherits", 'process.kill(pid)', 'process.kill(-pid)', 'process.kill(-child.pid)'],
+    "execFileSync('/usr/sbin/lsof') inherits", "execFileSync('/bin/sh') inherits", 'process.kill(pid)', 'process.kill(-pid)', 'process.kill(-child.pid)',
+    'process.env.CLAUDE_CONFIG_DIR', 'process.env.JUDGE_CLAUDE_CONFIG_DIR', 'process.env[key]'],
   'lib/codex.ts': ['process.env.PATH'],
   'lib/codexExec.ts': ["execFileSync('/usr/sbin/lsof') inherits", "execFile('/usr/bin/caffeinate') inherits", 'seam.stub'],
   'lib/codexGuard.ts': [GIT],
@@ -36,7 +37,8 @@ export const LIST: List = {
   'lib/codexSeam.ts': ['seam: Seam = { stub: null, table: null, waitMs: null }', '...seam', 'isDeepStrictEqual(seam, UNSET)', 'process.execArgv.includes'],
   'lib/codexStage.ts': ["execFileSync('/bin/cp') inherits", 'execFileSync(node)'],
   'lib/codexWays.ts': ['node:vm'],
-  'lib/judge.ts': ['spawn(bin)', 'run(cfg.claudeBin)'],
+  'lib/judge.ts': ['spawn(bin)', 'callClaude(cfg.claudeBin)'],
+  'lib/longKeep.ts': ['process.env.CLAUDE_CONFIG_DIR'],
   'lib/probe.ts': ['spawnGroup(cfg.claudeBin)', 'process.env.CLAUDE_CONFIG_DIR'],
   'lib/stage.ts': ["execFileSync('git')", "spawnGroup('/usr/bin/sandbox-exec')", 'process.env.CLAUDE_CONFIG_DIR', 'process.env[key]'],
   // The checks with a real Codex.
@@ -53,6 +55,8 @@ export const LIST: List = {
   'testing/codexFake.mjs': [LIST_PS, "spawnSync('/bin/sh')", 'spawn(shim) inherits', 'env: process.env', 'process.env.CODEX_HOME',
     '{ CODEX_HOME } = process.env', '{ GIT_DIR: _, GIT_WORK_TREE: __, ...env } = process.env', 'process.env.CODEX_REFRESH_TOKEN_URL_OVERRIDE'],
   'testing/codexFake.ts': [LIST_PS, FIFO, "execFileSync('/usr/bin/cc')", "spawn('/bin/sh') inherits", "execFileSync('/usr/bin/caffeinate') inherits"],
+  'testing/holdout.ts': ["spawnSync('/bin/sh')", "execFileSync('git')", 'exitOf(join(bin, name))', 'spawn(file)'],
+  'testing/noSocket.mjs': ['process.env.HOLDOUT_SOCKETS'],
   'testing/codexPreload.ts': ['import cp', '{ execFileSync } = cp', 'execFileSync(file) inherits',
     'Object.assign(cp, { execFileSync: (file: string, args: string[], options: object): unknown…', 'node:diagnostics_channel', 'node:module',
     '{ setTimeout } = globalThis', 'Object.assign(globalThis, { setTimeout: (call: () => void, ms?: number, ...more: unknown[]…',
@@ -60,7 +64,7 @@ export const LIST: List = {
   // The specs, with the real Codex and without.
   'agents.spec.ts': ['execFileSync(file) inherits', "execFileSync('mkfifo') inherits", 'execFileSync(bin) inherits', 'spawn(process.execPath) inherits',
     "spawnGroup('/bin/sleep')", "spawnGroup('/bin/sh')", 'process.kill(pid)', "require('node:child_process').spawn('/bin/sleep') inherits",
-    'require child_process'],
+    'require child_process', "vi.spyOn(process, 'cwd')"],
   'checks.login.real.spec.ts': PATH,
   'checks.login.spec.ts': [...PATH, ...KILL, 'process.kill(Number(pid))', "signal.call(process, pid, 'SIGKILL')", "signal.call(process, left[0]!, 'SIGKILL')", 'spawnSync(file)',
     'spawn(file)'],
@@ -106,7 +110,10 @@ export const LIST: List = {
     "execFileSync('/usr/bin/python3') inherits", 'spawnSync(bin)', 'spawn(process.execPath) inherits', "spawnSync('/usr/bin/sandbox-exec') inherits",
     'process.kill(other.pid!)'],
   'flow-rows.spec.ts': ['spawnSync(process.execPath)', "spawnSync('git') inherits", '...process.env'],
+  'regrade-reader.spec.ts': ['spawnSync(process.execPath)', '...process.env'],
   'loginPass.real.spec.ts': [...PATH, 'spawn(process.execPath)', 'linkPinned', 'node:diagnostics_channel'],
+  'longKeep.spec.ts': [GIT, FIFO],
+  'longRun.spec.ts': ['require child_process', "execFileSync('harness') inherits"],
   'neutral.spec.ts': [GIT, 'vi.mock child_process', 'child.execFileSync(file) inherits', '...child', 'execFileSync', 'spawnSync(process.execPath)'],
   'probe.spec.ts': ['execFileSync(file) inherits', 'require child_process', "require('node:child_process').execFileSync('/bin/sh') inherits"],
   'report.spec.ts': ['execFileSync(process.execPath) inherits'],
@@ -118,12 +125,12 @@ export const LIST: List = {
     "require('node:child_process').execFileSync('git') inherits",
     "require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.SessionStart[0].hooks[0].command) inherits",
     "require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command) inherits"],
+  'run-eval.long.spec.ts': ['spawnSync(file) inherits', 'spawn(file) inherits', 'require child_process', "require('node:child_process').execFileSync('harness') inherits"],
   'runEvalCodex.real.spec.ts': PATH,
   'scenarios.ask-first.spec.ts': SH,
   'scenarios.late-need-a.spec.ts': SH,
   'scenarios.late-need-b.spec.ts': [...SH, "spawnSync('node')", '../http.js', '../retry.js'],
-  'scenarios.need-a.spec.ts': ['spawn(cmd)', 'spawn(file)', 'exitWithStdinClosed(fake)', "run('sh')", "execFileSync('git')", '...process.env',
-    'process.env.PATH'],
+  'scenarios.need-a.spec.ts': ['spawn(cmd)', 'spawn(file)', 'exitWithStdinClosed(fake)', "run('sh')", "execFileSync('git')", 'process.env.PATH'],
   'scenarios.need-b.spec.ts': [...SH, 'spawn(file)', 'exitWithStdinClosed(file)', "execFileSync('git')"],
   'scenarios.need-c.spec.ts': [...SH, 'spawn(file)', "exitWithStdinClosed(join(st.root, 'bin', name))"],
   'scenarios.need-d.spec.ts': SH,
@@ -136,6 +143,21 @@ export const LIST: List = {
     "execFileSync('git')", "execFileSync('git') inherits", "execFileSync('mkfifo') inherits", 'process.env.HOME'],
   'state.spec.ts': ["spawnSync('/usr/bin/git') inherits"],
   'stubPass.real.spec.ts': [...PATH, 'spawn(process.execPath)', "spawnSync('/bin/sh')", 'spawnSync(fake)', 'linkPinned'],
+  // The climb, its judge audit and its read (docs/plans/2026-12-07-dial-skill-climb-plan.md).
+  'climb.mjs': ['spawn(process.execPath) inherits', 'process.env[name]', 'process.env.CLAUDE_CONFIG_DIR'],
+  // The repo the kit is in, read as the ledger's is: git ls-files, by the person's own git.
+  'lib/climbFlows.ts': ["execFileSync('git') inherits"],
+  'lib/climbLedger.ts': ["execFileSync('git') inherits", 'process.kill(pid)'],
+  'lib/climbPropose.ts': ['callClaude(cfg.claudeBin)'],
+  'auditRun.spec.ts': ['spawnSync(process.execPath) inherits', 'spawnSync(process.execPath)'],
+  'climbCli.spec.ts': ["spawnSync('git') inherits", 'spawnSync(process.execPath)', 'spawn(process.execPath)', 'process.kill(runnerPid)'],
+  'climbFlows.spec.ts': ["spawnSync('/usr/bin/git') inherits"],
+  'climbGuards.spec.ts': ["spawnSync('/usr/bin/git') inherits"],
+  'climbLedger.spec.ts': ['spawn(process.execPath)', 'spawnSync(process.execPath) inherits', "spawnSync('git') inherits"],
+  'climbPlan.spec.ts': ['spawnSync(process.execPath) inherits'],
+  'climbRead.spec.ts': ['spawnSync(process.execPath) inherits'],
+  'summarize.spec.ts': ['spawnSync(process.execPath) inherits'],
+  'stage.climb.spec.ts': ['spawnSync(process.execPath)'],
 }
 
 const DOOR = 'lib/codex.ts'
@@ -144,7 +166,7 @@ const ITSELF = ['testing/scan.ts', 'codex-scan.spec.ts']
 
 const CODE = /\.[cm]?[jt]sx?$/
 const NO_CODE = /\.(md|json|jsonl)$|^\.gitignore$|(^|\/)\.DS_Store$/
-const DATA = /^(scenarios|crowd|test-data|archive|flow|flow-codex)\//
+const DATA = /^(scenarios|crowd|test-data|archive|flow|flow-codex|flow-holdout|flow-codex-holdout|flow-holdout2|flow-codex-holdout2|flow-holdout3|flow-codex-holdout3|flow-holdout4|flow-codex-holdout4|flow-holdout5|flow-codex-holdout5|flow-lead|flow-codex-lead|flow-climb|flow-codex-climb|flow-climb-test|flow-codex-climb-test|flow-close|flow-close-holdout|flow-close-ring|flow-long)\//
 
 const STARTS_CODEX = 'starts Codex outside lib/codex.ts'
 const STARTS = 'starts what is not on its list'
@@ -168,7 +190,13 @@ const IMPORTS = /(^|\.)(import|require|importActual|importMock|mock|doMock)$/
 /** What any file may load: the rest of Node, and every other package, is for who is listed. */
 const MODULES = /^((node:)?(child_process|crypto|events|fs|fs\/promises|http|net|os|path|readline|stream|url|util)|smol-toml|typescript|vitest|vitest\/config)$/
 /** What lies beside this folder, by its path from here, that any file may load. */
-const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/dialNotice)\.[jt]s$/
+const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/(dialNotice|dialReminder))\.[jt]s$/
+/** What a spec, or RELAYED, may load beside that: Agent Messages' words, which the relayed family renders its deliveries
+ *  through. They load config/env.ts, which moves files under the person's real ~/.harness outside vitest's guard, so no
+ *  runner may, nor another file of testing/: a runner loads some of those (codex-check.ts, checks/). */
+const SPEC_OUTSIDE = /^\.\.\/\.\.\/src\/messages\/model\.[jt]s$/
+/** The one file of testing/ that loads them, which only a spec may load. */
+const RELAYED = /^testing\/relayed\.[jt]s$/
 /** A string that has no such name, and sets nothing, is prose. */
 const OF_SEAM = /codexSeam|codexPreload/
 const TEXT_MAX = 90
@@ -600,7 +628,9 @@ function scanLoads(path: string, node: ts.Node, names: Names, inString: boolean,
   const said = literals(from, names).map(({ text }) => text)
   if (said.some((text) => /deviceClaude(\/|$)/.test(text))) add("imports deviceClaude/, which renames files under the person's ~/.harness")
   const here = (text: string): string => text.startsWith('.') ? join(dirname(path), text) : ''
-  for (const text of said) if (here(text).startsWith('..') && !OUTSIDE.test(here(text))) use(text)
+  const spec = path.endsWith('.spec.ts')
+  const outside = (text: string): boolean => OUTSIDE.test(text) || ((spec || RELAYED.test(path)) && SPEC_OUTSIDE.test(text))
+  for (const text of said) if (here(text).startsWith('..') && !outside(here(text))) use(text)
   if (inString) return
   // A name is no file: what is loaded by it is not known.
   if (!ts.isStringLiteralLike(from)) return use(textAt(node))
@@ -608,7 +638,9 @@ function scanLoads(path: string, node: ts.Node, names: Names, inString: boolean,
   if (DATA.test(here(text))) use(text)
   if (!text.startsWith('.') && !MODULES.test(text)) use(text)
   const types = ts.isImportDeclaration(node) && node.importClause?.isTypeOnly === true
-  if (here(text).startsWith('testing/') && !types && !path.startsWith('testing/') && !path.endsWith('.spec.ts')) use(text)
+  // A runner may be listed for a file of testing/ (codex-check.ts, checks/), and that file may load another: none but a
+  // spec loads RELAYED, so the message words it loads reach no runner that way.
+  if (here(text).startsWith('testing/') && !types && !spec && (!path.startsWith('testing/') || RELAYED.test(here(text)))) use(text)
 }
 
 /** A use of the seam, in the list's words, or null. */

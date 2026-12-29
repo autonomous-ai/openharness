@@ -36,7 +36,7 @@ const _row = Key('device-app-row');
 const _rowAction = Key('device-app-row-action');
 const _rowFailure = Key('device-app-row-failure');
 const _sentence =
-    'Your dial follows apps and terminal tabs with the Harness menu-bar app.';
+    'Your dial follows apps and terminal tabs with Harness Device.';
 
 final _mac = TargetPlatformVariant.only(TargetPlatform.macOS);
 final _everyOS = TargetPlatformVariant({
@@ -56,25 +56,29 @@ String _osVersion() => switch (defaultTargetPlatform) {
 DeviceAppFixture _supportedFixture() =>
     DeviceAppFixture(supported: deviceAppSupported(osVersion: _osVersion()));
 
-/// The band's sentence and the row's title in this OS's words: off macOS a tray, not a menu bar, and no terminal tab
+/// The band's sentence and the row's detail in this OS's words: off macOS a tray, not a menu bar, and no terminal tab
 /// followed.
 void _expectOwnWords(WidgetTester tester) {
   final mac = defaultTargetPlatform == TargetPlatform.macOS;
   expect(
     _bandText(tester),
-    mac ? _sentence : 'Your dial follows apps with the Harness tray app.',
+    mac ? _sentence : 'Your dial follows apps with Harness Device.',
   );
   expect(
     find.descendant(
       of: find.byKey(_row),
-      matching: find.text(mac ? 'Menu-bar app' : 'Tray app'),
+      matching: find.text(
+        mac
+            ? 'In the menu bar. Follows the app and terminal tab in front.'
+            : 'In the tray. Follows the app in front.',
+      ),
     ),
     findsOneWidget,
   );
   if (!mac) {
     expect(
       find.textContaining(
-        RegExp('menu-bar|terminal tab', caseSensitive: false),
+        RegExp('menu[- ]bar|terminal tab', caseSensitive: false),
       ),
       findsNothing,
     );
@@ -471,7 +475,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(_row),
-        matching: find.text('Menu-bar app'),
+        matching: find.text('Harness Device'),
       ),
       findsOneWidget,
     );

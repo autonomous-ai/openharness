@@ -22,7 +22,7 @@ export interface HermesTerminalDeps {
   platform: NodeJS.Platform
   defaultHome: string
   registry: Pick<typeof registry, 'byAgent'>
-  paneInfo: (runtime: TerminalRuntimeRef) => Promise<TerminalPaneInfo | null>
+  paneInfo: (agentId: string, runtime: TerminalRuntimeRef) => Promise<TerminalPaneInfo | null>
   names: (terminal: Terminal) => string[]
   stamp: (home: string, names: readonly string[]) => Promise<string>
   read: (home: string, names: readonly string[], sinceMs: number) => Promise<TerminalRecordRead>
@@ -91,7 +91,7 @@ export function createHermesTerminal(deps: HermesTerminalDeps) {
     let names = run.names
     if (!names) {
       const runtime = observed.runtimes.find(one => terminalRouteKey(one) === observed.primaryRuntimeKey) ?? observed.runtimes[0]
-      const tty = (await deps.paneInfo(runtime))?.tty || null
+      const tty = (await deps.paneInfo(agent.agentId, runtime))?.tty || null
       names = deps.names({ tty, tmuxPane: runtime.backend === 'tmux' ? runtime.paneId : null })
       // Hermes names its terminal by its tty first: one not named now is asked for again on the next pass.
       if (tty) run.names = names

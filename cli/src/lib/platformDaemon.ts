@@ -17,7 +17,6 @@
  * there every start and stop of its daemon goes through that unit (osDaemonUnit).
  */
 import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { env } from '../config/env.js'
 import { readStatusFile } from '../harnessd/master.js'
@@ -30,6 +29,7 @@ import { withoutHarnessdEnv } from './harnessdEnv.js'
 import { managedNodePath } from './nodeRuntime.js'
 import { currentCli, harnessLaunchPath } from './windows/installLayout.js'
 import { launchDetached, type LaunchOutcome } from './windows/launcher.js'
+import { accountHome } from './accountHome.js'
 
 /**
  * The CLI's own settings that decide which daemon this is, carried into the definition when they are
@@ -96,7 +96,7 @@ export function platformDaemonDeps(overrides: Partial<PlatformDaemonDeps> = {}):
   const os = platform === 'systemd' && osDaemonUnit(process.platform, process.env)
   return {
     // The data folder: on Windows the task's definition and a stop are written there (harnessd/platform.ts).
-    service: platform ? new PlatformService(platform, defaultPlatformDeps({ dataDir: env.ADAPTER_DATA_DIR }), os) : null,
+    service: platform ? new PlatformService(platform, defaultPlatformDeps({ dataDir: env.ADAPTER_DATA_DIR, home: accountHome() }), os) : null,
     logFile: DAEMON_LOG_FILE,
     readPid,
     isAlive,
@@ -129,7 +129,7 @@ export function serviceDefinition(options: {
     nodePath: options.nodePath ?? managedNodePath(),
     scriptPath: options.scriptPath ?? (windows ? currentCli(root)?.cliJs : undefined) ?? join(env.ADAPTER_CLI_DIR, 'cli.js'),
     logFile: options.logFile,
-    home: options.home ?? homedir(),
+    home: options.home ?? accountHome(),
     env: carried,
     ...(windows ? { launcherPath: options.launcherPath ?? harnessLaunchPath(root) } : {}),
   }

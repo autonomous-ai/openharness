@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { describe, it, expect } from 'vitest'
 import {
   lastTurnTextFromRawLines,
@@ -238,6 +239,90 @@ describe('turn close on terminal stop reasons', () => {
   })
 })
 
+// Real Claude Code 2.1.353 (2026-12-21): a background command ended while its agent rested, and Claude Code answered its
+// notice with a turn of its own, prompt hook and Stop hook too. Read as no turn, the agent sat "at work" to a switch
+// asked for it, which waited for a turn's end that had passed (#5849).
+describe('a turn Claude Code starts itself, at a task\'s end', () => {
+  const SUMMARY = 'Background command "receipt" completed (exit code 0)'
+  const notice = (uuid: string) => line({
+    type: 'user', uuid, origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>\n'
+      + `<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>${SUMMARY}</summary>\n</task-notification>` },
+  })
+  const answer = (uuid: string) => line({ type: 'assistant', uuid, message: { role: 'assistant', content: [{ type: 'text', text: 'it passed' }], stop_reason: 'end_turn' } })
+  const finished = { type: 'subagent_finished', payload: { id: 'toolu_1', status: 'completed', summary: SUMMARY } }
+
+  it('is a turn when it rests: it starts with its answer and ends with it', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'run it in the background'), state)
+    lineToEvents(answer('a1'), state)
+    expect(state.turnOpen).toBe(false)
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    // Its answer shows it is a turn: the turn starts there, told by the notice's summary, and ends with it.
+    expect(lineToEvents(answer('a2'), state)).toEqual([{ type: 'turn_started', payload: { userMessage: SUMMARY } },
+      { type: 'text_delta', payload: { content: 'it passed' } }, { type: 'turn_ended', payload: {} }])
+    expect(state.turnOpen).toBe(false)
+  })
+
+  it('is no turn until its answer comes: one never answered leaves the agent at rest (#5851 core review)', () => {
+    const state = newTurnState()
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(state.turnOpen).toBe(false)
+    // The person types next, as Claude Code (an older one, or stopped) never answered it: that is the turn, with its words.
+    expect(lineToEvents(userPrompt('u2', 'go on'), state)).toEqual([{ type: 'turn_started', payload: { userMessage: 'go on' } }])
+    expect(lineToEvents(answer('a2'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }, { type: 'turn_ended', payload: {} }])
+  })
+
+  it('during a turn starts none and ends none', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'run it in the background'), state)
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(state.turnOpen).toBe(true)
+  })
+
+  // A lead's turn stays open while its subagents run, to its wrap-up after the last (engines/kit/stopHook.ts): that
+  // wrap-up is the lead's turn, and read as a turn of its own the lead ended twice (e2e/hookWait.e2e.ts, main at 3da994a780).
+  it('of a subagent is none: its answer is its lead\'s wrap-up', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'count in the background'), state)
+    lineToEvents(asstToolUse('a1', 'toolu_1', 'Agent'), state)
+    lineToEvents(userToolResult('r1', 'toolu_1'), state)
+    lineToEvents(answer('a2'), state)
+    expect(state.turnOpen).toBe(false)
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(lineToEvents(answer('a3'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }])
+    expect(state.turnOpen).toBe(false)
+  })
+
+  // One in the background outlives an Esc, and wakes its lead at its end (Claude Code 2.1.358): the lead's turn is over, so
+  // nothing holds it open for that answer (#6121).
+  it('of a subagent that ran on past an Esc is one, and in the next turn is that turn\'s', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'count in the background'), state)
+    lineToEvents(asstToolUse('a1', 'toolu_1', 'Agent'), state)
+    lineToEvents(userToolResult('r1', 'toolu_1'), state)
+    expect(lineToEvents(userPrompt('i1', '[Request interrupted by user]'), state)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(lineToEvents(answer('a2'), state)).toEqual([{ type: 'turn_started', payload: { userMessage: SUMMARY } },
+      { type: 'text_delta', payload: { content: 'it passed' } }, { type: 'turn_ended', payload: {} }])
+    // That turn had its own end: another's notice is its lead's wrap-up again.
+    expect(lineToEvents(notice('n2'), state)).toEqual([finished])
+    expect(lineToEvents(answer('a3'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }])
+  })
+
+  // Real 2.1.358: the API refused a lead's request while its subagent ran, and 24 s later that one's end woke it.
+  it('of a subagent that ran on past a failed turn is one, whether the turn or its wrap-up failed', () => {
+    for (const wrapUp of [[], [answer('a2'), notice('n0')]]) {
+      const state = newTurnState()
+      for (const each of [userPrompt('u1', 'count in the background'), asstToolUse('a1', 'toolu_1', 'Agent'), userToolResult('r1', 'toolu_1'), ...wrapUp]) lineToEvents(each, state)
+      lineToEvents(line({ type: 'assistant', uuid: 'e1', isApiErrorMessage: true,
+        message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 400' }], stop_reason: 'stop_sequence' } }), state)
+      expect(state.turnOpen).toBe(false)
+      expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+      expect(lineToEvents(answer('a3'), state)[0]).toEqual({ type: 'turn_started', payload: { userMessage: SUMMARY } })
+    }
+  })
+})
+
 describe('bash-mode lines are not turns', () => {
   it('a !command line opens no turn and leaves an open one untouched', () => {
     const state = newTurnState()
@@ -292,6 +377,25 @@ describe('slash-command prompts', () => {
     expect(state.turnOpen).toBe(false)
   })
 
+  it.each([
+    ['space around it', '<command-name> \n/goal\n </command-name>', '/goal'],
+    ['two: the first', '<command-name>/goal</command-name><command-name>/review</command-name>', '/goal'],
+    ['an opening tag with no end before it', '<command-name>/review <command-name>/goal</command-name>', '/goal'],
+    ['a closing tag before the opening one', '</command-name><command-name>/goal</command-name>', '/goal'],
+    ['another tag inside it: no name', '<command-name>/goal<b></command-name>', null],
+    ['an empty one: no name', '<command-name> </command-name>', null],
+  ])('the name of the command: %s', (_name, text, userMessage) => {
+    expect(lineToEvents(userPrompt('n1', text), newTurnState()))
+      .toEqual(userMessage === null ? [] : [{ type: 'turn_started', payload: { userMessage } }])
+  })
+
+  it('the name of the command answers for a long text', () => {
+    // Only vm can hold the test's own thread to a limit, a generous one: the case asks for an answer, not a speed.
+    const text = `<command-name>${' '.repeat(64_000)}x`
+    const events = runInNewContext('read()', { read: () => lineToEvents(userPrompt('n2', text), newTurnState()) }, { timeout: 5_000 })
+    expect(JSON.stringify(events) === JSON.stringify([{ type: 'turn_started', payload: { userMessage: text } }])).toBe(true)
+  }, 30_000)
+
   it('leads the recap with the command text', () => {
     expect(lastTurnTextFromRawLines([goalCmd, goalStdout, asstText('a1', 'done')])).toEqual({
       userMessage: '/goal ship the release',
@@ -322,11 +426,27 @@ describe('a message typed while Claude Code worked', () => {
       .toEqual(['run sleep 8, then say three', 'and then say four', 'blocks too'])
   })
 
-  it('still opens no live turn', () => {
+  it('is told live as the person\'s message, and opens no turn', () => {
     const state = newTurnState()
     lineToEvents(prompt, state)
-    expect(lineToEvents(queued('and then say four', 'human'), state)).toEqual([])
+    const { opened } = state
+    const told = [{ type: 'user_message', payload: { content: 'and then say four' } }]
+    expect(lineToEvents(queued('and then say four', 'human'), state)).toEqual(told)
+    // The same words typed twice are two messages.
+    expect(lineToEvents(queued('and then say four', 'human'), state)).toEqual(told)
     expect(state.turnOpen).toBe(true)
+    expect(state.opened).toBe(opened)
+  })
+
+  it('live too, it is only the person\'s own words', () => {
+    const state = newTurnState()
+    lineToEvents(prompt, state)
+    for (const other of [
+      queued('Goal set: ship it', 'auto-continuation'),
+      queued('a sub-agent hands back', 'task-notification', 'task-notification'),
+      queued('/model opus', 'human', 'bash'),
+      queued('   ', 'human'),
+    ]) expect(lineToEvents(other, state)).toEqual([])
   })
 })
 
@@ -428,5 +548,68 @@ describe('a Stop hook that blocks', () => {
     const contents = messagesToEvents([user('/goal every page loads under a second'), answer('made the home page fast'), feedback, goal(false), blocked('Stop', { blockingError: 'not yet' }), summary, answer('made the rest fast')])
       .filter((e) => e.type === 'user_message' || e.type === 'text_delta').map((e) => (e.payload as { content: string }).content)
     expect(contents).toEqual(['/goal every page loads under a second', 'made the home page fast', 'Continuing goal: every page loads under a second', 'made the rest fast'])
+  })
+})
+
+// A Stop hook that prints its additional context keeps the turn going too, and Claude Code shows the text as plain
+// "Stop hook says:" rather than a problem: the dial's second look prints this. Real 2.1.336 records in their real
+// order, with invented ids and text. Claude Code writes no isMeta feedback line and no hook_blocking_error for it.
+describe('a Stop hook\'s additional context', () => {
+  const REASON = 'Harness: if your question needs the person, ring their dial with harness device notify, then end your turn. If not, just end your turn.'
+  const common = { isSidechain: false, cwd: '/work/api', sessionId: '5b1e0c2a-4f3d-4e6b-9a7c-1d2e3f4a5b6c', version: '2.1.336' }
+  const prompt = line({ ...common, parentUuid: null, type: 'user', uuid: '0a1b2c3d-0000-4000-8000-000000000001', timestamp: '2026-12-04T09:05:10.000Z', message: { role: 'user', content: 'Export the orders table.' } })
+  const answer = (uuid: string, text: string) => line({
+    ...common, parentUuid: '0a1b2c3d-0000-4000-8000-000000000001', type: 'assistant', uuid, timestamp: '2026-12-04T09:05:18.000Z',
+    message: { id: `msg_${uuid.slice(-4)}`, type: 'message', role: 'assistant', model: 'claude-model', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null },
+  })
+  const success = (uuid: string, stdout: string) => line({
+    ...common, parentUuid: '0a1b2c3d-0000-4000-8000-000000000002', type: 'attachment', uuid, timestamp: '2026-12-04T09:05:19.300Z',
+    attachment: { type: 'hook_success', content: '', hookName: 'Stop', toolUseID: '7f3e2d1c-0000-4000-8000-000000000010', hookEvent: 'Stop', stdout, stderr: '', exitCode: 0 },
+  })
+  const context = (content: unknown, hookEvent = 'Stop') => line({
+    ...common, parentUuid: '0a1b2c3d-0000-4000-8000-000000000003', type: 'attachment', uuid: '0a1b2c3d-0000-4000-8000-000000000004', timestamp: '2026-12-04T09:05:19.366Z',
+    attachment: { type: 'hook_additional_context', content, hookName: hookEvent, toolUseID: '7f3e2d1c-0000-4000-8000-000000000010', hookEvent },
+  })
+  const summary = line({ ...common, type: 'system', subtype: 'stop_hook_summary', uuid: '0a1b2c3d-0000-4000-8000-000000000005', hookCount: 2, hookInfos: [], hookErrors: [], preventedContinuation: false, stopReason: '', hasOutput: true, level: 'suggestion' })
+  const duration = line({ ...common, type: 'system', subtype: 'turn_duration', uuid: '0a1b2c3d-0000-4000-8000-000000000009', durationMs: 14_000, messageCount: 6 })
+  const asked = answer('0a1b2c3d-0000-4000-8000-000000000002', 'Which database should the export use?')
+  const rang = answer('0a1b2c3d-0000-4000-8000-000000000006', 'I rang your dial about the database.')
+  const said = JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: REASON } })
+  const sequence = [prompt, asked, success('0a1b2c3d-0000-4000-8000-000000000003', said), context([REASON]), summary, rang, success('0a1b2c3d-0000-4000-8000-000000000007', ''), summary, duration]
+
+  it('opens the turn it continues, labelled with its first line, and closes it at the continuation\'s end', () => {
+    const state = newTurnState()
+    expect(sequence.map((record) => lineToEvents(record, state))).toEqual([
+      [{ type: 'turn_started', payload: { userMessage: 'Export the orders table.' } }],
+      [{ type: 'text_delta', payload: { content: 'Which database should the export use?' } }, { type: 'turn_ended', payload: {} }],
+      [],
+      [{ type: 'turn_started', payload: { userMessage: `Continuing: ${REASON}` } }],
+      [],
+      [{ type: 'text_delta', payload: { content: 'I rang your dial about the database.' } }, { type: 'turn_ended', payload: {} }],
+      [],
+      [],
+      [],
+    ])
+    expect(state.turnOpen).toBe(false)
+  })
+
+  it('labels it with the first string\'s first line, cut to 200, or Continuing for none', () => {
+    const label = (content: unknown) => (lineToEvents(context(content), newTurnState())[0]?.payload as { userMessage: string }).userMessage
+    expect(label(['  Run the tests first.\nThey are in test/.', 'more'])).toBe('Continuing: Run the tests first.')
+    expect(label(['x'.repeat(300)])).toBe(`Continuing: ${'x'.repeat(197)}...`)
+    expect(label([])).toBe('Continuing')
+    expect(label([''])).toBe('Continuing')
+    expect(label('not an array')).toBe('Continuing')
+  })
+
+  it('opens nothing for another hook\'s additional context', () => {
+    expect(lineToEvents(context(['The repo uses pnpm.'], 'SessionStart'), newTurnState())).toEqual([])
+    expect(lineToEvents(context(['Lint after each edit.'], 'UserPromptSubmit'), newTurnState())).toEqual([])
+  })
+
+  it('shows the continuation in the history once, where the live view started it', () => {
+    const contents = messagesToEvents(sequence)
+      .filter((e) => e.type === 'user_message' || e.type === 'text_delta').map((e) => (e.payload as { content: string }).content)
+    expect(contents).toEqual(['Export the orders table.', 'Which database should the export use?', `Continuing: ${REASON}`, 'I rang your dial about the database.'])
   })
 })

@@ -15,7 +15,12 @@ import { builtinSqlite } from '../sqliteBuiltin.js'
 
 const dirs: string[] = []
 const cleanups: Array<() => void> = []
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0)) cleanup()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   vi.useRealTimers()
@@ -207,6 +212,24 @@ describe('SessionSearchIndex', () => {
     // Older pages are read as they are: no pass for them.
     expect((await index.tail('s1', { beforeTurn: 0 }))!.rows).toEqual([])
     expect(await index.tail('unknown')).toBeNull()
+  })
+
+  it('answers with both of two messages alike in one turn, also when a pass stopped between them', async () => {
+    // The two messages as Claude Code 2.1.358 wrote them, one line each.
+    const [first, second] = readFileSync(new URL('../__fixtures__/claude-2.1.358-two-alike.jsonl', import.meta.url), 'utf8').split('\n')
+    const upToFirst = prompt('fix the dial scroll', 0) + answer('Reading ui.c.', 1) + first + '\n'
+    const whole = (await setup(upToFirst + second + '\n').index.tail('s1'))!.rows
+    expect(whole).toEqual([
+      { turn: 0, at: Date.parse(at(0)), ask: 'fix the dial scroll', answer: 'Reading ui.c.', tools: '' },
+      { turn: 1, at: Date.parse('2026-12-24T22:03:28.333Z'), ask: 'go on', answer: '', tools: '' },
+      { turn: 2, at: Date.parse('2026-12-24T22:03:28.963Z'), ask: 'go on', answer: '', tools: '' },
+    ])
+
+    const { path, index, store, settle } = setup(upToFirst)
+    await settle()
+    expect(store.session('s1')).toMatchObject({ turns: 2, resumeTurn: 1 })
+    appendFileSync(path, second + '\n')
+    expect((await index.tail('s1'))!.rows).toEqual(whole)
   })
 
   it("dates a conversation Harness did not start by its engine's time when its lines carry none, and indexes a database's under its title", async () => {

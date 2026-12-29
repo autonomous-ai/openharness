@@ -1,0 +1,49 @@
+diff --git a/orders/round-142/members.csv b/orders/round-142/members.csv
+new file mode 100644
+--- /dev/null
++++ b/orders/round-142/members.csv
+@@ -0,0 +1,23 @@
++member,amount
++M004,77.20
++M009,24.55
++M011,64.10
++M014,76.90
++M017,13.15
++M020,41.70
++M023,53.60
++M026,58.90
++M031,43.35
++M035,51.10
++M038,31.80
++M042,48.75
++M047,67.65
++M051,95.35
++M056,55.75
++M060,74.85
++M063,30.90
++M068,18.00
++M071,49.95
++M075,39.55
++M079,19.65
++M084,40.15
+diff --git a/orders/round-142/order.csv b/orders/round-142/order.csv
+new file mode 100644
+--- /dev/null
++++ b/orders/round-142/order.csv
+@@ -0,0 +1,16 @@
++sku,cases
++BSP-1021,1
++BSP-1044,1
++BSP-1050,3
++BSP-1102,2
++BSP-1130,3
++BSP-1207,3
++BSP-1215,1
++BSP-1301,3
++BSP-1322,2
++BSP-1460,1
++BSP-1503,2
++BSP-1611,3
++BSP-1640,3
++BSP-1702,3
++BSP-1755,2
