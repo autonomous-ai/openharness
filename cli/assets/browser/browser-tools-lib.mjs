@@ -142,6 +142,8 @@ export async function windowWithin(open, size, ms) {
 
 /** How long one look at Chrome may take, a tab's or its target list's: one that does not answer in it does not qualify. */
 const LOOK_MS = 200
+/** Past this many tabs a text is refused rather than look at each (a session per tab, a window per page). */
+const TABS_MAX = 32
 
 /**
  * Run in the tab's isolated world, where nothing the page defines reaches: how tall Chrome's toolbars are above the
@@ -170,7 +172,10 @@ const LOOK = `(() => {
  * WebContents' last active time; only a WebContents that is shown takes one (WebContentsImpl::
  * UpdateVisibilityAndNotifyPageAndView). Playwright's focus emulation leaves it be: its capture keeps a tab's own
  * visibility (EmulationHandler::SetFocusEmulationEnabled), while it makes document.hasFocus() and visibilityState
- * say every tab is focused and seen. `pages()` are Playwright's, `open(page)` gives a page's CDP session. Every look is
+ * say every tab is focused and seen. It is refused unless every page of the list is a tab of one window: on Linux
+ * nothing marks a tab active when its window is raised over another, and Playwright's attach marks a shown tab active
+ * (its capture is an activity), so with two windows the first may be behind the one the person sees; DevTools, in no
+ * tab strip, has no window. `pages()` are Playwright's, `open(page)` gives a page's CDP session. Every look is
  * bounded by LOOK_MS, all of it by `ms`; past `ms` nothing more is sent, and no session is waited on. Its words are
  * never said.
  */
@@ -197,16 +202,19 @@ export function typeWithin({ targets, pages, open }, text, at, ms) {
     })()).catch(() => null)
     ;(async () => {
       const [list, all] = await Promise.all([look(targets()), pages()])
-      const id = list.find(target => target.type === 'page')?.id
-      const tab = (await Promise.all(all.map(page => tabOf(id, page)))).find(Boolean)
+      const ids = list.filter(target => target.type === 'page').map(target => target.id)
+      if (ids.length === 0 || ids.length > TABS_MAX || all.length > TABS_MAX) return 'refused'
+      const tab = (await Promise.all(all.map(page => tabOf(ids[0], page)))).find(Boolean)
       if (!tab) return 'refused'
       const seen = await look((async () => {
-        const { bounds } = await send(tab, 'Browser.getWindowForTarget')
+        const windows = await Promise.all(ids.map(targetId => send(tab, 'Browser.getWindowForTarget', { targetId })))
+        if (new Set(windows.map(found => found.windowId)).size !== 1) return null
         const { frameTree } = await send(tab, 'Page.getFrameTree')
         const world = await send(tab, 'Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'harness-text' })
         const { result } = await send(tab, 'Runtime.evaluate', { expression: LOOK, contextId: world.executionContextId, returnByValue: true })
-        return { bounds, ...result.value }
+        return { bounds: windows[0].bounds, ...result.value }
       })())
+      if (!seen) return 'refused'
       const { bounds: b, toolbars, field } = seen
       const inPage = at.x >= b.left && at.x < b.left + b.width && at.y >= b.top + toolbars && at.y < b.top + b.height
       if (!inPage || (at.tabbed && !field) || state !== 'looking') return 'refused'

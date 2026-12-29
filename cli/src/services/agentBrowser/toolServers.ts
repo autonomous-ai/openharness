@@ -51,6 +51,8 @@ export const WINDOW_MS = TOOL_MS + 5_000
 export const TEXT_MS = 1_500
 /** Past this much the tool server has not read, a text is refused unwritten: one that stopped reading holds no more. */
 const TEXT_BACKLOG_BYTES = 1024 * 1024
+/** JSON-RPC's method not found, which an image from before `text` answers before doing anything (browser-tools.mjs). */
+const METHOD_NOT_FOUND = -32601
 /** How long texts are refused after a tool server exited without ever answering, rather than each starting another. */
 const TEXT_REST_MS = 5_000
 const OWN_MS: Record<string, number> = { browser_navigate: 60_000, browser_wait: 30_000 }
@@ -140,8 +142,9 @@ export class ToolServers {
   /**
    * A viewer's committed text, inserted on the tab in front where the person pressed (#6424): written at once, like the
    * window, never behind or as a command, so it is no agent's event. `refused` only when the text surely did not go in,
-   * and the shaper sends keys: no tool server, its refusal, or an error, which it answers only for a method it lacks. A
-   * tool server that goes first or says nothing in time may have inserted it: `unknown`.
+   * and the shaper sends keys: no tool server, its refusal, or an image from before `text` that does not know the
+   * method. Any other error, a tool server that goes first, or one that says nothing in time may have inserted it:
+   * `unknown`.
    */
   typeText(agentId: string, text: string, at: TextAt): Promise<TextOutcome> {
     return new Promise((resolve) => {
@@ -155,7 +158,7 @@ export class ToolServers {
       const id = this.write(child, 'text', { text, ...at }, (reply) => {
         clearTimeout(timer)
         if (reply?.result === 'typed' || reply?.result === 'refused') resolve(reply.result)
-        else resolve(reply && 'error' in reply ? 'refused' : 'unknown')
+        else resolve((reply?.error as { code?: unknown } | undefined)?.code === METHOD_NOT_FOUND ? 'refused' : 'unknown')
       })
     })
   }

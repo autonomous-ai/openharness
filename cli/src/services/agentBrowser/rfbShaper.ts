@@ -53,6 +53,7 @@ const MODIFIERS = new Map([
 /** Keys named in LEAVES_PAGE other than letters, digits and F-keys; Shift+Tab is ISO_Left_Tab. */
 const KEY_NAMES = new Map([
   [0xff09, 'tab'], [0xfe20, 'tab'], [0xff1b, 'escape'], [0xff55, 'page_up'], [0xff56, 'page_down'], [0xffff, 'delete'],
+  [0xff61, 'print'], [0x1008ff1b, 'search'], [0x1008ff56, 'close'], [0x1008ff68, 'new'],
 ])
 /**
  * Chrome's keys (Linux, chrome/browser/ui/views/accelerator_table.cc) that take the focus out of the page: into its
@@ -65,6 +66,8 @@ const LEAVES_PAGE = new Set([
   'ctrl+d', 'ctrl+p', 'ctrl+s', 'ctrl+o', 'ctrl+h', 'ctrl+j', 'ctrl+shift+a', 'ctrl+shift+b', 'ctrl+shift+o',
   'ctrl+shift+delete', 'ctrl+t', 'ctrl+n', 'ctrl+shift+n', 'ctrl+shift+t', 'ctrl+w', 'ctrl+shift+w', 'ctrl+tab',
   'ctrl+shift+tab', 'ctrl+page_up', 'ctrl+page_down', ...'123456789'.split('').flatMap(n => [`ctrl+${n}`, `alt+${n}`]),
+  'ctrl+u', 'ctrl+f4', 'alt+f4', 'f7', 'ctrl+f7', 'print', 'search', 'close', 'new', 'ctrl+shift+d', 'ctrl+shift+p',
+  'ctrl+shift+m', 'alt+shift+a', 'alt+shift+b', 'alt+shift+d', 'alt+shift+i', 'alt+shift+n', 'alt+shift+r',
 ])
 
 /** A key as LEAVES_PAGE names it: the held modifiers, then the key. */
@@ -73,6 +76,7 @@ function chord(held: Set<number>, sym: number): string {
   const letter = (sym >= 0x41 && sym <= 0x5a) || (sym >= 0x61 && sym <= 0x7a)
   const name = letter ? String.fromCharCode(sym | 0x20)
     : sym >= 0x30 && sym <= 0x39 ? String.fromCharCode(sym)
+    : sym >= 0xffb0 && sym <= 0xffb9 ? String.fromCharCode(sym - 0xffb0 + 0x30) // the keypad's digits
     : sym >= 0xffbe && sym <= 0xffe0 ? `f${sym - 0xffbd}`
     : KEY_NAMES.get(sym) ?? ''
   return [...['ctrl', 'alt', 'shift'].filter(modifier => on.has(modifier)), name].join('+')
@@ -167,6 +171,8 @@ export class RfbShaper {
   private at: TextAt | undefined
   private buttons = 0
   private readonly held = new Set<number>()
+  /** Alt is down with no other key since: let go so, it is Chrome's menu key (IDC_FOCUS_MENU_BAR). */
+  private altAlone = false
 
   constructor(
     profile: StreamProfile,
@@ -262,7 +268,10 @@ export class RfbShaper {
     const view = new DataView(message.buffer, message.byteOffset, message.byteLength)
     if (message[0] === 5) {
       // The left, middle or right button pressed; the wheel's buttons (4 to 7) move no focus.
-      if (message[1] & 7 && !(this.buttons & 7)) this.at = { x: view.getUint16(2), y: view.getUint16(4), tabbed: false }
+      if (message[1] & 7 && !(this.buttons & 7)) {
+        this.at = { x: view.getUint16(2), y: view.getUint16(4), tabbed: false }
+        this.altAlone = false
+      }
       this.buttons = message[1]
       return
     }
@@ -270,6 +279,10 @@ export class RfbShaper {
     if (message[0] !== 4 && message[0] !== 255) return
     const down = message[0] === 4 ? message[1] !== 0 : view.getUint16(2) !== 0
     const sym = view.getUint32(4)
+    const alt = MODIFIERS.get(sym) === 'alt'
+    // A held key repeats its press: Alt repeating is still alone.
+    if (down) this.altAlone = alt && [...this.held].every(other => other === sym)
+    else if (alt && this.altAlone) this.at = undefined
     if (MODIFIERS.has(sym)) {
       if (down) this.held.add(sym)
       else this.held.delete(sym)
