@@ -1,0 +1,148 @@
+/**
+ * What the parts of Chief hand each other (devices/harness-pro/docs/chief.md). Listen fills a Reader from the person's
+ * agents; the brain reads it, hears the person and keeps the decisions; the devices process lights, speaks and delivers
+ * (devices/chiefClient.ts).
+ */
+
+/** One thing written in an agent's conversation, as Listen keeps it: a line of `events/<machine>/<agent>.jsonl`. */
+export interface ChiefMessage {
+  /** Its number in that agent's file, from 1. Never reused, so a decision can name the message it came from. */
+  n: number
+  /** When it was written, ISO. */
+  at: string
+  /**
+   * `person`: the person's own words, typed or spoken. `agent`: this agent's. `other`: another agent's words to it, or a
+   * program's, never the person's. `tool`: a call it made, in one line; never the result. `harness`: a notice, such as
+   * a limit reached.
+   */
+  from: 'person' | 'agent' | 'other' | 'tool' | 'harness'
+  /** Keys and tokens already taken out. */
+  text: string
+  /** It was longer than a message may be here: this is its start and its end. */
+  cut?: true
+}
+
+export type ChiefState = 'working' | 'idle' | 'asking' | 'failed' | 'stopped' | 'gone'
+
+/** One of the person's agents, with no model involved: what code knows of it. */
+export interface ChiefAgent {
+  id: string
+  machine: string
+  machineName: string
+  name: string
+  /** As people know it: Claude Code, Codex. */
+  engine: string
+  folder: string
+  state: ChiefState
+  /** The question open on its screen, while `asking`. */
+  question?: { id: string; text: string; options: string[] }
+  /** The agent that started it, by name. */
+  startedBy?: string
+  /** Its newest message's number, 0 for none. */
+  last: number
+  /** The newest message to it, from the person or another agent. What it wrote before this has had its answer. */
+  answered: number
+  /** The newest message from the person themselves, 0 for none. */
+  person: number
+  /** When it last changed, ISO. */
+  at: string
+}
+
+export interface ChiefChange {
+  agent: ChiefAgent
+  /** What was written since the last change, oldest first. */
+  messages: ChiefMessage[]
+  /** Its turn ended with this: it finished, asks or failed. */
+  ended: boolean
+}
+
+/** Every agent of the person's, on every computer of theirs that answers. Another account's are never here. */
+export interface Reader {
+  agents(): ChiefAgent[]
+  agent(id: string): ChiefAgent | undefined
+  /** One agent's messages, oldest first: the newest [limit], or those around a number. */
+  read(id: string, options?: { before?: number; after?: number; limit?: number }): Promise<ChiefMessage[]>
+  /** The newest messages holding every word. */
+  search(words: string, options?: { agent?: string; since?: string; limit?: number }): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>>
+  /** Told of a change once what it holds is on disk. */
+  follow(changed: (change: ChiefChange) => void): () => void
+  machines(): Array<{ id: string; name: string; reachable: boolean }>
+  close(): Promise<void>
+}
+
+export type Log = (line: string) => void
+
+/** listen/reader.ts: `openReader`. [folder] is Chief's own for this account. Resolves once this computer's agents are read. */
+export type OpenReader = (options: { folder: string; log: Log }) => Promise<Reader>
+
+/** A line of the devices' stream `chief`. */
+export type ChiefLine =
+  | { pro: boolean; quiet: boolean }
+  | { heard: { id: string; text: string } }
+  | { touch: 'next'; light: number }
+  | { touch: 'later' | 'stop' }
+  | { said: { id: number; ok: boolean } }
+
+export interface ChiefClip {
+  id: number
+  text: string
+  /** The voice note this answers. Without it Chief speaks first. */
+  answers?: string
+  /** Open the microphone after it. */
+  listen: boolean
+}
+
+/** The devices process, as the brain uses it. */
+export interface Devices {
+  light(waiting: number): Promise<void>
+  /** False: no Pro, asleep, quiet or already speaking. */
+  say(clip: ChiefClip): Promise<boolean>
+  end(): Promise<void>
+  /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. */
+  send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }>
+}
+
+export const DECISION_KINDS = ['ship', 'design', 'scope', 'order', 'access', 'spend', 'delete', 'fix', 'other'] as const
+export type DecisionKind = (typeof DECISION_KINDS)[number]
+
+/** A line of `decisions.jsonl`. The last line with an id is how it stands. */
+export interface Decision {
+  id: string
+  /** When it opened, ISO. */
+  t: string
+  kind: DecisionKind
+  agent: string
+  machine: string
+  /** The number of the agent's message that needs the person. */
+  message: number
+  question: string
+  options: string[]
+  facts: string[]
+  /** What Chief says to bring it: one or two sentences, ready before it is asked. Never its own pick. */
+  spoken: string
+  /** Chief's own choice, written before the person answers: an index of [options]. */
+  pick: number
+  why: string
+  /** Which model picked. */
+  by: string
+  /** The person's call: an index of [options], or null for an answer that is none of them. */
+  call?: number | null
+  words?: string
+  reason?: string
+  /** `said` to Chief, `typed` to the agent, put off for `later`, or the agent `moved_on` without it. */
+  how?: 'said' | 'typed' | 'later' | 'moved_on'
+  called?: string
+  sent?: Array<{ agent: string; ok: boolean; held?: boolean; reason?: string }>
+  outcome?: string
+}
+
+/** Where the model is, from the person's own key file. */
+export interface ModelAccess { baseUrl: string; key: string; model: string }
+
+export interface Brain {
+  line(line: ChiefLine): void
+  close(): Promise<void>
+}
+
+/** brain/brain.ts: `openBrain`. */
+export type OpenBrain = (options: { folder: string; reader: Reader; devices: Devices; model: ModelAccess; log: Log }) => Promise<Brain>

@@ -15,7 +15,7 @@ here is released.
 | The cable, speech to text, text to speech, delivery to an agent | the devices process | `cli/src/cable/`, `cli/src/services/devices.ts` |
 | Listen, Think, Talk, the tools, the files | Chief's own process (`harness __chief`) | `cli/src/chief/` |
 | The model | Qwen4 35B A3B on our own GPUs, reached in Anthropic's format | none here |
-| Training | a GPU server, from the decision log | not in this repository |
+| Training and the score | a GPU server, from the decision log | `devices/harness-pro/training/`, in no build |
 
 The core is unchanged and knows nothing of Chief. Chief's process is a tool client of the daemon, like the `harness`
 verbs (`agentClient/daemon.ts`), and a client of the devices' own listener (`services/devicesListener.ts`). With Chief
@@ -92,6 +92,8 @@ Chief to devices:
   30 s. It keeps one page, and opens and closes decisions.
 - **Talk.** A second Claude Code session on Qwen4. It gets what the person said with the page, the open decisions and one
   line per agent, and answers in one or two sentences.
+- **Bringing a decision** needs no model: Think writes what Chief will say (`spoken`) as it opens one, so a tap is answered
+  in the time speech takes.
 - **Tools.** An MCP server in Chief's process on 127.0.0.1 behind a token made at each start: the only way either session
   reads, writes or sends. Neither has a shell, files or the web.
 
@@ -126,10 +128,14 @@ Limits: 1,000 agents, 49 open decisions, 8 reads at once, 60,000 tokens a batch,
 
 ## The decision record
 
+The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brain` (Think, Talk, the tools), `Devices`
+(the devices process) and `Decision`.
+
 ```json
 { "id": "d142", "t": "…", "kind": "ship", "agent": "<id>", "machine": "<id>", "message": 412,
   "question": "Open the beta to everyone tonight?", "options": ["Yes", "Keep it closed"],
-  "facts": ["31 of 31 checks pass"], "pick": 0, "why": "…",
+  "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?",
+  "pick": 0, "why": "…", "by": "<model>",
   "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
 ```
