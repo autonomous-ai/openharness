@@ -551,6 +551,15 @@ describe('RfbShaper', () => {
         expect(first.texts[0]!.at).toEqual({ x: 500, y: 400, tabbed: false })
       })
 
+      // Enter and Escape end what a press in the bars opened: the address bar, a menu, a bubble.
+      it('Enter or Escape after a press forgets it: a press in the page after typing an address has none before it', () => {
+        for (const ends of [0xff0d, 0xff8d, 0xff1b]) {
+          const r = opened()
+          r.push(press(300, 60), lift(300, 60), ...keysOf([0x61, 0x62, 0x63, ends]), press(500, 400), lift(500, 400), textMessage('你'))
+          expect(r.texts[0]!.at, ends.toString(16)).toEqual({ x: 500, y: 400, tabbed: false })
+        }
+      })
+
       it('a key that takes the focus out of the page sends the next text as keys, until the next press', () => {
         const ctrl = 0xffe3
         const shift = 0xffe1
