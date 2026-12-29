@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Pro sim (pro_sim.c): the Pro's own firmware built for the host and driven over JSON lines, as the dial eval's
-# Built with sanitizers. Replay cold starts, app filters, decisions, voice turns and Live against the production UI.
+# Built with sanitizers. A person's day with Chief and Live, by touch, sound and the computer's frames alone.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="$(cd "$here/.." && pwd)"
@@ -101,17 +101,13 @@ class Sim:
         return self.cmd({"at": at + 80, "touch": [[1, x, y, at], [0, x, y, at + 80]]})
 
 
-def swipe_up(sim, t):
-    sim.cmd({"at": t + 190, "touch": [[1, 360, 694, t], [1, 360, 572, t + 100], [0, 360, 370, t + 190]]})
-
 sim = Sim("pro")
 
 # 1. Hello: the Pro greets a host that drives the port, with the capabilities pro_cable.c names.
 answers = [sim.cmd({"at": 0, "host": True}), sim.cmd({"at": 0})]
 hello = next((m for m in sim.sent if m.get("t") == "hello"), {})
 check(hello.get("board") == "pro", f"the hello names board pro: {hello}")
-check(hello.get("chief")=="v2" and type(hello.get("played")) is int and hello["played"]==1,
-      "Chief v2 advertises numeric playback receipts")
+check(hello.get("chief") == "v3" and "played" not in hello, f"the hello says chief v3: {hello}")
 caps = {"swarms": "members-v1", "recap": "long-v1", "activity": "steps-v1", "stats": "turn-v1", "player": "library-v1",
         "ota": "v1", "appFilter": "v1", "questionTier": "v1", "appCards": "v1", "needs": "v1"}
 check(all(hello.get(k) == v for k, v in caps.items()), f"the hello names its capabilities: {hello}")
@@ -210,1252 +206,1046 @@ sim.cmd({"at":t+50})
 check(not any(words in x for x in texts(sim.screen())),"partial transcript never replaces Live")
 sim.p.stdin.close()
 check(sim.p.wait(timeout=5)==0,"the sim exits cleanly")
-sim = Sim("chief")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300, FIXTURE[:1])
-sim.rx(600,[{"t":"chief.ready"}])
-sim.cmd({"at":800})
-def capture(number):
-    # Run with PRO_REVIEW_DIR for an unlabelled walkthrough of the actual rendered frames.
-    copy = texts(sim.screen())
-    if any(r["w"]==366 and r["h"]==366 for r in sim.screen()["runs"]):
-        check(not copy,f"screen {number} never decorates Chief's ring with text")
-    check(not any(re.match(r'^(Tap |Hold for |Swipe |Say |Answer or say |I’ll listen after )',t)
-                  for t in copy),f"screen {number} describes the work without coaching a gesture")
+# ---- Chief, as a person uses it (docs/chief.md). Every step is a touch, a sound or a frame of the computer's. -----
+READY = [dict(t="chief.ready"), dict(t="chief.light", waiting=0), dict(t="chief.keys", ids=[])]
+
+
+def boot(name, *frames):   # a Pro on the cable of a computer that runs Chief
+    global sim
+    sim = Sim(name)
+    sim.cmd({"at": 0, "host": True})
+    sim.cmd({"at": 0})
+    sim.rx(300, FIXTURE[:1])
+    sim.rx(500, [*READY, *frames])
+    sim.cmd({"at": 800})
+
+
+def ends(what):
+    sim.p.stdin.close()
+    check(sim.p.wait(timeout=5) == 0, what + " exits cleanly")
+
+
+def light(): return sim.screen()["light"]
+def page(): return sim.screen()["page"]
+def mic(): return sim.screen()["mic"]
+def sent(kind): return [m for m in sim.sent if m["t"] == kind]
+def count(kind): return len(sent(kind))
+def ops(): return [m["op"] for m in sent("chief.control")]
+def upload(): return sent("voice.begin")[-1]["uploadId"]
+def small(): return sorted(h["arg"] for h in sim.screen()["hits"] if h["action"] == "chief" and h["y"] > 576)
+
+
+def colour():   # the light as the eye sees it, from the pixels of its ring
+    path = os.path.join(out, "light.png")
+    sim.cmd({"png": path})
+    with Image.open(path) as pic:
+        ring = pic.convert("RGB").crop((177, 173, 543, 539)).tobytes()
+    lit = [ring[i:i + 3] for i in range(0, len(ring), 3) if max(ring[i:i + 3]) > 110]
+    if len(lit) < 500:
+        return "off"
+    r, g, b = (sum(p[k] for p in lit) / len(lit) for k in range(3))
+    return "amber" if r > b + 40 else "green" if g > r + 40 and g > b + 20 else "blue" if b > r + 40 else "silver"
+
+
+def pixels():
+    path = os.path.join(out, "pixels.png")
+    sim.cmd({"png": path})
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def wordless(what):   # the light shows no words, whatever happens
+    check(page() in ("chief", "listen", "off") and not texts(sim.screen()), what + ": the light, and no word on it")
+
+
+def capture(number):   # PRO_REVIEW_DIR: an unlabelled walk through the real frames
     folder = os.getenv("PRO_REVIEW_DIR")
     if folder:
         os.makedirs(folder, exist_ok=True)
-        sim.cmd({"png":os.path.join(folder, number + ".png")})
-def quiet_home():
-    return sim.hit("chief") is not None and not any(t for t in texts(sim.screen()) if not t.isdigit())
-def on_light():
-    screen = sim.screen()
-    # Only the ring moves. No run paints a meter or activity dots inside it.
-    return (any(r["w"]==366 and r["h"]==366 and abs(r["y"]+183-356)<10 for r in screen["runs"]) and
-            not any(280<r["x"]<440 and 270<r["y"]<442 for r in screen["runs"]) and
-            not any(re.fullmatch(r"(?:[0-9]+s|End chat|Done|Follow up|Talk|Listening|Thinking|Cancel)",t)
-                    for t in texts(screen)) and not any(h["y"]>=580 for h in screen["hits"]))
-def light_frame():
-    path=os.path.join(out,"motion.png")
-    sim.cmd({"png":path})
-    with Image.open(path) as pic:
-        rgb=pic.convert("RGB")
-        check(max(m for _,m in rgb.crop((318,314,402,398)).getextrema())<40,"the light has an open center")
-        return rgb.crop((180,179,540,535)).tobytes()
-ready_ring=light_frame()
-check(quiet_home(),"a resting Chief shows presence without instructions")
-capture("01")
-check(not any(r["y"]>=605 for r in sim.screen()["runs"]), "resting Chief has no bottom controls")
-def slide(t,left):
-    x,y=(610,110) if left else (110,610)
-    sim.cmd({"at":t+160,"touch":[[1,x,330,t],[1,360,330,t+80],[0,y,330,t+160]]})
-    sim.cmd({"at":t+220})
-def press(t, x, y):
-    sim.cmd({"at":t+90,"touch":[[1,x,y,t],[0,x,y,t+90]]})
-    sim.cmd({"at":t+140})
-def hold_light(t):
-    sim.cmd({"at":t+650,"touch":[[1,360,354,t],[1,364,355,t+650]]})
-    sim.cmd({"at":t+820,"touch":[[1,360,351,t+750],[0,360,351,t+820]]})
-    sim.cmd({"at":t+850})
-press(1000,360,290)
-sim.cmd({"at":1350})
-capture("02")
-listening_ring=light_frame()
-check(listening_ring!=ready_ring,"listening changes the shape of the ring")
-sim.cmd({"at":1650})
-check(listening_ring!=light_frame(),"the ring moves even before the first word")
-check(on_light() and not texts(sim.screen()),"one tap animates Home without a new screen or controls")
-voices=[m for m in sim.sent if m["t"]=="voice.begin"]
-check(voices and voices[-1].get("agentId")=="@chief","the chief owns the microphone")
-if voices:
-    press(1800,360,320)
-    sim.rx(2250,[dict(t="voice.transcript",agentId="",uploadId=voices[-1]["uploadId"]),dict(t="chief.thinking")])
-    sim.cmd({"at":2400})
-    capture("44")
-    check(light_frame()!=listening_ring,"thinking changes the light itself")
-    check(on_light(),"thinking stays on the same light")
-    sim.rx(2600,[dict(t="chief.answer",id=913,text="Review the last failing check.",target="Delta")])
-    sim.cmd({"at":2900})
-    check("Send" in texts(sim.screen()) and "Delta" in texts(sim.screen()),"the exact recipient needs a confirmation")
-    press(3400,537,641)
-    press(3700,537,641)
-    check([m.get("id") for m in sim.sent if m.get("op")=="confirm"]==[913],"one confirmation per proposal")
-    sim.rx(4150,[dict(t="chief.answer",id=914,text="Sent to Delta.",target="")])
-    sim.cmd({"at":4350})
-    capture("03")
-    check(not texts(sim.screen()),"the result waits for spoken delivery without flashing captions")
-    press(4700,360,285)
-    swipe_up(sim,5200)
-    sim.cmd({"at":5600})
-    check(any(m["t"]=="voice.abort" for m in sim.sent),"swiping discards a follow-up")
-    slide(6000,True)
-    check(sim.hit("chief") is None and "Tap to talk" not in texts(sim.screen()),"swipe left from Chief to Live")
-    slide(6370,False)
-    check(quiet_home(),"swipe right from Live to Chief")
-    slide(6700,False)
-    check("No decisions" in texts(sim.screen()),"Decisions is a permanent neighbor")
-    slide(7000,True)
-    sim.rx(7300,[dict(t="chief.cue",id=515)])
-    sim.cmd({"at":7400})
-    capture("04")
-    check("Talk" not in texts(sim.screen()) and sim.hit("chief"),"a briefing uses the same light")
-    sim.rx(7430,[dict(t="needs",total=1,items=[dict(id="q1",agentId="w3",ageS=5,kind="card",act="v",text="Wait for CI?",take=True)])])
-    sim.cmd({"at":7480})
-    capture("36")
-    check(not sim.hit("inbox") and not texts(sim.screen()),"news never obscures a reply")
-    def clip(t, ident, offset, size, n=320):
-        data=struct.pack("<III",ident,offset,size)+bytes(n)
-        body=bytes([1,2])+struct.pack("<H",len(data))+data
-        wire=b"\xa5\x48"+body+struct.pack("<H",crc16(body))
-        sim.cmd({"at":t,"rx":base64.b64encode(wire).decode()})
-        return next(m["offset"] for m in reversed(sim.sent) if m["t"]=="chief.ack")
-    check(clip(7500,514,0,640)==-1,"old speech is rejected")
-    check(clip(7600,515,0,640)==320 and clip(7610,515,0,640)==320,"acks include the next byte even on resend")
-    check(clip(7650,515,320,640)==640,"the last chunk goes to the speaker")
-    press(7800,360,354)
-    sim.cmd({"at":8170})
-    check(clip(8190,515,320,640)==-1,"follow-up cuts off a late voice packet")
-    initial=len([m for m in sim.sent if m["t"]=="voice.end"])
-    def sample(t, level):
-        wave=struct.pack("<hh",-level,level)*80
-        sim.cmd({"at":t,"pcm":base64.b64encode(wave).decode()})
-    for t in range(8200,9000,10): sample(t,4000)
-    for t in range(9000,9800,10): sample(t,0)
-    check(len([m for m in sim.sent if m["t"]=="voice.end"])==initial,"a short pause keeps listening")
-    for t in range(9800,10300,10): sample(t,4000)
-    for t in range(10300,12500,10): sample(t,0)
-    check(len([m for m in sim.sent if m["t"]=="voice.end"])==initial+1,"a full pause finishes the question exactly once")
-    last=[m for m in sim.sent if m["t"]=="voice.begin"][-1]
-    sim.rx(12700,[dict(t="voice.transcript",agentId="",uploadId=last["uploadId"]),dict(t="chief.answer",id=516,text="Second answer.",target="")])
-    sim.cmd({"at":13000})
-    sim.cmd({"at":13700,"touch":[[1,360,220,13010],[1,360,220,13600],[0,360,220,13700]]})
-    sim.rx(13800,[dict(t="sleep")])
-    sim.rx(14300,[dict(t="wake"),dict(t="needs",total=0,items=[])])
-    sim.cmd({"at":14500})
-    check(quiet_home() and "Second answer." not in texts(sim.screen()),"unlock returns to Chief with the last reply cleared")
-    check(clip(14600,516,0,640)==-1,"old speech stays silent after unlock")
-    # A live decision replaces idle, and never replaces the control already under a finger.
-    def focus(ref,kind="ci",name="Atlas",line="CI failed. Should we hold the release?"):
-        return dict(t="chief.focus",id=ref,kind=kind,name=name,line=line,row="q1",draft=True,count=2,watched=1,finished=9)
-    sim.rx(14650,[focus(22)])
-    sim.cmd({"at":14700})
-    capture("05")
-    check(quiet_home() and on_light() and not texts(sim.screen()),"an incoming priority changes only the light")
-    before_reply = sum(m["t"]=="voice.begin" for m in sim.sent)
-    slide(14710,False)
-    press(14940,599,158)
-    check("Atlas" in texts(sim.screen()) and not on_light(),"Decisions can show a priority without a matching tray row")
-    capture("54")
-    sim.cmd({"at":15100,"touch":[[1,360,462,15100]]})
-    sim.rx(15120,[focus(23)])
-    sim.cmd({"at":15200,"touch":[[0,360,462,15200]]})
-    check(on_light() and not texts(sim.screen()) and before_reply==sum(m["t"]=="voice.begin" for m in sim.sent) and not any(m.get("op")=="draft" for m in sim.sent),
-          "an incoming replacement cannot inherit a tap")
-    slide(15210,False)
-    press(15440,599,158)
-    press(15590,360,462)
-    entered = [m for m in sim.sent if m["t"]=="voice.begin"]
-    check(len(entered)==before_reply+1 and entered[-1].get("agentId")=="@chief" and
-          entered[-1].get("focusId")==23 and "replyId" not in entered[-1],
-          "one tap speaks to Chief about the visible decision without sending to an agent")
-    check(on_light() and not texts(sim.screen()),"dictating a pinned reply returns to the light")
-    capture("35")
-    sim.rx(15740,[focus(24,"question","Delta","Wait for the build?")])
-    sim.cmd({"at":15770})
-    check(on_light() and not texts(sim.screen()),"another decision stays off a pinned reply")
-    press(15780,360,178)
-    sim.rx(15950,[dict(t="voice.transcript",agentId="",uploadId=entered[-1]["uploadId"]),
-                  dict(t="chief.answer",id=921,text="Hold the release until checks pass.",target="Atlas")])
-    sim.cmd({"at":16000})
-    capture("06")
-    check({"Send","Atlas"}.issubset(texts(sim.screen())),"the spoken reply waits for Send to the original agent")
-    press(16300,120,645)
-    swipe_up(sim,16600)
-    check([m.get("id") for m in sim.sent if m.get("op")=="later"]==[24],"snooze the next decision after cancelling a reply")
-    sim.rx(17000,[dict(t="chief.focus",id=24,kind="",name="",line="",row="",draft=False,count=0,watched=1,finished=10)])
-    sim.cmd({"at":17040})
-    capture("07")
-    check(quiet_home(),"snooze clears the alert without a message")
-    sim.cmd({"at":17730,"touch":[[1,360,220,17060],[1,360,220,17700],[0,360,220,17730]]})
-    press(17800,360,260)
-    check(on_light(),"one tap starts a hands-free conversation")
-    before=[m for m in sim.sent if m["t"]=="voice.begin"]
-    press(19100,360,320)
-    sim.rx(19400,[dict(t="voice.transcript",agentId="",uploadId=before[-1]["uploadId"]),dict(t="chief.answer",id=923,text="Codex has 18% left. It resets at 4 PM.",target="")])
-    sim.cmd({"at":19700})
-    check(not texts(sim.screen()),"nothing flashes below the light while speech loads")
-    check(clip(19800,923,0,320)==320,"the chat answer plays")
-    sim.cmd({"at":20100})
-    sim.cmd({"at":20900})
-    capture("08")
-    check(not texts(sim.screen()),"no transcript when the microphone reopens")
-    check(len([m for m in sim.sent if m["t"]=="voice.begin"])==len(before)+1,"after the answer, listen once without a second tap")
-    # An 80 ms clipped mic-open burst followed by quiet must not send an empty follow-up.
-    resumes = sum(m["t"]=="voice.end" for m in sim.sent)
-    check(on_light(), "one listening cue is enough")
-    for t in range(20910,24010,10):
-        if t<20990:
-            sim.cmd({"at":t,"pcm":base64.b64encode(struct.pack("<hh",-32768,32767)*80).decode()})
-        else: sample(t,190)
-    check(on_light(),"no clock on Home after three seconds")
-    check(sum(m["t"]=="voice.end" for m in sim.sent)==resumes and on_light(),
-          "microphone startup after an answer cannot end the second turn at 2.45 seconds")
-    sim.cmd({"at":29000})
-    check(on_light() and not texts(sim.screen()),"the spoken answer stays off the glass past seven seconds")
-    swipe_up(sim,29300)
-    sim.cmd({"at":29800})
-    check(quiet_home() and any(m["t"]=="voice.abort" for m in sim.sent),"Swipe up discards the open turn")
-    idle=sum(m["t"]=="voice.begin" for m in sim.sent)
-    sim.rx(30100,[focus(25),dict(t="chief.cue",id=924)])
-    check(clip(30300,924,0,320)==320,"an incoming decision can speak without a tap")
-    check(sum(m["t"]=="voice.begin" for m in sim.sent)==idle,"the mic stays off until the speaker finishes")
-    sim.cmd({"at":30700})
-    sim.cmd({"at":31500})
-    check(sum(m["t"]=="voice.begin" for m in sim.sent)==idle+1,"a spoken alert starts one hands-free turn after playback")
-    capture("48")
-    just_opened = next(m for m in reversed(sim.sent) if m["t"]=="voice.begin")
-    check(just_opened.get("agentId")=="@chief" and "focusId" not in just_opened and on_light() and not texts(sim.screen()),
-          "a follow-up to an alert goes to Chief on a clear ring")
-    discards=sum(m["t"]=="voice.abort" for m in sim.sent)
-    sim.rx(33300,[dict(t="sleep")])
-    sim.cmd({"at":33700})
-    check(sum(m["t"]=="voice.abort" for m in sim.sent)==discards+1,"locking the Mac discards the open chat")
-    sim.rx(34500,[dict(t="wake")])
-    sim.cmd({"at":35100})
-    check(quiet_home() and "Atlas" not in texts(sim.screen()),"the previous priority clears on lock")
-    check(any(m.get("op")=="window" for m in sim.sent),"Pro offers receive credits")
-    sim.rx(35500,[dict(t="chief.today",receipt=123,turns=29,commits=8,passed=115,failures=3,tokens=92000,minutes=0,goal="Checkout launch",review="Waiting for Atlas to pass",armed=True),dict(focus(72),group=3)])
-    sim.cmd({"at":35800})
-    capture("09")
-    check(any(m.get("op")=="receipt" and m.get("id")==123 for m in sim.sent),"one acknowledgment after decoding the last packet in a window")
-    check(on_light() and not texts(sim.screen()),"a shared failure stays off Home")
-    slide(36050,False)
-    capture("12")
-    check("Decisions" in texts(sim.screen()) and not {"Cancel","Listen","Today"}.intersection(texts(sim.screen())),"a shared decision stays about the question")
-    slide(38090,True)
-    check(on_light() and not texts(sim.screen()),"closing Decisions returns to the light")
-    # The light is still Chief. A request for a plan goes to the full conversation.
-    # On amber the second tap can open the priority until 250 ms after the lift.
-    press(38330,360,240)
-    sim.cmd({"at":38680})
-    check(sim.screen()["mic"],"one tap after Decisions starts the microphone on amber")
-    plan_voice = next(m for m in reversed(sim.sent) if m["t"]=="voice.begin")
-    check(plan_voice.get("agentId")=="@chief" and "focusId" not in plan_voice and
-          on_light(),"talk to Chief freely without dictating a reply")
-    press(38700,360,240)
-    sim.rx(39000,[dict(t="voice.transcript",agentId="",uploadId=plan_voice["uploadId"]),
-                  dict(t="chief.answer",id=932,text="Fix checkout. After tests pass, Delta: Review Atlas changes. Read only. Report blockers.",target="Atlas",first="Fix checkout.",reviewer="Delta",next="Review Atlas changes. Read only. Report blockers.")])
-    sim.cmd({"at":39300})
-    capture("13")
-    check("Atlas" in texts(sim.screen()) and "Delta" in texts(sim.screen()) and "After tests pass" in texts(sim.screen()) and "Send plan" in texts(sim.screen()),"the two-step plan shows both recipients and its condition")
-    press(39500,543,646)
-    check(len([m for m in sim.sent if m.get("op")=="confirm" and m.get("id")==932])==1,"one tap confirms both reviewed steps")
-    sim.rx(39900,[dict(t="chief.answer",id=933,text="Sent.",target=""),dict(t="chief.live",claude="Weekly · 2 agents",codex="Weekly · 12 agents",claudeLeft=0,codexLeft=49,claudeReset="Tue 22:00",codexReset="Fri 13:00",merged=3,failing=1,pending=2,coverage="7 PRs checked")])
-    sim.cmd({"at":40200})
-    capture("10")
-    slide(40500,False)
-    check("Decisions" in texts(sim.screen()) and "49% left" not in texts(sim.screen()),"an incoming limit update stays off Decisions")
-    # A conversation stays with the person for the entire walk. A send alone never opens the mic.
-    slide(42900,True)
-    press(43500,360,260)
-    sim.cmd({"at":43980})
-    check(sim.screen()["mic"],"the mic is ready for the first question after leaving Decisions")
-    def voice_count():
-        return sum(m["t"]=="voice.begin" for m in sim.sent)
-    def finish(t, answer):
-        last=next(m for m in reversed(sim.sent) if m["t"]=="voice.begin")
-        press(t,360,320)
-        sim.rx(t+250,[dict(t="voice.transcript",agentId="",uploadId=last["uploadId"]),answer])
-        sim.cmd({"at":t+390})
-    def hear(t,ident):
-        check(clip(t,ident,0,320)==320,f"play the walk one turn at a time at {t}")
-        sim.cmd({"at":t+280})
-        sim.cmd({"at":t+1000})
-    start=voice_count()
-    first=dict(t="chief.answer",id=940,text="Atlas asks, Run tests now?",target="",asker="Atlas",question="Run tests now?",remaining=2)
-    finish(44900,first)
-    hear(45400,940)
-    capture("15")
-    check(on_light() and not texts(sim.screen()),"spoken questions have no name, count or caption on Home")
-    finish(46800,dict(t="chief.answer",id=941,text="Run them now.",target="Atlas",remaining=2,voiceReply=True))
-    check(on_light() and not texts(sim.screen()),"no draft UI before the readback")
-    hear(47400,941)
-    capture("16")
-    check(voice_count()==start+2 and sim.screen()["mic"] and not texts(sim.screen()),
-          "after a complete reply readback, listen automatically for a decision")
-    check([m.get("proposalId") for m in sim.sent if m["t"]=="voice.begin"][-1]==941,
-          "only the read-back proposal is eligible for spoken confirmation")
-    finish(48600,dict(first,id=942,asker="Delta",question="Wait for review?",text="Sent. Delta asks, Wait for review?",remaining=1))
-    hear(49300,942)
-    check(voice_count()==start+3 and on_light() and not texts(sim.screen()),"resume on the light after Send without another tap")
-    finish(50600,dict(t="chief.answer",id=943,text="Wait for review.",target="Delta",remaining=1,voiceReply=True))
-    hear(51200,943)
-    check(on_light() and not texts(sim.screen()) and sim.screen()["mic"],"another readback, another open mic")
-    finish(52500,dict(t="chief.answer",id=944,text="2 replies sent. I'll watch for results.",target="",remaining=0))
-    hear(53200,944)
-    check(voice_count()==start+5 and on_light(),"after the last Send the conversation continues")
-    check([m.get("proposalId") for m in sim.sent if m.get("proposalId")]==[941,943],"one voice turn for each readback")
-    single=voice_count()
-    finish(55200,dict(first,id=945,remaining=100))
-    hear(55800,945)
-    check(on_light() and not texts(sim.screen()),"even a hundred questions leave the ring clear")
-    check(voice_count()==single+1 and sim.screen()["mic"],"the next answer needs no touch")
-    swipe_up(sim,57000)
+        sim.cmd({"png": os.path.join(folder, number + ".png")})
 
-    # Both hands busy. One short tap, then ONLY sound and replies for more than 90 seconds.
-    # A 19-second think before each sentence must still leave time to finish speaking.
-    start=voice_count()
-    press(57800,360,270)
-    sim.cmd({"at":58150})
-    sent=sum(m["t"]=="voice.end" for m in sim.sent)
-    for i in range(5):
-        t=58200+i*22400
-        check(voice_count()==start+i+1 and on_light(),
-              f"turn {i+1} starts listening with a fresh 20s")
-        check(not {"Done","Follow up"}.intersection(texts(sim.screen())),"no other buttons to figure out")
-        for a in range(t,t+400,10): sample(a,0)
-        # Quiet describes the room. The USB host still sends its regular keepalive.
-        for n in (5000,10000,15000): sim.rx(t+n,[dict(t="ping")])
-        sim.cmd({"at":t+18900})
-        check(on_light(),"19 seconds of quiet still leaves room to speak")
-        for a in range(t+19000,t+20500,10): sample(a,4000)
-        if i:
-            check(not texts(sim.screen()) and on_light(),
-                  "the last answer stays off the glass while speaking the follow-up")
-        for a in range(t+20500,t+21800,10): sample(a,0)
-        check(sum(m["t"]=="voice.end" for m in sim.sent)==sent+i+1,"a natural pause completes each turn once")
-        last=next(m for m in reversed(sim.sent) if m["t"]=="voice.begin")
-        sim.rx(t+21800,[dict(t="voice.transcript",agentId="",uploadId=last["uploadId"]),
-                        dict(t="chief.answer",id=950+i,text="All clear.",target="")])
-        sim.cmd({"at":t+21900})
-        check(not texts(sim.screen()),
-              "no transcript on any spoken turn")
-        clip(t+22000,950+i,0,320)
-        sim.cmd({"at":t+22100})
-        sim.cmd({"at":t+22400})
-    aborted=sum(m["t"]=="voice.abort" for m in sim.sent)
-    for n in (175000,180000,185000): sim.rx(n,[dict(t="ping")])
-    sim.cmd({"at":189800})
-    check(on_light(),"still listening just before 20 seconds")
-    sim.cmd({"at":190500})
-    check(sum(m["t"]=="voice.abort" for m in sim.sent)==aborted+1 and
-          sum(m["t"]=="voice.end" for m in sim.sent)==sent+5 and quiet_home() and not sim.screen()["mic"],
-          "20 seconds of silence closes the mic without transcribing an empty turn")
-    press(190780,360,252)
-    sim.cmd({"at":191130})
-    for t in range(191150,191400,10): sample(t,320)
-    for t in range(191400,192700,10): sample(t,190)
-    check(sum(m["t"]=="voice.end" for m in sim.sent)==sent+6,"an immediate quiet 250 ms answer in a room survives microphone startup")
-    last=next(m for m in reversed(sim.sent) if m["t"]=="voice.begin")
-    sim.rx(192720,[dict(t="voice.transcript",agentId="",uploadId=last["uploadId"]),dict(t="chief.end")])
-    sim.cmd({"at":192850})
-    check(quiet_home() and not sim.screen()["mic"],"a spoken sign-off works before the silence deadline")
-    press(193000,360,252)
-    for t in range(193200,193500,10): sample(t,0)
-    for t in (196000,201000,206000): sim.rx(t,[dict(t="ping")])
-    # Speech already starting when 20s elapses needs enough samples for the activity detector.
-    for t in range(213040,213500,10): sample(t,4000)
-    for t in range(213500,214810,10): sample(t,0)
-    check(sum(m["t"]=="voice.end" for m in sim.sent)==sent+7,"finish a word started in the last tenth of a second")
-    last=next(m for m in reversed(sim.sent) if m["t"]=="voice.begin")
-    sim.rx(214900,[dict(t="voice.transcript",agentId="",uploadId=last["uploadId"]),dict(t="chief.end")])
-    sim.cmd({"at":216000})
-    check(quiet_home() and voice_count()==start+8,
-          "a spoken sign-off returns to the current priority without a new listening turn")
-check(not any(m["t"]=="agent.open" for m in sim.sent),"briefings never open random chats")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"Chief exits cleanly")
 
-def played():
-    return [m for m in sim.sent if m["t"]=="chief.played"]
+def press(t, x=360, y=330):
+    sim.cmd({"at": t + 90, "touch": [[1, x, y, t], [0, x, y, t + 90]]})
 
-# The speaker still owns the buffer when the last byte is acknowledged.
-sim=Sim("playback")
-sim.cmd({"at":0,"host":True})
-sim.rx(300,FIXTURE[:1])
-cue=dict(t="chief.cue",id=2147483647)
-sim.rx(400,[dict(t="chief.ready"),cue])
-check(clip(500,cue["id"],0,6400,3200)==3200,"first half accepted")
-sim.rx(510,[cue])
-check(clip(520,cue["id"],3200,6400,3200)==6400,"a repeated cue preserves its transfer")
-check(clip(530,cue["id"],3200,6400,3200)==6400,"a repeated last chunk is acknowledged")
-sim.cmd({"at":710})
-check(not played(),"no receipt before the full 200 ms clip plays")
-sim.cmd({"at":850})
-success=dict(t="chief.played",id=cue["id"],ok=True)
-check(played()==[success] and played()[0]["ok"] is True,"one boolean receipt echoes the cue ID")
-sim.rx(900,[cue])
-check(clip(910,cue["id"],3200,6400,3200)==6400,"the final ack survives a late retry")
-sim.cmd({"at":1250})
-check(played()==[success] and voice_count()==0,"a greeting never replays or opens a mic")
-sim.cmd({"at":1260,"speaker":False})
-sim.rx(1270,[dict(t="chief.cue",id=69)])
-check(clip(1280,69,0,320)==-1 and clip(1290,69,0,320)==-1,"a refused start stays refused on retry")
-check(played()==[success,dict(t="chief.played",id=69,ok=False)],"a refusal cannot reuse the last success")
-sim.cmd({"at":1300,"speaker":True})
-for i,reason in enumerate(("failure","touch","sleep")):
-    t=1500+i*1000
-    sim.rx(t,[focus(91),dict(t="chief.cue",id=70+i)])
-    check(clip(t+10,70+i,0,4096,4096)==4096,"cue queued before "+reason)
-    if reason=="failure": sim.cmd({"at":t+50,"speaker":False})
-    if reason=="touch": slide(t+50,True)
-    if reason=="sleep": sim.rx(t+50,[dict(t="sleep")])
-    sim.cmd({"at":t+500})
-    check(len(played())==3+i and played()[-1]==dict(t="chief.played",id=70+i,ok=False)
-          and played()[-1]["ok"] is False and not voice_count(),reason+" reports failure once and keeps the mic shut")
-    if reason=="failure": sim.cmd({"at":t+550,"speaker":True})
-    if reason=="touch": slide(t+550,False)
-    if reason=="sleep": sim.rx(t+550,[dict(t="wake")])
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"playback replay exits cleanly")
 
-# One cue straddles a session change. Its old receipt must never reach a new host.
-for moved in (False,True):
-    sim=Sim("cue-move" if moved else "cue-replug")
-    sim.cmd({"at":0,"host":True})
-    sim.rx(300,FIXTURE[:1])
-    sim.rx(400,[dict(t="chief.ready"),focus(92),dict(t="chief.cue",id=73)])
-    for offset in range(0,20480,4096):
-        check(clip(410,73,offset,20480,4096)==offset+4096,"buffer a cue longer than the unplug grace period")
-    if moved:
-        sim.rx(470,[dict(FIXTURE[0],machine=dict(id="another",name="Other"))])
-    else:
-        sim.cmd({"at":470,"host":False})
-        sim.cmd({"at":930,"host":True})
-        sim.rx(950,FIXTURE[:1])
-    sim.cmd({"at":1400})
-    check(not played() and not voice_count(),"a new session drops the old cue and its mic window")
-    sim.rx(1500,[dict(t="chief.ready"),dict(t="chief.cue",id=73)])
-    check(clip(1510,73,0,4096,4096)==4096,"a new session can reuse a cue ID")
-    if not moved: sim.rx(1560,FIXTURE[:1])   # same host's keepalive
-    sim.cmd({"at":1720})
-    check(played()==[dict(t="chief.played",id=73,ok=True)],"one receipt on the new link")
-    if moved:
-        sim.rx(1730,FIXTURE[:1])   # host changes between the receipt and the mic
-        sim.rx(2000,[dict(t="chief.ready"),dict(t="chief.cue",id=74)])
-        check(not voice_count() and clip(2010,74,0,320)==320,"cancel the old mic invitation without blocking the next cue")
-    sim.p.stdin.close()
-    check(sim.p.wait(timeout=5)==0,"cue session replay exits cleanly")
+def tap_small(t, i):   # the i-th small light, from 1
+    h = next(h for h in sim.screen()["hits"] if h["action"] == "chief" and h["arg"] == 8 + i - 1)
+    press(t, h["x"] + h["w"] // 2, h["y"] + h["h"] // 2)
 
-# A recording and a draft, like a playback receipt, belong to the connection that started them.
-for state in ("recording", "draft"):
-    for change in ("move", "replug", "restart"):
-        case = f"{state}-{change}"
-        sim = Sim(case)
-        sim.cmd({"at": 0, "host": True})
-        sim.rx(300, [FIXTURE[0], dict(t="chief.ready")])
-        press(600, 360, 356)
-        begin = next(m for m in sim.sent if m["t"] == "voice.begin")
-        check(begin.get("agentId") == "@chief" and sim.screen()["mic"], case + " starts a Chief recording")
-        if state == "draft":
-            finish(1000, dict(t="chief.answer", id=819, text="Please start.", target="Atlas"))
-        sim.rx(1500, FIXTURE[:1])   # a keepalive on the same link must preserve the turn
-        sim.cmd({"at": 1700})
-        check(sim.screen()["mic"] if state == "recording" else "Send" in texts(sim.screen()),
-              case + " survives a keepalive")
-        if change == "move":
+
+def hold_light(t):   # past half a second, a little unsteady, then lifted
+    sim.cmd({"at": t + 600, "touch": [[1, 360, 354, t], [1, 364, 355, t + 300], [1, 362, 353, t + 600]]})
+    sim.cmd({"at": t + 760, "touch": [[1, 360, 351, t + 700], [0, 360, 351, t + 760]]})
+
+
+def stroke_up(t, start=470):
+    sim.cmd({"at": t + 200, "touch": [[1, 360, start, t], [1, 362, start - 70, t + 90], [1, 366, start - 170, t + 170],
+                                      [0, 366, start - 170, t + 200]]})
+
+
+def slide(t, left):
+    x, y = (610, 110) if left else (110, 610)
+    sim.cmd({"at": t + 160, "touch": [[1, x, 330, t], [1, 360, 330, t + 80], [0, y, 330, t + 160]]})
+    sim.cmd({"at": t + 200})
+
+
+def sound(t, until, level):   # what the room and the person sound like to the microphone, as 10 ms blocks
+    block = base64.b64encode(struct.pack("<hh", -level, level) * 80).decode()
+    for at in range(t, until, 10):
+        sim.cmd({"at": at, "pcm": block})
+
+
+def wait(t, until):   # nothing happens, but the computer's pings
+    for at in range(t, until, 4000):
+        sim.rx(at, [dict(t="ping")])
+    sim.cmd({"at": until})
+
+
+def pcm(t, ident, offset, total, n):   # one frame of a clip; what the Pro answers it
+    data = struct.pack("<III", ident, offset, total) + bytes(n)
+    body = bytes([1, 2]) + struct.pack("<H", len(data)) + data
+    before = count("chief.ack")
+    sim.cmd({"at": t, "rx": base64.b64encode(b"\xa5\x48" + body + struct.pack("<H", crc16(body))).decode()})
+    acks = sent("chief.ack")
+    check(len(acks) == before + 1 and acks[-1]["id"] == ident, f"one ack for each frame of a clip, at {t}")
+    return acks[-1]["offset"]
+
+
+def say(t, ident, answer=False, listen=False, ms=200):   # a whole clip, from its chief.say to its last byte
+    sim.rx(t, [dict(t="chief.say", id=ident, answer=answer, listen=listen)])
+    total, at = ms * 32, 0
+    while at < total:
+        n = min(4096, total - at)
+        held = pcm(t, ident, at, total, n)
+        if held != at + n:
+            return False
+        at = held
+    return True
+
+
+def played(): return [(m["id"], m["ok"]) for m in sent("chief.played")]
+
+
+def heard(t):   # the computer has the words: the voice note is over
+    sim.rx(t, [dict(t="voice.transcript", uploadId=upload(), text="")])
+
+
+# A talk: the touch, the microphone, the think, the answer, the microphone again, the silence.
+boot("talk")
+check(page() == "chief" and light() == "rests" and colour() == "blue", "home is the light, blue and at rest")
+wordless("at rest")
+check([(h["action"], h["x"], h["y"], h["w"], h["h"]) for h in sim.screen()["hits"]] == [("chief", 0, 96, 720, 480)],
+      "the whole middle is the light's, and nothing else is there to touch")
+check(not sent("chief.control"), "a Pro that is not quiet has nothing to say at chief.ready")
+capture("01-ready")
+still = pixels()
+press(1000)
+check(mic() and light() == "listens" and count("voice.begin") == 1, "a tap opens the microphone as the finger leaves")
+begin = sent("voice.begin")[0]
+check(begin["agentId"] == "@chief" and not {"focusId", "proposalId", "replyId"} & set(begin), f"the words are Chief's: {begin}")
+sim.cmd({"at": 1300})
+check(pixels() != still and colour() == "blue", "the light moves as it listens")
+wordless("listening")
+capture("02-listening")
+sound(1310, 2100, 4000)
+sound(2100, 2900, 0)
+check(mic() and not count("voice.end"), "a short pause is still the person's")
+sound(2900, 3400, 4000)
+sound(3400, 4600, 0)
+check(count("voice.end") == 1 and not mic() and light() == "thinks", "a full pause ends the words once, and the light thinks")
+wordless("thinking")
+capture("03-thinking")
+heard(4700)
+sim.cmd({"at": 4800})
+check(light() == "thinks", "the words are in: the light thinks on")
+check(say(5000, 7, answer=True, listen=True, ms=400), "the answer is taken")
+sim.cmd({"at": 5100})
+check(light() == "speaks" and not mic() and not played(), "Chief speaks, the microphone shut")
+wordless("speaking")
+capture("04-speaking")
+sim.cmd({"at": 5550})
+check(played() == [(7, True)] and count("voice.begin") == 1, "the clip reached its end, told once, before the microphone")
+sim.cmd({"at": 5750})
+check(mic() and count("voice.begin") == 2, "then the microphone opens with no touch")
+last = [m["t"] for m in sim.sent if m["t"] in ("chief.ack", "chief.played", "voice.begin")]
+check(last[-3:] == ["chief.ack", "chief.played", "voice.begin"], f"in that order: {last}")
+wait(6000, 24600)
+check(mic(), "nineteen seconds of silence are the person's to think")
+wait(24600, 26000)
+check(not mic() and light() == "rests" and count("voice.abort") == 1 and count("voice.end") == 1,
+      "after twenty it closes, and nothing empty is sent")
+wordless("closed")
+# The same talk by touch alone: a second tap ends the words, whatever the room sounds like.
+press(26500)
+sound(26700, 27000, 200)
+press(27100)
+check(count("voice.end") == 2 and light() == "thinks", "a tap while it listens ends the words")
+press(27400)
+stroke_up(27700)
+check(light() == "thinks" and count("voice.begin") == 3 and not ops(), "a think takes no tap and no stroke")
+heard(28000)
+sim.rx(28100, [dict(t="chief.end")])
+check(light() == "rests" and not played()[1:], "nothing to say: the light rests")
+press(28500)
+wait(28700, 47600)
+sound(47600, 48900, 4000)
+sound(48900, 50200, 0)
+check(count("voice.end") == 3, "a word begun in the last tenth of a second is heard to its end")
+sim.rx(50300, [dict(t="chief.end")])
+check(light() == "rests", "chief.end ends the wait though the note's own answer was lost")
+press(50700)
+check(mic() and count("voice.begin") == 5, "and the next tap talks at once")
+ends("the talk")
+
+# Amber: a tap asks for what waits, a small light for that one, a stroke up puts it off.
+boot("amber")
+for waiting, lights in ((1, 0), (2, 1), (3, 2), (6, 5), (9, 5), (49, 5)):
+    sim.rx(900, [dict(t="chief.light", waiting=waiting)])
+    check(colour() == "amber" and small() == [8 + i for i in range(lights)], f"{waiting} wait: amber, {lights} small lights")
+    if waiting == 6:
+        capture("05-amber")
+for bad in (50, -1, 1.5, "3", None):
+    sim.rx(950, [dict(t="chief.light", waiting=bad)])
+check(len(small()) == 5, "a count that is no count changes nothing")
+sim.rx(1000, [dict(t="chief.light", waiting=4)])
+wordless("amber")
+press(1200)
+check([(m["op"], m["id"]) for m in sent("chief.control")] == [("next", 0)] and light() == "thinks" and not count("voice.begin"),
+      "a tap on amber asks for it, at once and without the microphone")
+check(colour() == "amber" and not small(), "it thinks in amber, and the small lights wait")
+press(1400)
+check(ops() == ["next"], "asking twice is asking once")
+check(say(1600, 20, listen=True), "what a touch asked for is taken")
+sim.cmd({"at": 1700})
+check(light() == "speaks" and colour() == "amber", "Chief brings the decision")
+sim.cmd({"at": 2200})
+check(mic() and played() == [(20, True)], "and listens for the call")
+stroke_up(2400)
+check(count("voice.abort") == 1 and light() == "rests" and ops() == ["next"], "a stroke up while it listens only discards")
+tap_small(2900, 3)
+check(sent("chief.control")[-1] == dict(t="chief.control", op="next", id=3) and light() == "thinks", "the third small light asks for the third")
+sim.rx(3100, [dict(t="chief.end")])
+stroke_up(3300)
+check(ops() == ["next", "next", "later"] and light() == "rests" and colour() == "amber",
+      "a stroke up on amber puts it off, and the count is the computer's to change")
+sim.rx(3600, [dict(t="chief.light", waiting=3)])
+check(len(small()) == 2, "one small light less")
+stroke_up(3800, start=690)
+check(ops().count("later") == 2, "the stroke may start under the light")
+sim.cmd({"at": 4400, "touch": [[1, 360, 400, 4200], [1, 470, 330, 4300], [0, 560, 290, 4400]]})
+sim.cmd({"at": 4700, "touch": [[1, 360, 330, 4500], [1, 360, 430, 4600], [0, 360, 520, 4700]]})
+check(ops().count("later") == 2 and light() == "rests" and page() == "chief", "a slant, a swipe right and a stroke down are nothing")
+check(say(4900, 21, listen=True, ms=2000), "Chief speaks first")
+sim.cmd({"at": 5100})
+stroke_up(5200)
+check(ops()[-2:] == ["stop", "later"] and light() == "rests", "a stroke up while Chief tells it cuts it off and puts it off")
+sim.cmd({"at": 5700})
+check(played()[-1] == (21, False) and not mic(), "the clip did not reach its end, and no microphone opens for it")
+# A tap means the light the person saw.
+sim.rx(6000, [dict(t="chief.light", waiting=0)])
+check(colour() == "blue" and not small(), "none waits: blue")
+sim.cmd({"at": 6100, "touch": [[1, 360, 330, 6100]]})
+sim.rx(6150, [dict(t="chief.light", waiting=1)])
+sim.cmd({"at": 6200, "touch": [[0, 360, 330, 6200]]})
+check(mic() and ops().count("next") == 2, "blue under the finger: a talk, though amber came before the lift")
+stroke_up(6500)
+sim.cmd({"at": 7000, "touch": [[1, 360, 330, 7000]]})
+sim.rx(7050, [dict(t="chief.light", waiting=0)])
+sim.cmd({"at": 7100, "touch": [[0, 360, 330, 7100]]})
+check(ops().count("next") == 3 and not mic(), "amber under the finger: the decision, though it went before the lift")
+ends("amber")
+
+# Chief speaks first: never over the person, and any touch cuts it off.
+boot("first")
+sim.cmd({"at": 1000, "touch": [[1, 360, 330, 1000]]})
+check(not say(1100, 30), "not under a finger")
+sim.cmd({"at": 1200, "touch": [[0, 360, 330, 1200]]})
+check(mic() and not say(1400, 31), "not while the person talks")
+sound(1500, 1900, 4000)
+press(2000)
+check(light() == "thinks" and not say(2100, 32), "not while they wait for their own answer")
+check(light() == "thinks" and say(2200, 33, answer=True), "which is still taken after it")
+check(not say(2250, 34), "not over a clip")
+sim.cmd({"at": 2600})
+check(played() == [(33, True)] and light() == "rests" and not mic(), "an answer that does not ask leaves the microphone shut")
+check(not say(2700, 35, answer=True), "an answer nobody waits for is not taken")
+check(say(2800, 36, listen=True, ms=1000), "at rest it is")
+sim.cmd({"at": 3000})
+press(3100)
+check(ops() == ["stop"] and mic() and light() == "listens", "a tap while Chief speaks: stop, and the microphone")
+sim.cmd({"at": 3400})
+check(played()[-1] == (36, False) and count("voice.begin") == 2 and mic(), "one microphone, the person's")
+stroke_up(3500)
+# The finger that comes down in the breath between the clip and the microphone was meant for Chief's words too.
+check(say(4000, 37, listen=True), "another")
+sim.cmd({"at": 4320})
+check(played()[-1] == (37, True) and not mic(), "spoken, the microphone not open yet")
+sim.cmd({"at": 4330, "touch": [[1, 360, 330, 4330]]})
+sim.cmd({"at": 4600})
+check(not mic(), "a finger holds the microphone back")
+sim.cmd({"at": 4650, "touch": [[0, 360, 330, 4650]]})
+check(mic() and ops() == ["stop"], "its lift opens it: nothing was cut off")
+stroke_up(4900)
+check(say(5300, 38, listen=True), "and another")
+sim.cmd({"at": 5800})
+check(mic(), "the microphone opened by itself")
+press(5850)
+check(mic() and not count("voice.end") - 1, "a tap in that moment does not end a turn that has not begun")
+sound(6000, 6400, 4000)
+press(6600)
+check(count("voice.end") == 2 and light() == "thinks", "a later one does")
+sim.rx(6800, [dict(t="chief.end")])
+# A touch while the bytes are still coming.
+sim.rx(7000, [dict(t="chief.say", id=39, answer=False, listen=True)])
+check(pcm(7010, 39, 0, 8192, 4096) == 4096, "half a clip")
+press(7050)
+check(mic() and pcm(7200, 39, 4096, 8192, 4096) == -1 and played()[-1] == (38, True) and ops() == ["stop"],
+      "a touch before it is whole: the rest is refused, and nothing was cut off")
+press(7500)
+heard(7600)
+sim.rx(7700, [dict(t="chief.say", id=40, answer=True, listen=False)])
+check(pcm(7710, 40, 0, 8192, 4096) == 4096, "half an answer")
+press(7750)
+check(light() == "thinks" and pcm(7900, 40, 4096, 8192, 4096) == 8192, "a touch does not turn away an answer")
+sim.cmd({"at": 8300})
+check(played()[-1] == (40, True), "it is heard")
+wordless("speaking first")
+ends("speaking first")
+
+# Held: quiet. Chief never speaks first; what the person asks for is still answered.
+boot("quiet")
+hold_light(1000)
+check(ops() == ["quiet"] and colour() == "silver" and not count("voice.begin"), "a hold sets Chief quiet, once, and its lift is no tap")
+capture("06-quiet")
+check(not say(2000, 50), "quiet: Chief does not speak first")
+sim.rx(2100, [dict(t="chief.light", waiting=2)])
+check(colour() == "silver" and small() == [8], "what waits shows on silver, and its small light")
+press(2300)
+check(mic() and ops() == ["quiet"], "a tap on silver talks")
+sound(2500, 2900, 4000)
+press(3000)
+check(say(3200, 51, answer=True, listen=True), "the answer to it is spoken")
+sim.cmd({"at": 3800})
+check(mic(), "and the talk goes on")
+hold_light(4000)
+check(ops() == ["quiet", "voice"] and not mic() and count("voice.abort") == 1 and colour() == "amber",
+      "a hold while it listens discards the words and gives the voice back")
+hold_light(5000)
+tap_small(6000, 1)
+check(ops()[-2:] == ["quiet", "next"] and say(6200, 52), "a touch asks for words, quiet or not")
+sim.cmd({"at": 6600})
+check(played()[-1] == (52, True), "they are heard")
+hold_light(6800)
+press(7800)
+sim.rx(8000, [dict(t="chief.say", id=53, answer=False, listen=True)])
+check(pcm(8010, 53, 0, 8192, 4096) == 4096 and light() == "thinks", "an answer on its way")
+hold_light(8100)
+check(light() == "rests" and colour() == "silver" and pcm(9000, 53, 4096, 8192, 4096) == -1, "a hold while it thinks: quiet from that moment")
+check(say(9100, 54) is False and played()[-1] == (52, True), "nothing more is said")
+hold_light(9300)
+check(say(10300, 55, ms=1000), "voice again")
+sim.cmd({"at": 10500})
+hold_light(10600)
+check(ops()[-2:] == ["stop", "quiet"] and light() == "rests", "a hold on Chief's words stops them, then sets it quiet")
+sim.cmd({"at": 11500})
+check(played()[-1] == (55, False) and not mic(), "cut off")
+# The computer keeps nothing of it over a new session, so the Pro says it again.
+before = len(ops())
+sim.rx(11600, FIXTURE[:1])
+sim.rx(11700, [dict(t="chief.ready")])
+check(ops()[before:] == ["quiet"] and colour() == "silver", "told again at chief.ready")
+sim.cmd({"at": 12000, "host": False})
+sim.cmd({"at": 12600, "host": True})
+sim.rx(12700, FIXTURE[:1])
+sim.rx(12800, READY)
+sim.cmd({"at": 12900})
+check(ops()[before:] == ["quiet", "quiet"] and colour() == "silver", "and after a replug")
+wordless("quiet")
+ends("quiet")
+
+# An agent took the words: the light turns green and leaves by the top.
+boot("sent", dict(t="chief.light", waiting=1))
+press(1000)
+sim.rx(1200, [dict(t="chief.sent")])
+check(colour() == "green", "green, though it still thinks")
+capture("07-sent")
+top = min(r["y"] for r in sim.screen()["runs"] if r["w"] == 366)
+sim.cmd({"at": 1900})
+check(min(r["y"] for r in sim.screen()["runs"] if r["w"] == 366) < top - 200, "it leaves by the top")
+sim.cmd({"at": 2150})
+check(colour() == "amber" and light() == "thinks", "and the light is back, still thinking")
+sim.rx(2300, [dict(t="chief.end"), dict(t="chief.light", waiting=0), dict(t="chief.sent")])
+press(2400)
+check(mic(), "a tap during the green talks")
+sim.rx(2700, [dict(t="chief.sent")])
+check(mic() and colour() == "blue", "never green over an open microphone")
+wordless("sent")
+ends("sent")
+
+# What does not come, comes broken, or comes late leaves the light as it was, with no words.
+boot("nothing")
+press(1000)
+sound(1200, 1700, 4000)
+press(1800)
+heard(2000)
+wait(2100, 61900)
+check(light() == "thinks", "a slow answer has a minute")
+wait(61900, 62200)
+check(light() == "rests", "then the light rests")
+check(not say(62300, 60, answer=True), "and its answer comes too late")
+press(62500)
+press(62800)
+sim.rx(63000, [dict(t="voice.error", uploadId=upload(), message="Quota")])
+sim.cmd({"at": 63100})
+check(light() == "rests", "a note the computer refused")
+wordless("refused")
+press(63300)
+sim.rx(63500, [dict(t="voice.error", uploadId=upload(), message="Sign in on your computer")])
+sim.cmd({"at": 63600})
+check(not mic() and light() == "rests" and not [m for m in sent("voice.end") if m["uploadId"] == upload()],
+      "refused with the microphone still open: it closes")
+wordless("refused at once")
+press(63800)
+press(64100)
+lost = upload()
+check(say(64300, 61, answer=True, listen=True), "an answer proves the words arrived, though their own receipt was lost")
+sim.cmd({"at": 64900})
+check(mic(), "and the talk goes on")
+sim.rx(65000, [dict(t="voice.transcript", uploadId=lost, text="")])
+check(mic() and count("voice.begin") == 5, "the receipt of the last note is not this one's")
+press(65600)
+heard(65700)
+sim.cmd({"at": 65800, "speaker": False})
+check(say(65900, 62, answer=True, listen=True), "the bytes are held")
+sim.cmd({"at": 66100})
+check(played()[-1] == (62, False) and light() == "rests" and not mic(), "a speaker that does not start: not played, no microphone")
+sim.cmd({"at": 66200, "speaker": True})
+check(say(66300, 63, listen=True, ms=1000), "a clip")
+sim.cmd({"at": 66500, "speaker": False})
+sim.cmd({"at": 66700})
+check(played()[-1] == (63, False) and light() == "rests" and not mic(), "a speaker that stops midway")
+sim.cmd({"at": 66800, "speaker": True})
+wordless("failed")
+ends("nothing")
+
+# A room noise ended the turn: the microphone goes on for the rest of the same twenty seconds.
+boot("noise")
+check(say(1000, 70, listen=True), "Chief asks")
+sim.cmd({"at": 1500})
+check(mic(), "the microphone opens")
+wait(1600, 9000)
+sound(9000, 9300, 3000)
+sound(9300, 10500, 0)
+check(light() == "thinks" and count("voice.end") == 1, "a door shuts")
+heard(10600)
+sim.rx(10700, [dict(t="chief.end", missed=True)])
+sim.cmd({"at": 10800})
+check(mic() and count("voice.begin") == 2, "nothing was made out: it listens on")
+wait(11000, 21300)
+check(mic(), "until")
+wait(21300, 21900)
+check(not mic() and light() == "rests", "twenty seconds from when it first opened")
+press(22000)
+sound(22200, 22600, 3000)
+press(22700)
+sim.rx(22900, [dict(t="chief.end", missed=True)])
+sim.cmd({"at": 23100})
+check(not mic() and light() == "rests", "a microphone the person opened stays shut")
+check(say(23300, 71, listen=True), "Chief asks again")
+sim.cmd({"at": 23800})
+sound(23900, 24400, 4000)
+sound(24400, 25600, 0)
+sim.rx(25700, [dict(t="chief.end")])
+sim.cmd({"at": 26000})
+check(not mic() and light() == "rests", "understood, and nothing to say: it does not listen on")
+wordless("noise")
+ends("noise")
+
+# The bytes of a clip: every frame is answered with what is held, which is where the next one starts.
+boot("bytes")
+sim.rx(900, [dict(t="chief.say", id=80, answer=False, listen=False)])
+check(pcm(1000, 81, 0, 640, 320) == -1, "another clip's bytes")
+check(pcm(1010, 80, 0, 12288, 4096) == 4096, "the first frame")
+check(pcm(1020, 80, 0, 12288, 4096) == 4096, "sent twice")
+check(pcm(1030, 80, 8192, 12288, 4096) == 4096, "one was lost: go on from there")
+sim.rx(1035, [dict(t="chief.say", id=80, answer=False, listen=False)])
+check(pcm(1040, 80, 4096, 12288, 4096) == 8192, "a chief.say told twice keeps what is held")
+check(pcm(1050, 80, 8192, 12290, 4096) == -1, "a clip does not change its length")
+check(pcm(1060, 80, 8192, 12288, 4096) == 12288, "the last frame")
+check(pcm(1070, 80, 8192, 12288, 4096) == 12288, "sent twice while it plays")
+sim.cmd({"at": 1600})
+check(played() == [(80, True)] and pcm(1700, 80, 8192, 12288, 4096) == 12288, "and after it")
+sim.cmd({"at": 1900})
+check(played() == [(80, True)], "told once")
+sim.rx(2000, [dict(t="chief.say", id=80, answer=False, listen=False)])
+check(pcm(2010, 80, 0, 640, 640) == 640, "a Chief that started again counts its clips again")
+sim.cmd({"at": 2300})
+check(played() == [(80, True)] * 2, "and is heard")
+for what, args in (("no id", (0, 0, 640, 320)), ("an odd length", (83, 0, 641, 320)), ("an odd offset", (83, 1, 640, 320)),
+                   ("past its end", (83, 512, 640, 320)), ("more than 16 s", (83, 0, 512002, 320))):
+    sim.rx(2400, [dict(t="chief.say", id=83, answer=False, listen=False)])
+    check(pcm(2410, *args) == -1, "refused: " + what)
+for bad in (dict(id=0), dict(id=-4), dict(id="84"), dict(), dict(id=1.5)):
+    sim.rx(2500, [dict(t="chief.say", answer=False, listen=False, **bad)])
+check(say(2600, 84, ms=16000), "16 s, the longest")
+wait(2700, 18000)
+check(light() == "speaks", "are heard")
+wait(18000, 18800)
+check(played()[-1] == (84, True), "to their end")
+sim.rx(19000, [dict(t="settings.set", muted=False), dict(t="agents.begin"), RING[0], dict(t="agents.end", total=1), dict(t="turn.started", agentId=RING[0]["id"]),
+               dict(t="turn.error", agentId=RING[0]["id"], message="Tests failed")])
+check(say(19100, 85, ms=400), "a clip whose last byte lands in a chime")
+check(light() == "rests", "waits for the chime")
+sim.cmd({"at": 19600})
+check(light() == "speaks", "then speaks")
+sim.cmd({"at": 20000})
+check(played()[-1] == (85, True), "whole")
+ends("bytes")
+
+# What belongs to a session ends with it: a clip, a recording, a think, and what waited.
+for change in ("another computer", "a replug", "a restart"):
+    for state in ("recording", "thinking", "speaking"):
+        boot(f"session-{change}-{state}".replace(" ", "-"), dict(t="chief.light", waiting=0 if state != "speaking" else 2))
+        case = f"{change} while {state}: "
+        if state == "speaking":
+            check(say(1000, 90, listen=True, ms=1500), case + "a clip")
+        else:
+            press(1000)
+        if state == "thinking":
+            press(1300)
+        sim.rx(1500, FIXTURE[:1])   # a keepalive on the same link keeps it all
+        sim.cmd({"at": 1600})
+        check(light() == {"recording": "listens", "thinking": "thinks", "speaking": "speaks"}[state], case + "a keepalive changes nothing")
+        voices = [m["t"] for m in sim.sent if m["t"].startswith("voice.")]
+        if change == "another computer":
             sim.rx(1800, [dict(FIXTURE[0], machine=dict(id="another", name="Other"))])
-        elif change == "replug":
+        elif change == "a replug":
             sim.cmd({"at": 1800, "host": False})
             sim.cmd({"at": 2400, "host": True})
             sim.rx(2500, FIXTURE[:1])
-        else:
-            # An unnumbered frame on a numbered link signals a daemon restart.
+        else:   # a frame with no number on a numbered link: the daemon restarted
             sim.cmd({"at": 1800, "rx": base64.b64encode(frame(dict(t="ping"))).decode()})
             sim.rx(2500, FIXTURE[:1])
-        sim.rx(2600, [dict(t="chief.ready")])
-        sim.cmd({"at": 2850})
-        check(quiet_home() and not sim.screen()["mic"], case + " retires the previous conversation")
-        if state == "draft":
-            press(3000, 537, 641)   # former Send location
-            check(not any(m.get("op") == "confirm" for m in sim.sent), case + " cannot confirm the old draft")
-        else:
-            press(3000, 360, 356)
-            voices = [m for m in sim.sent if m["t"].startswith("voice.")]
-            check([m["t"] for m in voices] == ["voice.begin", "voice.begin"] and
-                  voices[-1].get("agentId") == "@chief" and voices[-1]["uploadId"] != begin["uploadId"] and
-                  sim.screen()["mic"], case + " starts fresh without sending or cancelling the old upload on the new link")
-        sim.p.stdin.close()
-        check(sim.p.wait(timeout=5) == 0, case + " exits cleanly")
+        sim.rx(2600, READY)
+        sim.cmd({"at": 3200})
+        check(light() == "rests" and not mic() and colour() == "blue" and not small(), case + "the new session starts from nothing")
+        check(not played() and [m["t"] for m in sim.sent if m["t"].startswith("voice.")] == voices, case + "and hears nothing of the old one")
+        check(say(3300, 90), case + "a clip of the new one, under the same number")
+        sim.cmd({"at": 3700})
+        check(played() == [(90, True)], case + "is heard")
+        press(3900)
+        check(mic() and sent("voice.begin")[-1]["agentId"] == "@chief", case + "and the next tap talks")
+        ends(case)
 
-# Spoken notifications invite a reply only after successful playback.
-sim=Sim("cue")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-sim.rx(600,[dict(t="chief.ready"),dict(t="chief.cue",id=960)])
-check(clip(700,960,0,320)==320,"greeting can play")
-sim.cmd({"at":1000})
-sim.cmd({"at":1500})
-sim.rx(1700,[focus(80,"ci"),dict(t="chief.cue",id=961)])
-check(clip(1800,961,0,640)==320,"partial speech waits")
-sim.cmd({"at":2200})
-check(on_light() and not texts(sim.screen()),"an alert never flashes while its audio arrives")
-check(voice_count()==0,"neither a greeting nor an incomplete notification opens the mic")
-check(played()==[dict(t="chief.played",id=960,ok=True)],"partial speech produces no receipt")
-check(clip(2300,961,320,640)==640,"the notification finishes")
-sim.cmd({"at":2350})
-check(on_light() and not texts(sim.screen()),"an alert speaks with just the light")
-sim.cmd({"at":2800})
-sim.cmd({"at":3100})
-check(voice_count()==1,"spoken notification invites a reply")
-check([m["t"] for m in sim.sent if m.get("id")==961 or m["t"]=="voice.begin"]==
-      ["chief.ack","chief.ack","chief.played","voice.begin"],"playback follows both chunk acks and precedes the mic")
-for t in range(3210,4210,10): sample(t,4000)
-for t in range(4210,5410,10): sample(t,0)
-check(sum(m["t"]=="voice.end" for m in sim.sent)==1,"speech after an alert ends without touch")
-last=next(m for m in reversed(sim.sent) if m["t"]=="voice.begin")
-sim.rx(5500,[dict(t="voice.transcript",agentId="",uploadId=last["uploadId"]),
-             dict(t="chief.answer",id=962,text="One test failed.",target="")])
-hear(5680,962)
-check(voice_count()==2 and on_light() and not texts(sim.screen()),"Chief answers then listens again")
-for t in (12000,17000): sim.rx(t,[dict(t="ping")])
-# A room sound tripped the detector thirteen seconds into a real automatic turn.
-for t in range(18600,18820,10): sample(t,3000)
-for t in range(18820,20100,10): sample(t,0)
-last=next(m for m in reversed(sim.sent) if m["t"]=="voice.begin")
-sim.rx(20200,[dict(t="voice.error",uploadId=last["uploadId"],message="Didn't catch that")])
-sim.cmd({"at":20600})
-check(on_light() and not texts(sim.screen()) and voice_count()==3,
-      "an empty recognition keeps the rest of the same quiet window")
-for t in (22000,26000): sim.rx(t,[dict(t="ping")])
-check(on_light(),"the reply renewed all twenty seconds")
-sim.cmd({"at":27100})
-check(voice_count()==3 and quiet_home() and sum(m["t"]=="voice.abort" for m in sim.sent)==1,
-      "quiet after a notification ends the conversation")
-sim.cmd({"at":28200,"touch":[[1,360,194,27500],[1,360,194,28100],[0,360,194,28200]]})
-sim.rx(28400,[dict(t="chief.cue",id=963)])
-check(clip(28500,963,0,320)==-1,"muted announcements are silent")
-sim.cmd({"at":29700})
-check(voice_count()==3 and on_light() and not texts(sim.screen()),"muted announcements use only the light and cannot open the mic")
-sim.cmd({"at":30700,"touch":[[1,360,194,30000],[1,360,194,30600],[0,360,194,30700]]})
-sim.rx(31100,[dict(t="needs",total=1,items=[dict(id="q1",agentId="a2",ageS=5,kind="card",act="v",text="Hold?",take=True)]),
-              focus(81),dict(t="chief.cue",id=964)])
-hear(31500,964)
-check(voice_count()==4,"the next alert invites a question after unmuting")
-end_count=sum(m["t"]=="voice.end" for m in sim.sent)
-press(32700,360,194)
-press(32860,360,194)
-check(on_light() and not texts(sim.screen()) and any(m.get("op")=="news" for m in sim.sent)
-      and end_count==sum(m["t"]=="voice.end" for m in sim.sent) and sum(m["t"]=="voice.abort" for m in sim.sent)==2,
-      "double tap in the reply window asks for the news without an empty recording or a card")
-sim.rx(33200,[dict(t="chief.answer",id=965,text="Atlas asks, Hold?",asker="Atlas",question="Hold?",remaining=1,target="")])
-hear(33400,965)
-check(voice_count()==5 and sim.screen()["mic"] and on_light() and not texts(sim.screen()),
-      "hearing the news opens a fresh conversation with only the light")
-check(played()==[dict(t="chief.played",id=i,ok=True) for i in (960,961,964)],
-      "answers and rejected muted cues never get playback receipts")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"the voice notification replay exits cleanly")
-
-sim=Sim("readback-failure")
-sim.cmd({"at":0,"host":True})
-sim.rx(300,FIXTURE[:1])
-sim.rx(600,[dict(t="chief.ready")])
-press(1000,360,356)
-finish(2000,dict(t="chief.answer",id=973,text="Wait for review.",target="Delta",voiceReply=True))
-check(clip(2500,973,0,4096,4096)==4096,"start the voice confirmation readback")
-sim.cmd({"at":2550,"speaker":False})
-sim.cmd({"at":3200})
-check(not played() and voice_count()==1 and not sim.screen()["mic"] and "Send" in texts(sim.screen()),
-      "a failed readback leaves the draft for a tap and cannot open a voice confirmation")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"readback replay exits cleanly")
-
-sim=Sim("fallback")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-sim.rx(600,[dict(t="chief.ready")])
-sim.cmd({"at":800})
-press(1000,360,356)
-finish(2000,dict(t="chief.answer",id=971,text="Three checks passed.",target=""))
-check(not texts(sim.screen()),"no caption before speech starts")
-sim.cmd({"at":9400})
-check("Three checks passed." in texts(sim.screen()),"a missing clip leaves a readable answer")
-sim.cmd({"at":10400,"touch":[[1,360,356,9700],[1,360,356,10300],[0,360,356,10400]]})
-press(10800,360,356)
-finish(11800,dict(t="chief.answer",id=972,text="Nine agents ready.",target=""))
-capture("49")
-check("Nine agents ready." in texts(sim.screen()),"a muted answer is readable immediately")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"the muted reply replay exits cleanly")
-
-sim=Sim("return")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-sim.rx(500,[dict(t="chief.ready")])
-sim.cmd({"at":800})
-sim.rx(1000,[dict(t="sleep")])
-sim.cmd({"at":1200})
-def display_requests():
-    return sum(m.get("t")=="chief.control" and m.get("op")=="wakeDisplay" for m in sim.sent)
-check(display_requests()==0,"sleep itself leaves the Mac alone")
-press(1450,360,290)
-sim.cmd({"at":1750})
-capture("33")
-check(display_requests()==1 and texts(sim.screen())==["Waiting for Mac"] and not sim.hit("chief"),
-      "a dark touch requests the Mac display, with no premature conversation")
-press(1970,360,290)
-check(display_requests()==1 and not any(m["t"]=="voice.begin" for m in sim.sent),
-      "a second touch while waiting neither wakes twice nor opens the mic")
-sim.rx(6000,[dict(t="ping")])
-press(6800,360,290)
-check(display_requests()==2,"still waiting after five seconds allows another deliberate wake")
-sim.rx(7300,[dict(t="wake"),dict(t="chief.focus",id=72,kind="question",name="Atlas",line="Ship now?",
-                              row="q1",draft=True,count=1,watched=0,finished=3)])
-sim.cmd({"at":7600})
-capture("34")
-check(on_light() and not texts(sim.screen()) and not any(m["t"]=="voice.begin" for m in sim.sent),
-      "a fresh decision on return changes only the light with the microphone off")
-press(7900,360,260)
-sim.cmd({"at":8250})
-check([m.get("agentId") for m in sim.sent if m["t"]=="voice.begin"]==["@chief"] and
-      on_light(),"one fresh tap opens Chief")
-sim.rx(8600,[dict(t="agents.begin"),RING[0],dict(t="agents.end",total=1)])
-sim.rx(9100,[dict(t="sleep")])
-sim.rx(9500,[dict(t="turn.error",agentId=RING[0]["id"],message="Tests failed")])
-sim.cmd({"at":9800})
-check(display_requests()==2 and texts(sim.screen())==["Waiting for Mac"],
-      "an alert lights only the Pro, with no display request or agent content while away")
-sim.cmd({"at":12500,"touch":[[1,360,290,12500]]})
-sim.rx(12600,[dict(t="wake")])
-sim.cmd({"at":12800,"touch":[[0,360,290,12800]]})
-check(display_requests()==3 and sum(m["t"]=="voice.begin" for m in sim.sent)==1,
-      "a touch after an alert wakes the Mac and stays consumed through a quick return")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"the return replay exits cleanly")
-
-# Muting Chief's speaker still permits one manual question. A lock must discard it just like spoken chat.
-sim = Sim("muted-lock")
-sim.cmd({"at": 0, "host": True})
-sim.rx(300, [FIXTURE[0], dict(t="chief.ready")])
-hold_light(600)
-press(1500, 360, 356)
-begin = next(m for m in sim.sent if m["t"] == "voice.begin")
-check(any(m.get("op") == "quiet" for m in sim.sent) and begin.get("agentId") == "@chief" and
-      sim.screen()["mic"], "a muted tap records a manual Chief question")
-sim.rx(1900, [dict(t="sleep")])
+# The computer locks: the glass goes dark, Chief is silent, and what waits still waits at the unlock.
+boot("lock", dict(t="chief.light", waiting=3))
+check(say(1000, 100, listen=True, ms=1500), "a clip")
+sim.rx(1300, [dict(t="sleep")])
+sim.cmd({"at": 1500})
+check(played() == [(100, False)] and light() == "rests", "a lock cuts Chief off")
+check(not say(1600, 101), "and nothing is said to an empty chair")
+sim.rx(1700, [dict(t="chief.light", waiting=4)])
+check(ops() == [], "a lock is no touch")
+press(2000)
 sim.cmd({"at": 2200})
-check(not sim.screen()["mic"] and [m.get("uploadId") for m in sim.sent if m["t"] == "voice.abort"] ==
-      [begin["uploadId"]], "lock discards the muted question once")
-press(2300, 360, 356)
-check(display_requests() == 1 and not any(m["t"] == "voice.end" for m in sim.sent),
-      "the wake tap cannot submit a locked question")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5) == 0, "muted lock replay exits cleanly")
+check(ops() == ["wakeDisplay"] and texts(sim.screen()) == ["Waiting for Mac"] and not sim.hit("chief"), "a touch on the dark glass wakes the Mac, and only that")
+press(2600)
+check(ops() == ["wakeDisplay"] and not count("voice.begin"), "a second one while it waits is nothing")
+wait(3000, 7000)
+press(7300)
+check(ops() == ["wakeDisplay"] * 2, "after five seconds it asks again")
+sim.rx(7800, [dict(t="wake")])
+sim.cmd({"at": 8000})
+check(colour() == "amber" and len(small()) == 3 and light() == "rests", "the unlock shows what came meanwhile")
+press(8200)
+check(ops()[-1] == "next", "and a tap asks for it")
+sim.rx(8400, [dict(t="chief.end"), dict(t="chief.light", waiting=0)])
+press(8600)
+check(mic(), "a talk")
+sim.rx(8900, [dict(t="sleep")])
+sim.cmd({"at": 9100})
+check(not mic() and [m["uploadId"] for m in sent("voice.abort")] == [upload()], "a lock discards words still being said")
+sim.rx(9500, [dict(t="wake")])
+press(9800)
+sound(10000, 10400, 4000)
+press(10500)
+sim.rx(10600, [dict(t="sleep")])
+sim.cmd({"at": 10700})
+check(count("voice.end") == 1 and count("voice.abort") == 1, "but not words the person finished")
+heard(10900)
+check(not say(11000, 102, answer=True), "whose answer waits for the unlock")
+# A finger that is down through the unlock is no tap on what appears under it.
+sim.cmd({"at": 16500, "touch": [[1, 360, 290, 16500]]})
+sim.rx(16600, [dict(t="wake")])
+sim.cmd({"at": 16800, "touch": [[0, 360, 290, 16800]]})
+check(not mic() and light() == "rests", "the touch that wakes the Mac does nothing else")
+ends("lock")
 
-sim=Sim("boot-light")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-def starting():
-    return on_light() and not texts(sim.screen()) and not sim.screen()["hits"]
-check(starting(),"a cold start shows only the light")
-sim.rx(300,FIXTURE[:1])
-sim.rx(510,[*FIXTURE[1:],dict(t="needs",total=0,items=[])])
-sim.cmd({"at":880})
-check(starting(),"no old header while the Mac finishes pairing")
-sim.rx(1200,[dict(t="chief.ready")])
-sim.cmd({"at":1410})
-check(quiet_home() and on_light(),"ready adds voice without changing the screen")
-sim.cmd({"at":1480,"host":False})
-sim.cmd({"at":1800})
-check(on_light() and not texts(sim.screen()),"short cable gaps keep the light")
-sim.cmd({"at":16990})
-check(starting(),"after the session timeout there is still only a ring")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"boot light exits cleanly")
+# Nobody is there: no computer, or one without Chief. The light is dim and still, and a touch on it is told no.
+def shakes(t, what):   # the light turns left and right, and is back in its place
+    ring = lambda: next(r["x"] for r in sim.screen()["runs"] if r["w"] == 366)
+    seen = []
+    for at in range(t, t + 420, 30):
+        sim.cmd({"at": at})
+        seen.append(ring())
+    sim.cmd({"at": t + 500})
+    check(min(seen) < 170 and max(seen) > 188 and ring() == 177, what + f": the light says no {seen}")
 
-sim=Sim("sides")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-sim.rx(500,[{"t":"chief.ready"}])
-sim.cmd({"at":800})
-press(850,476,653)
-check(quiet_home(),"no invisible shortcuts below Chief")
-slide(1000,False)
-check("No decisions" in texts(sim.screen()),"an empty swipe always opens Decisions")
-slide(1240,True)
-check(quiet_home(),"an empty swipe leaves Chief ready")
-check(quiet_home() and not any(h["y"]<96 for h in sim.screen()["hits"]),"Home needs no volume icon")
-hold_light(1490)
-capture("28")
-check([m.get("op") for m in sim.sent if m.get("op")=="quiet"]==["quiet"] and quiet_home(),"hold the light to mute once")
-hold_light(2390)
-check(sum(m.get("op")=="voice" for m in sim.sent)==1 and not any(m["t"]=="voice.begin" for m in sim.sent),
-      "holding again restores sound without recording")
-sim.rx(3310,[dict(t="chief.focus",id=65,kind="result",name="Atlas",line="Checkout passed all 12 tests.",row="",draft=False,count=0,watched=0,finished=1)])
-sim.cmd({"at":3340})
-capture("29")
-check(on_light() and not texts(sim.screen()),"a watched result changes only the light")
-swipe_up(sim,3560)
-group = dict(FIXTURE[1]["items"][0],name="Payments",agents=2,agentIds=[a["id"] for a in RING[:2]],panes=2)
-sim.rx(3760,[dict(FIXTURE[1],items=[group]),*FIXTURE[2:RING_AT]])
-sim.rx(3870,[dict(t="agents.begin"),*RING[:2],dict(t="agents.end",total=2,tab="desk-1")])
-sim.rx(3910,[dict(t="turn.started",agentId=RING[0]["id"])])
-slide(4200,True)
-check("All" in texts(sim.screen()) and "Payments" in texts(sim.screen()) and "Teams" not in texts(sim.screen()),
-      "Live offers team names as filters without a second roster")
-capture("30")
-def tiles():
-    return [tuple(h[k] for k in ("x","y","w","h")) for h in sim.screen()["hits"] if h["action"]=="follow"]
-check(tiles()==[(24,84,216,198),(252,84,216,198)],"two agents keep the global three columns")
-slide(4550,False)
-check(quiet_home(),"one swipe returns from a small team too")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"markers exit cleanly")
 
-# Ten agents with matching name prefixes. Navigate by touch and check what the computer actually receives.
+sim = Sim("nobody")
+sim.cmd({"at": 0, "host": True})
+sim.cmd({"at": 0})
+def off(what): check(page() == "off" and colour() == "off" and not sim.screen()["hits"] and light() == "rests", what); wordless(what)
+off("a cold start is a light that is off")
+capture("08-off")
+still = pixels()
+sim.cmd({"at": 200})
+check(pixels() == still, "it does not breathe")
+press(210)
+shakes(300, "a tap with no computer")
+slide(900, True)
+shakes(1110, "a swipe to a Live that has nobody")
+sim.rx(1700, [*FIXTURE, dict(t="needs", total=0, items=[]), dict(t="chief.sent"), dict(t="chief.say", id=1, answer=False, listen=True)])
+sim.cmd({"at": 1800})
+off("a computer without Chief")
+check(pcm(1810, 1, 0, 640, 640) == -1, "a clip before chief.ready is not taken")
+for i, touch in enumerate((lambda t: press(t), lambda t: hold_light(t - 670), lambda t: stroke_up(t - 110), lambda t: slide(t - 110, False))):
+    touch(2700 + 1500 * i)
+    shakes(2790 + 1500 * i + 30, ("a tap", "a hold", "a stroke up", "a swipe right")[i])
+check(not ops() and not count("voice.begin") and not count("voice.abort"), "and nothing leaves the Pro")
+# Live works in full.
+one, two = RING[0]["id"], RING[1]["id"]
+slide(9000, True)
+check(page() == "live" and sim.hit("follow", one) and sim.hit("follow", two), "Live has every agent")
+capture("09-live-without-chief")
+sim.tap(9300, sim.hit("follow", one))
+check(mic() and sent("voice.begin")[-1]["agentId"] == one, "a tap on a tile talks to its agent")
+sound(9500, 10300, 3000)
+sim.tap(10400, sim.hit("follow", one))
+check(count("voice.end") == 1 and "Sending" in texts(sim.screen()), "a second sends it")
+sim.rx(10700, [dict(t="voice.transcript", agentId=one, uploadId=upload(), text="run the tests"), dict(t="turn.started", agentId=one)])
+sim.cmd({"at": 10800})
+check("Sent" in texts(sim.screen()), "the tile says so")
+sim.cmd({"at": 13000})
+sim.rx(13100, [dict(t="turn.done", agentId=one), dict(t="summary", agentId=one, text="done", recap="All 41 tests pass.", tier="list")])
+sim.cmd({"at": 13200})
+check("Done" in texts(sim.screen()), "then its answer is there")
+def look(t, h):
+    x, y = h["x"] + 60, h["y"] + 60
+    sim.cmd({"at": t + 650, "touch": [[1, x, y, t], [0, x, y, t + 650]]})
+    sim.cmd({"at": t + 700})
+look(13300, sim.hit("follow", one))
+check(page() == "agent" and "All 41 tests pass." in " ".join(texts(sim.screen())), "to read in a closer look")
+slide(14300, False)
+sim.rx(14600, [dict(t="needs", total=1, items=[dict(id="q1", agentId=two, ageS=5, kind="card", act="v", text="Ship the beta tonight?", take=True)])])
+sim.cmd({"at": 14700})
+sim.tap(14800, sim.hit("need", "q1"))
+sim.cmd({"at": 14950})
+check(page() == "agent" and "Ship the beta tonight?" in " ".join(texts(sim.screen())), "a waiting tile shows its question, with no Chief to tell it")
+capture("10-question-without-chief")
+slide(15100, False)
+slide(15500, False)
+off("and a swipe right is back at the light")
+check(not ops(), "with not one word to Chief")
+# Chief comes, goes, and comes back, in one session.
+sim.rx(16000, READY)
+sim.cmd({"at": 16100})
+check(page() == "chief" and colour() == "blue" and sim.hit("chief"), "chief.ready lights it")
+for i, state in enumerate(("resting", "listening", "thinking", "speaking")):
+    t = 17000 + 3000 * i
+    sim.rx(t - 100, [dict(t="chief.light", waiting=2 if state == "resting" else 0)])
+    if state in ("listening", "thinking"):
+        press(t)
+    if state == "thinking":
+        press(t + 200)
+    if state == "speaking":
+        check(say(t, 200, listen=True, ms=1000), "a clip")
+    ends_with = count("voice.abort")
+    sim.rx(t + 400, [dict(t="chief.gone")])
+    sim.cmd({"at": t + 700})
+    off("Chief ended while " + state)
+    check(not mic() and count("voice.abort") == ends_with + (state in ("listening", "thinking")), "and the words to it are discarded")
+    press(t + 800)
+    shakes(t + 920, "then a tap")
+    check(not say(t + 1500, 210 + i), "and no clip is taken")
+    sim.rx(t + 1700, READY)
+    sim.cmd({"at": t + 1800})
+    check(page() == "chief" and colour() == "blue" and light() == "rests" and not small(), "back: lit, and at rest")
+check(played() == [(200, False)], "the clip did not reach its end")
+slide(29000, True)
+sim.tap(29300, sim.hit("follow", one))
+sim.rx(29600, [dict(t="chief.gone")])
+sim.cmd({"at": 29900})
+check(mic() and page() == "live", "a note to an agent goes on without Chief")
+sim.tap(30000, sim.hit("follow", one))
+sim.rx(30300, [dict(t="voice.transcript", agentId=one, uploadId=upload(), text="go on")])
+sim.cmd({"at": 30400})
+check("Sent" in texts(sim.screen()), "and arrives")
+sim.rx(30500, READY)
+sim.cmd({"at": 30600})
+check(page() == "live", "Chief's return does not take the glass")
+# A gap in the cable, shorter than the screen's hold.
+sim.cmd({"at": 33000, "host": False})
+sim.cmd({"at": 33500})
+off("an unplugged Pro")
+slide(33600, True)
+sim.tap(33900, sim.hit("follow", one))
+sim.cmd({"at": 34100})
+check(page() == "live" and not mic() and "Not connected" in texts(sim.screen()), "Live still shows who is there, and says why a tile does not talk")
+sim.cmd({"at": 34200, "host": True})
+sim.rx(34300, FIXTURE[:1])
+sim.rx(34400, READY)
+sim.cmd({"at": 34500})
+sim.tap(34600, sim.hit("follow", one))
+check(mic(), "and it does again once the computer is back")
+ends("nobody")
+
+# ---- Live: every agent, by touch, and what the computer really receives ------------------------------------------
 ids = [f"w{i}" for i in range(10)]
-agents = [dict(RING[0], id=key, name=f"Checkout migration {i:02d}", host="harness") for i, key in enumerate(ids)]
+agents = [dict(RING[0], id=key, name=f"Checkout migration {i:02d}", host="harness", engine="claude" if i % 2 else "codex")
+          for i, key in enumerate(ids)]
 tab = dict(FIXTURE[1]["items"][0], agents=len(ids), agentIds=ids, panes=len(ids))
-rows = [{"id": "u", "agentId": "w2", "ageS": 12, "kind": "card", "act": "", "text": "Continuing"},
-        {"id": "a", "agentId": "w3", "ageS": 12, "kind": "pane", "act": "v", "text": "Which target?", "take": True},
-        {"id": "b", "agentId": "w8", "ageS": 12, "kind": "card", "act": "vc", "text": "Which version?", "take": True}]
-# One visit, two voice messages. Incoming work and updated favourites cannot move the target.
-agents = [dict(a,engine="codex" if i%2==0 else "claude") for i,a in enumerate(agents)]
-sim = Sim("familiar")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-sim.rx(400,[{"t":"agents.begin"},*agents,{"t":"agents.end","total":len(ids),"tab":"desk-1"}])
-sim.rx(550,[dict(t="turn.started",agentId=k) for k in ids[:-1]]+
-       [dict(t="chief.ready"),dict(t="chief.keys",ids=["w9","w4","w8"])])
-sim.rx(630,[dict(t="sleep")])
-sim.rx(730,[dict(t="wake")])
-sim.cmd({"at":800})
-slide(900,True)
-def keys():
-    return [h["id"] for h in sim.screen()["hits"] if h["action"]=="follow"]
+
+
+def need(ident, agent, text, take=True):
+    return dict(id=ident, agentId=agent, ageS=12, kind="card" if take else "pane", act="v" if take else "", text=text, take=take)
+
+
+def keys():   # the tiles that talk, in the order they are drawn
+    return [h["id"] for h in sim.screen()["hits"] if h["action"] == "follow"]
+
+
+def tiles():
+    return [tuple(h[k] for k in ("x", "y", "w", "h")) for h in sim.screen()["hits"] if h["action"] == "follow"]
+
+
+def ring(size):   # the green ring of an open microphone, by the size it has in a 3 x 3, 2 x 2 or 1 x 1 grid
+    return any(r["w"] == size and r["h"] == size for r in sim.screen()["runs"])
+
+
+def crop(h, w=216, height=144):
+    path = os.path.join(out, "tile.png")
+    sim.cmd({"png": path})
+    with Image.open(path) as pic:
+        data = pic.convert("RGB").crop((h["x"], h["y"], h["x"] + w, h["y"] + height)).tobytes()
+    return [data[i:i + 3] for i in range(0, len(data), 3)]
+
+
+def scroll(t, start, end):   # one stroke in the grid
+    sim.cmd({"at": t + 160, "touch": [[1, 330, start, t], [1, 330, (start + end) // 2, t + 80], [1, 330, end, t + 140],
+                                      [0, 330, end, t + 160]]})
+    sim.cmd({"at": t + 240})
+
+
+def home(what): check(page() == "chief" and light() == "rests" and not mic(), what)
+
+
+# One visit, two notes. Incoming work and a new order cannot move the tile under the finger.
+boot("notes", dict(t="agents.begin"), *agents, dict(t="agents.end", total=len(ids), tab="desk-1"),
+     *[dict(t="turn.started", agentId=k) for k in ids[:-1]], dict(t="chief.keys", ids=["w9", "w4", "w8"]))
+sim.rx(830, [dict(t="sleep")])
+sim.rx(860, [dict(t="wake")])
+slide(900, True)
 order = keys()
-check(len(order)==9 and order[:3]==["w9","w4","w8"],"Live keeps familiar agents first after sleep, even when idle")
-check(not {"Live","Teams","Hold for details","10"}.intersection(texts(sim.screen())) and
-      all(h["action"] in ("follow","layout") for h in sim.screen()["hits"]),"Live is all agents, no navigation or paging buttons")
-check(sum(r["kind"] in (3,16) for r in sim.screen()["runs"])>=9,"the nine keys use engine sprites")
-capture("20")
-for key in keys():
-    h=sim.hit("follow",key)
-    corner=[r for r in sim.screen()["runs"] if h["x"]+h["w"]-41<=r["x"]<h["x"]+h["w"]-14 and h["y"]+9<=r["y"]<h["y"]+40 and r["w"]<=20]
-    check(not corner,"idle agents do not have microphone icons")
-check(sim.hit("inbox") is None,"Live omits an empty inbox")
-def note_ring(size):
-    return any(r["w"]==size and r["h"]==size for r in sim.screen()["runs"])
-for i, key in enumerate(["w9","w4"]):
-    base=1300+2600*i
-    h=sim.hit("follow",key)
-    if not h: continue
-    sim.tap(base,h)
-    sim.cmd({"at":base+200})
-    begun=[m for m in sim.sent if m["t"]=="voice.begin"]
-    check(begun and begun[-1]["agentId"]==key and keys()==order and note_ring(156),
-          "a single tap addresses just that agent without changing screens")
-    if not begun: break
-    capture("21")
-    path=os.path.join(out,"voice-note.png")
-    sim.cmd({"png":path})
-    with Image.open(path) as still:
-        rgb=still.convert("RGB")
-        before=rgb.crop((h["x"],h["y"],h["x"]+216,h["y"]+144))
-        pixels=lambda pic: getattr(pic,"get_flattened_data",pic.getdata)()
-        green=sum(g>r+45 and g>b+10 and g>95 for r,g,b in pixels(before))
-    check(green>350 and note_ring(156),"the live voice note replaces the pet with Chief’s green ring")
-    check("migration 03" in texts(sim.screen()) and not {"Cancel","Listening","×","↑"}.intersection(texts(sim.screen())),
-          "the name stays but there is only one recording symbol")
-    check(not any(h["action"]=="chief" and h["y"]==0 for h in sim.screen()["hits"]),"no inactive back button while recording")
-    for t in range(base+210,base+900,10): sample(t,2700)
-    sim.cmd({"png":path})
-    with Image.open(path) as spoken:
-        peak=spoken.convert("RGB").crop((h["x"],h["y"],h["x"]+216,h["y"]+144))
-        check(sum(a!=b for a,b in zip(pixels(before),pixels(peak)))>800,"the ring moves during speech")
-    for t in range(base+900,base+2120,10): sample(t,0)
-    check(sum(m["t"]=="voice.end" for m in sim.sent)==i and note_ring(156),"Live never sends at a pause")
-    if i: press(base+2130,h["x"]+h["w"]-35,h["y"]+35)
-    else: sim.tap(base+2130,h)
-    sim.cmd({"at":base+2300})
-    check(sum(m["t"]=="voice.end" for m in sim.sent)==i+1 and "Sending" in texts(sim.screen()),"the second tap sends the note once")
-    result=dict(t="voice.transcript",agentId=key,uploadId=begun[-1]["uploadId"])
-    started=dict(t="turn.started",agentId=key)
-    sim.rx(base+2340,[dict(t="chief.keys",ids=["w4","w9"]),*([started,result] if i else [result,started])])
-    sim.cmd({"at":base+2440})
-    check(keys()==order and "Sent" in texts(sim.screen()),"receipt stays on that key, positions stay put")
-    check(not any(r["w"]==r["h"]==14 and r["x"]==h["x"]+h["w"]-34 and r["y"]==h["y"]+20
-                  for r in sim.screen()["runs"]), "the receipt has no redundant corner dot")
-    capture("22")
-check([m["agentId"] for m in sim.sent if m["t"]=="voice.begin"]==["w9","w4"] and
-      not any(m["t"]=="agent.open" for m in sim.sent),"no detour to the Mac or automatic mic reopen")
-slide(6800,False)
-slide(7200,True)
-check(keys()[:2]==["w4","w9"],"new order applies next visit")
-sim.rx(7470,[dict(t="chief.keys",ids=["w8","w4","w9"])])
-sim.cmd({"at":7620})
-check(keys()[:3]==["w8","w4","w9"],"a prompt from the keyboard brings its agent to the front of an idle Live grid")
-if sim.hit("follow","w4"):
-    sim.tap(7800,sim.hit("follow","w4"))
-    sim.cmd({"at":8050})
-    sim.tap(8060,sim.hit("follow","w9"))
-    check(sum(m["t"]=="voice.end" for m in sim.sent)==2,"tapping a different agent cannot send or redirect a note")
-    swipe_up(sim,8150)
-    sim.cmd({"at":8450})
-    check(any(m["t"]=="voice.abort" for m in sim.sent) and not note_ring(156),"cancel direct voice in place")
-    sim.tap(8700,sim.hit("follow","w4"))
-    sim.cmd({"at":8990})
-    h=sim.hit("follow","w4")
-    check(h and not sim.hit("chief") and note_ring(156) and "×" not in texts(sim.screen()),
-          "the tile is its own recording control")
-    if h:
-        x,y=h["x"]+70,h["y"]+155
-        sim.cmd({"at":9280,"touch":[[1,x,y,9040],[1,x,y-70,9140],[1,x,y-136,9240],[0,x,y-136,9280]]})
-    check(sum(m["t"]=="voice.abort" for m in sim.sent)==2,"sliding up on the active tile discards the note")
-    h=sim.hit("follow","w4")
-    x,y=h["x"]+50,h["y"]+50
-    sim.cmd({"at":10180,"touch":[[1,x,y,9500],[0,x,y,10180]]})
-    sim.cmd({"at":10500})
-    capture("23")
-    check("Live" not in texts(sim.screen()) and "Working" not in texts(sim.screen()),"detail never repeats a running clock in a thought bubble")
-    check(sim.screen()["stack"][-1].get("agent")=="w4","holding a Live tile still shows detail")
-    swipe_up(sim,10800)
-    sim.cmd({"at":11050})
-    live_rows = [dict(row,agentId="w4") if row["id"]=="b" else row for row in rows]
-    sim.rx(11100,[dict(t="needs",total=len(live_rows),items=live_rows)])
-    sim.cmd({"at":11350})
-    capture("24")
-    check(not sim.hit("inbox") and not any("waiting" in t for t in texts(sim.screen())),"questions stay on the keys alone")
-    check(texts(sim.screen()).count("?")==2 and not {"Which target?","Which version?","Needs you"}.intersection(texts(sim.screen())),
-          "questions have a ? and no preview")
-    check([h["action"] for h in sim.screen()["hits"] if h["action"] in ("need","follow")][:2]==["need","need"],
-          "both questions come before even the most recent prompt")
-    h=sim.hit("need","b")
-    check(h is not None,"the question remains tappable")
-    if h:
-        sim.tap(11500,h)
-        sim.cmd({"at":11900})
-        capture("25")
-        check(on_light() and not texts(sim.screen()) and not sim.screen()["card"]["up"] and
-              any(m.get("op")=="news" and m.get("id")=="b" for m in sim.sent),"a ? starts Chief on that question")
-        sim.rx(12000,[dict(t="chief.answer",text="Which version?",id=952,target="")])
-        hear(12200,952)
-        capture("26")
-        check(sim.screen()["mic"] and on_light(),"answer the question by voice")
-        slide(13400,True)
-        capture("27")
-        check(keys() and sim.hit("need","a"),"a swipe returns to Live, no old screen")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"Live exits cleanly")
+check(page() == "live" and len(order) == 9 and order[:3] == ["w9", "w4", "w8"], "the agents talked to last come first, also after a sleep")
+check(all(h["action"] in ("follow", "layout") for h in sim.screen()["hits"]), "Live is its agents, with no button to page or go back")
+check(sum(r["kind"] in (3, 16) for r in sim.screen()["runs"]) >= 9, "each tile has its engine's pet")
+capture("20-live")
+for i, key in enumerate(["w9", "w4"]):
+    base = 1300 + 2600 * i
+    h = sim.hit("follow", key)
+    sim.tap(base, h)
+    sim.cmd({"at": base + 200})
+    check(sent("voice.begin")[-1]["agentId"] == key and keys() == order and ring(156), "a tap opens the microphone for that agent, in place")
+    before = crop(h)
+    check(sum(g > r + 45 and g > b + 10 and g > 95 for r, g, b in before) > 350, "the tile is a green ring")
+    check("migration 03" in texts(sim.screen()) and not {"Cancel", "Listening", "×", "↑"} & set(texts(sim.screen())), "its name stays, with no button")
+    capture("21-note")
+    sound(base + 210, base + 900, 2700)
+    check(sum(a != b for a, b in zip(before, crop(h))) > 800, "the ring moves with the voice")
+    sound(base + 900, base + 2120, 0)
+    check(count("voice.end") == i and ring(156), "a pause never sends a note")
+    sim.tap(base + 2130, h)
+    sim.cmd({"at": base + 2300})
+    check(count("voice.end") == i + 1 and "Sending" in texts(sim.screen()), "the second tap sends it, once")
+    result, started = dict(t="voice.transcript", agentId=key, uploadId=upload()), dict(t="turn.started", agentId=key)
+    sim.rx(base + 2340, [dict(t="chief.keys", ids=["w4", "w9"]), *([started, result] if i else [result, started])])
+    sim.cmd({"at": base + 2440})
+    check(keys() == order and "Sent" in texts(sim.screen()), "the tile says Sent, and nothing moves meanwhile")
+check([m["agentId"] for m in sent("voice.begin")] == ["w9", "w4"] and not count("agent.open") and not ops(), "two notes, and no detour")
+slide(6800, False)
+home("a swipe right is the light")
+slide(7200, True)
+check(keys()[:2] == ["w4", "w9"], "the new order is there at the next visit")
+sim.rx(7470, [dict(t="chief.keys", ids=["w8", "w4", "w9"])])
+sim.cmd({"at": 7620})
+check(keys()[:3] == ["w8", "w4", "w9"], "words typed on the computer bring their agent to the front of a Live at rest")
+sim.rx(7650, [dict(t="chief.keys", ids=["w8", "x" * 48])])
+sim.cmd({"at": 7700})
+check(keys()[:3] == ["w8", "w4", "w9"], "an id that does not fit changes nothing")
+sim.tap(7800, sim.hit("follow", "w4"))
+sim.cmd({"at": 8050})
+sim.tap(8060, sim.hit("follow", "w9"))
+check(count("voice.end") == 2 and mic(), "a tap on another agent neither sends a note nor turns it")
+stroke_up(8200, start=694)
+check(count("voice.abort") == 1 and not mic(), "a stroke up discards it")
+sim.tap(8700, sim.hit("follow", "w4"))
+h = sim.hit("follow", "w4")
+sim.cmd({"at": 9280, "touch": [[1, h["x"] + 70, h["y"] + 155, 9040], [1, h["x"] + 70, h["y"] + 85, 9140],
+                              [1, h["x"] + 70, h["y"] + 19, 9240], [0, h["x"] + 70, h["y"] + 19, 9280]]})
+check(count("voice.abort") == 2, "also one that starts on the tile")
+sim.rx(9400, [dict(t="chief.sent")])
+check(say(9450, 300, listen=True, ms=600), "Chief is heard on Live too")
+sim.cmd({"at": 9700})
+check(page() == "live" and light() == "speaks", "with Live still on the glass")
+sim.cmd({"at": 10500})
+check(page() == "listen" and mic() and sent("voice.begin")[-1]["agentId"] == "@chief", "the microphone opens on the light")
+stroke_up(10600)
+slide(11000, True)
+check(say(11300, 301, listen=True, ms=900), "again")
+sim.cmd({"at": 11500})
+h = sim.hit("follow", "w4")
+sim.cmd({"at": 12180, "touch": [[1, h["x"] + 50, h["y"] + 50, 11520], [0, h["x"] + 50, h["y"] + 50, 12180]]})
+check(ops() == ["stop"] and page() == "agent" and sim.screen()["stack"][-1]["agent"] == "w4", "a finger on Live cuts it off, and does what it came for")
+wait(12200, 13500)
+check(not mic() and played()[-1] == (301, False), "no microphone after it")
+check(not {"Live", "Working"} & set(texts(sim.screen())), "the closer look has no clock")
+stroke_up(13600, start=694)
+check(page() == "live", "a stroke up from the bottom goes back")
+# A think goes on under Live: the person looks at their agents while Chief thinks.
+slide(13900, False)
+press(14300)
+sound(14500, 14900, 4000)
+press(15000)
+heard(15100)
+slide(15200, True)
+check(page() == "live" and say(15600, 302, answer=True, listen=True), "the answer finds them on Live")
+sim.cmd({"at": 16300})
+check(page() == "listen" and mic(), "and the talk goes on, on the light")
+press(16900)
+heard(17000)
+slide(17100, True)
+sim.tap(17500, sim.hit("follow", "w9"))
+check(mic() and sent("voice.begin")[-1]["agentId"] == "w9", "or they turn to an agent instead")
+check(not say(17700, 303, answer=True) and mic(), "over whose note no answer is said")
+stroke_up(17900, start=694)
+# A question on a tile.
+rows = [need("u", "w2", "Continuing", take=False), need("a", "w3", "Which target?"), need("b", "w4", "Which version?")]
+sim.rx(18300, [dict(t="needs", total=len(rows), items=rows)])
+sim.cmd({"at": 18500})
+capture("22-questions")
+check(texts(sim.screen()).count("?") >= 2 and not {"Which target?", "Which version?"} & set(texts(sim.screen())), "a waiting tile has a ?, not its words")
+check([h["action"] for h in sim.screen()["hits"] if h["action"] in ("need", "follow")][:2] == ["need", "need"], "and comes first")
+sim.tap(18600, sim.hit("need", "b"))
+last = sent("chief.control")[-1]
+check(page() == "chief" and light() == "thinks" and last == dict(t="chief.control", op="next", id=0, agentId="w4"), f"a tap asks Chief about that agent: {last}")
+check(say(18900, 304, listen=True), "Chief tells it")
+sim.cmd({"at": 19500})
+check(mic(), "and listens for the answer")
+slide(19700, True)
+check(page() == "live" and not mic() and count("voice.end") == 4, "a swipe leaves it, and discards the turn")
+check([m["agentId"] for m in sent("agent.open")] == ["w4"], "only the closer look moved the computer's screen")
+ends("notes")
 
-# Follow the finger, settle on whole rows, keep sideways swipes for leaving the board.
-sim=Sim("vertical")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-many=[dict(agents[i%2],id=f"a{i}",name=f"Worker {i:02d}") for i in range(24)]
-sim.rx(400,[dict(t="agents.begin"),*many,dict(t="agents.end",total=len(many),tab="desk-1")])
-sim.rx(550,[dict(t="chief.ready"),dict(t="chief.keys",ids=[a["id"] for a in many[:9]])])
-sim.cmd({"at":800})
-slide(900,True)
-initial=keys()
-check(len(initial)==9,"first nine keys")
-sim.cmd({"at":1360,"touch":[[1,330,550,1280],[1,330,440,1360]]})
-capture("31")
-sim.cmd({"at":1500,"touch":[[1,330,108,1470],[0,330,108,1500]]})
-sim.cmd({"at":1680})
-capture("37")
-check(len(keys())==9 and keys()[:3]==initial[6:],"a two-row scroll keeps the last row for context")
-def vertical(t,start,end):
-    sim.cmd({"at":t+160,"touch":[[1,330,start,t],[1,330,(start+end)//2,t+80],[1,330,end,t+140],[0,330,end,t+160]]})
-    sim.cmd({"at":t+240})
-vertical(1800,110,570)
-check(keys()==initial,"scroll back to the first agents")
-vertical(2200,560,100)
-vertical(2600,560,100)
-check(len(keys())==9 and not set(initial).intersection(keys()),"scroll beyond the first nine")
-before_team=keys()
-groups=[dict(FIXTURE[1]["items"][0],id=f"desk-{k+1}",name=name,agents=3,agentIds=[a["id"] for a in many[k*3:k*3+3]],panes=3)
-        for k,name in enumerate(["Payments","Search","Accounts","Infrastructure","Mobile","Devices","Catalog","Billing"])]
-sim.rx(2930,[dict(FIXTURE[1],items=groups)])
-sim.cmd({"at":3090})
-capture("39")
-pinned_layout=sim.hit("layout")
-full_grid=tiles()
-sim.rx(3100,[dict(FIXTURE[1],selected="",items=[])])
-sim.cmd({"at":3150})
-check(sim.hit("open_tab","desk-1") and keys()==before_team,"a window handover cannot erase working tabs")
-sim.rx(3160,[dict(FIXTURE[1],items=groups)])
-sim.cmd({"at":3190})
-check(sim.hit("open_tab","desk-1") and not sim.hit("open_tab","desk-8"),"the filter strip starts at the first team")
-def filters(t):
-    sim.cmd({"at":t+160,"touch":[[1,630,45,t],[1,365,45,t+80],[1,120,45,t+140],[0,120,45,t+160]]})
-    sim.cmd({"at":t+240})
-filters(3200)
-capture("40")
-check(pinned_layout and sim.hit("layout")==pinned_layout and all(h["x"]>=84 for h in sim.screen()["hits"] if h["action"]=="open_tab"),
-      "the layout switch stays fixed while All and the teams slide")
-check(not any(h["action"]=="open_tab" and h["arg"]<0 for h in sim.screen()["hits"]),"All scrolls off with the first team")
-check(not sim.hit("open_tab","desk-1") and sim.hit("open_tab","desk-6") and keys()==before_team,
-      "sliding the strip reveals later teams without moving the grid")
-team=sim.hit("open_tab","desk-6")
-if team:
-    sim.tap(3650,team)
-    sim.cmd({"at":3820})
-    capture("41")
-    check(sim.hit("layout")==pinned_layout,"the layout switch stays in place inside the selected tab")
-    check(set(keys())=={"a15","a16","a17"},"one tap filters to this team")
-    check(tiles()==full_grid[:3],"three agents use the chosen global size")
-    sim.cmd({"at":4000,"touch":[[1,100,45,3850],[1,390,45,3910],[1,660,45,3970],[0,660,45,4000]]})
-    press(4060,131,45)
-    check(keys()==before_team,"scroll back to All to restore the previous position")
-    first=sim.hit("open_tab","desk-1")
-    if first: sim.tap(4300,first)
-    sim.cmd({"at":4510})
-slide(4700,False)
-check(quiet_home() and not any(m["t"]=="voice.begin" for m in sim.sent),"one swipe home even from a filtered grid")
-slide(5100,True)
-check(keys()==["a0","a1","a2"] and sim.hit("open_tab","desk-1"),"returning from Chief reopens the selected team, not All")
-sim.rx(5400,[dict(t="needs",total=1,items=[dict(id="qm",agentId="a2",ageS=5,kind="card",act="v",text="Run tests?",take=True)])])
-sim.cmd({"at":5540})
-capture("38")
-slide(5660,False)
-def double(t):
-    press(t,360,354)
-    press(t+160,360,352)
-def vertical(t,up):
-    a,b=(500,180) if up else (180,500)
-    sim.cmd({"at":t+180,"touch":[[1,360,a,t],[1,360,340,t+75],[1,360,b,t+150],[0,360,b,t+180]]})
-    sim.cmd({"at":t+230})
-capture("45")
-check(quiet_home() and not texts(sim.screen()) and not sim.hit("inbox"),"news is just light, no bell or number")
-hold_light(6000)
-double(6900)
-check(sim.hit("need","qm") and "Run tests?" in texts(sim.screen()),"a muted double tap opens Decisions")
-capture("42")
-slide(7250,True)
-sim.rx(7710,[dict(t="needs",total=3,items=[
-    dict(id="qm",agentId="a2",ageS=5,kind="card",act="v",text="Run tests?",take=True),
-    dict(id="qo",agentId="a3",ageS=20,kind="card",act="",text="Working",take=False),
-    dict(id="qn",agentId="a4",ageS=144,kind="card",act="v",text="Include mobile?",take=True)])])
-sim.cmd({"at":7840})
-double(7980)
-capture("43")
-check(sim.hit("need","qm") and sim.hit("need","qn") and not sim.hit("need","qo") and not sim.screen()["card"]["up"],
-      "muted questions use Decisions, excluding passive updates")
-vertical(8300,True)
-capture("46")
-check("Decisions" in texts(sim.screen()),"scrolling stays within Decisions")
-slide(9000,True)
-check(quiet_home() and not sim.screen()["card"]["up"],"a sideways swipe leaves the stack")
-capture("47")
-double(9500)
-check(sim.hit("need","qm") and not any(m["t"]=="voice.begin" for m in sim.sent),"silent browsing sends nothing")
-slide(9900,True)
-hold_light(10200)
-press(11100,360,355)
-sim.cmd({"at":11550})
-check(on_light() and sum(m["t"]=="voice.begin" for m in sim.sent)==1,"one tap on amber still talks to Chief")
-for t in (17000,22000,27000): sim.rx(t,[dict(t="ping")])
-sim.cmd({"at":31900})
-check(quiet_home() and not sim.screen()["mic"] and sum(m["t"]=="voice.abort" for m in sim.sent)==1,
-      "twenty quiet seconds after waking returns home without a transcript")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"vertical scroll exits cleanly")
+# A sideways swipe is the way to Live also from an open microphone; the other side of the light is empty.
+for left in (True, False):
+    boot(f"leave-{left}", *FIXTURE[RING_AT:])
+    check(say(1000, 310, listen=True), "Chief asks")
+    sim.cmd({"at": 1600})
+    check(mic(), "and listens")
+    slide(1800, left)
+    check((page(), mic(), count("voice.abort")) == (("live", False, 1) if left else ("listen", True, 0)),
+          "a swipe left leaves and discards" if left else "a swipe right is nothing")
+    if left:
+        slide(2300, False)
+        sim.cmd({"at": 3000})
+        home("back at the light, the discarded turn stays closed")
+    check(not count("voice.end"), "nothing was sent")
+    ends("leaving")
 
-# The ChatGPT app is host "codex". The Mac sends its list separately from Harness tabs.
-sim=Sim("apps")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-apps=dict(FIXTURE[2],apps=[dict(FIXTURE[2]["apps"][0],name="ChatGPT"),FIXTURE[2]["apps"][1]])
-sim.rx(410,[apps, *FIXTURE[RING_AT:],dict(t="chief.ready")])
-sim.cmd({"at":800})
-slide(900,True)
-chat=sim.hit("pick_app","codex")
-check(chat and len(keys())==2,"ChatGPT is available beside the current app")
-if chat:
-    sim.tap(1300,chat)
-    sim.cmd({"at":1450})
-    check(sum(m["t"]=="app.pick" and m.get("app")=="codex" for m in sim.sent)==1,"selecting ChatGPT requests its threads once")
-    check(sim.hit("pick_app","codex") and not keys(),"the filter stays visible without stale keys while ChatGPT loads")
-    sim.rx(1520,[dict(apps,shown="codex")])
-    sim.rx(1690,[dict(t="agents.begin"),dict(RING[0],id="thread",name="Launch notes",host="codex",engine="codex"),dict(t="agents.end",total=1,tab="",view="machine")])
-    sim.cmd({"at":1900})
-    capture("50")
-    check(keys()==["thread"] and sim.hit("pick_app","claude") and len(sim.screen()["stack"])==1,"ChatGPT opens directly in the grid")
-    check(tiles()==[(24,84,216,198)],"one ChatGPT thread fills Live once it arrives")
-    press(2050,131,41)
-    check(keys()==["thread"] and sim.hit("pick_app","codex"),"All clears an app filter without navigating away")
-    sim.tap(2330,sim.hit("pick_app","codex"))
-    sim.cmd({"at":2480})
-    check(keys()==["thread"] and sum(m["t"]=="app.pick" for m in sim.sent)==1,"reselecting the loaded app is immediate")
-    sim.rx(2580,[apps,*FIXTURE[RING_AT:]])
-    sim.cmd({"at":2780})
-    check(len(keys())==2 and sim.hit("pick_app","claude"),"when the Mac switches away, Live clears a displaced app filter")
-    slide(2910,False)
-    check(quiet_home(),"one swipe from the app grid returns to Chief")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"app grid exits cleanly")
+# The grid follows the finger, settles on whole rows, and keeps its place; the names above it slide on their own.
+many = [dict(agents[i % 2], id=f"a{i}", name=f"Worker {i:02d}") for i in range(24)]
+TEAMS = ["Payments", "Search", "Accounts", "Infrastructure", "Mobile", "Devices", "Catalog", "Billing"]
+teams = [dict(FIXTURE[1]["items"][0], id=f"desk-{k + 1}", name=name, agents=3, agentIds=[a["id"] for a in many[k * 3:k * 3 + 3]], panes=3)
+         for k, name in enumerate(TEAMS)]
+roster = [dict(t="agents.begin"), *many, dict(t="agents.end", total=len(many), tab="desk-1")]
+boot("grid", *roster, dict(t="chief.keys", ids=[a["id"] for a in many[:9]]))
+slide(900, True)
+first = keys()
+check(len(first) == 9, "nine tiles")
+sim.cmd({"at": 1360, "touch": [[1, 330, 550, 1280], [1, 330, 440, 1360]]})
+capture("23-scrolling")
+sim.cmd({"at": 1500, "touch": [[1, 330, 108, 1470], [0, 330, 108, 1500]]})
+sim.cmd({"at": 1680})
+check(len(keys()) == 9 and keys()[:3] == first[6:], "two rows on, the last one stays for context")
+scroll(1800, 110, 570)
+check(keys() == first, "and back")
+scroll(2200, 560, 100)
+scroll(2600, 560, 100)
+check(len(keys()) == 9 and not set(first) & set(keys()), "past the first nine")
+place = keys()
+sim.rx(2930, [dict(FIXTURE[1], items=teams)])
+sim.cmd({"at": 3000})
+layout, grid = sim.hit("layout"), tiles()
+sim.rx(3100, [dict(FIXTURE[1], selected="", items=[])])
+sim.cmd({"at": 3150})
+check(sim.hit("open_tab", "desk-1") and keys() == place, "a window that hands over does not take the teams away")
+sim.rx(3160, [dict(FIXTURE[1], items=teams)])
+sim.cmd({"at": 3190})
+check(sim.hit("open_tab", "desk-1") and not sim.hit("open_tab", "desk-8"), "the names start at the first team")
+sim.cmd({"at": 3360, "touch": [[1, 630, 45, 3200], [1, 365, 45, 3280], [1, 120, 45, 3340], [0, 120, 45, 3360]]})
+sim.cmd({"at": 3440})
+capture("24-teams")
+check(sim.hit("layout") == layout and all(h["x"] >= 84 for h in sim.screen()["hits"] if h["action"] == "open_tab"), "they slide under the grid's own button")
+check(not sim.hit("open_tab", "desk-1") and sim.hit("open_tab", "desk-6") and keys() == place, "later teams come, the grid stays")
+sim.tap(3650, sim.hit("open_tab", "desk-6"))
+sim.cmd({"at": 3820})
+check(set(keys()) == {"a15", "a16", "a17"} and tiles() == grid[:3], "a tap shows that team, at the same size")
+sim.cmd({"at": 4000, "touch": [[1, 100, 45, 3850], [1, 390, 45, 3910], [1, 660, 45, 3970], [0, 660, 45, 4000]]})
+press(4060, 131, 45)
+sim.cmd({"at": 4200})
+check(keys() == place, "All is back where it was")
+sim.tap(4300, sim.hit("open_tab", "desk-1"))
+sim.cmd({"at": 4510})
+slide(4700, False)
+home("a swipe right from a team is the light too")
+slide(5100, True)
+check(keys() == ["a0", "a1", "a2"] and sim.hit("open_tab", "desk-1"), "the team is still chosen at the next visit")
+sim.rx(5300, [dict(t="chief.keys", ids=[a["id"] for a in reversed(many)])])
+sim.cmd({"at": 5400})
+check(keys() == ["a2", "a1", "a0"], "a team has the same order as All")
+sim.rx(5500, [dict(t="needs", total=1, items=[need("pay", "a0", "Ship checkout?")])])
+sim.cmd({"at": 5600})
+check(sim.hit("need", "pay")["x"] == 24, "a question comes first inside a team")
+sim.rx(5700, [dict(t="needs", total=0, items=[])])
+sim.cmd({"at": 5800})
+check(keys() == ["a2", "a1", "a0"], "and gives its place back")
+ends("the grid")
 
-sim=Sim("decisions")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-report=dict(t="chief.live",claude="Weekly",codex="5-hour",claudeLeft=73,codexLeft=42,
-            claudeReset="Tue 22:00",codexReset="Sun 21:00",merged=6,failing=0,pending=0,coverage="6 PRs checked")
-sim.rx(410,[*FIXTURE[RING_AT:],dict(t="chief.ready"),report])
-sim.cmd({"at":800})
-slide(900,False)
-check("No decisions" in texts(sim.screen()),"a clear desk still has Decisions")
-capture("63")
-decisions=[dict(id="pay",agentId=RING[0]["id"],ageS=9,kind="card",act="v",name="Atlas",text="Ship checkout?",take=True),
-           dict(id="beta",agentId=RING[1]["id"],ageS=6,kind="card",act="v",name="Beta",text="Start review?",take=True)]
-sim.rx(1300,[dict(t="needs",total=2,items=decisions)])
-sim.cmd({"at":1500})
-sim.cmd({"at":1880})
-capture("56")
-check({"Decisions","Atlas","Beta","Ship checkout?","Start review?"}.issubset(texts(sim.screen()))
-      and not {"Review","Listen","Today","Read","2 decisions waiting","73% left","6 PRs merged"}.intersection(texts(sim.screen())),
-      "two decisions show both questions and their owners without a dashboard")
-check(len([r for r in sim.screen()["runs"] if r["w"]==r["h"]==84])==2,"a small Chief ring for each decision")
-check(not any(m.get("op")=="live" for m in sim.sent),"decisions never trigger an account refresh")
-second=sim.hit("need","beta")
-check(second and second["w"]>=640,"the whole second row can start a conversation")
-if second:
-    sy=second["y"]+second["h"]//2
-    sim.cmd({"at":2000,"touch":[[1,655,sy,2000]]})
-    sim.rx(2040,[dict(t="needs",total=2,items=decisions[::-1])])
-    sim.cmd({"at":2100,"touch":[[0,655,sy,2100]]})
-    sim.cmd({"at":2350})
-    capture("57")
-    check(on_light() and not texts(sim.screen()) and any(m.get("op")=="news" and m.get("id")=="beta" for m in sim.sent),
-          "selection goes to Chief by the touched ID even if the queue changes")
-    sim.rx(2500,[dict(t="chief.answer",id=970,text="Beta asks, Start review?",target="",remaining=2)])
-    hear(2650,970)
-    check(sim.screen()["mic"] and on_light() and not texts(sim.screen()),"the spoken decision opens the reply window")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"Decisions exits cleanly")
+# Three sizes, for every team alike. A note waits for its second tap, however long.
+boot("sizes", *roster, dict(FIXTURE[1], items=teams), dict(t="chief.keys", ids=[a["id"] for a in many[:9]]))
+slide(900, True)
 
-sim=Sim("many-decisions")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-queue=[dict(decisions[0],id=f"d{i}",name=f"Studio {i}",text=f"Start build {i}?") for i in range(7)]
-queue[0].update(name="Checkout",text="Should the team wait until the last test passes before starting the next build?")
-queue[1].update(name="Mobile",text="Keep the smaller button?")
-queue[2].update(name="Search",text="Try the new ranking?")
-sim.rx(410,[*FIXTURE[RING_AT:],dict(t="chief.ready"),dict(t="needs",total=7,items=queue)])
-sim.cmd({"at":800})
-slide(900,False)
-capture("51")
-check(sim.hit("need","d0") and sim.hit("need","d2"),"first three decisions fit")
-check("1–3 of 7" in texts(sim.screen()),"the first screen accounts for all seven decisions")
-seen=set()
-for t,position in [(1300,"3–5 of 7"),(1700,"5–7 of 7"),(2100,"5–7 of 7")]:
-    seen.update(i for i in range(7) if sim.hit("need",f"d{i}"))
-    vertical(t,True)
-    check(position in texts(sim.screen()),"scroll position "+position)
-check(seen==set(range(7)),"all seven distinct decisions reachable")
-capture("52")
-check(sim.hit("need","d6") and not sim.hit("need","d0") and not any(m.get("op")=="news" for m in sim.sent),
-      "scroll to the last decision without speaking")
-sim.rx(2500,[dict(t="needs",total=1,items=decisions[:1])])
-sim.cmd({"at":2750})
-capture("53")
-check(sim.hit("need","pay") and not any(" of 7" in line for line in texts(sim.screen())),
-      "a shorter list immediately removes the old count and shows the remaining decision")
-sim.rx(2900,[dict(t="needs",total=0,items=[])])
-sim.cmd({"at":3180})
-check("No decisions" in texts(sim.screen()),"resolving the last decision preserves the page")
-slide(3250,True)
-check(quiet_home(),"swiping left from an empty page always returns to Chief")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"longer decision list exits cleanly")
 
-sim=Sim("ranked")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-sim.rx(400,[dict(t="agents.begin"),*many,dict(t="agents.end",total=len(many),tab="desk-1"),dict(FIXTURE[1],items=groups)])
-sim.rx(550,[dict(t="chief.ready"),dict(t="chief.keys",ids=[a["id"] for a in reversed(many)])])
-sim.cmd({"at":800})
-slide(900,True)
-check(keys()[0]=="a23","rank more than nine conversations")
-team=sim.hit("open_tab","desk-1")
-if team: sim.tap(1300,team)
-sim.cmd({"at":1600})
-check(keys()==["a2","a1","a0"],"filtered tabs use actual personal order even outside the first nine")
-sim.rx(1680,[dict(t="needs",total=1,items=[dict(decisions[0],agentId="a0")])])
-sim.cmd({"at":1840})
-check(sim.hit("need","pay") and sim.hit("need","pay")["x"]==24,"questions also come first inside a tab")
-sim.rx(1990,[dict(t="needs",total=0,items=[])])
-sim.cmd({"at":2200})
-check(keys()==["a2","a1","a0"],"removing a question restores personal order")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"ranked tabs exit cleanly")
+def resize(t, n):
+    h = sim.hit("layout")
+    check(h and h["x"] < sim.hit("open_tab")["x"], "the grid's button is before All")
+    sim.tap(t, h)
+    sim.cmd({"at": t + 185})
+    check(len(set(keys())) == len(keys()) == n * n, f"{n} by {n}")
 
-sim=Sim("voice-note")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-sim.rx(400,[dict(t="agents.begin"),*many,dict(t="agents.end",total=len(many),tab="desk-1"),dict(FIXTURE[1],items=groups)])
-sim.rx(550,[dict(t="chief.ready"),dict(t="chief.keys",ids=[a["id"] for a in many[:9]])])
-sim.cmd({"at":800})
-slide(900,True)
-def resize(t,n):
-    h=sim.hit("layout")
-    check(h and h["x"]<sim.hit("open_tab")["x"],"layout icon before All")
-    if h: sim.tap(t,h)
-    sim.cmd({"at":t+185})
-    check(len(keys())==n*n and len(set(keys()))==n*n,f"Live switches to {n} by {n}")
-resize(1300,2)
-capture("58")
-two=tiles()
-press(1600,235,44)
-check(tiles()==two[:3],"a team inherits two columns")
-press(1830,130,44)
-check(tiles()==two,"All keeps the same two columns as the team")
-vertical_start=keys()[0]
 
-resize(2190,1)
-capture("59")
-check(keys()[0]==vertical_start,"the same agent remains visible")
-sim.cmd({"at":2600,"touch":[[1,330,550,2380],[1,330,322,2460],[0,330,180,2600]]})
-sim.cmd({"at":2750})
-check(keys()==["a1"],"one by one advances one agent per swipe")
-resize(2910,3)
-check("a1" in keys(),"the current agent is still on the grid after resizing")
-resize(3210,2)
-h=sim.hit("follow",keys()[0])
-if h: sim.tap(3510,h)
-sim.cmd({"at":3740})
-for t in (8000,13000,18000,23000): sim.rx(t,[dict(t="ping")])
-sim.cmd({"at":24900})
-check(sim.screen()["mic"] and note_ring(216),"a Live note waits beyond the Chief silence window")
-for t in range(25000,25500,10): sample(t,2700)
-for t in range(25500,27800,10): sample(t,0)
-check(sim.screen()["mic"] and not any(m["t"] in ("voice.end","voice.abort") for m in sim.sent),
-      "a pause never sends or cancels the voice note")
-capture("60")
-if h: sim.tap(27900,h)
-sim.cmd({"at":28100})
-check(sum(m["t"]=="voice.end" for m in sim.sent)==1,"a second tap sends even after a long pause")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"Live layout and notes exit cleanly")
+resize(1300, 2)
+two = tiles()
+press(1600, 235, 44)
+sim.cmd({"at": 1750})
+check(tiles() == two[:3], "a team has two columns too")
+press(1830, 130, 44)
+sim.cmd({"at": 1980})
+check(tiles() == two, "and All again")
+at_top = keys()[0]
+resize(2190, 1)
+capture("25-one")
+check(keys()[0] == at_top, "the same agent stays in view")
+scroll(2380, 550, 180)
+sim.cmd({"at": 2750})
+check(keys() == ["a1"], "one by one, one agent a stroke")
+resize(2910, 3)
+check("a1" in keys(), "it is still there in the full grid")
+resize(3210, 2)
+h = sim.hit("follow", keys()[0])
+sim.tap(3510, h)
+wait(3700, 24900)
+check(mic() and ring(216), "a note stays open through any silence")
+sound(25000, 25500, 2700)
+sound(25500, 27800, 0)
+check(mic() and not count("voice.end") and not count("voice.abort"), "and through any pause")
+sim.tap(27900, h)
+check(count("voice.end") == 1, "until its second tap")
+ends("the sizes")
 
-sim=Sim("hear-news")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-sim.rx(440,[dict(t="chief.ready"),focus(90)])
-sim.cmd({"at":660})
-double(800)
-check(on_light() and not texts(sim.screen()) and voice_count()==0 and
-      [m.get("op") for m in sim.sent].count("news")==1,"an idle double tap asks Chief to speak once")
-sim.rx(1200,[dict(t="chief.answer",id=970,text="Atlas found a failing check.",target="")])
-hear(1340,970)
-check(sim.screen()["mic"] and on_light() and not texts(sim.screen()),"news ends in hands-free listening")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"the spoken news replay exits cleanly")
+# The other apps are filters beside the teams; the computer sends the list of the one that is chosen.
+apps = dict(FIXTURE[2], apps=[dict(FIXTURE[2]["apps"][0], name="ChatGPT"), FIXTURE[2]["apps"][1]])
+boot("apps", apps, *FIXTURE[RING_AT:])
+slide(900, True)
+check(sim.hit("pick_app", "codex") and len(keys()) == 2, "ChatGPT is beside the app in front")
+sim.tap(1300, sim.hit("pick_app", "codex"))
+sim.cmd({"at": 1450})
+check([m["app"] for m in sent("app.pick")] == ["codex"], "choosing it asks for its agents, once")
+check(sim.hit("pick_app", "codex") and not keys(), "and shows none of the others' meanwhile")
+sim.rx(1520, [dict(apps, shown="codex")])
+sim.rx(1690, [dict(t="agents.begin"), dict(RING[0], id="thread", name="Launch notes", host="codex", engine="codex"),
+              dict(t="agents.end", total=1, tab="", view="machine")])
+sim.cmd({"at": 1900})
+check(keys() == ["thread"] and len(sim.screen()["stack"]) == 1 and tiles() == [(24, 84, 216, 198)], "they are tiles like any other")
+press(2050, 131, 41)
+sim.cmd({"at": 2200})
+check(keys() == ["thread"] and sim.hit("pick_app", "codex"), "All clears the filter")
+sim.tap(2330, sim.hit("pick_app", "codex"))
+sim.cmd({"at": 2480})
+check(keys() == ["thread"] and count("app.pick") == 1, "choosing what is there asks for nothing")
+sim.rx(2580, [apps, *FIXTURE[RING_AT:]])
+sim.cmd({"at": 2780})
+check(len(keys()) == 2, "when the computer shows another app, the filter goes")
+slide(2910, False)
+home("and a swipe right is the light")
+ends("the apps")
 
-# A horizontal swipe is navigation even while an automatic follow-up owns the microphone.
-for left in (False,True):
-    sim=Sim("leave-window-"+str(left))
-    sim.cmd({"at":0,"host":True})
-    sim.cmd({"at":0})
-    sim.rx(300,FIXTURE[:1])
-    sim.rx(440,[*FIXTURE[RING_AT:],dict(t="chief.ready"),focus(91),dict(t="chief.cue",id=980)])
-    sim.cmd({"at":660})
-    hear(700,980)
-    check(sim.screen()["mic"] and not texts(sim.screen()),"alert left a silent mic window")
-    slide(1800,left)
-    check((keys() if left else "Decisions" in texts(sim.screen())) and not sim.screen()["mic"],
-          "one sideways swipe leaves a listening Chief")
-    check(sum(m["t"]=="voice.abort" for m in sim.sent)==1 and not any(m["t"]=="voice.end" for m in sim.sent),
-          "swiping discards the mic and never sends its audio")
-    slide(2300,not left)
-    sim.cmd({"at":3000})
-    check(quiet_home() and not sim.screen()["mic"] and voice_count()==1,"swiping home never reopens the discarded turn")
-    sim.p.stdin.close()
-    check(sim.p.wait(timeout=5)==0,"window swipe exits cleanly")
+# A closer look: one agent, what it last said, and a note to it.
+boot("look", dict(t="agents.begin"), *agents, dict(t="agents.end", total=len(ids), tab="desk-1"), dict(t="chief.keys", ids=["w9"]),
+     dict(t="turn.started", agentId="w9"))
+sim.rx(820, [dict(t="turn.done", agentId="w9"), dict(t="summary", agentId="w9", text="Tests passed.", recap="All 12 checkout tests passed.")])
+slide(1200, True)
+look(1600, sim.hit("follow", "w9"))
+check(page() == "agent" and "All 12 checkout tests passed." in " ".join(texts(sim.screen())), "a hold shows its answer")
+sim.rx(2700, [dict(t="needs", total=1, items=[need("away", "w4", "Wait?")])])
+sim.cmd({"at": 5500})
+check(sim.hit("follow", "w9") and not {"Wait?", "Checkout migration 04"} & set(texts(sim.screen())), "another agent's question does not come over it")
+capture("26-look")
+press(6100, 360, 349)
+sim.cmd({"at": 6330})
+check(mic() and ring(366), "a tap talks to it")
+stroke_up(6530, start=694)
+check(not mic() and page() == "agent", "a stroke up discards the note")
+slide(7000, False)
+check(page() == "live" and "w9" in keys(), "a swipe goes back to the grid")
+ends("the look")
 
-sim=Sim("results")
-sim.cmd({"at":0,"host":True})
-sim.cmd({"at":0})
-sim.rx(300,FIXTURE[:1])
-sim.rx(400,[{"t":"agents.begin"},*agents,{"t":"agents.end","total":len(ids),"tab":"desk-1"}])
-sim.rx(500,[dict(t="chief.ready"),dict(t="chief.keys",ids=["w9"]),dict(t="turn.started",agentId="w9")])
-sim.rx(780,[dict(t="turn.done",agentId="w9"),dict(t="summary",agentId="w9",text="Tests passed.",recap="All 12 checkout tests passed.")])
-sim.cmd({"at":1000})
-slide(1200,True)
-h=sim.hit("follow","w9")
-if h:
-    x,y=h["x"]+60,h["y"]+60
-    sim.cmd({"at":2260,"touch":[[1,x,y,1600],[0,x,y,2260]]})
-    sim.cmd({"at":2600})
-    capture("32")
-    sim.rx(2700,[dict(t="needs",total=1,items=[dict(id="away",agentId="w4",name="Different agent",ageS=1,kind="card",act="v",text="Wait?",take=True)])])
-    sim.cmd({"at":5500})   # past the old notification takeover delay
-    check(all(h["action"]=="follow" for h in sim.screen()["hits"]) and sim.hit("follow","w9")
-          and not {"Live","Waiting","Wait?","Different agent"}.intersection(texts(sim.screen())),
-          "focused agent stays clear of the old shortcut, band, asks and other workers")
-    capture("62")
-    press(6100,360,349)
-    sim.cmd({"at":6330})
-    check(sim.screen()["mic"] and note_ring(366),"tap the focused worker for a voice note")
-    swipe_up(sim,6530)
-    sim.cmd({"at":6880})
-    check(not sim.screen()["mic"],"swipe up cancels the focused note")
-    slide(7000,False)
-    check("w9" in keys(),"swipe back to the same grid")
-sim.p.stdin.close()
-check(sim.p.wait(timeout=5)==0,"results exit cleanly")
-
-# The library spans machines. A full roster bounds the keys, never the route back to a waiting agent.
+# The library spans the person's computers. A full roster of 100 is all there to scroll through.
 for total, working in ((172, 25), (100, 100), (165, 165)):
     sim = Sim(f"library-{total}")
     sim.cmd({"at": 0, "host": True})
     sim.cmd({"at": 0})
     welcome = dict(FIXTURE[0], features=FIXTURE[0]["features"] + ["player", "player.library"])
-    sim.rx(300,[welcome,dict(t="chief.ready"),FIXTURE[1]])
+    sim.rx(300, [welcome, *READY, FIXTURE[1]])
     sim.cmd({"at": 1000})
     active = {i * (total - 1) // (working - 1) for i in range(working)}
     library = [dict(id=f"w{i}", name=f"Task {i}", engine="codex", machineId=f"m{i % 4}",
                     status="working" if i in active else "idle", ageSeconds=40 + 17 * i) for i in range(total)]
     t = 1000
-    for page in range((total + 5) // 6):
-        ask = next(m for m in reversed(sim.sent) if m["t"] == "player.library.get")
+    for step in range((total + 5) // 6):
+        ask = sent("player.library.get")[-1]
         start = min(ask["offset"], total - 6)
-        check(start == min(page * 6, total - 6), "the host clamps the final library page")
+        check(start == min(step * 6, total - 6), "the computer clamps the last page")
         t += 20
-        sim.rx(t, [dict(t="player.library", request=ask["request"], offset=start, total=total,
-                        machines=4, rows=library[start:start + 6])])
+        sim.rx(t, [dict(t="player.library", request=ask["request"], offset=start, total=total, machines=4,
+                        rows=library[start:start + 6])])
     t += 500
     sim.cmd({"at": t})
-    slide(t,True)
+    slide(t, True)
     seen = set()
-    for page in range(35):
-        t+=400
-        current={h["id"] for h in sim.screen()["hits"] if h["action"]=="follow"}
-        check(0<len(current)<=9 and not sim.hit("pages"),"Live uses a fixed grid and vertical scrolling")
-        if current <= seen: break
-        seen |= current
-        vertical(t,True)
-    check(len(seen)==min(total,100) and len(seen & {library[i]["id"] for i in active})==min(working,100),
-          "swiping exposes the full bounded roster, including idle workers")
-    if working>100:
-        other=next(row for row in reversed(library) if row["id"] not in seen)
-        request=dict(id="off",agentId=other["id"],name=other["name"],engine="codex",ageS=44,kind="card",
-                     act="v",take=True,ring=True,text="Which route?")
-        sim.rx(t+420,[dict(t="needs",items=[request],total=1)])
-        slide(t+750,False)
-        slide(t+1150,False)
-        h=sim.hit("need","off")
-        check(h is not None,"an off-roster question is still in Decisions")
-        if h: sim.tap(t+1500,h)
-        sim.cmd({"at":t+1830})
-        check(on_light() and any(m.get("op")=="news" and m.get("id")=="off" for m in sim.sent),
-              "Chief handles the original question outside the roster")
-    sim.p.stdin.close()
-    check(sim.p.wait(timeout=5) == 0, "the library replay exits cleanly")
+    for step in range(35):
+        t += 400
+        now = set(keys())
+        check(0 < len(now) <= 9, "a grid of nine")
+        if now <= seen:
+            break
+        seen |= now
+        scroll(t, 500, 180)
+    check(len(seen) == min(total, 100) and len(seen & {library[i]["id"] for i in active}) == min(working, 100),
+          f"{total} agents, {working} at work: every one the roster holds is there")
+    ends("the library")
 
 # 8. A fault: a heap read past its block, in the middle of an answer, ends the sim with one line that says so and
 # nothing of the answer it cut, so the driver's first read is the fault.
@@ -1488,5 +1278,5 @@ for probe, why in (("delay", "vTaskDelay outside the hello task"), ("task", "a s
 
 if failures:
     sys.exit(f"test_pro_sim: {len(failures)} failed")
-print("test_pro_sim: hello, idle tick, pick, screen, png, talk, playback, desk, library and faults ok")
+print("test_pro_sim: hello, idle tick, pick, screen, png, Chief's light and voice, Live, library and faults ok")
 PY
