@@ -32,8 +32,6 @@ const SOON_MS = 5_000
 const MANY_UNREAD = 8
 /** What comes after "Give me a minute." belongs to it for so long. */
 const REST_MS = 10 * 60_000
-/** And not in the same breath with it. */
-const BREATH_MS = 3_000
 /** So many of the agents they wrote to last tell which language they write in. */
 const WRITES_TO = 12
 
@@ -61,8 +59,6 @@ export interface Self {
   notYet(): number | undefined
   /** They heard who it is and that it reads, and are to hear what it found. */
   owesRest(): boolean
-  /** That was the last they heard, to its end, and nobody has said a word since: the rest of it goes on from there. */
-  isPausing(): boolean
   /** What of that they hear with these words of theirs: who Chief is, where it says so to them, or what it found. */
   toldFirst(what: 'who' | 'found'): string[]
   /** Until they have said a word, Chief speaks as they write to their agents. */
@@ -83,8 +79,6 @@ export function openSelf(talk: Talking): Self {
   let late: { heard: string; said: string; tongue: Tongue } | undefined
   /** Since when somebody is here who has never spoken with Chief. */
   let met: number | undefined
-  /** When "Give me a minute." was heard to its end. */
-  let helloAt = -Infinity
   // Without a model no agent was looked at.
   // Said to an empty room it is said once more; to who never answers it is not said a third time.
   const toldAt = (id: string): number => talk.begun.raised.get(id)?.at ?? -Infinity
@@ -96,10 +90,7 @@ export function openSelf(talk: Talking): Self {
   let back: string | undefined, backAt = 0, version: { id: string; done: () => void } | undefined
 
   const tellPro = (): void => { if (isOut && !isTold && !isSaying && !talk.current) { isTold = true; talk.devices.model(true) } }
-  const heardIt = (): void => {
-    if (talk.past.at(-1)?.began?.includes(HELLO)) helloAt = talk.now()
-    if (isSaying) { isSaying = false; tellPro() }
-  }
+  const heardIt = (): void => { if (isSaying) { isSaying = false; tellPro() } }
   /** What they had asked, now that it can be answered. */
   const answerLate = async (): Promise<void> => {
     if (!asked || talk.now() - asked.at > OLD_MS) { asked = undefined; return }
@@ -150,11 +141,7 @@ export function openSelf(talk: Talking): Self {
     meets() { if (isNobodys() && !talk.decisions.all().some((d) => d.how === 'said')) { met = talk.now(); talk.opening.changed() } },
     notYet() {
       const now = talk.now(), behind = talk.behind(), isReading = isBehind(behind), from = (at: number): number | undefined => (at > now ? at : undefined)
-      if (owesRest()) {
-        if (isReading && now - toldAt(HELLO) < FIRST_MS) return now + READING_MS
-        // In the talk that began with it.
-        return talk.talking && helloAt < toldAt(HELLO) ? now + READING_MS : from(helloAt + BREATH_MS)
-      }
+      if (owesRest()) return isReading && now - toldAt(HELLO) < FIRST_MS ? now + READING_MS : undefined
       if (!isFirst() || toldAt(FIRST) > 0) return undefined
       const since = Math.max(met!, talk.proAt ?? now)
       if (!isReading) return from(since + BACK_MS)
@@ -163,7 +150,6 @@ export function openSelf(talk: Talking): Self {
       return from(since + (behind.agents > MANY_UNREAD ? BACK_MS : SOON_MS))
     },
     owesRest,
-    isPausing: () => owesRest() && talk.past.at(-1)?.began?.includes(HELLO) === true && !talk.halfHeard.has(talk.past.at(-1)!.t),
     toldFirst: (what) => (what === 'found' ? owesRest() && !isBehind(talk.behind()) ? [REST] : [] : isBehind(talk.behind()) && running() ? [HELLO, FIRST] : [FIRST]),
     intro,
     async findTongue() {

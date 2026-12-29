@@ -108,8 +108,8 @@ biggest feature"). `brain/opening.ts`:
 - To who has never said a word to it, first of all who it is (`introSaid`), two seconds after the Pro is there: "Hi, I'm Chief. I've
   read your 30 agents. Three things need you, phone prices first. Got a minute?" Where it has not read them all by then, after five
   seconds at the latest: "Hi, I'm Chief. I'm reading your 30 agents. Give me a minute." (`helloSaid`), and what it found once it
-  has, or after three minutes: "I've read all 30. Three things need you, …" (`restOfFirst`). That comes in the same talk where they
-  said nothing to the first, else once their talk is over, and not where they asked for it meanwhile. In the language they write to
+  has, or after three minutes: "I've read all 30. Three things need you, …" (`restOfFirst`). That comes once the talk of the first is over, and not where they asked for it
+  meanwhile. In the language they write to
   their agents in; once more as they come back where nobody had answered. A tap with no word, or "hello?", gets it too. Of more
   than five things it asks for a minute for the first three, says after the last of these how many are on DECISIONS, and the others
   come an hour later.

@@ -135,17 +135,15 @@ describe('Chief says who it is, once', () => {
 describe('and at once', () => {
   const HELLO = "Hi, I'm Chief. I'm reading your 30 agents. Give me a minute."
   const texts = (): string[] => devices.clips.map((clip) => clip.text)
-  /** The last clip was heard to its end. */
-  const heard = (ok = true): void => talk.line({ said: { id: devices.clips.at(-1)!.id, ok } })
+  /** They say nothing for twenty seconds, and that talk is over. */
+  const faded = (): void => talk.line({ over: 'silence' })
   /** Chief still reads so many of them. */
   const reads = (n: number): void => { behind = { agents: n, starting: false } }
-  /** It has said who it is, and they heard it. */
+  /** It has said who it is. */
   const met = async (): Promise<void> => {
     reads(21)
     await pass(2_100)
     expect(texts()).toEqual([HELLO])
-    await pass(4_000)
-    heard()
   }
   it('two seconds after the Pro is there, where all is read', async () => {
     waits('Phone prices')
@@ -164,6 +162,7 @@ describe('and at once', () => {
   it('who it is and that it reads, and what needs them once all is read, without the name', async () => {
     await met()
     waits('Phone prices'); waits('Button edges', 1); waits('Shop colours', 2)
+    faded()
     await pass(10_000)
     expect(texts()).toEqual([HELLO])
     reads(0)
@@ -211,6 +210,7 @@ describe('and at once', () => {
     await met()
     for (const [i, topic] of ['Phone prices', 'Button edges', 'Shop colours', 'Door signs', 'Lamp shades', 'Radio songs', 'Menu photos'].slice(0, n).entries()) waits(topic, i)
     reads(0)
+    faded()
     await pass(3_100)
     expect(last()).toBe(said)
   })
@@ -223,23 +223,21 @@ describe('and at once', () => {
     await pass(60_000)
     expect(texts()).toEqual([HELLO, "I'm still reading. One thing needs you so far: phone prices. Got a minute?"])
   })
-  it('not while the first half is being said, nor in the same breath', async () => {
-    reads(21)
-    await pass(2_100)
+  it('not before that talk is over: never both halves in one breath', async () => {
+    await met()
     reads(0)
-    await pass(6_000)
+    await pass(15_000)
     expect(texts()).toEqual([HELLO])
-    heard()
+    faded()
     await pass(1_000)
     expect(texts()).toEqual([HELLO])
-    await pass(5_000)
+    await pass(2_100)
     expect(texts()).toHaveLength(2)
   })
   it.each([['who are you?', /^I'm Chief\. I read along/], ['how does this work?', /^Tap the light/], ['Can you hear me?', /^Loud and clear/], ['how is Site', /^It is fine/]])('"%s" in between is answered, and the rest waits until that talk is over', async (words, answer) => {
     await met()
     waits('Phone prices')
     expect(await say(words)).toMatch(answer)
-    heard()
     reads(0)
     await pass(15_000)
     expect(texts()).toHaveLength(2)
@@ -317,7 +315,6 @@ describe('and at once', () => {
     reads(21)
     talk.line({ touch: 'talk' })
     expect(await say('hello?')).toBe(HELLO)
-    heard()
     waits('Phone prices')
     reads(0)
     talk.line({ over: 'silence' })
@@ -359,10 +356,10 @@ describe('and at once', () => {
     reads(21)
     await pass(2_100)
     expect(texts()).toEqual(['Chào, Chief đây. Đang đọc 30 agent. Chờ một phút nhé.'])
-    heard()
     waits('Phone prices'); waits('Button edges', 1)
     reads(0)
-    await pass(6_100)
+    faded()
+    await pass(3_100)
     expect(last()).toBe('Đọc xong cả 30 rồi. Có hai việc cần quyết, Phone prices trước. Rảnh một phút không?')
   })
   it('with one agent, and with none', async () => {
@@ -370,9 +367,9 @@ describe('and at once', () => {
     reads(1)
     await pass(5_100)
     expect(last()).toBe("Hi, I'm Chief. I'm reading your agent. Give me a minute.")
-    heard()
     reads(0)
-    await pass(6_100)
+    faded()
+    await pass(3_100)
     expect(last()).toBe("I've read it. Nothing needs you right now. I speak up when something does.")
   })
   it('and with no agent at all it says so', async () => {
