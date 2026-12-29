@@ -4,7 +4,7 @@
  * another of what waits, is not one to that question by itself, whatever it begins with: they are asked.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { clauses, content, isNo, isSameWay, isYes } from './heard.js'
+import { clauses, content, isNo, isYes } from './heard.js'
 import { mentioned, NAMED } from './names.js'
 import { order } from './plain.js'
 
@@ -31,6 +31,3 @@ export function yesOrNoIn(heard: string): string | undefined {
   const first = /^\s*([\p{L}\p{M}]+)/u.exec(heard)?.[1] ?? ''
   return [...clauses(heard), first].find((one) => isYes(one) || isNo(one))
 }
-/** [word], that yes or no, holds for all of it. "Yeah no, not needed" begins with a yes, and was asked back as "Yes to that?"
- *  (2026-12-29). */
-export const holdsFor = (heard: string, word: string): boolean => isNo(word) || clauses(heard).every((one) => !isNo(one) && isSameWay(one, word))

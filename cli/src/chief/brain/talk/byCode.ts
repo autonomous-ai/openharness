@@ -299,8 +299,13 @@ export function openByCode(talk: Talking): ByCode {
         return did('they name something else as well, so it may not be to what was put to them: they are asked, and nothing is sent', () => talk.askWhether(turn, asked))
       }
       const choice = turn.question && isYesOrNo(heard) ? undefined : (turn.put ? undefined : goesAhead(asked, heard)) ?? understood(asked, heard, turn.put, turn.before, turn.isBack) ?? endsBy(asked, heard, talk.namesIn(heard)) ?? choiceOf(asked, heard)
+      if (choice === 'either' && !turn.isBack) {
+        turn.code.push('a yes to "this, or that?" could be to either: both are said, and none is put forward')
+        await talk.askOptions(turn, asked)
+        return true
+      }
       if (choice === 'neither') return did('they want none of what was put to them, and did not say what instead', () => talk.finish(turn, SAID.neither[talk.tongue]))
-      if (choice) {
+      if (typeof choice === 'object') {
         const option = asked.options[choice.option]
         const wasBack = turn.put !== undefined && turn.put.how !== 'view' && turn.put.option === choice.option
         const knows = wasBack || isTold(asked, choice, `${asked.spoken} ${turn.before} ${heard}`)

@@ -301,8 +301,6 @@ export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): stri
   const names = list([...new Set(who)], tongue === 'vi' ? 'và' : 'and')
   return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
 }
-/** To an answer that names something else as well: whether it is to this. [topic]: as a person says it. */
-export const toSaid = (isYes: boolean, topic: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] ${topic.replace(/^./u, (first) => first.toUpperCase())}: ${isYes ? 'đồng ý' : 'không'}, đúng không?` : `[curious] ${isYes ? 'Yes' : 'No'} to ${topic}?`
 /** What else waits, with the last one before them. [question]: that one's. */
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
 /** Whether they want that told to [who], in their own words where those are short. */

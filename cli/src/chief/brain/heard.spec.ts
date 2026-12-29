@@ -143,25 +143,27 @@ describe('a yes, as code understands it', () => {
     expect(understood(beta, 'mhm')).toEqual({ option: 0, sure: true })
     expect(understood(beta, 'nope')).toEqual({ option: 1, sure: true, not: true })
   })
-  it('could be to either where that is not known, or an "or" was in the question: one is said back, for sure of neither', () => {
-    for (const d of [{ options: ['Open it', 'Keep it closed'], spoken: 'Open it tonight?' }, { ...merge, yes: 0, no: 1 }, { options: ['Bản xanh', 'Bản trắng'], spoken: 'Logo xong rồi. Dùng bản xanh hay bản trắng?', yes: 0, no: 1 }]) {
-      for (const words of ['yes', 'mhmm', 'ừ', 'agreed']) expect(understood(d, words), `${d.spoken} ${words}`).toEqual({ option: 0, sure: false })
-      for (const words of ['no', 'không']) expect(understood(d, words), `${d.spoken} ${words}`).toMatchObject({ sure: false })
+  it('is to neither where an "or" was in the question, and none of them is put forward (the lead, 2026-12-29)', () => {
+    for (const d of [{ ...merge, yes: 0, no: 1 }, merge, { options: ['Bản xanh', 'Bản trắng'], spoken: 'Logo xong rồi. Dùng bản xanh hay bản trắng?', yes: 0, no: 1 }]) {
+      for (const words of ['yes', 'mhmm', 'ừ', 'agreed', 'okay do that', 'go ahead', 'làm vậy đi']) expect(understood(d, words), `${d.spoken} ${words}`).toBe('either')
+      for (const words of ['no', 'không']) expect(understood(d, words), `${d.spoken} ${words}`).toBe('neither')
       expect(understood(d, 'no', undefined, '', true)).toBe('neither')
     }
-    // Of three, one is said back.
-    expect(understood(primer, 'yes')).toEqual({ option: 0, sure: false })
+  })
+  it('is to what the question asks to do where that is not known otherwise, and is said back', () => {
+    const open = { options: ['Open it', 'Keep it closed'], spoken: 'Open it tonight?' }, fix = { options: ['Fix it', 'Leave it'], spoken: 'The import is broken. Fix it, or leave it?' }
+    for (const words of ['yes', 'mhmm', 'agreed']) expect([understood(open, words), understood(fix, words), understood(primer, words)], words).toEqual(Array(3).fill({ option: 0, sure: false }))
+    expect([understood(open, 'no'), understood(fix, 'no')]).toEqual(['neither', { option: 1, sure: false }])
   })
   it('that says to do it, to "do this, or not?", is to do it (the owner, this morning)', () => {
-    for (const words of ['okay do that', 'do it', 'go ahead', 'ừ làm đi', 'làm vậy đi', 'ok làm luôn đi']) {
-      expect(understood(primer, words), words).toEqual({ option: 0, sure: true })
-      expect(understood(merge, words), words).toEqual({ option: 0, sure: false })
-    }
+    for (const words of ['okay do that', 'do it', 'go ahead', 'ừ làm đi', 'làm vậy đi', 'ok làm luôn đi']) expect(understood(primer, words), words).toEqual({ option: 0, sure: true })
   })
-  it('a no to one of two leaves the other, and a second no leaves none', () => {
-    expect(understood(merge, 'no', { option: 0, how: 'back' })).toEqual({ option: 1, sure: false, how: 'other' })
-    expect(understood(merge, 'no', { option: 0, how: 'view' })).toEqual({ option: 1, sure: false, how: 'other' })
-    expect(understood(merge, 'no', { option: 1, how: 'other' })).toBe('neither')
+  it('a no to what was said back leaves the other where the question is whether to do it, and of two things neither', () => {
+    const open = { options: ['Yes, open it', 'Keep it closed'], spoken: 'Open it tonight?', yes: 0, no: 1 }
+    expect(understood(open, 'no', { option: 0, how: 'back' })).toEqual({ option: 1, sure: false, how: 'other' })
+    expect(understood(open, 'no', { option: 0, how: 'view' })).toEqual({ option: 1, sure: false, how: 'other' })
+    expect(understood(open, 'no', { option: 1, how: 'other' })).toBe('neither')
+    for (const how of ['back', 'view'] as const) expect(understood(merge, 'no', { option: 0, how })).toBe('neither')
     expect(understood(primer, 'no', { option: 0, how: 'back' })).toBe('neither')
   })
   it('more than that is for the model', () => {

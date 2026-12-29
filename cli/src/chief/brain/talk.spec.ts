@@ -218,21 +218,19 @@ describe('a decision', () => {
     expect(decisions.get(merge.id)).toMatchObject({ call: 0, words: 'okay do that', how: 'said' })
   })
 
-  it('says one of the two back when a yes could be to either', async () => {
+  it('says both of them when a yes could be to either, and puts none forward', async () => {
     const merge = open(site, 'Hold the four, or merge all?', { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of the changes clash. Hold them, or merge all?', pick: 1, why: 'They are small.' })
     await tap()
-    expect(await say('okay do that')).toMatchObject({ text: 'Hold the four and merge the rest, yes?' })
+    expect((await say('okay do that')).text).toBe('Hold the four, or merge all of them?')
     expect(devices.sends).toEqual([])
-    expect((await say('yes')).text).toMatch(WENT)
+    expect((await say('hold the four and merge the rest')).text).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Hold the four and merge the rest\n/)
     expect(decisions.get(merge.id)).toMatchObject({ call: 0 })
   })
 
-  it('goes to the other one after a no, and then asks what they want instead', async () => {
+  it('asks what they want instead after a no to two things, and puts none forward', async () => {
     open(site, 'Hold the four, or merge all?', { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of the changes clash. Hold them, or merge all?', pick: 1, why: 'They are small.' })
     await tap()
-    await say('yes')
-    expect((await say('no')).text).toBe('Merge all of them, yes?')
     expect(await say('no')).toMatchObject({ text: 'What would you like instead?' })
     expect(devices.sends).toEqual([])
     // Nor does the model get to guess which.
@@ -1100,19 +1098,17 @@ describe('a yes that is hummed', () => {
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: option })
   })
 
-  it('says one of the two back when nobody knows which a yes takes, and then the other', async () => {
+  it('says both back when nobody knows which a yes takes, and puts none forward', async () => {
     for (const more of [{}, { yes: 1, no: 0, spoken: 'The label stays in for tonight. Keep it, or drop it?' }]) {
       open(site, 'Drop the label?', { ...label, ...more })
       await tap()
-      expect(await say('yes')).toMatchObject({ text: 'Keep the label in, yes?' })
+      expect((await say('yes')).text).toMatch(/^Keep the label in, or drop the label\?$|^Keep the label in, yes\?$/)
       await tap()
-      expect((await say('no')).text).toMatch(/^(?:Keep the label in|Drop the label), yes\?$/)
+      expect((await say('no')).text).toMatch(/^What would you like instead\?$|^(?:Keep the label in|Drop the label), yes\?$/)
       await tap()
       expect(devices.sends).toEqual([])
     }
-    expect((await say('yes')).text).toBe('Keep the label in, yes?')
-    expect((await say('no')).text).toBe('Drop the label, yes?')
-    expect((await say('yeah')).text).toMatch(WENT)
+    expect((await say('drop the label')).text).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Drop the label\n/)
   })
 
@@ -1224,12 +1220,12 @@ describe('what the real model did well, and code must not catch (the lead, on Qw
     expect(devices.sends).toEqual([])
   })
 
-  it('a yes that could be to either is asked with one of them, then with the other, and the next yes sends', async () => {
+  it('a yes that could be to either is asked with both of them, and what they name goes', async () => {
     open(docs, 'Keep the old video?', video)
     await tap()
-    expect((await say('okay do that')).text).toBe('Keep the old video, yes?')
-    expect((await say('no')).text).toBe('Use pictures only, yes?')
-    expect((await say('yes')).text).toMatch(WENT)
+    expect((await say('okay do that')).text).toBe('Keep the old video, or use pictures only?')
+    expect(devices.sends).toEqual([])
+    expect((await say('pictures only')).text).toMatch(WENT)
     expect(devices.sends).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^Use pictures only\n/) }])
     expect(asked).toEqual([])
   })
@@ -1317,7 +1313,6 @@ describe('a yes is to what Chief asked last', () => {
     const d = open(docs, 'Keep the old video?', { kind: 'design', options: ['Keep the old video', 'Use pictures only'], spoken: 'The docs page is written. Keep the old video, or use pictures only?' })
     await tap()
     await say('okay do that')
-    await say('no')
     expect((await say('no')).text).toBe('What would you like instead?')
     // Neither of the two is put forward by code.
     expect(await say('yes')).toMatchObject({ text: 'Keep the old video, or use pictures only?' })

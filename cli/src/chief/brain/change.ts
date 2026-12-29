@@ -19,6 +19,8 @@ const NOT = /^(?:not|không phải|đừng) (?:the )?/u
 const OTHER = /^(?:(?:the|cái) )?(?:other|kia)(?: (?:one|cái|cơ))?$/u
 /** They want back what was sent, whatever is before them. */
 const BACK = /^(?:(?:no|wait|oh|sorry|actually|please|chief|à|ơ|thôi) )*(?:(?:cancel|undo|scratch|revert) (?:that|it|this)|cancel|(?:i )?(?:have |ve )?changed my mind|take (?:it|that) back|don t (?:send|do) (?:it|that)|huỷ (?:nó|đi|cái đó)|hủy (?:nó|đi|cái đó)|rút lại|đổi ý(?: rồi)?|đừng (?:gửi|làm)(?: nữa)?)(?: (?:please|now|again|nhé|đi))*$/u
+/** One of these at least is in what halts it: "Sorry" alone halts nothing. */
+const HALTS = /(?:^| )(?:no|nope|nah|wait|not yet|không|khoan|nhầm)(?= |$)/u
 /** And these only where nothing else was asked since, or that in the same breath: "no" alone is its answer. */
 const HALT = /^(?:(?:no|nope|nah|wait|oh|sorry|actually|not yet|à|ơ|không|khoan|đã|nhầm|rồi)(?: |$))+$/u
 
@@ -37,7 +39,7 @@ export function changeOf(heard: string, last: Gone | undefined, asked: Decision 
       return { agents: last.agents, words: isVi ? `${wish}, thay cho câu trả lời vừa rồi.` : `${wish}, instead of my last answer.`, said: isVi ? `[curious] Nhắn ${who}: ${small}, thay cho câu trước nhé?` : `[curious] Shall I tell ${who}: ${small} instead?` }
     }
   }
-  if (!BACK.test(said) && !(HALT.test(said) && (asked === undefined || (isFirst && said !== 'wait' && !said.split(' ').every(isNo))))) return undefined
+  if (!BACK.test(said) && !(HALT.test(said) && HALTS.test(said) && (asked === undefined || (isFirst && said !== 'wait' && !said.split(' ').every(isNo))))) return undefined
   const all = last.agents.length === 1 ? who : isVi ? 'họ' : 'them'
   return { agents: last.agents, words: isVi ? 'Khoan làm việc vừa rồi nhé, đổi ý rồi.' : 'Please wait with that: I changed my mind.', said: isVi ? `[curious] Nhắn ${all} khoan làm nhé?` : `[curious] Shall I tell ${all} to wait with it?` }
 }

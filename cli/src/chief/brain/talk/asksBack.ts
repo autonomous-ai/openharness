@@ -4,13 +4,12 @@
 import type { Decision } from '../../types.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { content, doubts, isQuestion, isYes, saysNot, tongueOf, understood, within, wrongTongue, type Choice, type Put } from '../heard.js'
-import { leaving } from '../letgo.js'
+import { content, doubts, isQuestion, isYesOrNo, saysNot, tongueOf, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
-import { holdsFor, yesOrNoIn } from '../other.js'
 import { inWords } from '../picking.js'
 import { SessionFailed } from '../session.js'
-import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid, toSaid } from '../speech.js'
+import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
 import { BACK_LETTERS, inSay, type Talking, type Answering } from './talking.js'
 
 /** A fact that is said by itself is no longer than this. */
@@ -104,10 +103,10 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** Asks them which. What the model meant, or the way of what they said, is said back; else all there is to choose from is put to
    *  them, and none of it put forward: of two the first one was, and it was the opposite (2026-12-29). */
   const askOptions = async (turn: Answering, d: Decision): Promise<void> => {
-    const off = leaving(d)
     if (talk.lean.has(d.id)) return askNeeded(turn, d)
     if (turn.meant !== undefined) return sayBack(turn, d, { option: turn.meant, sure: false })
-    if (off !== undefined && saysNot(turn.heard)) return sayBack(turn, d, { option: off, sure: false })
+    // They said not to something, and the thing itself is not offered again: what they said is.
+    if (saysNot(turn.heard) && !isYesOrNo(turn.heard)) return await askWhether(turn, d)
     const both = d.options.length === 2 && d.options.every((one) => tongueOf(one) === talk.tongue) ? bothSaid(d.options, talk.tongue) : undefined
     if (d.options.length === 2) return await talk.finish(turn, both ?? (questionsIn(d.spoken) || d.spoken), { asks: d.id, isBack: true })
     const all = d.options.map(bareOption).join()
@@ -136,12 +135,11 @@ export function openAsksBack(talk: Talking): AsksBack {
     await talk.finish(turn, [fact && `${fact.replace(/[.!]+$/, '')}.`, again].filter(Boolean).join(' '), { heardBySession: true, ...(!doubts(heard) && { asks: asked.id }) })
   }
 
-  /** They answered, and named something else as well: is it to the one before them? A yes to that sends what they had said. */
-  const askWhether = (turn: Answering, d: Decision): Promise<void> => {
-    const word = yesOrNoIn(turn.heard), choice = word === undefined ? undefined : understood(d, word), topic = inWords(d.topic ?? `${talk.nameOf(d.agent)}'s question`, talk.tongue)
-    const isAlone = word !== undefined && typeof choice === 'object' && choice.sure && holdsFor(turn.heard, word)
-    return talk.finish(turn, isAlone ? toSaid(isYes(word), topic, talk.tongue) : tellSaid(talk.nameOf(d.agent), turn.heard, talk.tongue), isAlone ? { put: { option: choice.option, how: 'back' }, asks: d.id } : { offer: { agent: d.agent, words: turn.heard, decision: d.id } })
-  }
+  /** Is it to the one before them? By what would go out: their own words. A yes or a no alone says nothing by itself, so the question is
+   *  put once more, and it is that they answer. "Yes to the lamps?" had come of an "Okay" somewhere in it, and the "Sure" to that sent an
+   *  option that nobody had said (2026-12-29). */
+  const askWhether = (turn: Answering, d: Decision): Promise<void> => (isYesOrNo(turn.heard) || agrees_(turn.heard) ? talk.finish(turn, d.spoken, { asks: d.id })
+    : talk.finish(turn, tellSaid(talk.nameOf(d.agent), turn.heard, talk.tongue), { offer: { agent: d.agent, words: turn.heard, decision: d.id } }))
   /** What would end a whole project is said back first, with its name: it goes with their yes. */
   const askEnding = (turn: Answering, { agent, words, decision }: { agent: string; words: string; decision?: string }, heardBySession = false): Promise<void> =>
     talk.finish(turn, endSaid(words, talk.nameOf(agent), talk.tongue, talk.namesIn(words)), { offer: { agent, words, ...(decision && { decision }) }, ...(turn.asked && { asks: turn.asked.id }), heardBySession })

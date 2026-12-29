@@ -186,7 +186,7 @@ const TELLS_OF = has('it s|it is|is|are|was|were|he|she|they|somebody|someone|ev
  * other (both at once were asked three times over, and nothing was ever sent). "Do it", to "do this, or not?", is to do it.
  * `neither`: a no, and nothing says what instead. Undefined: for the model.
  */
-export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | undefined {
+export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
   const { options } = d
   for (const form of forms(words)) {
     const exact = optionOf(options, form)
@@ -205,15 +205,19 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips)
     if (doing !== undefined && offered.orNot && !isBack && forms(words).some((form) => DOES.test(form))) return { option: doing, sure: true }
     const takes = offered.one && !isBack ? d.yes ?? yes ?? other(no) : undefined
-    return takes === undefined ? { option: doing ?? 0, sure: false } : { option: takes, sure: true }
+    if (takes !== undefined) return { option: takes, sure: true }
+    // "Fix it, or leave it?": a yes is to fixing it. "Dark green, or light green?": it is to neither, and the first of them had been put
+    // forward for it, which nobody had said (2026-12-29).
+    return doing !== undefined && offered.orNot && !isBack ? { option: doing, sure: false } : 'either'
   }
   if (isNo(words)) {
-    // A no to what was put forward leaves the other one, when there is one other.
-    const left = put && other(put.option)
+    // A no to what was put forward leaves the other one where the question is whether to do it. Of two colours it may be neither.
+    const left = put && (offered.one || offered.orNot) ? other(put.option) : undefined
     if (put) return left === undefined || put.how === 'other' ? 'neither' : { option: left, sure: false, how: 'other' }
     if (isBack) return 'neither'
     const takes = offered.one ? d.no ?? no ?? other(yes) : undefined
-    return takes === undefined ? (options.length === 2 ? { option: skips_(options, offered) ?? 0, sure: false } : 'neither') : { option: takes, sure: true, not: true }
+    const skips = takes === undefined && options.length === 2 && offered.orNot ? skips_(options, offered) : undefined
+    return takes !== undefined ? { option: takes, sure: true, not: true } : skips !== undefined ? { option: skips, sure: false } : 'neither'
   }
   const nth = NTH.findIndex((one) => forms(words).some((form) => one.test(form)))
   const inOrder = [before, d.spoken].some((said) => { const at = options.map((option) => plain(said).indexOf(plain(option))); return at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1])) })
@@ -232,10 +236,11 @@ const telling = (text: string): string[] => meant(text).filter((word) => word.le
 export function misheard(options: string[], words: string): number | undefined {
   const heard = telling(words)
   const found = options.flatMap((option, index) => {
-    const own = telling(option)
+    // "Leave it" has one word, and "I love the new logo" one that sounds like it: one of them at least is there as it is.
+    const own = telling(option).filter((word) => !BARE.has(word))
     const literal = own.filter((word) => heard.some((one) => stem(one) === stem(word)))
     const bySound = own.filter((word) => !literal.includes(word) && heard.some((one) => !BEGINS.has(one) && soundsLike(word, one)))
-    return bySound.length && literal.length + bySound.length === own.length && heard.length <= own.length + 2 && isSameWay(option, words) ? [index] : []
+    return bySound.length && literal.length && literal.length + bySound.length === own.length && heard.length <= own.length + 2 && isSameWay(option, words) ? [index] : []
   })
   return found.length === 1 ? found[0] : undefined
 }
