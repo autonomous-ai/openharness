@@ -22,7 +22,7 @@ it('tells its tools and a second asking apart, and never counts past what was sa
   expect(took.ms).toBe(3_900)
 })
 
-it('says what it can of a step from before the times were written, and nothing of what came first', () => {
-  expect(tookOf(step('heard', 0), [], step('said', 7_800))).toEqual({ ms: 7_800, parts: [{ what: 'Chief\'s own code', ms: 7_800 }], without: 'voice' })
-  expect(tookOf(heard, [], step('said', 1_000))).toBeNull()
+it('says nothing while Chief has not begun to say it, nor of what came first', () => {
+  expect(tookOf(heard, [], step('said', 7_800))).toBeNull()
+  expect(tookOf(heard, [], step('said', 1_000, voice))).toBeNull()
 })

@@ -121,7 +121,7 @@ describe('how it stands', () => {
     const one = await watcher(), all = stands(one)
     expect(all).toMatchObject({ chief: 'ready', doing: [{ id: 'a' }], computers: [{ name: 'Studio', reachable: true }] })
     expect(all.waiting.map((each) => each.id)).toEqual(['d1'])
-    expect(all.agents.map((one) => [one.name, one.why.is])).toEqual([['site', 'waits']])
+    expect(all.agents).toEqual([{ id: 'a1', name: 'site' }])
     const said = (w: string, call: number) => JSON.stringify({ id: 'd3', w, t: w, agent: 'a1', question: 'Then?', how: 'said', call })
     writeFileSync(join(folder, 'decisions.jsonl'), `${said('2026-12-29T03:10:00.000Z', 1)}\n${said('2026-12-29T03:00:00.000Z', 0)}\n`)
     write({ id: 'e', at: now(), kind: 'decision', title: 'Opened d3 for site: Then?', decision: 'd3', agent: 'a1' })
@@ -293,23 +293,23 @@ describe('the list', () => {
 
 describe('why not', () => {
   const look = (runs: Array<ReturnType<typeof run>> | undefined, more = {}) => ({ id: 'l', at: now(), kind: 'look' as const, title: '', runs: runs?.map(({ ms, out, ...rest }) => ({ ms, ...rest, ...(out ? { bring: (JSON.parse(out) as { bring: boolean }).bring } : {}) })), ...more })
-  it.each<[string, Partial<ChiefAgent>, ReturnType<typeof look> | undefined, Partial<Decision> | undefined, string, RegExp]>([
-    ['with the person', {}, look([run(true)]), { question: 'Now?' }, 'waits', /Now\?/],
-    ['put off', {}, look([run(true)]), { question: 'Now?', how: 'later', until: '2999-01-01T00:00:00.000Z' }, 'later', /Now\?/],
-    ['put off until a while ago', {}, look([run(true)]), { question: 'Now?', how: 'later', until: '2026-01-01T00:00:00.000Z' }, 'waits', /Now\?/],
-    ['under way', {}, look(undefined), undefined, 'looking', /looking at it now/],
-    ['left by all', {}, look([run(false), run(false), run(false)]), undefined, 'left', /None of 3/],
-    ['left by two', {}, look([run(false), run(true), run(false)]), undefined, 'left', /Only 1 of 3/],
-    ['agreed and not open', {}, look([run(true), run(true), run(false)], { code: 'The same is open.' }), undefined, 'held', /2 of 3.*The same is open/],
-    ['no answer', {}, look([run(undefined, 'timeout')]), undefined, 'fault', /timeout/],
-    ['at work', { state: 'working' }, undefined, undefined, 'working', /at work/],
-    ['answered by the person', { answered: 5, person: 5 }, undefined, undefined, 'answered', /You wrote/],
-    ['answered by another', { answered: 5 }, undefined, undefined, 'answered', /Another agent/],
-    ['never looked at', {}, undefined, undefined, 'unseen', /has not looked at it/],
-    ['changed since', {}, look([run(false)], { at: '2026-12-01T00:00:00.000Z' }), undefined, 'unseen', /since it last changed/],
-    ['silent', { last: 0, answered: 0 }, undefined, undefined, 'unseen', /nothing yet/],
-  ])('%s', (_, its, looked, waits, is, text) => {
-    expect(whyOf(agent(its), looked, waits as Decision | undefined, true)).toMatchObject({ is, text: expect.stringMatching(text) })
+  it.each<[string, Partial<ChiefAgent>, ReturnType<typeof look> | undefined, Partial<Decision> | undefined, RegExp]>([
+    ['with the person', {}, look([run(true)]), { question: 'Now?' }, /Now\?/],
+    ['put off', {}, look([run(true)]), { question: 'Now?', how: 'later', until: '2999-01-01T00:00:00.000Z' }, /Now\?/],
+    ['put off until a while ago', {}, look([run(true)]), { question: 'Now?', how: 'later', until: '2026-01-01T00:00:00.000Z' }, /Now\?/],
+    ['under way', {}, look(undefined), undefined, /looking at it now/],
+    ['left by all', {}, look([run(false), run(false), run(false)]), undefined, /None of 3/],
+    ['left by two', {}, look([run(false), run(true), run(false)]), undefined, /Only 1 of 3/],
+    ['agreed and not open', {}, look([run(true), run(true), run(false)], { code: 'The same is open.' }), undefined, /2 of 3.*The same is open/],
+    ['no answer', {}, look([run(undefined, 'timeout')]), undefined, /timeout/],
+    ['at work', { state: 'working' }, undefined, undefined, /at work/],
+    ['answered by the person', { answered: 5, person: 5 }, undefined, undefined, /You wrote/],
+    ['answered by another', { answered: 5 }, undefined, undefined, /Another agent/],
+    ['never looked at', {}, undefined, undefined, /has not looked at it/],
+    ['changed since', {}, look([run(false)], { at: '2026-12-01T00:00:00.000Z' }), undefined, /since it last changed/],
+    ['silent', { last: 0, answered: 0 }, undefined, undefined, /nothing yet/],
+  ])('%s', (_, its, looked, waits, text) => {
+    expect(whyOf(agent(its), looked, waits as Decision | undefined, true).text).toMatch(text)
   })
 
   it('says what became of one the looks agreed on, once that is written', () => {
@@ -320,7 +320,7 @@ describe('why not', () => {
   it('is told of one agent by its id', async () => {
     state(agent())
     const one = await watcher()
-    expect(await ask<'why'>(one, { get: 'why', agent: 'a1' })).toMatchObject({ agent: { name: 'site', why: { is: 'unseen' } } })
+    expect(await ask<'why'>(one, { get: 'why', agent: 'a1' })).toEqual({ text: expect.stringMatching(/has not looked at it/) })
     expect(await one.ask({ get: 'why', agent: 'none' })).toHaveProperty('error')
   })
 })
@@ -364,6 +364,6 @@ describe('marks', () => {
     expect(cases.find((each) => each.step === 'l')!.outs).toHaveLength(3)
     expect(cases.find((each) => each.step === 'd')).toMatchObject({ kind: 'decision', in: 'told', brought: true, bring: false, decision: { id: 'd1', call: 1 } })
     expect(await one.ask({ mark: { step: 'none', right: true } })).toHaveProperty('error')
-    expect(readFileSync(join(folder, 'marks.jsonl'), 'utf8').trim().split('\n')).toHaveLength(3)
+    expect(readFileSync(join(folder, 'marks.jsonl'), 'utf8').split('\n').filter(Boolean)).toHaveLength(3)
   })
 })

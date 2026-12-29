@@ -9,6 +9,7 @@ import { appendFile, chmod, mkdir, readdir, stat, unlink } from 'node:fs/promise
 import { join } from 'node:path'
 import { openTeller } from './live.js'
 import { openPace } from './pace.js'
+import { processExists } from '../../lib/processLiveness.js'
 import { atomicWriteJson } from '../../lib/secureState.js'
 import type { Log, Step, Trace } from '../types.js'
 
@@ -142,8 +143,6 @@ export function tellRunning(folder: string, running: Omit<Running, 'pid'> | null
 export function readRunning(folder: string): Running | null {
   try {
     const running = JSON.parse(readFileSync(runningFile(folder), 'utf8')) as Running
-    if (!Number.isInteger(running.pid)) return null
-    try { process.kill(running.pid, 0) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EPERM') return null }
-    return running
+    return processExists(running.pid) ? running : null
   } catch { return null }
 }

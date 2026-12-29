@@ -4,7 +4,7 @@
  */
 import type { Known } from './known.js'
 import type { Pace } from './pace.js'
-import type { ChiefState, Decision, DecisionKind, Mark, Step } from '../types.js'
+import type { Decision, DecisionKind, Mark, Step } from '../types.js'
 
 export type StepKind = Step['kind']
 
@@ -20,15 +20,13 @@ export interface Brief {
   decision?: string
   /** What each time the model was asked came to: for a look, whether it would bring it, and why. [tools]: how long they
    *  took of it. */
-  runs?: Array<{ ms: number; waited?: number; first?: number; tokens?: number; failed?: string; bring?: boolean; why?: string; tools?: number }>
+  runs?: Array<{ ms: number; waited?: number; first?: number; failed?: string; bring?: boolean; why?: string; tools?: number }>
   /** What the person or Chief said, of a step that is that: without the [tone] Chief says it in. */
   words?: string
   early?: Step['early']
   talk?: string
   began?: Step['began']
   ended?: Step['ended']
-  /** A look at the same words of an agent as an earlier one, which this names. */
-  again?: string
   spent?: Step['spent']
   /** The last line of what code did with it, and the first where there are more. */
   code?: string
@@ -90,29 +88,13 @@ export interface WholeEvent {
 /** The words of a thought while it is written: the last WORDS_TAIL letters so far. [run]: which of a look's three. */
 export interface LiveWords { event: string; step: string; run: number; text: string }
 
-/** Why an agent's last message is where it is, in words made by code from what is on disk. */
-export interface Why {
-  /** `waits`: it is with the person. `later`: they put it off. `held`: the looks would bring it and it is not open. `fault`: no look came through. */
-  is: 'waits' | 'later' | 'looking' | 'left' | 'held' | 'answered' | 'working' | 'fault' | 'unseen'
-  text: string
-  /** One look's own words for leaving it. */
-  because?: string
-  /** Put off: when it comes back. */
-  until?: string
-  /** The step that tells more. */
-  step?: string
-}
-
-export interface WatchedAgent { id: string; name: string; engine: string; machine: string; state: ChiefState; at: string; why: Why }
+/** Why an agent's last message is where it is, in words made by code from what is on disk. [because]: one look's own for leaving it. */
+export interface Why { text: string; because?: string }
 
 /** From the end of the person's words to Chief's first, in order. */
 export interface Took {
   ms: number
   parts: Array<{ what: string; ms: number }>
-  /** What it had thought already, on a pause, before the person was done. */
-  early?: number
-  /** How long its voice took is not written down: a step from before it was. */
-  without?: 'voice'
 }
 
 export interface Now {
@@ -122,7 +104,7 @@ export interface Now {
   /** The computer it runs on, when that is another one. */
   on?: string
   computers: Array<{ name: string; reachable: boolean }>
-  agents: WatchedAgent[]
+  agents: Array<{ id: string; name: string }>
   /** The steps under way this moment, the oldest first. */
   doing: Brief[]
   /** Each decision that waits, in the Pro's order where that is known, and else the oldest first. */
@@ -178,8 +160,8 @@ export type Ask =
 export interface Answers {
   events: { events: ChiefEvent[]; more: boolean }
   event: WholeEvent
-  step: Step & { mark?: Brief['mark']; took?: Took; again?: { step: string; why: string }; causes?: Cause[] }
-  why: { agent: WatchedAgent }
+  step: Step & { mark?: Brief['mark']; took?: Took; causes?: Cause[] }
+  why: Why
   marks: MarkedStep[]
   known: Known
   cases: MarkedCase[]

@@ -8,11 +8,12 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ChiefAgent, ChiefList, ChiefMessage, Decision, Log, Mark, Step } from '../types.js'
 import { isOpen } from '../brain/check.js'
+import { outweighs } from '../brain/decisions.js'
 import { readAnswer } from '../brain/look.js'
 import { isFileName } from '../listen/kept.js'
 import { redact } from '../listen/redact.js'
 import { aloud } from '../brain/speech.js'
-import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, LiveWords, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
+import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, LiveWords, MarkedCase, MarkedStep, News, Now, Took, Watched, Why } from './protocol.js'
 import { Events, gistOf, ownWords } from './events.js'
 import { causesOf } from './cause.js'
 import { known } from './known.js'
@@ -59,16 +60,6 @@ interface Entry { brief: Brief; where: Array<{ file: string; from: number; lengt
 
 const markOf = ({ right, note, cause }: Mark): NonNullable<Brief['mark']> => ({ right, ...(note ? { note } : {}), ...(cause ? { cause } : {}) })
 const parse = <T>(line: string): T | null => { try { return JSON.parse(line) as T } catch { return null } }
-/** Whether the last line of a file has no end. */
-async function isCut(path: string): Promise<boolean> {
-  const handle = await open(path, 'r').catch(goneIsNone)
-  if (!handle) return false
-  try {
-    const { size } = await handle.stat(), last = Buffer.alloc(1)
-    if (size) await handle.read(last, 0, 1, size - 1)
-    return size > 0 && last[0] !== 10
-  } finally { await handle.close() }
-}
 const goneIsNone = (error: NodeJS.ErrnoException): null => { if (error.code === 'ENOENT') return null; throw error }
 const jsonl = async <T>(path: string): Promise<T[]> =>
   (await readFile(path, 'utf8').catch(() => '')).split('\n').flatMap((line) => { const value = line && parse<T>(line); return value ? [value] : [] })
@@ -87,7 +78,7 @@ export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & 
     brief.runs = runs.map((run) => {
       const answer = run.failed === undefined ? readAnswer(run.out ?? '') : undefined
       const tools = run.tools?.reduce((all, one) => all + one.ms, 0)
-      return { ms: run.ms, waited: run.waited, first: run.first, tools: tools || undefined, tokens: run.tokens, failed: run.failed, bring: answer?.bring, why: answer?.why.slice(0, WHY_CHARS) || undefined }
+      return { ms: run.ms, waited: run.waited, first: run.first, tools: tools || undefined, failed: run.failed, bring: answer?.bring, why: answer?.why.slice(0, WHY_CHARS) || undefined }
     })
   }
   if (code?.length) { brief.code = code.at(-1)!.slice(0, 300); brief.first = code[0]!.slice(0, 300) }
@@ -106,30 +97,23 @@ const TONE = /^\s*\[([a-z][a-z -]{1,24})\]\s*/iu
 const untoned = (text: string): string => text.trim().replace(TONE, '')
 
 export const bringing = (brief: Brief): number => brief.runs?.filter((run) => run.bring).length ?? 0
-const heardBack = (brief: Brief): boolean => brief.runs?.some((run) => run.bring !== undefined) ?? false
 
 /** Why an agent's last message is where it is. [look]: the last look at it. [became]: the last decision step about it. */
 export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decision | undefined, running: boolean, became?: Brief): Why {
-  const step = look?.id
-  if (waits && isPutOff(waits)) return { is: 'later', text: waits.question, until: waits.until, step }
-  if (waits) return { is: 'waits', text: `Waits for you: ${waits.question}`, step }
+  if (waits) return { text: isPutOff(waits) ? waits.question : `Waits for you: ${waits.question}` }
   const current = look && Date.parse(look.at) >= Date.parse(agent.at) - 60_000 ? look : undefined
-  if (current && !current.runs) {
-    return running ? { is: 'looking', text: 'Chief is looking at it now.', step } : { is: 'fault', text: 'Chief ended while it looked at this.', step }
-  }
-  if (agent.state === 'working') return { is: 'working', text: 'It is at work. Chief looks when it asks or stops.', step }
-  if (agent.state === 'stopped' || agent.state === 'gone') return { is: 'answered', text: 'It is closed, so it can take no answer.', step }
-  if (!agent.last) return { is: 'unseen', text: 'It has written nothing yet.' }
-  if (agent.last <= agent.answered) {
-    return { is: 'answered', text: agent.person === agent.answered ? 'You wrote to it last.' : 'Another agent wrote to it last.', step }
-  }
-  if (!current) return { is: 'unseen', text: look ? 'Chief has not looked since it last changed.' : 'Chief has not looked at it: it stopped before Chief started, or more than a day ago.', step }
-  const said = current.runs!.filter((run) => run.bring !== undefined).length
-  if (!heardBack(current)) return { is: 'fault', text: `No look came through: ${current.runs![0]?.failed ?? 'no answer'}.`, step }
-  const yes = bringing(current)
-  if (yes >= AGREE) return { is: 'held', text: `${yes} of ${said} ${said === 1 ? 'look' : 'looks'} would bring it. ${became && became.at >= current.at ? became.title : current.code ?? 'It is not open now.'}`, step }
+  if (current && !current.runs) return { text: running ? 'Chief is looking at it now.' : 'Chief ended while it looked at this.' }
+  if (agent.state === 'working') return { text: 'It is at work. Chief looks when it asks or stops.' }
+  if (agent.state === 'stopped' || agent.state === 'gone') return { text: 'It is closed, so it can take no answer.' }
+  if (!agent.last) return { text: 'It has written nothing yet.' }
+  if (agent.last <= agent.answered) return { text: agent.person === agent.answered ? 'You wrote to it last.' : 'Another agent wrote to it last.' }
+  if (!current) return { text: look ? 'Chief has not looked since it last changed.' : 'Chief has not looked at it: it stopped before Chief started, or more than a day ago.' }
+  const said = current.runs!.filter((run) => run.bring !== undefined).length, yes = bringing(current)
+  if (!said) return { text: `No look came through: ${current.runs![0]?.failed ?? 'no answer'}.` }
+  const would = `of ${said} ${said === 1 ? 'look' : 'looks'} would bring it.`
+  if (yes >= AGREE) return { text: `${yes} ${would} ${became && became.at >= current.at ? became.title : current.code ?? 'It is not open now.'}` }
   const because = current.runs!.find((run) => run.bring === false)?.why
-  return { is: 'left', text: `${yes ? `Only ${yes}` : 'None'} of ${said} ${said === 1 ? 'look' : 'looks'} would bring it.`, ...(because ? { because } : {}), step }
+  return { text: `${yes ? `Only ${yes}` : 'None'} ${would}`, ...(because ? { because } : {}) }
 }
 
 export interface Watcher extends Watched {
@@ -149,10 +133,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   const marks = new Map<string, Mark>()
   const lastLook = new Map<string, Brief>()
   const lastDecision = new Map<string, Brief>()
-  /** By decision, why Chief began no talk about it, as last said. */
   let list: ChiefList | null = null
-  /** The last look at what each step told of. */
-  const lookFrom = new Map<string, string>()
   let live = new Set<string>()
   const events: Events = new Events({ brief: (id) => entries.get(id)?.brief, decision: (id) => decisions.get(id), name: (id) => nameOf(id), isLive: (step) => live.has(step.id), now: () => Date.now() })
   let decisions = new Map<string, Decision>()
@@ -174,7 +155,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     return low
   }
 
-  /** Takes in a line. [older]: its file is before those read already. False for one that adds to a step not known. */
+  /** Takes in a line. [older]: its file is before those read already. */
   const take = (step: Partial<Step> & { id: string }, where: Entry['where'][number], older: boolean, into: Entry[]): void => {
     const brief = briefOf(step)
     const had = entries.get(step.id)
@@ -193,12 +174,6 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       if (!placed && at) into.splice(place(into, at), 0, had)
     }
     const now = entries.get(step.id)!.brief
-    // Begun again on the same words of the agent: a look before it came from the same step.
-    if (!had && now.kind === 'look' && now.from) {
-      const before = now.from.map((id) => lookFrom.get(id)).find((id) => id !== undefined)
-      if (before && !older) now.again = before
-      for (const id of now.from) if (!older || !lookFrom.has(id)) lookFrom.set(id, now.id)
-    }
     if (now.kind === 'look' && now.agent && !(lastLook.get(now.agent)?.at! > now.at)) lastLook.set(now.agent, now)
     if (now.kind === 'decision' && now.agent && !(lastDecision.get(now.agent)?.at! > now.at)) lastDecision.set(now.agent, now)
     fresh.add(step.id)
@@ -262,12 +237,10 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       computers = (state?.machines ?? []).map(({ name, reachable }) => ({ name, reachable }))
     },
     'decisions.jsonl': async () => {
-      // The person's word to Chief stands over any line after it (chief.md, "What is copied, and who wins").
       const next = new Map<string, Decision>(), lines = await jsonl<Decision>(join(folder, 'decisions.jsonl'))
       for (const line of lines) {
-        const had = next.get(line.id), isSaid = line.how === 'said', wasSaid = had?.how === 'said'
-        // Of two alike the one written last, in whatever order the lines of two computers came.
-        if (!had || (isSaid === wasSaid ? (line.w ?? '') >= (had.w ?? '') : isSaid)) next.set(line.id, line)
+        const had = next.get(line.id)
+        if (!had || outweighs(line, had)) next.set(line.id, line)
       }
       decisions = next
       knows = known(lines)
@@ -414,7 +387,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   /** `harness chief forget`: all this holds goes too. */
   const forgotten = (): void => {
-    for (const map of [entries, read, marks, lastLook, lastDecision, lookFrom, decisions, seen]) map.clear()
+    for (const map of [entries, read, marks, lastLook, lastDecision, decisions, seen]) map.clear()
     fresh.clear()
     events.clear()
     order = []; agents = []; computers = []; page = ''; list = null; stepFiles = []
@@ -450,11 +423,6 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     return its.find((d) => !isPutOff(d)) ?? its[0]
   }
   const nameOf = (id: string): string => agents.find((agent) => agent.id === id)?.name ?? 'an agent that is gone'
-
-  const watchedAgent = (agent: ChiefAgent, running: boolean): WatchedAgent => ({
-    id: agent.id, name: agent.name, engine: agent.engine, machine: agent.machineName, state: agent.state, at: agent.at,
-    why: whyOf(agent, lastLook.get(agent.id), waitsFor(agent.id), running, lastDecision.get(agent.id)),
-  })
 
   const liveNow = (): Set<string> => { const running = readRunning(folder); return new Set(running ? underWay(running.since, Date.now()).map((brief) => brief.id) : []) }
   /** Steps that have begun and not landed, since Chief started. */
@@ -494,7 +462,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   function now(): Now {
     const running = readRunning(folder), talk = running && events.talk(running.since)
     return {
-      chief: running?.doing ?? 'off', computers, agents: agents.filter((agent) => agent.state !== 'gone').map((agent) => watchedAgent(agent, !!running)),
+      chief: running?.doing ?? 'off', computers, agents: agents.flatMap(({ id, name, state }) => (state === 'gone' ? [] : [{ id, name }])),
       doing: running ? underWay(running.since, Date.now()) : [], waiting: waiting(), ...(running && pace ? { model: pace } : {}), ...(running && back ? { back } : {}), ...(talk ? { talk } : {}), ...(loading ? { loading } : {}),
     }
   }
@@ -547,10 +515,9 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const entry = entries.get(id)
     const step = entry && await whole(entry)
     if (entry && step?.id) {
-      const { brief } = entry, before = brief.again && entries.get(brief.again)?.brief
+      const { brief } = entry
       return {
         ...step, title: brief.title, ...(brief.mark ? { mark: brief.mark } : {}), ...tookIn(brief),
-        ...(before ? { again: { step: before.id, why: before.code ?? 'It gave no answer.' } } : {}),
         ...(brief.mark && !brief.mark.right ? { causes: await causes(brief, brief.mark.note ?? '') } : {}),
       }
     }
@@ -596,9 +563,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       t: new Date().toISOString(), step, right, ...(note?.trim() ? { note: redact(note.trim().slice(0, NOTE_CHARS)) } : {}),
       ...(cause ? { cause } : {}), of, ...(came?.length ? { came } : {}), ...(decision ? { decision } : {}),
     }
-    // not a state file: a line is added, after one a crash cut on a line of its own
-    const path = join(folder, 'marks.jsonl')
-    await appendFile(path, `${await isCut(path) ? '\n' : ''}${JSON.stringify(line)}\n`, { mode: 0o600 })
+    // not a state file: a line is added, on a new line, as a crash may have cut the last
+    await appendFile(join(folder, 'marks.jsonl'), `\n${JSON.stringify(line)}\n`, { mode: 0o600 })
     await readers['marks.jsonl']!()
     tell()
     return { ok: true }
@@ -629,8 +595,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       case 'step': return await stepAnswer(it.id) ?? { error: 'That step is no longer kept.' }
       case 'why': {
         const agent = agents.find((one) => one.id === it.agent)
-        if (!agent) return { error: 'That agent is gone.' }
-        return { agent: watchedAgent(agent, !!readRunning(folder)) }
+        return agent ? whyOf(agent, lastLook.get(agent.id), waitsFor(agent.id), !!readRunning(folder), lastDecision.get(agent.id)) : { error: 'That agent is gone.' }
       }
       case 'marks': return [...marks.values()].sort((a, b) => b.t.localeCompare(a.t)).map(({ t, step, right, note, cause, of }): MarkedStep => {
         const brief = entries.get(step)?.brief ?? (of && briefOf(of) as Brief)

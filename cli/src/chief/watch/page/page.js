@@ -240,7 +240,7 @@ async function load(older = false) {
 async function about() {
   if (!filter.agent) return null
   const answer = await ask({ get: 'why', agent: filter.agent }).catch(() => ({}))
-  return h('.about', h('b', nameOf(filter.agent)), answer.agent && [': ', answer.agent.why.text, answer.agent.why.because && ` ${answer.agent.why.because}`], ' ', h('button.link', { onclick: () => choose({ agent: '' }) }, 'Show every agent'))
+  return h('.about', h('b', nameOf(filter.agent)), answer.text && [': ', answer.text, answer.because && ` ${answer.because}`], ' ', h('button.link', { onclick: () => choose({ agent: '' }) }, 'Show every agent'))
 }
 
 /** The page goes elsewhere: nothing is open, and a search that has not begun does not begin. */

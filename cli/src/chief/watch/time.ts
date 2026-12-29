@@ -22,9 +22,9 @@ export function tookFrom(said: Brief, brief: (id: string) => Brief | undefined):
 
 type Part = 'heard' | 'thought' | 'voice'
 const PARTS = new Map<string, Part>([['Your words made out', 'heard'], ['Its voice made', 'voice'], ['Sent to the Pro', 'voice']])
-/** The same in three parts, which are all of the person's wait. Undefined for a step from before its voice was timed. */
+/** The same in three parts, which are all of the person's wait. */
 export function partsOf(took: Took | null): Record<Part, number> | undefined {
-  if (!took || took.without) return undefined
+  if (!took) return undefined
   const all = { heard: 0, thought: 0, voice: 0 }
   for (const { what, ms } of took.parts) all[PARTS.get(what) ?? 'thought'] += ms
   return all
@@ -32,10 +32,9 @@ export function partsOf(took: Took | null): Record<Part, number> | undefined {
 
 /** [talks]: each time the model was asked on the way. Null while Chief has not begun to say it. */
 export function tookOf(heard: Brief, talks: Brief[], said: Brief): Took | null {
-  const [first, ...rest] = heard.spent ?? []
-  // The first is the person speaking, which nobody waits for. Steps from before this was written began with their words.
-  const spoke = first && rest.length ? first.ms : 0
-  const made = heard.spent ? (heard.ms ?? 0) - spoke : 0
+  if (!heard.spent || !said.spent) return null
+  // The first of two is the person speaking, which nobody waits for.
+  const spoke = heard.spent.length > 1 ? heard.spent[0]!.ms : 0, made = (heard.ms ?? 0) - spoke
   const known = Date.parse(heard.at) + spoke + made
   const between = Date.parse(said.at) - known
   if (between < 0) return null
@@ -46,8 +45,7 @@ export function tookOf(heard: Brief, talks: Brief[], said: Brief): Took | null {
   }
   add('Your words made out', made)
   // Begun on a pause: what it did before they were done, nobody waited for.
-  const early = Math.max(0, known - Date.parse(talks[0]?.at ?? heard.at))
-  let ahead = talks[0]?.early ? early : 0
+  let ahead = talks[0]?.early ? Math.max(0, known - Date.parse(talks[0].at)) : 0
   // What is said may be said before the model is done: no more is counted than there was.
   let left = between
   const part = (what: string, ms: number): void => {
@@ -66,6 +64,6 @@ export function tookOf(heard: Brief, talks: Brief[], said: Brief): Took | null {
     }
   }
   add('Chief\'s own code', left)
-  for (const { what, ms } of said.spent ?? []) add(what, ms)
-  return { ms: made + between + sum(said.spent ?? []), parts, ...(talks[0]?.early && early > 0 ? { early } : {}), ...(said.spent ? {} : { without: 'voice' as const }) }
+  for (const { what, ms } of said.spent) add(what, ms)
+  return { ms: made + between + sum(said.spent), parts }
 }
