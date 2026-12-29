@@ -1,6 +1,6 @@
-// Chief's own screen, and all talk with him: a light, no words. Green is theirs to speak, blue is Chief. At rest it is a dim
-// blue, silver while he is to begin nothing; grey and still, nobody is there. His microphone is open here and nowhere else, so the
-// two screens beside it have no sign of him.
+// Chief's own screen, and all talk with him: a light, no words. Bright, it moves with the voice of whoever talks, his or theirs. At
+// rest it is a dim blue, silver while he is to begin nothing; grey and still, nobody is there. His microphone is open here and nowhere
+// else, so the two screens beside it have no sign of him.
 #include <string.h>
 #include "pod/home/ph.h"
 #include "pod/pod_view_shared.h"
@@ -94,13 +94,14 @@ static ph_motion_t motion(const struct pod_chief *c)
 static ph_colour_t rest(const struct pod_chief *c) { return c->quiet ? PH_SILVER : PH_DIM; }
 static int energy(const pod_out_frame_t *f, ph_motion_t mode) { return mode == PH_LIGHT_LISTEN ? f->mic_level : mode == PH_LIGHT_SPEAK ? f->speech_level : 0; }
 
-// Their twenty seconds are the ring itself: it stands wide until nine of them are left, then it draws in. While they speak it is wide.
+// Their twenty seconds are the ring itself: it is bright until nine of them are left, then it sinks to a step above its rest, and takes that
+// one as the microphone shuts: no light that looks at rest may hear them. While one of the two speaks it is bright.
 static int open(const struct pod_chief *c, uint32_t now)
 {
-    enum { DRAWS_IN = 9000 };
-    const uint32_t gone = c->heard_at ? 0 : now - c->turn_at, left = gone < POD_LISTEN_MS ? POD_LISTEN_MS - gone : 0;
-    const float x = left < DRAWS_IN ? left / (float)DRAWS_IN : 1;
-    return (int)(100 * x * x * (3 - 2 * x));
+    enum { SINKS = 9000, STEP = 35 };
+    const uint32_t gone = c->heard_at || c->speaking ? 0 : now - c->turn_at, left = gone < POD_LISTEN_MS ? POD_LISTEN_MS - gone : 0;
+    const float x = left < SINKS ? left / (float)SINKS : 1;
+    return STEP + (int)((100 - STEP) * x * x * (3 - 2 * x));
 }
 
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)

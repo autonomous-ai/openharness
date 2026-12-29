@@ -8,9 +8,9 @@ Harness daemon over USB.
 The Pro is where a person talks with Chief, their chief of staff ([how it works](docs/chief.md)). It has three screens, one
 swipe apart, and starts on the one in the middle.
 
-- **The light** is where you talk with Chief, and shows whose turn it is. Green and wide open: yours. Its strands move with
-  your voice, and it draws in as your time runs out. Dim blue with one bright head running round: Chief thinks. Bright blue and
-  moving: Chief speaks. Small and dim: nobody talks (silver: quiet; grey: this computer has no Chief).
+- **The light** is where you talk with Chief. Bright blue, it moves with whoever talks, Chief or you: when Chief stops, it is your
+  turn. Say nothing and it sinks as your time runs out. Dim blue with one bright head running round: Chief thinks. Small and dim:
+  nobody talks, and the microphone is shut (silver: quiet; grey: this computer has no Chief).
 - **Decisions**, a swipe right, is what waits for you, the most pressing first, and since when. Tap one to talk about it.
 - **Live**, a swipe left, is your agents.
 
@@ -32,7 +32,7 @@ Chief says "Sent" once the agent has your words, and not before.
 
 A swipe left from the light: a tile for each agent. What you say to one goes to that agent alone, never to Chief.
 
-- Tap a tile and speak; tap it again and the note is sent. A swipe up discards it. A green ring fills the tile meanwhile and
+- Tap a tile and speak; tap it again and the note is sent. A swipe up discards it. The same light fills the tile meanwhile and
   moves with your voice. A pause ends nothing: a note may be ten minutes long.
 - Hold a tile for a closer look, and tap there to speak. A swipe right goes back.
 - The names over the tiles choose a team or an app, **All** is everyone. The grid icon goes through 3×3, 2×2 and 1×1, and the

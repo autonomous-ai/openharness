@@ -158,7 +158,7 @@ typedef struct {
         bool led;                        // they began the talk and nothing is heard yet
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
-        uint32_t over_at;                // when a talk ended at the open microphone: the green fades from here
+        uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
         uint32_t sent_until;             // Live: the note's tile says Sent until then
         uint32_t sent_at;                // when a decision reached its agent: the green light
         bool gone;                       // the computer said that he is not there: it hears of each tap that finds him so

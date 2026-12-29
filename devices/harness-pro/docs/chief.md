@@ -146,9 +146,11 @@ terminal to see.
 
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 
-- LIGHT is Chief, without a word, and only a talk changes it. At rest it is thin and a dim blue, silver while quiet. Wide and
-  green: the person's microphone is open; it moves with their voice, and draws in over the last nine of their twenty seconds.
-  A white light runs round it: Chief thinks. Bright blue: Chief speaks. That something waits never shows here.
+- LIGHT is Chief, without a word, and only a talk changes it. At rest it is thin and a dim blue, silver while quiet. Bright blue
+  it moves with the voice of whoever talks, Chief or the person, whose microphone is open as Chief ends: one light for both (the
+  owner, 2026-12-29; from firmware 0.1.6425, before it was wide and green for the person). With nobody speaking it sinks over the last
+  nine of their twenty seconds to a step above its rest, and takes that one as the microphone shuts: an open one never looks like one
+  that is shut. A white light runs round it: Chief thinks. Green is for "Sent" alone. That something waits never shows here.
 - A hold of the light sets Chief quiet, and the next ends that. Chief says which, at once, as the light alone told nobody what the hold
   had done or how to undo it: "I'm quiet now. Hold again and I'll speak up." and "I'll speak up again." (`holdSaid` in
   `cable/chiefPro.ts`; the sound is kept on the computer and no model is asked). These two are not Chief beginning a talk: no microphone

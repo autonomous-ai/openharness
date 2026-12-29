@@ -170,13 +170,11 @@ def colour():   # the light as the eye sees it, from the pixels of its ring
     return "red" if r > b + 40 else "green" if g > r + 40 and g > b + 20 else "blue" if b > r + 40 else "silver"
 
 
-def wide():   # how far the ring stands from its middle, in px: their time to speak
-    path = os.path.join(out, "wide.png")
+def bright():   # how much light the ring gives. While one of the two talks it is more than twice what it is at rest
+    path = os.path.join(out, "bright.png")
     sim.cmd({"png": path})
     with Image.open(path) as pic:
-        glass = pic.convert("RGB")
-        lit = [math.hypot(x - 360, y - 356) for y in range(156, 556, 3) for x in range(160, 560, 3) if max(glass.getpixel((x, y))) > 90]
-    return sum(lit) / max(len(lit), 1)
+        return sum(p for p in pic.convert("L").crop((160, 156, 560, 556)).tobytes() if p > 12) // 10000
 
 
 def pixels():
@@ -378,7 +376,7 @@ check(sim.screen()["volume"] == 35, "the computer sets how loud Chief's words pl
 sim.rx(960, [dict(t="chief.control", op="volume", volume=90)])
 check(sim.screen()["volume"] == 60, "and never louder than the board has always stood")
 capture("01-ready")
-still, rested = pixels(), wide()
+still, rested = pixels(), bright()
 press(1000)
 check(mic() and light() == "listens" and talk() and count("voice.begin") == 1, "a tap opens the microphone as the finger leaves")
 check([m["t"] + m.get("op", "") for m in sim.sent if m["t"] in ("chief.control", "voice.begin")] == ["chief.controlseen", "chief.controltalk", "voice.begin"],
@@ -386,7 +384,7 @@ check([m["t"] + m.get("op", "") for m in sim.sent if m["t"] in ("chief.control",
 begin = sent("voice.begin")[0]
 check(begin["agentId"] == "@chief" and not {"focusId", "proposalId", "replyId"} & set(begin), f"the words are Chief's: {begin}")
 sim.cmd({"at": 1300})
-check(pixels() != still and colour() == "green" and wide() > 130 > 118 > rested, f"green and wide open: it is theirs to speak: {rested} {wide()}")
+check(pixels() != still and colour() == "blue" and bright() > 2 * rested, f"a step brighter, and no other colour: it is theirs to speak: {rested} {bright()}")
 wordless("listening")
 capture("02-listening")
 sound(1310, 2100, 4000)
@@ -395,10 +393,10 @@ check(not hushes(), "a breath is no pause")
 sound(2500, 2900, 0)
 check(mic() and not count("voice.end") and hushes() == ["pause"], "a short pause is still the person's, but the computer may begin on it")
 sim.cmd({"at": 2900})
-check(colour() == "blue" and wide() < 135, f"and the light thinks already: they were heard: {wide()}")
+check(colour() == "blue" and bright() < 2 * rested, f"and the light thinks already: they were heard: {bright()}")
 sound(2900, 3400, 4000)
 check(hushes() == ["pause", "resume"], "they go on: told once")
-check(colour() == "green", "and the light listens on")
+check(bright() > 2 * rested, f"and the light listens on: {bright()}")
 sound(3400, 4200, 0)
 check(mic() and hushes() == ["pause", "resume", "pause"], "again")
 sound(4200, 4600, 0)
@@ -593,20 +591,21 @@ def turn(t, ms=400, words=True):   # they say something, and a pause ends it; wh
     sound(t + ms + 10, t + ms + 1190, 0)
     heard(t + ms + 1200)
     return t + ms + 1200
+rested = bright()
 press(1000)
 t = turn(1200)
 sim.rx(t + 100, [dict(t="chief.end", renews=True)])
 sim.cmd({"at": t + 300})
 check(mic() and talk() and light() == "listens", "it listens on")
 wait(t + 400, t + 10100)
-opened = wide()
-check(opened > 130, f"it stands wide for half of their time: {opened}")
+opened = bright()
 wait(t + 10100, t + 19900)
-check(mic() and colour() == "green" and wide() < opened - 10, f"for twenty seconds, and draws in as they run out: {wide()}")
+check(mic() and colour() == "blue" and bright() < .75 * opened, f"for twenty seconds, bright for half of them, and sinks as they run out: {opened} {bright()}")
+check(bright() > 1.4 * rested, f"but never to its rest: an open microphone does not look like one that is shut: {rested} {bright()}")
 wait(t + 19900, t + 20500)
 check(overs() == ["silence"], "from then")
 wait(t + 20500, t + 20900)
-check(colour() == "blue" and wide() < 118, "and the light rests")
+check(colour() == "blue" and bright() < 1.2 * rested, f"and the light rests: {bright()}")
 t += 21000
 press(t)
 wait(t + 200, t + 12000)
@@ -1867,7 +1866,7 @@ def tiles():
     return [tuple(h[k] for k in ("x", "y", "w", "h")) for h in sim.screen()["hits"] if h["action"] == "follow"]
 
 
-def ring(size):   # the green ring of an open microphone, by the size it has in a 3 x 3, 2 x 2 or 1 x 1 grid
+def ring(size):   # the light of an open microphone, by the size it has in a 3 x 3, 2 x 2 or 1 x 1 grid
     return any(r["w"] == size and r["h"] == size for r in sim.screen()["runs"])
 
 
@@ -1900,7 +1899,7 @@ for i, key in enumerate(["w9", "w4"]):
     sim.cmd({"at": base + 200})
     check(sent("voice.begin")[-1]["agentId"] == key and keys() == order and ring(156), "a tap opens the microphone for that agent, in place")
     before = crop(h)
-    check(sum(g > r + 45 and g > b + 10 and g > 95 for r, g, b in before) > 350, "the tile is a green ring")
+    check(sum(b > r + 45 and b > 150 for r, g, b in before) > 3000, "the tile is the bright light")   # a blue pet alone has half of that
     check("migration 03" in texts(sim.screen()) and not {"Cancel", "Listening", "×", "↑"} & set(texts(sim.screen())), "its name stays, with no button")
     capture("21-note")
     sound(base + 210, base + 900, 2700)
