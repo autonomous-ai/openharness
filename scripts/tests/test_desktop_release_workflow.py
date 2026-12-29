@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -254,8 +255,6 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertIn("path: desktop/build/macos/Build/Products/Release/App.framework.dSYM\n", keep)
         self.assertRegex(keep, r"(?m)^          name: .*\$\{\{ needs\.version\.outputs\.version \}\}")
         self.assertIn("if-no-files-found: warn\n", keep)
-        # The versioned files are already uploaded by then: a failed job would cost the version, a rerun's new bytes
-        # being refused at the same path (gcs_put_once.py).
         self.assertIn("continue-on-error: true\n", keep)
         # Before it, says loudly, never stopping, where they are not the built App's, one UUID per chip.
         match = steps(job)[build + 1]
@@ -439,12 +438,186 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", step)
 
-    def test_build_macos_records_the_four_files_it_packaged_and_uploaded(self):
+    def mac_app(self, folder):
+        """A job's working directory, desktop/, with a build in it: a framework's link, a program and a file."""
+        app = Path(folder, "desktop/build/macos/Build/Products/Release/Harness.app/Contents")
+        version = app / "Frameworks/App.framework/Versions/A"
+        version.mkdir(parents=True)
+        (version / "App").write_text("the app's code")
+        (version.parent / "Current").symlink_to("A")
+        (app / "MacOS").mkdir()
+        (app / "MacOS/Harness").write_text("the program")
+        (app / "MacOS/Harness").chmod(0o755)
+        Path(folder, "scripts").symlink_to(ROOT / "scripts")
+        return Path(folder, "desktop")
+
+    def test_build_macos_runs_build_code_with_no_secret_and_no_token(self):
+        job = self.job("build-macos")
+        self.assertRegex(job, READ_ONLY)
+        for text in ("secrets.", "google-github-actions/auth", "gcloud", "id-token", "actions/macos-signing", "SIGN_IDENTITY"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, job)
+        build = steps(job)[self.step(job, "build-macos-variants.py")]
+        self.assertIn('run: python3 -I scripts/build-macos-variants.py "$VERSION" --only build\n', build)
+
+    def test_sign_macos_signs_only_the_app_build_macos_recorded(self):
+        # The tar keeps what an artifact does not: a framework's links and the program's mode.
         job = self.job("build-macos")
         self.assertIn("    outputs:\n      recorded: ${{ steps.record.outputs.recorded }}\n", header(job))
         record = self.step(job, "id: record\n")
         self.assertLess(self.step(job, "build-macos-variants.py"), record)
-        self.assertIn("VERSION: ${{ needs.version.outputs.version }}\n", steps(job)[record])
+        self.assertIn("path: desktop/build/macos-unsigned/Harness.app.tar\n", steps(job)[record + 1])
+        self.assertIn("name: desktop-macos-unsigned\n", steps(job)[record + 1])
+        sign = self.job("sign-macos")
+        compare = self.step(sign, "name: Check the app is the one build-macos recorded\n")
+        self.assertIn("name: desktop-macos-unsigned\n", steps(sign)[compare - 1])
+        self.assertIn("path: desktop/build/macos-unsigned\n", steps(sign)[compare - 1])
+        self.assertIn("RECORDED: ${{ needs.build-macos.outputs.recorded }}\n", steps(sign)[compare])
+        with tempfile.TemporaryDirectory() as built, tempfile.TemporaryDirectory() as signer:
+            desktop = self.mac_app(built)
+            done, output = run_step(steps(job)[record], desktop)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            tar = (desktop / "build/macos-unsigned/Harness.app.tar").read_bytes()
+            right = f"Harness.app.tar={dotted(hashlib.sha256(tar).hexdigest())}"
+            self.assertEqual(output, f"recorded={right}\n")
+            Path(signer, "scripts").symlink_to(ROOT / "scripts")
+            taken = Path(signer, "desktop/build/macos-unsigned/Harness.app.tar")
+            taken.parent.mkdir(parents=True)
+            app = Path(signer, "desktop/build/macos/Build/Products/Release/Harness.app")
+            for data, recorded, why in (
+                    (b"another app", right, "The files are not the ones build-macos recorded"),
+                    (tar, "", "build-macos handed on no sha256 of Harness.app.tar"), (tar, right, None)):
+                with self.subTest(why=why):
+                    taken.write_bytes(data)
+                    done, _ = run_step(steps(sign)[compare], Path(signer, "desktop"), RECORDED=recorded)
+                    if why:
+                        self.assertNotEqual(done.returncode, 0)
+                        self.assertIn(f"::error::{why}; nothing was signed: {self.AGAIN}\n", done.stdout)
+                        self.assertFalse(app.exists())
+                    else:
+                        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(os.readlink(app / "Contents/Frameworks/App.framework/Versions/Current"), "A")
+            self.assertEqual((app / "Contents/MacOS/Harness").stat().st_mode & 0o777, 0o755)
+
+    def test_sign_macos_takes_an_app_whose_every_link_stays_inside_it(self):
+        sign = self.job("sign-macos")
+        step = steps(sign)[self.step(sign, "name: Check the app is the one build-macos recorded\n")]
+
+        def link(target, name="Contents/Resources"):
+            return lambda app: (app / name).symlink_to(target)
+
+        def twice(app):
+            os.link(app / "Contents/MacOS/Harness", app / "Contents/MacOS/Again")
+
+        def elsewhere(app):
+            app.rename(app.with_name("Other.app"))
+            app.symlink_to("Other.app")
+
+        for why, change, taken in (
+                ("inside", link("MacOS"), True), ("a name with dots", link("a..b"), True),
+                ("absolute", link("/etc/hosts"), False), ("above", link("../../beside"), False),
+                ("above, later", link("MacOS/../../../beside"), False), ("above, alone", link(".."), False),
+                ("above, after a byte that is no text", link(os.fsdecode(b"b\xff/../../x")), False),
+                ("one file, two names", twice, False), ("the app itself", elsewhere, False)):
+            with self.subTest(why=why), tempfile.TemporaryDirectory() as folder:
+                desktop = self.mac_app(folder)
+                release = desktop / "build/macos/Build/Products/Release"
+                change(release / "Harness.app")
+                tar = desktop / "build/macos-unsigned/Harness.app.tar"
+                tar.parent.mkdir(parents=True)
+                subprocess.run(["tar", "-C", release, "-cf", tar, *os.listdir(release)], check=True, timeout=30)
+                shutil.rmtree(release)
+                sum = dotted(hashlib.sha256(tar.read_bytes()).hexdigest())
+                # Whatever the runner's language is, the check reads the links byte by byte.
+                done, _ = run_step(step, desktop, RECORDED=f"Harness.app.tar={sum}", LC_ALL="en_US.UTF-8")
+                self.assertEqual(done.returncode, 0 if taken else 1, done.stdout + done.stderr)
+                if not taken:
+                    self.assertIn("::error::Harness.app holds more than folders, files of its own and links that stay inside "
+                                  f"it; nothing was signed: {self.AGAIN}\n", done.stdout)
+
+    def test_sign_macos_holds_the_certificate_and_runs_no_build_code(self):
+        job = self.job("sign-macos")
+        self.assertRegex(job, r"(?m)^    needs: \[version, build-macos\]$")
+        self.assertRegex(job, READ_ONLY)
+        for text in ("desktop-flutter", "flutter", "google-github-actions/auth", "gcloud", "id-token"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, job)
+        # What it runs, and what those scripts load: nothing a build reads.
+        self.assertEqual(checkout(job), {
+            ".github/actions/macos-signing/", "desktop/scripts/build-macos-variants.py",
+            "desktop/scripts/publish-macos-variant.sh", "desktop/scripts/upload-desktop.sh",
+            "desktop/macos/Runner/Release.entitlements", "scripts/check-recorded.sh", "scripts/validate-change.py",
+            "scripts/verify-desktop-release.py", "scripts/gcs_put_once.py", "scripts/gcs_manifest.py",
+            "cli/scripts/lib/gcs.sh"})
+        order = [self.step(job, text) for text in (
+            "actions/download-artifact@", "check-recorded.sh build-macos signed", "uses: ./.github/actions/macos-signing\n",
+            "python3 -I scripts/build-macos-variants.py", "security delete-keychain", "id: record\n", "name: desktop-macos-signed\n")]
+        self.assertEqual(order, sorted(set(order)))
+        holders = [index for index, step in enumerate(steps(job)) if "secrets." in step]
+        self.assertEqual(holders, order[2:4])
+        self.assertNotIn("secrets.", header(job))
+        sign = steps(job)[order[3]]
+        self.assertIn('build-macos-variants.py "$VERSION" --only sign ', sign)
+        self.assertIn("SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}\n", sign)
+        self.assertIn("path: desktop/build/macos-variants/*/tim/Tim-macos-*\n", steps(job)[order[6]])
+        self.assertEqual(order[4], order[3] + 1)
+        self.assertIn("if: always()\n", steps(job)[order[4]])
+
+    def test_upload_macos_holds_the_bucket_and_no_certificate(self):
+        job = self.job("upload-macos")
+        self.assertRegex(job, r"(?m)^    needs: \[version, sign-macos\]$")
+        self.assertRegex(job, r"(?m)^    runs-on: ubuntu-latest$")
+        self.assertEqual(set(re.findall(r"secrets\.(\w+)", job)),
+                         {"GCP_WORKLOAD_IDENTITY_PROVIDER", "GCP_SERVICE_ACCOUNT"})
+        self.assertNotIn("macos-signing", job)
+        order = [self.step(job, text) for text in (
+            "actions/download-artifact@", "check-recorded.sh sign-macos uploaded", "uses: google-github-actions/auth@",
+            "uses: ./.github/actions/setup-gcloud",
+            "python3 -I desktop/scripts/build-macos-variants.py")]
+        self.assertEqual(order, sorted(set(order)))
+        self.assertIn("name: desktop-macos-signed\n", steps(job)[order[0]])
+        self.assertIn("path: desktop/build/macos-variants\n", steps(job)[order[0]])
+        upload = steps(job)[order[4]]
+        self.assertIn('build-macos-variants.py "$VERSION" --only upload ', upload)
+        self.assertIn('--metadata-prefix "$SCRATCH_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"\n', upload)
+
+    def test_upload_macos_uploads_only_the_files_sign_macos_recorded(self):
+        job = self.job("upload-macos")
+        step = steps(job)[self.step(job, "check-recorded.sh sign-macos uploaded")]
+        self.assertIn("RECORDED: ${{ needs.sign-macos.outputs.recorded }}\n", step)
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "scripts").symlink_to(ROOT / "scripts")
+            sums, files = [], {}
+            for variant, suffix in (("intel", "macos"), ("apple-silicon", "macos-arm64")):
+                for kind in ("zip", "dmg"):
+                    file = Path(folder, f"desktop/build/macos-variants/{variant}/tim/Tim-macos-1.2.3.{kind}")
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(f"{variant} {kind}")
+                    files[f"Tim-{suffix}.{kind}"] = file
+                    sums.append(f"Tim-{suffix}.{kind}={dotted(hashlib.sha256(file.read_bytes()).hexdigest())}")
+
+            def run(recorded):
+                return run_step(step, folder, VERSION="1.2.3", RECORDED=recorded)[0]
+
+            self.assertEqual(run(" ".join(sums)).returncode, 0)
+            for index, (name, file) in enumerate(files.items()):
+                with self.subTest(name=name):
+                    done = run(" ".join(sums[:index] + sums[index + 1:]))
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn(f"sign-macos handed on no sha256 of {name}; nothing was uploaded: {self.AGAIN}", done.stdout)
+                    data = file.read_text()
+                    file.write_text("another file")
+                    done = run(" ".join(sums))
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn("The files are not the ones sign-macos recorded; nothing was uploaded", done.stdout)
+                    file.write_text(data)
+
+    def test_sign_macos_records_the_four_files_it_packaged(self):
+        job = self.job("sign-macos")
+        self.assertIn("    outputs:\n      recorded: ${{ steps.record.outputs.recorded }}\n", header(job))
+        record = self.step(job, "id: record\n")
+        self.assertLess(self.step(job, "python3 -I scripts/build-macos-variants.py"), record)
+        self.assertIn("      VERSION: ${{ needs.version.outputs.version }}\n", header(job))
         with tempfile.TemporaryDirectory() as folder:
             expected = []
             # upload-desktop.sh's own record of what it packaged, which its upload holds the files to.
@@ -473,7 +646,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         return said.split()
 
     def test_publish_and_candidate_take_each_files_sum_from_the_job_that_made_it(self):
-        built = {"build-macos.outputs.recorded": "mac=1 mac=2", "sign-linux.outputs.signed": "linux=1 linux=2",
+        built = {"sign-macos.outputs.recorded": "mac=1 mac=2", "sign-linux.outputs.signed": "linux=1 linux=2",
                  "build-windows.outputs.x64": "x64=built install=built", "build-windows.outputs.arm64": "arm64=built",
                  "sign-windows.result": "success", "sign-windows.outputs.signed": "x64=signed arm64=signed install=signed",
                  "windows-installer.outputs.keep": "false", "windows-installer.outputs.sha256": "0."}
@@ -500,7 +673,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertIn(f"          ADDRESS: {base}/{prefix}\n", step)
         self.assertRegex(step, r'publish-desktop-manifest\.py "\$VERSION" \\\n +"[^"\n]+" --parts parts --address "\$ADDRESS" "\$\{args\[@\]\}"\n')
         self.assertIn(f"          DESTINATION: {prefix}\n", self.job("preflight"))
-        for name in ("build-macos", "upload-linux", "upload-windows"):
+        for name in ("upload-macos", "upload-linux", "upload-windows"):
             for line in (f"CDN_ASSET_BASE_URL: {base}\n", f"ARTIFACT_PREFIX: {prefix}\n"):
                 self.assertIn(line, header(self.job(name)), name)
         version = self.job("version")
@@ -624,8 +797,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                                  {"windows-installer"})
 
     def test_every_other_run_is_as_it_was_with_the_choice_beside_it(self):
-        release = {"version", "preflight", "windows-installer", "build-macos", "build-linux", "sign-linux", "upload-linux",
-                   "build-windows", "sign-windows", "upload-windows", "publish", "github-release", "cleanup"}
+        release = {"version", "preflight", "windows-installer", "build-macos", "sign-macos", "upload-macos",
+                   "build-linux", "sign-linux", "upload-linux", "build-windows", "sign-windows", "upload-windows", "publish", "github-release", "cleanup"}
         self.assertEqual(ran(self.jobs, self.RELEASE), release)
         self.assertEqual(ran(self.jobs, dict(self.RELEASE, **{"vars.WINDOWS_SIGNING": None})), release - {"sign-windows"})
         self.assertEqual(ran(self.jobs, self.dispatch(prepare_only=True)),
@@ -634,6 +807,13 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                          {"version", "preflight", "windows-installer", "publish", "github-release", "cleanup"})
         self.assertEqual(ran(self.jobs, self.dispatch(test_publication=True)), {"publication-test"})
         self.assertEqual(ran(self.jobs, {"github.event_name": "schedule"}), {"expire-candidates"})
+
+    def test_a_stop_of_any_macos_job_publishes_nothing(self):
+        for name in ("build-macos", "sign-macos", "upload-macos"):
+            for values, last in ((self.RELEASE, "publish"), (self.dispatch(prepare_only=True), "candidate")):
+                with self.subTest(name=name, last=last):
+                    self.assertIn(last, ran(self.jobs, values))
+                    self.assertNotIn(last, ran(self.jobs, values, failed=(name,)))
 
     def test_a_stop_of_windows_installer_stops_the_release_before_anything_is_built(self):
         # A platform that uploads beside a stop uses the version up: cleanup takes its part away, so a rerun of the
@@ -760,7 +940,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                     self.assertIn("scripts/gcs_put_once.py", checkout(job))
         # The walk itself is checked: a renamed script would otherwise leave nothing to look at.
         self.assertEqual(found, {f"release-desktop.yml:{name}" for name in (
-            "preflight", "build-macos", "upload-linux", "upload-windows", "cleanup", "candidate", "expire-candidates",
+            "preflight", "build-macos", "sign-macos", "upload-macos", "upload-linux", "upload-windows", "cleanup", "candidate", "expire-candidates",
             "publication-test")} | {"desktop-internal-build.yml:build-macos"})
 
 
@@ -771,9 +951,10 @@ class ManifestWriteCheckoutTests(unittest.TestCase):
         upload = (ROOT / "desktop/scripts/upload-desktop.sh").read_text()
         self.assertIn('MANIFEST_PY="$APP_DIR/../scripts/gcs_manifest.py"', upload)
         self.assertIn('source "$APP_DIR/../cli/scripts/lib/gcs.sh"', upload)
-        for workflow in ("release-desktop.yml", "desktop-internal-build.yml"):
-            with self.subTest(workflow=workflow):
-                job = jobs((ROOT / ".github/workflows" / workflow).read_text())["build-macos"]
+        for workflow, name in (("release-desktop.yml", "sign-macos"), ("release-desktop.yml", "upload-macos"),
+                               ("desktop-internal-build.yml", "build-macos")):
+            with self.subTest(workflow=workflow, job=name):
+                job = jobs((ROOT / ".github/workflows" / workflow).read_text())[name]
                 self.assertIn("build-macos-variants.py", job)
                 self.assertLessEqual({"scripts/gcs_manifest.py", "scripts/gcs_put_once.py", "cli/scripts/lib/gcs.sh"},
                                      checkout(job))

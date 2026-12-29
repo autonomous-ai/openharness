@@ -18,6 +18,12 @@ VALUES = {"needs.version.outputs.version": "1.2.3", "inputs.tmux_version": "3.7c
           "github.run_attempt": "1"}
 # Where each job finds each artifact it fetches, and how its later steps name what is in there.
 LANDS = {
+    ("release-desktop.yml", "sign-macos"): (
+        {"desktop-macos-unsigned": "desktop/build/macos-unsigned"},
+        ["build-macos signed build/macos-unsigned Harness.app.tar"]),
+    ("release-desktop.yml", "upload-macos"): (
+        {"desktop-macos-signed": "desktop/build/macos-variants"},
+        ['"$PWD/desktop/build/macos-variants/${pair%%:*}/tim/Tim-macos-$VERSION.$kind"']),
     ("release-desktop.yml", "sign-linux"): (
         {"desktop-linux-x64": "linux-release", "desktop-linux-arm64": "linux-release"},
         ['sign-desktop-linux.sh "$VERSION" linux-release']),
