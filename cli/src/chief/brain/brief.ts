@@ -128,6 +128,8 @@ export interface Brief {
   near(heard: string, least?: number): ChiefAgent | undefined
   /** The session is a new one, or did not get the last: all of it is told again. */
   fresh(): void
+  /** It is one that was told nothing yet. */
+  isFresh(): boolean
   close(): void
 }
 
@@ -135,6 +137,7 @@ export interface Brief {
 class Told {
   private readonly parts = new Map<string, Map<string, string>>()
   clear(): void { this.parts.clear() }
+  get isEmpty(): boolean { return this.parts.size === 0 }
   /** `<name>` with the entries that are new or not as they were, or nothing. */
   part(name: string, entries: Array<[key: string, text: string]>, none: string): string {
     const before = this.parts.get(name)
@@ -313,6 +316,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },
     fresh() { told.clear() },
+    isFresh: () => told.isEmpty,
     close: unfollow,
   }
 }

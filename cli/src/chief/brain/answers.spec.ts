@@ -85,6 +85,25 @@ it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Once more?" is no answer to 
   expect(await say('Yes.')).toMatch(/\?$/)
   expect([devices.sends.length, decisions.open().length]).toEqual([0, 1])
 })
+// The conversation had grown too long with that very answer, and was begun anew: "Write your answer again" came into one that had neither the
+// question nor their words (chiefOrders.e2e.ts, 2026-12-30).
+it('and a conversation that was begun anew meanwhile is told all of it with that', async () => {
+  await puts()
+  let times = 0
+  mind = async () => { if (times++) return '<say>[calm] Seven minutes, for a hard one.</say>'; talk.fresh(); return '<say></say>' }
+  asked = []
+  expect(await say('how long does it take to open')).toBe('Seven minutes, for a hard one.')
+  expect(asked).toHaveLength(2)
+  for (const text of asked) for (const part of ['how long does it take to open', 'Open the beta to everyone?']) expect(text).toContain(part)
+  expect(asked[1]!.length).toBeGreaterThan(asked[0]!.length)
+  expect(asked[1]).toMatch(/\n\nThey (?:heard nothing|speak to you)[^]*$/)
+  // One that goes on is told no more than that.
+  times = 0; asked = []
+  mind = async () => (times++ ? '<say>[calm] Eight.</say>' : '<say></say>')
+  await say('and how long does it take to close')
+  expect(asked[1]).toMatch(/^They (?:heard nothing|speak to you)/)
+  expect(asked[1]).not.toContain('Open the beta to everyone?')
+})
 it('asks the model once more first: that is an answer of its own', async () => {
   let times = 0
   mind = async () => (times++ ? '<say>[cheerful] Seven minutes, for a hard one.</say>' : '<say></say>')

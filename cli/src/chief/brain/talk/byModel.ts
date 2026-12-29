@@ -184,6 +184,14 @@ export function openByModel(talk: Talking): ByModel {
       talk.begin(turn, stuckSaid(theirs.map(talk.nameOf), false, talk.tongue))
     }
 
+    /** A word more on the same answer. A conversation that was begun anew meanwhile has neither the question nor their words: it is told all of it first. */
+    const askMore = (more: string): ReturnType<typeof ask> => {
+      if (!talk.brief.isFresh()) return ask(more)
+      code.push('the conversation was begun anew meanwhile: it is told all of it again')
+      const { text } = talk.brief.compose(turn, { ...talked(), unheard: talk.past.slice(-EXCHANGES) })
+      talk.unheard = []
+      return ask(`${text}\n\n${more}`)
+    }
     let reply: Awaited<ReturnType<typeof ask>>
     try {
       reply = await ask(told.text)
@@ -197,11 +205,11 @@ export function openByModel(talk: Talking): ByModel {
     if (!reply.isMarked && !reply.isLost && !turn.spoken && !did() && !acting && !turn.mayBeCall) {
       talk.log('talk: the model marked nothing to be heard')
       code.push('it marked nothing to be heard, so nothing of it is: it is asked once more')
-      reply = await ask(`They heard nothing: only what is written as <say>[feeling] …</say> is spoken. Write your answer again ${inSay(talk.tongue)}`)
+      reply = await askMore(`They heard nothing: only what is written as <say>[feeling] …</say> is spoken. Write your answer again ${inSay(talk.tongue)}`)
     }
     if (turn.left && did() && !turn.spoken && !turn.words && !reply.text) {
       code.push('it did what they ordered, and said nothing to what they asked with it: it is asked for that')
-      reply = await ask(`They also said: "${turn.left}" Answer that now, from what you know, in one short sentence. Answer ${inSay(talk.tongue)}`)
+      reply = await askMore(`They also said: "${turn.left}" Answer that now, from what you know, in one short sentence. Answer ${inSay(talk.tongue)}`)
       if (!reply.text && isQuestion(turn.left) && !turn.spoken && !turn.words) {
         code.push('it says nothing to that again: they hear what code knows of it')
         reply.text = await talk.known({ ...turn, heard: turn.left, asked: undefined }) ?? talk.unseen(turn.left).text
@@ -209,7 +217,7 @@ export function openByModel(talk: Talking): ByModel {
     }
     if (background && !turn.spoken && !turn.words && tellsNothingNew(reply.text, `${asked!.spoken} ${turn.before}`, alike, SAME_AGAIN)) {
       code.push('it said again what they had not understood, and is asked for what is behind it')
-      reply = await ask(`That is what they have just heard, and it told them nothing. Say who asks: ${background.who}, and what it works on for them. Say why it needs them now. Then the question, in words a friend would use. Answer ${inSay(talk.tongue)}`)
+      reply = await askMore(`That is what they have just heard, and it told them nothing. Say who asks: ${background.who}, and what it works on for them. Say why it needs them now. Then the question, in words a friend would use. Answer ${inSay(talk.tongue)}`)
     }
     // "The desk agent" is one agent when no other fits as well: asking whether they mean it is asking twice.
     const whom = isOrder(heard) || maybe || turn.earlier ? named(talk.reader.agents(), heard) : undefined
@@ -217,7 +225,7 @@ export function openByModel(talk: Talking): ByModel {
     const back = questionsIn(reply.text)
     if (!did() && only && !turn.spoken && back && mentioned(talk.reader.agents(), back).some((one) => one.agent.id === only.id)) {
       code.push(`it asked whether they mean ${talk.nameOf(only.id)}, and no other agent fits: it is told so`)
-      reply = await ask(`They mean ${talk.nameOf(only.id)}: no other agent fits what they said. Call tell with it now.`)
+      reply = await askMore(`They mean ${talk.nameOf(only.id)}: no other agent fits what they said. Call tell with it now.`)
     }
     if (!did() && turn.isRefused && !turn.spoken) {
       // It was told no, and may say all the same that it was done: only what it asks is said, else code's own words.
@@ -243,7 +251,7 @@ export function openByModel(talk: Talking): ByModel {
       if (!reply.text) {
         talk.log('talk: the model did nothing with an answer or an order, or said it had done what it had not')
         code.push('it called no tool, so nothing was done, and it is asked once more')
-        reply = await ask('You sent nothing: you called no tool. If they decided or gave an order, call decide or tell now. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
+        reply = await askMore('You sent nothing: you called no tool. If they decided or gave an order, call decide or tell now. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
         if (!did()) {
           // It was asked twice, and says that it is no order: only what sounds as if it was done is left out then. Where they answered what they
           // were asked, named an agent or wanted something passed on, nothing but a question is said: "not sent yet" had been the answer to eleven sentences in an hour that
@@ -262,13 +270,13 @@ export function openByModel(talk: Talking): ByModel {
     const why = turn.spoken || turn.words || !reply.text ? undefined : isOwners ? notPlain(reply.text, heard) : undefined
     if (why || (!turn.spoken && !turn.words && few(reply.text, FEW).length > MOST_LETTERS)) {
       code.push(`${why ?? 'That is too long to listen to.'} It is asked for once more, shorter`)
-      const shorter = await ask(`${why ?? 'That is too long to listen to.'} Say it again in one short sentence, two at most, 20 words in all${isOwners ? `: what they can use or see now, then what comes next or is stuck. ${EVERYDAY}` : ', the answer first. A question you asked them stays, at the end.'} Answer ${inSay(talk.tongue)}`)
+      const shorter = await askMore(`${why ?? 'That is too long to listen to.'} Say it again in one short sentence, two at most, 20 words in all${isOwners ? `: what they can use or see now, then what comes next or is stuck. ${EVERYDAY}` : ', the answer first. A question you asked them stays, at the end.'} Answer ${inSay(talk.tongue)}`)
       if (shorter.text) reply = shorter
     }
     if (reply.text && !turn.spoken && !turn.words && wrongTongue(reply.text, talk.tongue)) {
       talk.log('talk: the answer was in the other language')
       code.push(`it answered in the other language, and is asked for it in ${talk.tongue === 'vi' ? 'Vietnamese' : 'English'}`)
-      reply = await ask(talk.tongue === 'vi' ? 'Nói lại đúng câu đó bằng tiếng Việt: <say>…</say>' : 'Say exactly that again, in English: <say>…</say>')
+      reply = await askMore(talk.tongue === 'vi' ? 'Nói lại đúng câu đó bằng tiếng Việt: <say>…</say>' : 'Say exactly that again, in English: <say>…</say>')
     }
     if (isOwners && notPlain(reply.text, heard)) {
       code.push('some of it is in the words of those who build it: that is left out')
@@ -310,7 +318,7 @@ export function openByModel(talk: Talking): ByModel {
         code.push(`it met their question with "${d.topic ?? d.question}", which they had not brought up: that is left out`)
         reply.text = without(d)
         if (!reply.text && !turn.words) {
-          reply = await ask(`Answer only what they asked: "${heard}" Nothing of what waits for them. Answer ${inSay(talk.tongue)}`)
+          reply = await askMore(`Answer only what they asked: "${heard}" Nothing of what waits for them. Answer ${inSay(talk.tongue)}`)
           reply.text = sentences(reply.text).filter((one) => !nearTo(open, one, 2).length).join(' ')
         }
       }
@@ -342,7 +350,7 @@ export function openByModel(talk: Talking): ByModel {
     const isMute = !reply.text && reply.isMarked && isBare() && !acting && !turn.isRefused && !turn.mayBeCall
     if (isMute && (await isMeant() || (speaks && !turn.clip))) {
       code.push(speaks ? 'they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer' : 'that was for Chief, and the model had nothing to say to it: it is asked for an answer')
-      reply = await ask(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
+      reply = await askMore(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
       if (!reply.text) code.push('and nothing again: they hear what code knows of it')
       reply.text ||= await lastWord(turn, isChat)
     }
