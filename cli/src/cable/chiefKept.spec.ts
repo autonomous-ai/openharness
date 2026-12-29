@@ -120,6 +120,18 @@ describe('sentences that need no voice service', () => {
     expect(asked).toEqual([OUT])
   })
 
+  it('are made anew at once when they choose another language on the Pro', async () => {
+    const voice = kept()
+    await voice.prepare()
+    texts = ['[cheerful] Đã gửi!']
+    asked = []
+    await voice.prepare()
+    expect(asked).toEqual(['[cheerful] Đã gửi!'])
+    asked = []
+    await voice.prepare()
+    expect(asked).toEqual([])
+  })
+
   it('are no sound when the file is none', async () => {
     await kept().prepare()
     for (const name of readdirSync(folder)) truncateSync(join(folder, name), 0)

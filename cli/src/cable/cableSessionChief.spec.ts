@@ -490,6 +490,20 @@ describe('a note to Chief that is only the room', () => {
   })
 })
 
+it('speaks with them in the language they chose on the Pro, as it is now, else in the computer\'s', async () => {
+  const settings = { brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false, focusFace: false, scrollReversed: false, round: false }
+  const { desk, greet, port } = await plugged()
+  await greet()
+  expect(desk.lang).toBe('en')
+  await greet({ ...PRO, settings: { ...settings, voiceLang: 'vi' } } as never)
+  expect(desk.lang).toBe('vi')
+  port.say({ t: 'settings.state', ok: true, settings: { ...settings, voiceLang: 'en' } })
+  await settle()
+  expect(desk.lang).toBe('en')
+  port.close()
+  await vi.waitFor(() => expect(desk.lang).toBeUndefined())
+})
+
 // A second "Hello?" fell into the microphone that was shut while the first was still looked for.
 describe('a note to Chief whose words are still looked for', () => {
   /** A clear voice with no word yet: the stream takes its time for the last one, and the second transcriber for its own. */

@@ -27,8 +27,8 @@ export interface KeptVoiceDeps {
 }
 
 export class KeptVoice {
-  /** Until when all of them are there. */
-  private freshUntil = 0
+  /** All of those are there, and until when. */
+  private fresh?: { all: string; until: number }
   private making: Promise<void> | undefined
 
   constructor(private readonly deps: KeptVoiceDeps) {}
@@ -48,12 +48,13 @@ export class KeptVoice {
 
   /** Makes those that are missing or a week old, one after another, until one fails. Never rejects. */
   prepare(): Promise<void> {
-    if (Date.now() < this.freshUntil) return Promise.resolve()
     return this.making ??= this.make().catch((error: unknown) => this.deps.log(`[chief] kept sentences · ${errorKind(error)}`)).finally(() => { this.making = undefined })
   }
 
   private async make(): Promise<void> {
     const [texts, voiceId] = await Promise.all([this.deps.texts(), this.deps.voiceId()])
+    const all = [voiceId, ...texts].join('\n')
+    if (this.fresh?.all === all && Date.now() < this.fresh.until) return
     const file = (text: string): string => this.file(text, voiceId)
     const old = texts.filter((text) => !(Date.now() - (found(file(text))?.mtimeMs ?? 0) < FRESH_MS))
     const voice = old.length > 0 ? await this.deps.voice() : null
@@ -66,7 +67,7 @@ export class KeptVoice {
     }
     const files = new Set(texts.map(file))
     for (const name of readdirSync(this.deps.folder)) if (!files.has(join(this.deps.folder, name))) rmSync(join(this.deps.folder, name), { force: true })
-    this.freshUntil = Date.now() + FRESH_MS / 7
+    this.fresh = { all, until: Date.now() + FRESH_MS / 7 }
     if (old.length > 0) this.deps.log(`[chief] kept sentences · ${old.length} of ${texts.length}`)
   }
 

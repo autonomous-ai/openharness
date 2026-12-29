@@ -1859,7 +1859,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     folder: join(core.dataDir, CHIEF_VOICE_FOLDER), log, voice: () => voiceWatch.access(),
     voiceId: async () => (await import('../chief/model.js')).VOICE_ID,
     texts: async () => {
-      const tongue = cableHost.voiceLang() === 'vi' ? 'vi' : 'en'
+      const tongue = chief.lang === 'vi' ? 'vi' : 'en'
       // The one for a voice that is away first.
       return deps.chief?.standby ?? [outSaid(tongue), ...(await import('../chief/standby.js')).STANDBY[tongue], backSaid(tongue)]
     },

@@ -11,6 +11,7 @@ import { openDaemon } from '../agentClient/daemon.js'
 import type { CableFleetOptions } from '../cable/cableFleet.js'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
+import { backSaid, outSaid } from '../cable/chiefPro.js'
 import { EYE_ASK_STREAMS } from '../cable/eye/eyeWire.js'
 import { EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID, type DialPort } from '../cable/serial.js'
 import { heardClip } from '../cable/__fixtures__/heardClip.js'
@@ -126,6 +127,7 @@ import {
 import { toastText } from '../cable/toastLine.js'
 import { PANE_TOLD_MS, PANE_WAIT_MS, SETTLE_WITHIN_MS } from '../cable/paneDelivery.js'
 import { startChiefProcess } from '../chief/host.js'
+import { STANDBY } from '../chief/standby.js'
 
 /** A failed open's toast as the device reads it: its typed line's words (#5364). */
 const openedLine = (opened: unknown): unknown =>
@@ -1376,7 +1378,7 @@ describe('the devices, as the core starts them', () => {
 describe('Chief at the devices', () => {
   type Told = (event: TurnDelivery) => void
   /** The devices with one agent in a pane, a Pro on Chief's desk, and Chief's process and its lines stood in for. */
-  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; voice?: NonNullable<DevicesDeps['chief']>['voice']; standby?: string[]; faults?: string[] } = {}) => {
+  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; voice?: NonNullable<DevicesDeps['chief']>['voice']; standby?: string[]; lang?: string; faults?: string[] } = {}) => {
     const listener = fakeListener(), stopped = vi.fn(), began = vi.fn(() => ({ stop: stopped })), heard = new Set<Told>()
     const agent = { agentId: 'a1', registeredAt: 1, engine: 'claude', sessionId: 's1', active: true, runtimes: [{}] }
     const core = fakeCore({
@@ -1386,10 +1388,10 @@ describe('Chief at the devices', () => {
         activity: processCoreApi(dataDir, 'devices').agents.activity },
       turns: { onDelivery: vi.fn((hear: Told) => { heard.add(hear); return () => { heard.delete(hear) } }) },
     })
-    const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), standby: over.standby ?? [], ...(over.line && { line: over.line }) } }) })
+    const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), standby: 'standby' in over ? over.standby : [], ...(over.line && { line: over.line }) } }) })
     const [{ handlers }] = listener.given
     const desk = seen.host.chief!, frames: Array<Record<string, unknown>> = [], lines: unknown[] = []
-    const pro = desk.connect({ mac: 'pro-1', send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, asleep: false, over: () => {}, lang: () => 'en', log: () => {} })
+    const pro = desk.connect({ mac: 'pro-1', send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, asleep: false, over: () => {}, lang: () => over.lang ?? 'en', log: () => {} })
     const ended = new AbortController()
     const open = () => {
       let run = (): void => {}
@@ -1579,6 +1581,14 @@ describe('Chief at the devices', () => {
     // The model's own word on itself does the same.
     tell('chiefModel', { out: true })
     await eventually(() => expect(frames.at(-1)).toEqual({ t: 'chief.gone' }))
+  })
+
+  it.each(['en', 'vi'] as const)('makes every sentence of Chief\'s own list, in the language of the Pro: %s', async (lang) => {
+    const asked: string[] = []
+    begin({ lang, standby: undefined, voice: async () => ({ async *speak(text) { asked.push(text); yield Buffer.alloc(320) } }) })
+    const all = [outSaid(lang), ...STANDBY[lang], backSaid(lang)]
+    await eventually(() => expect(logs).toContain(`[chief] kept sentences · ${all.length} of ${all.length}`))
+    expect(asked).toEqual(all)
   })
 
   it('says the sentences for an hour without a voice from this computer, once they were made', async () => {

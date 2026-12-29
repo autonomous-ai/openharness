@@ -83,7 +83,7 @@ export interface ChiefPort {
   asleep: boolean
   /** The talk is over: the cable is free for what waited. */
   over(): void
-  /** What the person speaks. */
+  /** What the person speaks, as they chose it on the Pro. */
   lang(): string
   log(line: string): void
 }
@@ -276,6 +276,8 @@ export class ChiefDesk {
 
   get there(): boolean { return this.deps.lines.isOpen() && this.outSince === undefined }
   get hasPro(): boolean { return this.pros.size > 0 }
+  /** What they speak, as they chose it on the Pro that came last. */
+  get lang(): string | undefined { return [...this.pros].at(-1)?.lang }
 
   // ── from the Pros ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -427,6 +429,7 @@ export class ChiefPro {
     return says
   }
 
+  get lang(): string { return this.port.lang() }
   get its(): string { return digestOf(this.port.mac) }
   get volume(): number { return this.desk.deps.volumes.of(this.its) }
 
