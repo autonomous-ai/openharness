@@ -391,8 +391,65 @@ describe('runtime pane parsing', () => {
     // while somebody is mid-sentence.
     expect(inspectRuntimePane('pi', piGridIdle.replace('\n\n', '\n/model something\n')))
       .toMatchObject({ idle: false, draft: true })
-    // And a picker over that same footer is still a dialog, not idleness.
-    expect(inspectRuntimePane('pi', `Type to search\n${piGridIdle}`))
+    // Picker words above that box are not an open picker: the next tests.
+  })
+
+  it('reads Pi 1.12 as captured: an open picker sits between the rules, and old picker words above them do not count', () => {
+    const rule = '─'.repeat(60)
+    const footer = ['~/work', '0.0%/128k (auto)                            think-a • medium']
+    // `!echo Type to search`, answered, over an empty composer.
+    const idle = [rule, ' $ echo Type to search', '', ' Type to search', rule, '', rule, '', rule, ...footer]
+    expect(inspectRuntimePane('pi', idle.join('\n'))).toMatchObject({ idle: true, dialog: false, draft: false })
+    // `/model`, open (two status lines left out).
+    expect(inspectRuntimePane('pi', [
+      rule,
+      '',
+      'Only showing models from configured providers. Use /login to add providers.',
+      '',
+      '>',
+      '',
+      '→ ✓ think-a [local]',
+      '    plain-b [local]',
+      '',
+      '  Enter to select · Ctrl+S to set as default · Escape/Ctrl+C to cancel',
+      rule,
+      ...footer,
+    ].join('\n'))).toMatchObject({ idle: false, dialog: true })
+  })
+
+  it('reads an open Pi picker off the captured pane, and not off scrollback above the composer', () => {
+    // An older capture (pi/runtimeProfile.spec.ts, `other-screens.golden.json`): neither rule nor footer
+    // on screen, so the picker's words are looked for in all of it.
+    expect(inspectRuntimePane('pi', [
+      'Thinking Level',
+      'Select reasoning depth for thinking-capable models',
+      '  off         No reasoning',
+      '  low         Light reasoning (~2k tokens)',
+      '→ medium      Moderate reasoning (~8k tokens)',
+      '  high        Deep reasoning (~16k tokens)',
+    ].join('\n'))).toMatchObject({ idle: false, dialog: true, draft: false })
+
+    // The same text left ABOVE a composer that is on screen is scrollback from an earlier picker, and
+    // the generic reader already scopes it away for every other engine (kit/pane.ts `currentPaneUi`).
+    // Read here, it held the pane not-idle for good: no model switch and no team delivery over a
+    // composer nobody was typing in.
+    const rule = '─'.repeat(44)
+    const piIdle = [
+      'Thinking Level',
+      'Select reasoning depth for thinking-capable models',
+      '→ medium      Moderate reasoning (~8k tokens)',
+      rule,
+      '',
+      rule,
+      '~/KloveY/sandbox (main)',
+      '↑5.4k ↓292 1.5%/200k (auto)                                       Auto',
+    ].join('\n')
+    expect(inspectRuntimePane('pi', piIdle)).toMatchObject({ idle: true, dialog: false, draft: false })
+    // A draft in that same composer is still a draft.
+    expect(inspectRuntimePane('pi', piIdle.replace('\n\n', '\n/model something\n')))
+      .toMatchObject({ idle: false, draft: true })
+    // And a picker drawn INSIDE the box is still a dialog.
+    expect(inspectRuntimePane('pi', piIdle.replace('\n\n', '\nType to search\n')))
       .toMatchObject({ idle: false, dialog: true })
   })
 
