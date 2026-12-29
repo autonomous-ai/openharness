@@ -19,7 +19,7 @@ import { greetSaid, isGreeting, quietSaid } from '../opening.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, moreWaits, wantsTopic } from '../picking.js'
 import { asksDone, order, sinceSaid } from '../plain.js'
-import { arrivedSaid, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, viewSaid, whySaid } from '../speech.js'
+import { arrivedSaid, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, viewSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
@@ -63,7 +63,7 @@ export function openByCode(talk: Talking): ByCode {
    *  pictures" sent nothing, and they were told that Docs would. */
   const chosenElsewhere = (turn: Answering, named: Mention[]): { d: Decision; option: number } | undefined => {
     const { heard, asked } = turn, topic = wantsTopic(talk.waits(), heard)
-    const found = talk.decisions.open().filter((d) => d.id !== asked?.id && (d.id === topic || named.some((one) => one.agent.id === d.agent))).flatMap((d) => {
+    const found = talk.decisions.open().filter((d) => d.id !== asked?.id && !isUntold(d) && (d.id === topic || named.some((one) => one.agent.id === d.agent))).flatMap((d) => {
       const option = chosenOf(d, heard, `${d.topic ?? ''} ${talk.nameOf(d.agent)} ${named.map((one) => one.heard).join(' ')}`)
       return option === undefined ? [] : [{ d, option }]
     })
@@ -73,7 +73,7 @@ export function openByCode(talk: Talking): ByCode {
   /** The one decision they name, just put to them or not, and what they say of it. Not a question, nor an order for an agent. */
   const saidOfOne = (heard: string, asked: Decision | undefined): { d: Decision; words: string; isIt: boolean } | undefined => {
     if (isQuestion(heard) || isForChief(heard) || isOrder(heard) || doubts(heard) || asksBeside(heard)) return undefined
-    const all = talk.decisions.open().flatMap((d) => { const said = saidOfIt(heard, { topic: d.topic ?? '', agent: talk.nameOf(d.agent), asks: `${d.question} ${d.options.join(' ')}` }); return said ? [{ d, ...said }] : [] })
+    const all = talk.decisions.open().filter((d) => !isUntold(d)).flatMap((d) => { const said = saidOfIt(heard, { topic: d.topic ?? '', agent: talk.nameOf(d.agent), asks: `${d.question} ${d.options.join(' ')}` }); return said ? [{ d, ...said }] : [] })
     // Of two that its agent asks, the one before them is meant.
     const found = all.some(({ d }) => d.id === asked?.id) ? all.filter(({ d }) => d.id === asked?.id) : all
     return found.length === 1 && saysWhat(found[0].words) && !isOrder(found[0].words) ? found[0] : undefined

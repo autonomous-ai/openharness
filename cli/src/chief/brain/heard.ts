@@ -192,7 +192,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
   }
-  if (isQuestion(words) || doubts(words) || (!put && forms(words).some((form) => TO_WHAT.test(form)))) return undefined
+  if (isQuestion(words) || doubts(words) || wantsForMe(words, options) || (!put && forms(words).some((form) => TO_WHAT.test(form)))) return undefined
   const offered = offers(d.spoken)
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
   const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
@@ -327,9 +327,17 @@ export const isNoRetry = (words: string): boolean => isNo(words) || (RETRY.test(
 const FIRST_YES = new RegExp(`^(?:${YES}|go|let s)(?= |$)`, 'u')
 const FIRST_NO = new RegExp(`^(?:${NO}|not|never)(?= |$)`, 'u')
 const UNSURE = /^(?:(?:i |i m |tôi |em |mình )?(?:no idea|no clue|not sure|don t know|dunno|không biết|chưa biết|không chắc|không rõ))(?= |$)/u
+const OF_CHIEF = '(?:tell|read|explain|remind|play)(?: (?:it|that|this|them))?(?: to)? (?:me|us)|let (?:me|us) (?:know|hear)|(?:nói|kể|đọc|giải thích)(?: (?:thêm|lại|cho|đi|rõ|kỹ|kĩ|anh|em|chị|tôi|mình))* (?:nghe|biết|thêm|rõ)'
+const ITS_OWN = new RegExp(`(?:^| )(?:${OF_CHIEF})(?= |$)`, 'u')
+const FOR_ME = new RegExp(`(?:^| )(?:${OF_CHIEF}|(?:show|give|leave|get|send|bring|find|ask|keep|help|spare)(?: (?:it|that|this|them))?(?: to)? (?:me|us)|let (?:me|us) (?:see|look|read|have)|cho (?:anh|em|chị|tôi|mình) (?:xem|coi|biết|nghe|hỏi))(?= |$)`, 'u')
+/** They want something for themselves. That chooses none of [options], whatever word one of them has as well: "Tell me more." to "Tell
+ *  them the date?" went out as "Yes, tell them" (2026-12-29). An option that says so itself ("Show me first") is that one. */
+export const wantsForMe = (words: string, options: string[]): boolean => { const it = FOR_ME.exec(plain(words))?.[0].trim(); return it !== undefined && !options.some((one) => plain(one).includes(it)) }
+/** And only Chief can give it: "tell me more" is nothing for an agent. */
+export const asksOfChief = (words: string): boolean => ITS_OWN.test(plain(words))
 /** They gave an answer to what they were just asked: it begins as one, or names an option. */
 export function isAnswer(d: Pick<Decision, 'options'>, text: string): boolean {
-  if (isQuestion(text)) return false
+  if (isQuestion(text) || wantsForMe(text, d.options)) return false
   // "Okay, the page looks broken" is no yes; "okay" is. "No idea" is no no.
   const said = (meant(text).join(' ') || plain(text)).replace(/^let us(?= )/, 'let s')
   if (UNSURE.test(said)) return false
@@ -470,7 +478,7 @@ export function isOwnAnswer(words: string, about: string): boolean {
  * say nothing that is not its own or in [names], do what one option does, and nothing that is in another alone.
  */
 export function chosenOf(d: Pick<Decision, 'question' | 'options' | 'spoken'>, words: string, names: string): number | undefined {
-  if (isQuestion(words) || doubts(words) || ASKING.test(plain(words))) return undefined
+  if (isQuestion(words) || doubts(words) || ASKING.test(plain(words)) || wantsForMe(words, d.options)) return undefined
   const named = new Set(content(names)), said = content(words).filter((word) => !named.has(word)), about = new Set(content(`${d.question} ${d.spoken}`))
   const own = d.options.map((option) => content(option)), of = own.map((all) => new Set(all))
   if (!said.every((word) => about.has(word) || of.some((one) => one.has(word)))) return undefined

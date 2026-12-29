@@ -7,6 +7,7 @@ import { isOpen } from '../check.js'
 import { tongueOf, type Tongue } from '../heard.js'
 import { BUSY_MS } from '../opening.js'
 import type { Waits } from '../picking.js'
+import { isUntold } from '../speech.js'
 import { STILL_MS, TABLE_MS, type Talking, type Before } from './talking.js'
 
 /** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
@@ -94,8 +95,9 @@ export function openStandsOn(talk: Talking): StandsOn {
   const recent = (): Before | undefined => (talk.before && talk.now() - talk.before.at < TABLE_MS ? talk.before : undefined)
   /** They have heard this one: a "yes" is about it. */
   const lay = (d: Decision): void => {
-    talk.table = { id: d.id, at: talk.now() }
     talk.queue = talk.queue.filter((id) => id !== d.id)
+    if (isUntold(d)) { talk.table = undefined; return }
+    talk.table = { id: d.id, at: talk.now() }
     talk.decisions.put(d.id)
   }
   /** What waits, in the order of the list, as they call it. */

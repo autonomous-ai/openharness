@@ -11,6 +11,7 @@ import type { Answer } from './look.js'
 import { tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { namesTwoWays, needsWays, questionOf, reasonOf, stiff, toneOf } from './sound.js'
 import { findAgent, handles } from './names.js'
+import { waitsOnlySaid } from './speech.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
 
 /** The same choice in other words. */
@@ -102,14 +103,14 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
   /** What sets [a] apart from the best, in the order it counts: another choice than the others see is worse than a longer way to say it. */
   const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!] : [Number(!!tongue && wrongTongue(a.spoken, tongue)), Number(!a.spoken.replace(questionOf(a.spoken), '').trim())]), a.spoken.length]
   const best = would.toSorted((a, b) => { const [x, y] = [faults(a), faults(b)]; return x.map((n, i) => n - (y[i] ?? 0)).find((n) => n !== 0) ?? 0 })
-  const waits = `${name} waits for a decision only you can make. Do you want to hear it?`
+  const waits = waitsOnlySaid(name)
   const look = (a: Answer) => `look ${numbers?.[looks.indexOf(a)] ?? looks.indexOf(a) + 1}`
   const say = [
     ...best.map((a) => [a, a.spoken, rank(a) ? `No look said it as a person would, so it opens in the words of ${look(a)}, the shortest.` : `It is said in the words of ${look(a)}${would.length > 1 ? ', which are short and what the others are most like' : ''}.`] as const),
     ...best.map((a) => [a, shorter(a.spoken), `It is said in the words of ${look(a)}, cut to what can be said in 12 seconds.`] as const),
     ...best.map((a) => [a, a.question, `No look had words that can be said aloud, so the question of ${look(a)} is said.`] as const),
     // A decision is never lost for want of words.
-    ...best.slice(0, 1).map((a) => [a, unspeakable(waits) ? 'One of your agents waits for a decision only you can make. Do you want to hear it?' : waits, 'No look had words that can be said aloud, so it is only said that it waits.'] as const),
+    ...best.slice(0, 1).map((a) => [a, unspeakable(waits) ? waitsOnlySaid('One of your agents') : waits, 'No look had words that can be said aloud, so it is only said that it waits.'] as const),
   ]
   return say.filter(([, spoken]) => !unspeakable(spoken)).map(([a, spoken, by]) => {
     const said = answers(a.options, spoken)

@@ -3,7 +3,7 @@
  * delivery answered; a sentence of the model's that says so is taken out (it once said "I'm sending PM the go-ahead" with
  * no tool to send with).
  */
-import type { ChiefState } from '../types.js'
+import type { ChiefState, Decision } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { AWAY, SHORT, WENT } from '../standby.js'
 import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
@@ -69,6 +69,15 @@ export function aloud(text: string): { said?: string; aside: string } {
   const itself = all.filter((one) => TO_ITSELF.test(one.replace(/^\[[^\]]*\]\s*/, '')) && !one.endsWith('?'))
   return { ...(marked.length > 0 && { said: itself.length ? all.filter((one) => !itself.includes(one)).join(' ') : marked.join(' ').trim() }), aside: [text.replace(SAY, '\n').replace(TAG, ' ').trim(), ...itself].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n') }
 }
+
+const HEAR_IT = 'Do you want to hear it?'
+/** What is said of a decision that no look had words for: only that it waits. */
+export const waitsOnlySaid = (who: string): string => `${who} waits for a decision only you can make. ${HEAR_IT}`
+/** Nor can its agent's own be said: a path, a link. */
+export const hardToSay = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `Cái này khó đọc thành lời. Xem ở ${who} nhé.` : `That one is hard to say aloud. Have a look at ${who}.`)
+/** They were not told what it is about: no word of theirs answers it yet. "No." to that sentence was "No, wait with it" for the agent, and
+ *  "yes" was its yes (the end-to-end walk, 2026-12-29). */
+export const isUntold = (d: Pick<Decision, 'spoken'>): boolean => d.spoken.endsWith(HEAR_IT)
 
 /** Some forty tokens, half a second of its writing. */
 const ASIDE_LETTERS = 160

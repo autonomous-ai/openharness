@@ -1,0 +1,118 @@
+/**
+ * "Tell me more." to "Tell them the date?": the agent had "Yes, tell them", for the one word that both have (the end-to-end walk,
+ * 2026-12-29). What asks Chief for something chooses nothing.
+ */
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { chosenOf, isAnswer } from './heard.js'
+import { openNotes } from './notes.js'
+import type { Session } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, voices: number
+/** What the model does with their words, and says. */
+let mind: () => string | Promise<string>
+const session: Session = { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }
+
+const ASKS = {
+  tell: { question: 'Tell the painters the date?', options: ['Yes, tell them', 'No, say nothing'], spoken: 'The painters asked about the gate. Tell them the date?' },
+  show: { question: 'Show the painters the plan?', options: ['Show them the plan', 'Keep it to ourselves'], spoken: 'The plan for the gate is drawn. Show it to them?' },
+  give: { question: 'Give the painters the key?', options: ['Yes, give it to them', 'No, leave it here'], spoken: 'The painters want the key of the gate. Give it to them?' },
+} satisfies Record<string, Pick<Decision, 'question' | 'options' | 'spoken'>>
+
+beforeEach(async () => {
+  const book = new Book(folder())
+  ;[reader, devices, voices] = [new FakeReader(), new FakeDevices(), 0]
+  mind = () => '<say>[calm] They come at nine.</say>'
+  ;[van] = ['Van', 'Shelf'].map((name) => reader.add(name))
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  delivery = openDelivery({ reader, decisions, devices })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+const ask = async (its: (typeof ASKS)[keyof typeof ASKS]): Promise<void> => {
+  const d = decisions.add({ kind: 'other', agent: van.id, message: reader.write(van, 'agent', its.question).n, ...its, facts: ['They come at nine'], pick: 0, why: 'They asked twice.', topic: 'Gate', yes: 0, no: 1 })
+  talk.line({ touch: 'next', decision: d.id })
+  await devices.until(() => devices.clips.length === 1)
+}
+const say = async (text: string): Promise<void> => {
+  const from = devices.clips.length, ends = devices.ends
+  talk.line({ heard: { id: `v${++voices}`, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+}
+
+it.each([
+  ['tell', 'Tell me more.'], ['tell', 'Tell me the date first.'], ['tell', 'Tell me about them'], ['tell', 'okay, tell me more'], ['tell', 'just tell me the date'], ['tell', 'tell us the date'], ['tell', 'you tell me'],
+  ['show', 'Show me the plan'], ['show', 'show me first'], ['show', 'let me see the plan'], ['give', 'Give me the key'], ['give', 'give me a second'], ['give', 'leave me out of it'], ['give', 'leave me alone'],
+  ['tell', 'read me the date'], ['tell', 'nói anh nghe đi'], ['tell', 'kể thêm đi'],
+] as const)('to "%s them": "%s" goes to nobody', async (which, words) => {
+  await ask(ASKS[which])
+  await say(words)
+  expect(devices.sends).toEqual([])
+  expect(chosenOf(ASKS[which], words, 'Gate Van')).toBeUndefined()
+})
+
+it.each([['tell', 'tell them', 0], ['tell', 'Yes, tell them.', 0], ['show', 'show them', 0], ['show', 'show them the plan', 0], ['give', 'give it to them', 0], ['give', 'leave it here', 1]] as const)('and to "%s them": "%s" is an answer', async (which, words, option) => {
+  await ask(ASKS[which])
+  await say(words)
+  expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringContaining(ASKS[which].options[option]!.replace(/^(?:Yes|No), /, ''))])
+})
+
+it('is one where the option itself says so', () => {
+  const d = { question: 'Ship it, or show it to you first?', options: ['Ship it', 'Show me first'], spoken: 'The page is done. Ship it, or show it to you first?' }
+  expect([chosenOf(d, 'show me first', ''), isAnswer(d, 'show me first')]).toEqual([1, true])
+})
+
+/**
+ * No look had words for it that can be said, so they were asked whether they want to hear it. "No." and "Wait." to that went to the
+ * agent as "No, wait with it", from somebody who had not heard what it was about.
+ */
+const waitsOnly = async (wrote = 'The hinge costs 40 dollars. Should I order it?'): Promise<Decision> => {
+  const d = decisions.add({
+    kind: 'other', agent: van.id, message: reader.write(van, 'agent', wrote).n, question: 'Order the hinge?', options: ['Yes, order it', 'No, wait with it'], facts: [], pick: 0, why: 'It is the last one.', topic: 'Hinge',
+    spoken: 'Van waits for a decision only you can make. Do you want to hear it?',
+  })
+  talk.line({ touch: 'next', decision: d.id })
+  await devices.until(() => devices.clips.length === 1)
+  return d
+}
+const last = (): string => devices.clips.at(-1)!.text
+it.each(['No.', 'Wait.', 'no thanks', 'not now', 'later', 'không', 'Do it.', 'Maybe.', 'order it', 'hmm'])('is nothing for an agent before they have heard what it is about: "%s"', async (words) => {
+  const d = await waitsOnly()
+  // Whatever the model makes of it.
+  mind = async () => { await delivery.decide(talk.turn(), { decision: d.id, option: 'Yes, order it', words, clear: true }); return '<say></say>' }
+  await say(words)
+  expect(devices.sends).toEqual([])
+  expect(decisions.get(d.id)!.how ?? 'later').toBe('later')
+})
+it.each(['yes', 'Okay.', 'sure', 'what is it?', 'go ahead', 'ừ'])('and is put to them in its agent\'s own words on "%s": from then on a no is one', async (words) => {
+  const d = await waitsOnly()
+  await say(words)
+  expect(last()).toBe('Van asks: The hinge costs 40 dollars. Should I order it?')
+  expect(devices.sends).toEqual([])
+  await say('no')
+  expect(devices.sends).toEqual([{ agentId: van.id, text: expect.stringMatching(/^No, wait with it[^]*Should I order it\?/) }])
+  expect(decisions.get(d.id)!.how).toBe('said')
+})
+it('names both ways where its agent puts it the other way round: a yes to that is not the option that begins with one', async () => {
+  await waitsOnly('The hinge costs 40 dollars. Should I hold it back?')
+  await say('yes')
+  expect(last()).toBe('Van asks: The hinge costs 40 dollars. Should I hold it back? Order it, or wait with it?')
+  await say('yes')
+  expect(devices.sends).toEqual([])
+  await say('wait with it')
+  expect(devices.sends).toEqual([{ agentId: van.id, text: expect.stringMatching(/^No, wait with it/) }])
+})
+it('says that it cannot be said aloud where that is so, and takes no answer to it', async () => {
+  await waitsOnly('Which one goes in src/hinge_v2/index.ts: https://example.com/a or /tmp/b?')
+  await say('yes')
+  expect(last()).toBe('That one is hard to say aloud. Have a look at Van.')
+  await say('no')
+  await say('yes')
+  expect(devices.sends).toEqual([])
+})
