@@ -49,6 +49,8 @@ export const WINDOW_MS = TOOL_MS + 5_000
  * Chrome applies an insert it sent: no word in time is unknown, never refused.
  */
 export const TEXT_MS = 1_500
+/** Past this much the tool server has not read, a text is refused unwritten: one that stopped reading holds no more. */
+const TEXT_BACKLOG_BYTES = 1024 * 1024
 const OWN_MS: Record<string, number> = { browser_navigate: 60_000, browser_wait: 30_000 }
 const GRACE_MS = 10_000
 
@@ -140,7 +142,7 @@ export class ToolServers {
   typeText(agentId: string, text: string, at: TextAt): Promise<TextOutcome> {
     return new Promise((resolve) => {
       const child = this.childOf(agentId, this.serverOf(agentId))
-      if (!child) return resolve('refused')
+      if (!child || child.process.stdin.writableLength > TEXT_BACKLOG_BYTES) return resolve('refused')
       const timer = setTimeout(() => {
         child.pending.delete(id)
         resolve('unknown')

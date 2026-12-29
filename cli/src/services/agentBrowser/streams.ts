@@ -61,6 +61,9 @@ const STALL_MS = 10_000
  * its open never answers (review 2026-11-10).
  */
 const ANSWER_MS = STALL_MS
+/** What may wait for the exec's input, the viewer's bytes Xvnc has not read yet: past it the stream ends, as an ack
+ *  that never comes ends it. Several times the longest message (a 256 KiB clipboard). */
+const INPUT_BACKLOG_BYTES = 1024 * 1024
 const KILL_GRACE_MS = 1_000
 
 interface Stream {
@@ -135,7 +138,13 @@ export class BrowserStreamManager {
       seq: 0, unacked: 0, waiting: [], paused: false, stallTimer: null, answered: false, answerTimer: null, stderrBytes: 0,
     }
     this.streams.set(stream.id, stream)
-    stream.shaper.onOutput(bytes => { if (this.streams.get(stream.id) === stream) child.stdin?.write(bytes) })
+    stream.shaper.onOutput((bytes) => {
+      if (this.streams.get(stream.id) !== stream || !child.stdin) return
+      child.stdin.write(bytes)
+      if (child.stdin.writableLength <= INPUT_BACKLOG_BYTES) return
+      console.warn(`[agent-browser] stream ${sid(stream.id)} closed: Xvnc did not take the viewer's input`)
+      this.end(stream, 'backlog')
+    })
     stream.shaper.onClose((reason, violation) => {
       console.warn(`[agent-browser] stream ${sid(stream.id)} closed: ${violation}`)
       this.end(stream, reason)

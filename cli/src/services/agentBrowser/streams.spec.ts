@@ -171,6 +171,7 @@ describe('the text a viewer commits (#6424)', () => {
     h.manager.input(streamId, cut(250 * KiB))
     expect(h.closes()).toEqual([['local:w', streamId, 'backlog']])
     expect(warn.mock.calls.flat().join(' ')).toContain(`stream ${streamId.slice(0, 8)} closed: Xvnc did not take the viewer's input`)
+    warn.mockRestore()
   })
 
   it('text comes in only on the stream\'s own input: the manager has no other way in', () => {
