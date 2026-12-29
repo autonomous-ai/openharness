@@ -1832,7 +1832,7 @@ export class CableSession {
   }
 
   /** A Pro in a session greets once in 15 s. After Harness started again a tap on it went to nobody for as long: asked, it greets at once
-   *  (from firmware 0.1.6419; one from before knows no such frame). */
+   *  (from firmware 0.1.6423; one from before within half a second, as the frame has no number: its Harness is another one). */
   private askGreeting(): void {
     if (this.greetedMac !== null || Date.now() - this.greetingAskedAt < 1_000) return
     this.greetingAskedAt = Date.now()
