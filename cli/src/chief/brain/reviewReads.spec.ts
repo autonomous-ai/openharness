@@ -77,4 +77,18 @@ describe('a second reader that is wrong each time', () => {
     for (const no of ['no', 'No, now.']) { expect(await say(no), no).toMatch(/Print it tomorrow\?$/); expect(sends()).toEqual([]); if (no === 'no') { reads = async () => reading('later'); await say(PRINT); reads = async () => reading(is) } }
     expect(await say('yes')).toMatch(/Sent|Done|have it/); expect(sends()).toEqual(['Yes, print it'])
   })
+
+  // "Done" closes a question at once only where they themselves say so of it. What nobody did is not done, and of others a second reader is asked.
+  it.each(['nobody did it', 'no one did it', 'nobody has done that', 'none of them did it', 'nobody told him', 'chưa ai làm', 'không ai làm rồi'])('N1 "%s" closes nothing, whoever reads it', async (words) => {
+    reads = async () => reading('over'); await put(); await say(words)
+    expect([sends(), decisions.get(menu.id)!.how]).toEqual([[], undefined])
+  })
+  it.each(['I told him', 'she told him yesterday', 'we have done this before', 'they did it again', 'he sent them yesterday', 'mom did it'])('N2 "%s": the second reader is asked, and where it takes it for something else so are they', async (words) => {
+    reads = async () => reading('else'); await put()
+    expect(await say(words)).toMatch(/\?$/); expect([sends(), decisions.get(menu.id)!.how]).toEqual([[], undefined])
+  })
+  it.each(['I settled that hours ago', 'that was decided this morning', 'I did that already', 'we did it this morning', 'I have done it', 'it is settled'])('N3 "%s" closes it at once, and nobody else is asked', async (words) => {
+    reads = async () => reading('else'); await put(); const n = readOf.length
+    expect(await say(words)).not.toMatch(/\?$/); expect(decisions.get(menu.id)!.how).toBeDefined()
+  })
 })

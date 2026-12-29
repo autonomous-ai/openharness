@@ -28,6 +28,10 @@ const DID = '(?:fixed|solved|resolved|settled|handled|sorted(?: out)?|did|done|s
 const SELF = '(?:i|we)(?: (?:ve|have|had|just|already))*', THING = '(?:(?:my|the) (?:answer|decision|word|okay|approval)|(?:the|an?|that|this|my|your|our) (?<did>\\S+(?: \\S+){0,2}?))'
 const whole = (pattern: string): RegExp => new RegExp(`^${LED}(?:${pattern})${END}$`, 'u')
 const NOTHING_MORE = new RegExp(`^${LED}$`, 'u')
+/** "Nobody did it" had closed the question as settled. */
+const NOBODY = /(?:^| )(?:nobody|no one|none|neither|not one|(?:không|chưa|chả|chẳng) ai)(?= |$)/u
+const BY_SELF = /^(?:(?:no|oh|well|yes|yeah|ok|okay|actually|but|à|ừ) )*(?:(?:i|we|tôi|mình|anh|em|chị|tớ) |(?:it|this|that|these|those)(?: one)? (?:is|s|was|were|are|re|has|have|got) |(?:nó |việc đó |cái đó |vụ này )?(?:đã )?(?:giải quyết|xử lý|làm|trả lời|quyết|xong)(?= |$))/u
+const OF_OTHERS = /(?:^| )(?:him|her|before|again)(?= |$)/u
 /** `over`: the trouble is gone, so what was asked for is not needed. `done`: what was asked for is done, or decided. */
 const WAYS: Array<[kind: 'lets' | 'need' | 'over' | 'done' | 'sounds', ways: RegExp[]]> = [
   ['lets', [`(?:ignore|forget|disregard|skip)(?: about)? ${IT}`, `(?:ignore|forget|disregard)(?: about)? ${a('thing')}`, 'never ?mind(?: (?:it|that|this|about it|about that))?', 'don t bother(?: (?:about|with) (?:it|that|this))?', '(?:bỏ qua|kệ|mặc kệ|quên)(?: (?:nó|chuyện đó|vụ đó))?'].map(whole)],
@@ -74,6 +78,7 @@ export function letsGo(words: string, d: Asked, isAgreed = false): LetGo | undef
       if (did !== undefined && !isName(did)) continue
       if (act !== undefined && !(content(act.split(' ')[0]!).length > 0 && content(act).every((word) => all.has(word)) && isWhole(act))) continue
       if ((kind === 'over' || kind === 'done') && asksFact(d.question)) continue
+      if (kind === 'done' && NOBODY.test(said)) continue
       return kind === 'sounds' || (kind === 'need' && off === undefined) ? 'soon' : 'now'
     }
     return isYes(one) ? 'yes' : isSaid ? 'says' : 'other'
@@ -85,7 +90,11 @@ export function letsGo(words: string, d: Asked, isAgreed = false): LetGo | undef
   return kinds.includes('now') && (isAgreed || !kinds.includes('yes')) ? 'now' : 'soon'
 }
 /** They say that it is done: they settled it, or somebody did. Its agent is told just that, and not that it is not needed. */
-export const saysDone = (words: string): boolean => words.split(/(?<=[.;!?…])\s+|\s*[,–—]\s+/u).some((one) => !isQuestion(one) && WAYS.some(([kind, ways]) => kind === 'done' && ways.some((way) => way.test(plain(one)))))
+const donesIn = (words: string): string[] => words.split(/(?<=[.;!?…])\s+|\s*[,–—]\s+/u).filter((one) => !isQuestion(one)).map(plain).filter((said) => !NOBODY.test(said) && WAYS.some(([kind, ways]) => kind === 'done' && ways.some((way) => way.test(said))))
+export const saysDone = (words: string): boolean => donesIn(words).length > 0
+/** They say so of themselves, or of what was asked: "I settled that hours ago", "that was decided this morning". "She told him yesterday" and
+ *  "we have done this before" may be about anything. */
+export const saysDoneBySelf = (words: string): boolean => donesIn(words).some((said) => BY_SELF.test(said) && !OF_OTHERS.test(said))
 /** The one of two options that leaves it: the question's no, or the one that says not. */
 export function leaving(d: Pick<Decision, 'options' | 'no'>): number | undefined {
   if (d.options.length !== 2) return undefined
