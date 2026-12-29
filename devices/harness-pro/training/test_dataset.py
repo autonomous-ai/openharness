@@ -51,7 +51,7 @@ class NothingLeaks(unittest.TestCase):
             "call": 0, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
             "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
             "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7,
-            "also": [{"agent": "canary", "message": 1}], "imported": True, "a field of tomorrow": "canary",
+            "also": [{"agent": "canary", "message": 1}], "screen": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "a field of tomorrow": "canary",
         }
         self.assertEqual({*other} - {"a field of tomorrow"}, {*ANSWERED, *LEFT_OUT} - {"id"})
         [one], _ = reading([answered()])
@@ -122,7 +122,7 @@ class WhatIsRead(unittest.TestCase):
 
     def test_put_off_and_answered_the_next_day_is_an_answer(self):
         waiting = {field: value for field, value in answered().items() if field not in ANSWERED}
-        questions, aside = reading([waiting, {**waiting, "how": "later"}, answered()])
+        questions, aside = reading([waiting, {**waiting, "how": "later", "until": "2026-12-19T01:00:00Z"}, answered()])
         self.assertEqual(([question.call for question in questions], aside), ([1], {}))
 
     def test_a_line_that_is_cut_off_costs_that_line_alone(self):

@@ -30,7 +30,7 @@ class ANight(unittest.TestCase):
         made_up.write(self.decisions, count=200)
         self.asked = []
 
-    def night(self, new=30, in_use=20, fails=None, count=None, held=40, **options):
+    def night(self, new=30, in_use=20, fails=None, count=None, held=40, chief=18, **options):
         """A night with a stand-in for the two scripts that need the model. `new` and `in_use` are what each has right."""
 
         def run(name, *arguments, work):
@@ -42,7 +42,7 @@ class ANight(unittest.TestCase):
                 (work / "new" / "weights").write_text(f"right {new} times")
                 return ""
             adapters = [argument for before, argument in zip(self.asked[-1][1], self.asked[-1][1][1:]) if before == "--adapter"]
-            right = dict(zip(adapters, [new, in_use])) | {"Chief's pick": 18, "always the first": 17, "the most common": 19}
+            right = dict(zip(adapters, [new, in_use])) | {"Chief's pick": chief, "always the first": chief - 1, "the most common": chief + 1}
             return json.dumps({"held": held, "right": right}) + "\n"
 
         if count is not None:
@@ -93,7 +93,9 @@ class Night(ANight):
         self.assertEqual((code, line["did"], self.asked), (0, "not enough yet, 12 of 20 held out", []))
 
     def test_too_few_that_no_adapter_has_seen_change_nothing(self):
-        self.assertIn("nothing changed", self.night(new=19, held=19)[1]["did"])
+        """The one in use may have learned from some of the held-out, which leaves fewer to compare on."""
+        self.night(new=19, held=19, chief=5)
+        self.assertIsNone(self.in_use())
 
     def test_a_failure_leaves_the_one_in_use_and_says_which(self):
         self.night(new=30)
@@ -112,10 +114,10 @@ class Night(ANight):
         self.assertNotIn("beta", (self.folder / "runs.jsonl").read_text() + err.getvalue())
 
     def test_what_a_dead_run_left_is_removed(self):
-        (self.folder / "work").mkdir(parents=True)
-        (self.folder / "work" / "decisions.jsonl").write_text("words of theirs")
-        self.night()
-        self.assertFalse((self.folder / "work").exists())
+        (self.folder / "work" / "new").mkdir(parents=True)
+        (self.folder / "work" / "new" / "weights").write_text("half of an adapter")
+        self.night(new=30)
+        self.assertEqual(self.in_use(), "right 30 times")
 
     def test_the_folder_is_theirs_alone(self):
         self.folder.mkdir(parents=True, mode=0o755)

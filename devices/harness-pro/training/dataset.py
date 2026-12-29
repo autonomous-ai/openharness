@@ -16,11 +16,11 @@ from string import ascii_uppercase
 from zoneinfo import ZoneInfo
 
 ASKED = ("t", "kind", "question", "options", "facts", "spoken")
-# Written once the person has answered.
-ANSWERED = ("call", "words", "reason", "how", "called", "sent", "outcome")
+# Written once the person has said something to it.
+ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcome")
 # Names and numbers of the record, which say nothing of the decision, and Chief's own pick: a model shown the pick can
 # copy it, and once this model makes the pick it would be reading its own answers.
-LEFT_OUT = ("id", "agent", "machine", "message", "also", "pick", "why", "by", "imported")
+LEFT_OUT = ("id", "agent", "machine", "message", "also", "screen", "pick", "why", "by", "imported")
 
 SYSTEM = (
     "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "
