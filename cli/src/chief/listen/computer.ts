@@ -1081,10 +1081,14 @@ export class Computer {
 
   /** What the person answered its agents with in that time, the newest first (past.ts). Null while it is out of reach. */
   async answered({ since, until }: { since: string; until: string }, isWanted: (said: string) => boolean): Promise<PastAnswer[] | null> {
+    const { line } = this
+    if (!line) return null
     try {
-      const reply = await this.ask('agents_list', { includeStopped: true }, this.deps.pace.answer)
-      const frames = (Array.isArray(reply.agents) ? reply.agents as Frame[] : []).filter((frame) => isAgent(frame) && isFileName(frame.id) && frame.sessionId && frame.location !== 'cloud'
-        && string(frame.updatedAt) >= since && !this.isAnothers(frame) && !(this.isHere && this.deps.roster.isProgram(frame.id)))
+      const reply = await line.request('agents_list', { includeStopped: true }, this.deps.pace.answer), { roster } = this.deps
+      const listed = (Array.isArray(reply.agents) ? reply.agents as Frame[] : []).filter((frame) => isAgent(frame) && isFileName(frame.id) && frame.sessionId && frame.location !== 'cloud' && string(frame.updatedAt) >= since)
+      // Only of those it is known of whose they are. This is done once: what is left out now is not looked for later.
+      const unsure = await this.findGuests(line, listed)
+      const frames = listed.filter((frame) => !unsure.has(frame.id) && !this.isAnothers(frame) && !(this.isHere && (!roster.knows(frame.id) || roster.isProgram(frame.id))))
       const replies = new Set((await this.messages({ tabId: 'replied', limit: 50 })).map((row) => oneLine(string(row.text))))
       const time = { since: Date.parse(since), until: Date.parse(until), isWanted, isReply: (words: string) => replies.has(words) }
       const found: PastAnswer[] = []

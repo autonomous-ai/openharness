@@ -120,13 +120,13 @@ function month(answer = (part: number) => `way ${part % 2 ? 'one' : 'two'}, beca
   ends(here, none, 40, 90, 'way one, forty days ago')
   ends(here, none, 6, 91, 'neither, make it round')
   ends(here, none, 6, 92, '[m1234567 from Lead · Claude Code · Desk] way one')
-  ends(here, none, 5, 93, 'way one, and this is what a schedule says to it every single morning')
-  ends(here, none, 4, 94, 'way one, and this is what a schedule says to it every single morning')
+  for (const [days, part] of [[5.5, 93], [4.5, 94], [3.5, 95]] as const) ends(here, none, days, part, 'way one, and this is what a schedule says to it every single morning')
   here.now = NOW - 3 * DAY
   here.prompt(none, 'Write the report')
   here.say(none, 'The report is written, 12 pages.')
-  here.prompt(none, 'way two is what I would have said about part 95')
+  here.prompt(none, 'way two is what I would have said about part 89')
   here.say(none, 'Fine.')
+  ends(here, here.agent('Nobody knows whose'), 3, 97, 'way one')
   ends(here, here.agent('Guest', { project: { cwd: '/Users/HarnessGuests/hg_0123456789ab/work' } }), 3, 96, 'way one')
   here.now = other.now = NOW
   return [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
@@ -139,7 +139,7 @@ async function start({ againMs }: { againMs?: number } = {}): Promise<void> {
     where: { port: 1, dataDir: folder, machineId: 'here' },
     open: async (_where, machineId, told) => (machineId === 'here' ? here : other).open(told),
     computers: async () => [{ id: 'here', name: 'Desk', isOn: true }, { id: 'other', name: 'Laptop', isOn: true }],
-    roster: () => ({ knows: () => true, isGuest: () => false, isProgram: () => false, close: () => {} }),
+    roster: () => ({ knows: (id) => !id.includes('Nobody'), isGuest: () => false, isProgram: () => false, close: () => {} }),
     starterOf: () => undefined, now: () => NOW, pace: { ...PACE, look: 15, list: 40, soon: 1, settle: 10, retry: 5, most: 40, gone: 60_000, answer: 500 }, listMs: 50, listAfterFallMs: [0, 20],
   })
   decisions = await openDecisions({ book, reader, model: 'm', log: (line) => logs.push(line), now: () => NOW, changed: (now) => changed.push(now) })
@@ -169,8 +169,8 @@ describe('Chief\'s first day', () => {
     // The one that chose neither was asked about, and is not kept. Of the others nothing was asked.
     const all = asked.map(({ text }) => text).join('\n')
     expect(all).toContain('Part 91')
-    for (const part of [90, 92, 93, 94, 96]) expect(all).not.toContain(`Part ${part} `)
-    expect(all).not.toContain('part 95')
+    for (const part of [90, 92, 93, 94, 95, 96, 97]) expect(all).not.toContain(`Part ${part} `)
+    expect(all).not.toContain('part 89')
   })
 
   it('writes each question from what stood before the answer, whatever the answer was', async () => {
@@ -335,6 +335,15 @@ describe('Chief\'s first day', () => {
     ['The checkout works. Should I put it live tonight, or wait until after the sale?', true], ['Shall I continue with the app or with the site?', true],
     ['Three names are free: Harbor, Lantern and Juniper. Which one is it? Anything else?', true], ['Sentry is $29 a month. Want me to sign up?', true], ['Let me know which of the two you want.', true],
   ])('asks no model about how an agent ends what is done: %j', (said, is) => { expect(leaves(said)).toBe(is) })
+
+  it('learns nothing from long words that were said more than once, as they may be a schedule\'s that did not keep its time', async () => {
+    const shop = here.agent('Shop'), order = 'way two, and please write down why you did it that way for me'
+    for (const [days, part, answer] of [[9, 1, order], [4, 2, 'way one'], [2, 3, order]] as const) ends(here, shop, days, part, answer)
+    here.now = other.now = NOW
+    await start()
+    await isOver()
+    expect(parts()).toEqual([2])
+  })
 
   it('keeps no yes to what was routine', async () => {
     const shop = here.agent('Shop')
