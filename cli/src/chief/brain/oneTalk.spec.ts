@@ -1509,6 +1509,74 @@ describe('what Chief asked last is what they turn down, and the question before 
   })
 })
 
+// They tapped and spoke at once. No word had shown yet, so the first that waits was brought, and 15 ms later their words were there: the Pro did not
+// take the question any more, and they had their answer. It stayed before them, and their next "Yes." went to its agent (chiefTalk.e2e.ts, 2026-12-30).
+describe('a question that did not get out any more, as they had spoken after all, is not before them', () => {
+  /** The Pro says of its first clip after a while that it did not take it. */
+  const unheard = async (): Promise<Decision> => {
+    const [d] = await there('Doors'), says = devices.say.bind(devices)
+    let n = 0
+    devices.say = async (clip) => { if (n++) return says(clip); await new Promise((done) => setTimeout(done, 40)); return false }
+    talk.line({ touch: 'talk' }); talk.line({ nothing: true }); await pass(15)
+    mind = () => '<say>[calm] I only follow your agents.</say>'
+    expect(await say('What time is it?')).toBe('I only follow your agents.')
+    return d!
+  }
+  it.each(['Yes.', 'Do it.', 'No.', 'Okay.', 'Go ahead.', 'Never mind.'])('"%s" sends nothing', async (words) => {
+    const d = await unheard()
+    await say(words)
+    expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+  })
+  it('nor does the model read that it was said', async () => {
+    await unheard()
+    asked = []
+    talk.fresh()
+    await say('How far is Docs with the letter?')
+    // What it did say is there.
+    expect(asked[0]).toContain('I only follow your agents.')
+    expect(asked[0]).not.toMatch(/You: "[^"]*Shall we take them/)
+  })
+  it('and once it is brought again it is, though the first one failed late', async () => {
+    const d = await unheard()
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  // The Pro had taken it, and it was cut off as their words were there. "Doors are ready…" goes on for four seconds, its question is the end of it.
+  it.each([['before a sound of it', undefined, false], ['in the middle of what comes before the question', 500, false], ['as they had heard the question', 2_800, true]] as const)('and one that was cut off %s', async (_, heardFor, isPut) => {
+    const [d] = await there('Doors')
+    talk.line({ touch: 'talk' }); talk.line({ nothing: true }); await pass(15)
+    const clip = devices.clips.at(-1)!
+    expect(clip.text).toBe('The doors are ready. Shall we take them?')
+    if (heardFor !== undefined) { talk.line({ speaks: { id: clip.id, voice: 90, began: 120 } }); await pass(heardFor) }
+    mind = () => '<say>[calm] Forty a month.</say>'
+    talk.line({ heard: { id: 'w1', text: 'What do they cost?', ms: heardFor ?? 0 } })
+    talk.line({ said: { id: clip.id, ok: false } }); await pass(50)
+    expect(last()).toBe('Forty a month.')
+    await say('Yes.')
+    expect(decisions.get(d!.id)!.how).toBe(isPut ? 'said' : undefined)
+    expect(devices.sends).toHaveLength(isPut ? 1 : 0)
+  })
+  it('and to one cut off by a hum, a yes has it put to them again', async () => {
+    const [d] = await there('Doors')
+    talk.line({ touch: 'talk' }); talk.line({ nothing: true }); await pass(15)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: false } })
+    expect(await say('Yes.')).toBe('The doors are ready. Shall we take them?')
+    expect([devices.sends.length, decisions.get(d!.id)!.how]).toEqual([0, undefined])
+  })
+  it('one that they had heard before stays before them, whatever clip after it did not get out', async () => {
+    const [d] = await there('Doors'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    const says = devices.say.bind(devices)
+    let n = 0
+    devices.say = async (clip) => { if (n++) return says(clip); await new Promise((done) => setTimeout(done, 40)); return false }
+    mind = () => '<say>[calm] Forty a month.</say>'
+    talk.line({ heard: { id: 'q1', text: 'What do they cost?' } }); await pass(10)
+    talk.line({ heard: { id: 'q2', text: 'What do they cost a month?' } }); await pass(80)
+    await say('Yes.')
+    expect(decisions.get(d!.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+})
+
 describe('Chief comes back with what waits, and is no nag', () => {
   /** A talk that Chief begins and nobody answers, minute by minute. */
   const unanswered = async (minutes: number): Promise<void> => { for (let i = 0; i < minutes; i++) { const from = devices.clips.length; await pass(60_000); if (devices.clips.length > from) talk.line({ over: 'silence' }) } }

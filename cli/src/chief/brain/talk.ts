@@ -562,7 +562,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (!line.said.ok && last) talk.halfHeard.add(last.t)
           talk.heardIt()
         }
-        talk.voice.line(line)
+        const cut = talk.voice.line(line)
+        if (cut) talk.cutOff(cut.clip, cut.heard)
       }
       else if ('pro' in line) {
         if (line.pro !== talk.pro?.pro) talk.trace({ kind: 'touch', title: line.pro ? 'A Pro is there' : 'No Pro is there', ...(line.quiet && { code: ['it is set quiet'] }) })

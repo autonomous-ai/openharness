@@ -32,16 +32,19 @@ export interface Piece {
 export interface Voice {
   /** Says a clip, or what comes next in [on]. `taken`: whether the Pro has it. */
   say(piece: Piece, on?: Clip): { clip: Clip; taken: Promise<boolean> }
-  line(line: Extract<ChiefLine, { said: unknown } | { speaks: unknown }>): void
+  /** Of a clip that did not come to its end: how many of its letters they may have heard, none where no sound of it was made. */
+  line(line: Extract<ChiefLine, { said: unknown } | { speaks: unknown }>): { clip: Clip; heard: number } | undefined
 }
 
+/** As check.ts counts what is spoken. */
+const LETTERS_A_SECOND = 15
 const NOT_TAKEN = 'the Pro did not take it: it is away, quiet, speaking, or they had gone on'
 
 export function openVoice({ devices, trace, feelings }: { devices: Devices; trace: Trace; feelings: Feelings }): Voice {
   // Anywhere: a Pro still holds the clips of a Chief that ended a moment ago, and refuses another by one of their numbers.
   let number = randomInt(2_000_000_000)
   /** Those that are not over: what code did for each, and whether all of it so far is with the Pro. */
-  const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean>; end: () => void; feeling?: Feeling; /** [clip]'s text as the voice gets it. */ felt: string }>()
+  const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean>; end: () => void; soundsSince?: number; feeling?: Feeling; /** [clip]'s text as the voice gets it. */ felt: string }>()
 
   return {
     say({ text, answers, from, decision, code = [], ends, more }, on) {
@@ -80,15 +83,17 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
     },
     line(line) {
       const one = going.get('said' in line ? line.said.id : line.speaks.id)
-      if (!one) return
+      if (!one) return undefined
       if ('speaks' in line) {
         const { voice, began } = line.speaks
+        one.soundsSince = Date.now()
         return void trace({ id: one.clip.step, spent: [{ what: 'Its voice made', ms: voice }, { what: 'Sent to the Pro', ms: Math.max(0, began - voice) }] })
       }
       one.clip.isOver = true
       one.end()
       going.delete(one.clip.id)
       trace({ id: one.clip.step, ms: Date.now() - one.at, code: [...one.code, line.said.ok ? 'they heard it to its end' : 'it did not come to its end: they cut it off, or the voice failed'] })
+      return line.said.ok ? undefined : { clip: one.clip, heard: one.soundsSince === undefined ? 0 : (Date.now() - one.soundsSince) / 1_000 * LETTERS_A_SECOND }
     },
   }
 }
