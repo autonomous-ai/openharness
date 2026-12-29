@@ -377,6 +377,22 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     }
   })
 
+  it('a pairing by a code, which says no kind, stays the person’s once the kind is known; one told or shared does not become it', async () => {
+    const { manager, close } = fakeMachine()
+    try {
+      const [byCode, told, guest] = [0, 1, 2].map(() => C.b64e(C.newIdentity().pub))
+      manager['store'].addPaired(byCode, 'phone', 50, 'web', { linkedAt: 50 })
+      for (const pub of [byCode, told]) for (const at of [40, 60]) manager.trustPeer({ pub, kind: 'viewer', label: 'phone' }, at)
+      for (const shared of [true, false]) manager.trustPeer({ pub: guest, kind: 'viewer', label: 'guest', ...(shared ? { shared } : {}) })
+      const by = new Map(manager.pairedPeers().map((p) => [p.identityPub, p]))
+      expect(by.get(byCode)).toMatchObject({ kind: 'viewer', pairedAt: 50, linkedAt: 60, byPerson: true })
+      expect(by.get(told)?.byPerson).toBeUndefined()
+      expect(by.get(guest)?.byPerson).toBeUndefined()
+    } finally {
+      await close()
+    }
+  })
+
   it('an older joiner (no self description) still links one-way under the default label', async () => {
     const linked: Array<import('./manager.js').LinkedPeer> = []
     const { manager, wsBase, close } = fakeMachine((peer) => linked.push(peer))

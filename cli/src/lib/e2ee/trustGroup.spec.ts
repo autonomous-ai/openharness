@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
+import vectors from './machineKeys.vectors.json' with { type: 'json' }
 
 // A disk that fills part way through a write: the first bytes land, then ENOSPC. `unreadable`: a read of that path fails
 // (EIO). Pass-through otherwise.
@@ -62,7 +63,8 @@ describe('parseMember / parseRoster', () => {
       removed: [{ pub: good.pub, at: 5 }, { pub: 'x', at: 1 }],
     }, now)
     expect(roster.members).toEqual([good, { pub: viewer.pub, kind: 'viewer', label: "Dee's iPhone", at: 11 }])
-    expect(roster.removed).toEqual([{ pub: good.pub, at: 5 }])
+    // The teller has a later entry of it itself: over there.
+    expect(roster.removed).toEqual([{ pub: good.pub, at: 5, over: true }])
   })
 
   it('cleans a label and falls back to the machine id', () => {
@@ -119,14 +121,45 @@ describe('mergeRoster', () => {
     expect(again.upserted).toEqual([])
   })
 
-  it('linking again stamps a newer entry, which beats the tombstone', () => {
+  it('the person’s link stamps a newer entry, which beats the tombstone; told by another device it is noted, the newest one', () => {
     const self = pub()
     const k = pub()
     const removed = { members: [], removed: [{ pub: k, at: 10 }] }
     const relinked = { pub: k, machineId: MID_B, kind: 'machine' as const, label: 'b', at: 11 }
-    const r = G.mergeRoster(removed, { members: [relinked], removed: [] }, self)
-    expect(r.roster.members).toEqual([relinked])
-    expect(r.upserted).toEqual([relinked])
+    const mine = { ...relinked, mine: 11 }
+    const r = G.mergeRoster(removed, { members: [relinked], removed: [] }, self, null, undefined, new Map([[k, relinked.at]]))
+    expect(r.roster.members).toEqual([mine])
+    expect(r.upserted).toEqual([mine])
+    const teller = pub()
+    let told = G.mergeRoster(removed, { members: [relinked], removed: [] }, self, teller)
+    expect(told).toMatchObject({ roster: { members: [], removed: [{ pub: k, at: 10, again: 11 }] }, upserted: [], dropped: [], again: [k] })
+    told = G.mergeRoster(told.roster, { members: [{ ...relinked, at: 15 }], removed: [] }, self, teller)
+    told = G.mergeRoster(told.roster, { members: [{ ...relinked, at: 13 }], removed: [] }, self, teller)
+    expect(told).toMatchObject({ roster: { removed: [{ pub: k, at: 10, again: 15 }] }, again: [] })
+    // A later removal is past it; the same word told once more changes nothing then.
+    told = G.mergeRoster(told.roster, { members: [{ ...relinked, at: 15 }], removed: [{ pub: k, at: 16 }] }, self, teller)
+    expect(told.roster.removed).toEqual([{ pub: k, at: 16 }])
+  })
+
+  it('what is noted beside a removal is sent on, bounded as its own time is; the person’s own word is not', () => {
+    const k = pub()
+    const now = 1_000_000
+    const wire = (again: unknown) => G.parseTombstone({ pub: k, at: 10, again }, now)
+    expect(wire(20)).toEqual({ pub: k, at: 10, again: 20 })
+    for (const off of [10, 5, 0, -1, NaN, Infinity, '20', null, now + 25 * 3_600_000]) expect(wire(off)).toEqual({ pub: k, at: 10 })
+    const m = { pub: pub(), kind: 'viewer' as const, label: 'v', at: 5 }
+    const roster = { members: [{ ...m, mine: 5 }], removed: [{ pub: k, at: 10, again: 20 }] }
+    expect(G.wireRoster(roster)).toEqual({ members: [m], removed: [{ pub: k, at: 10, again: 20 }] })
+    expect(G.parseRoster({ members: [{ ...m, mine: 5 }], removed: [] }, now).members).toEqual([m])
+    expect(G.rosterDigest(roster)).not.toBe(G.rosterDigest({ ...roster, removed: [{ pub: k, at: 10 }] }))
+    expect(G.rosterDigest(roster)).toBe(G.rosterDigest({ ...roster, members: [m] }))
+  })
+
+  it('sends the removals of the keys the log names first: a peer reads no more than it keeps', () => {
+    const named = pub()
+    const removed = [...Array.from({ length: 300 }, () => ({ pub: pub(), at: 50 })), { pub: named, at: 10 }]
+    expect(G.parseRoster(G.wireRoster({ members: [], removed }), 100).removed.map((t) => t.pub)).not.toContain(named)
+    expect(G.parseRoster(G.wireRoster({ members: [], removed }, new Set([named])), 100).removed[0].pub).toBe(named)
   })
 
   it('full, keeps the ones there; one that stays takes the place of the oldest that does not', () => {
@@ -182,6 +215,96 @@ describe('mergeRoster', () => {
   })
 })
 
+describe('a removal another device tells of, and an entry it is older than', () => {
+  const [self, teller, key] = [1, 2, 3].map((n) => Buffer.alloc(32, n).toString('base64'))
+  const m = (at: number, mine?: number) => ({ pub: key, kind: 'viewer' as const, label: 'v', at, ...(mine ? { mine } : {}) })
+  const wire = (t: { entry?: number; removal?: number; again?: number }) => G.parseRoster({
+    members: t.entry ? [m(t.entry)] : [], removed: t.removal ? [{ pub: key, at: t.removal, ...(t.again ? { again: t.again } : {}) }] : [],
+  })
+  const E2E = () => join(process.env.ADAPTER_DATA_DIR as string, 'e2e')
+  const put = (file: string, value: unknown) => {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    writeFileSync(file, JSON.stringify(value), { mode: 0o600 })
+  }
+  const how = (store: InstanceType<typeof G.TrustGroupStore>) => {
+    const { members, removed } = store.read()
+    return members.length ? 'known' : removed[0]?.again ? 'new' : 'out'
+  }
+
+  // The phone is held to the same file (mobile/test/viewer/machine_keys_test.dart).
+  it.each(vectors.removals)('$name', (c) => {
+    const was = c.was as { entry?: number; removal?: number; linked?: number }
+    if (was.entry || was.removal) put(join(E2E(), 'group.json'), { members: was.entry ? [m(was.entry)] : [], removed: was.removal ? [{ pub: key, at: was.removal }] : [] })
+    const store = new G.TrustGroupStore()
+    store.merge({ members: [], removed: [] }, self)
+    if (was.linked) store.merge({ members: [m(was.linked)], removed: [] }, self, null, undefined, new Map([[key, was.linked]]))
+    for (const told of c.told) store.merge(wire(told), self, teller)
+    expect(how(store)).toBe(c.computer)
+  })
+
+  it('what the update finds here is taken so once: a file an older version writes over it later says nothing of the person’s word', () => {
+    const kept = join(E2E(), 'accounts', 'acct-b', 'group.json')
+    put(join(E2E(), 'group.json'), { members: [m(100)], removed: [] })
+    put(kept, { members: [m(100)], removed: [] })
+    const store = new G.TrustGroupStore()
+    store.merge({ members: [], removed: [] }, self)
+    // Another account's, kept here, is found by the same update.
+    expect(store.read().members).toEqual([m(100, 100)])
+    expect(JSON.parse(readFileSync(kept, 'utf8')).members).toEqual([m(100, 100)])
+
+    put(join(E2E(), 'group.json'), { members: [m(200)], removed: [{ pub: key, at: 150 }] })
+    put(kept, { members: [m(200)], removed: [{ pub: key, at: 150 }] })
+    new G.TrustGroupStore().merge({ members: [], removed: [] }, self)
+    expect(store.read().members).toEqual([m(200)])
+    expect(JSON.parse(readFileSync(kept, 'utf8')).members).toEqual([m(200)])
+    store.merge(wire({ removal: 150 }), self, teller)
+    expect(how(store)).toBe('new')
+  })
+
+  it('a disk that takes nothing stops no merge, and what is here is found once it does', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    put(join(E2E(), 'group.json'), { members: [m(100)], removed: [] })
+    const store = new G.TrustGroupStore()
+    for (let i = 0; i < 2; i++) {
+      fault.tear = true
+      expect(store.merge({ members: [], removed: [] }, self).roster.members).toHaveLength(1)
+      expect(fault.tear).toBe(false)
+    }
+    expect(store.read().members).toEqual([m(100)])
+    expect(warn).toHaveBeenCalledOnce()
+    store.merge({ members: [], removed: [] }, self)
+    expect(store.read().members).toEqual([m(100, 100)])
+    vi.restoreAllMocks()
+  })
+
+  it('a kept account’s that can’t be written is left: what is told meanwhile is not taken for what was here', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const kept = join(E2E(), 'accounts', 'acct-b', 'group.json')
+    put(join(E2E(), 'group.json'), { members: [m(100, 100)], removed: [] })
+    put(kept, { members: [m(100)], removed: [] })
+    const store = new G.TrustGroupStore()
+    fault.tear = true
+    store.merge({ members: [], removed: [] }, self)
+    expect(fault.tear).toBe(false)
+    const told = { ...m(200), pub: Buffer.alloc(32, 4).toString('base64') }
+    for (const each of [store, new G.TrustGroupStore()]) each.merge({ members: [told], removed: [] }, self, teller)
+    expect(store.read().members).toEqual([told, m(100, 100)])
+    expect(JSON.parse(readFileSync(kept, 'utf8')).members).toEqual([m(100)])
+    vi.restoreAllMocks()
+  })
+
+  it('a file that can’t be read is found by a later start', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    put(join(E2E(), 'group.json'), 7)
+    const store = new G.TrustGroupStore()
+    expect(() => store.merge({ members: [], removed: [] }, self)).toThrow(Sx.StateFileUnreadable)
+    put(join(E2E(), 'group.json'), { members: [m(100)], removed: [] })
+    store.merge({ members: [], removed: [] }, self)
+    expect(store.read().members).toEqual([m(100, 100)])
+    vi.restoreAllMocks()
+  })
+})
+
 describe('TrustGroupStore', () => {
   it('persists 0600, uncached, and remove() stamps past the current entry', () => {
     const self = pub()
@@ -196,6 +319,40 @@ describe('TrustGroupStore', () => {
     expect(r.dropped).toEqual([b])
     expect(store.read().removed).toEqual([{ pub: b.pub, at: 5_001, known: true }])
     expect(store.list()).toEqual([])
+  })
+
+  it('keeps the person’s own word and what was told since a removal over a restart, though the clock was set back; a file without them reads as before', () => {
+    const [self, teller, gone, mine] = [pub(), pub(), pub(), pub()]
+    const viewer = (key: string, at: number) => ({ pub: key, kind: 'viewer' as const, label: 'v', at })
+    const store = new G.TrustGroupStore()
+    const now = Date.now()
+    const ahead = now + 10 * 3_600_000
+    store.merge({ members: [viewer(mine, now)], removed: [] }, self, null, undefined, new Map([[mine, now]]))
+    store.merge({ members: [], removed: [{ pub: gone, at: ahead - 5 }] }, self, teller)
+    store.merge({ members: [viewer(gone, ahead)], removed: [] }, self, teller)
+    vi.spyOn(Date, 'now').mockReturnValue(now - 40 * 3_600_000)
+    const read = new G.TrustGroupStore().read()
+    vi.mocked(Date.now).mockRestore()
+    expect(read.removed).toEqual([{ pub: gone, at: ahead - 5, teller, again: ahead }])
+    expect(new G.TrustGroupStore().read().members).toEqual([{ ...viewer(mine, now), mine: now }])
+    // A device the person took back stays so, however far the clock went back.
+    store.merge({ members: [], removed: [{ pub: mine, at: now + 1 }] }, self)
+    store.merge({ members: [viewer(mine, now + 2)], removed: [] }, self, null, undefined, new Map([[mine, now + 2]]))
+    vi.spyOn(Date, 'now').mockReturnValue(now - 40 * 3_600_000)
+    expect(new G.TrustGroupStore().read().members).toEqual([{ ...viewer(mine, now + 2), mine: now + 2 }])
+    vi.mocked(Date.now).mockRestore()
+    // As a version from before leaves it.
+    store.write({ members: [viewer(mine, now)], removed: [{ pub: gone, at: ahead - 5, teller }] })
+    expect(new G.TrustGroupStore().read()).toEqual({ members: [viewer(mine, now)], removed: [{ pub: gone, at: ahead - 5, teller }] })
+  })
+
+  it('a removal made here is past what was told since the last', () => {
+    const [self, teller, gone] = [pub(), pub(), pub()]
+    const store = new G.TrustGroupStore()
+    store.remove(gone, self, 1_000)
+    store.merge({ members: [{ pub: gone, kind: 'viewer', label: 'v', at: 9_000 }], removed: [] }, self, teller)
+    store.remove(gone, self, 2_000)
+    expect(store.read().removed).toEqual([{ pub: gone, at: 9_001, known: true }])
   })
 })
 
@@ -329,7 +486,7 @@ describe('TrustGroupStore: a file it cannot read', () => {
     fault.tear = true
     expect(() => store.merge({ members: [machine(MID_C)], removed: [] }, self)).toThrow(/ENOSPC/)
     expect(readFileSync(GROUP(), 'utf8')).toBe(before)
-    expect(readdirSync(E2E())).toEqual(['group.json'])
+    expect(readdirSync(E2E()).sort()).toEqual(['group-found.json', 'group.json'])
   })
 })
 
