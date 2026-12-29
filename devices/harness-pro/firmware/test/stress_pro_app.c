@@ -280,7 +280,7 @@ static void *finger(void *seed)
         case 0: contact(610, 330, 110, 330, 160); break;            // to the screen on the right
         case 1: contact(110, 330, 610, 330, 160); break;            // to the one on the left
         case 2: contact(360, 480, 366, 300, 180); break;            // a stroke up
-        case 3: contact(360, 350, 362, 352, 600); break;            // a hold
+        case 3: contact(360, 350, 362, 352, 1300); break;           // a hold
         case 4: contact(330, 560, 330, 120, 160); break;            // a scroll, of the tiles or of the decisions
         case 5: contact(630, 45, 120, 45, 160); break;              // the names above the grid
         case 6: contact(x, y, x, y, 80); break;
@@ -484,7 +484,7 @@ int main(int argc, char **argv)
     pro_app_link(true, "Mac");
     if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
     (void)pro_app_chief_ready();
-    if (C.quiet) contact(360, 350, 360, 350, 700);
+    if (C.quiet) contact(360, 350, 360, 350, 1400);
     // From wherever they are to the light; a talk is over by it, and then the glass goes back to where that began.
     for (int i = 0; i < 6 && !rests(); i++) {
         pro_app_button_press();

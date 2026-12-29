@@ -49,6 +49,7 @@ class Day:
         self.rows_seen = set()
         self.late = {}        # recordings that ended, and wait for the computer's word
         self.lost = set()     # recordings the computer knows nothing of since the cable was out
+        self.cut = set()      # clips a hold has cut, whose end may be told yet
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
         self.noise = 0                                 # how loud the desk is without them
@@ -294,6 +295,18 @@ class Day:
             self.at(wait, self.made, c, n, i == len(said) - 1)
         self.count("clips")
 
+    def explains(self, c):   # what a hold has done, unless they did something else since
+        if self.clip is not c:
+            return
+        if self.talk or self.think or self.locked:
+            self.clip = None
+            return
+        self.rx({"t": "chief.say", "id": c["id"], "answer": False, "about": "", "ends": True})
+        self.made(c, R.randint(900, 2500) * 32, True)
+        s = self.screen()
+        self.rule(not c["over"] or s["dark"] or s["note"], "what a hold has done is not taken")
+        self.count("sentences to a hold")
+
     def made(self, c, n, last):   # the voice has made one more sentence of it
         if c["over"]:
             return
@@ -334,6 +347,11 @@ class Day:
 
     def on_chief_played(self, m):
         c = self.clip
+        if m["id"] in self.cut:
+            self.cut.remove(m["id"])
+            self.rule(not m["ok"], "heard whole, and a hold had cut it")
+            self.count("cut or dry")
+            return
         self.rule(c is not None and c["id"] == m["id"], f"chief.played for a clip that is not there: {m}")
         self.rule(not m["ok"] or c.get("whole"), "heard whole, and it was not")
         c["over"] = True
@@ -414,8 +432,15 @@ class Day:
             self.talk = False
             self.count("over by " + m["by"])
         elif op in ("quiet", "voice"):
-            self.talk = self.talk and (op == "voice" or self.quiet)   # said again after a chief.ready it ends nothing
             self.quiet = op == "quiet"
+            if m.get("by") == "hold":   # said again after a chief.ready it ends nothing
+                if self.clip:
+                    self.clip["over"] = True
+                    self.cut.add(self.clip["id"])
+                self.talk, self.think = False, None
+                self.ident += 1
+                self.clip = {"id": self.ident, "in": 0, "sent": 0, "total": None, "alone": R.random() < .4, "over": False, "ends": True, "answer": False, "about": ""}
+                self.at(R.choice((5, 20, 40, 300)), self.explains, self.clip)
 
     def on_player_library_get(self, m):
         self.rx({"t": "player.library", "request": m.get("request"), "offset": m.get("offset", 0), "total": 0, "sessions": []})
@@ -540,7 +565,7 @@ class Day:
                 if what < .5 and (hits or s["page"] == "off"):   # dim: he may come for it yet
                     self.tap(R.choice(hits or [{"x": 0, "y": 96, "w": 720, "h": 480}]))
                 elif what < .55:
-                    self.touch([1, 360, 350, 0], [1, 364, 352, 300], [1, 362, 351, 620], [0, 362, 351, 700])
+                    self.touch([1, 360, 350, 0], [1, 364, 352, 600], [1, 362, 351, 1220], [0, 362, 351, R.choice((1230, 1300, 2500))])
                     self.count("holds")
                 elif what < .65:
                     self.touch([1, 360, 470, 0], [1, 362, 400, 90], [1, 366, 300, 170], [0, 366, 300, 200])
@@ -584,7 +609,7 @@ class Day:
             elif s["mic"] or s["page"] not in LIGHT or s["talk"]:
                 self.cmd(button="press")
             elif self.quiet:
-                self.touch([1, 360, 350, 0], [1, 361, 351, 620], [0, 361, 351, 700])
+                self.touch([1, 360, 350, 0], [1, 361, 351, 1220], [0, 361, 351, 1300])
             elif s["page"] == "chief" and s["light"] == "rests":
                 break
         else:

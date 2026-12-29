@@ -192,7 +192,7 @@ bool pro_cable_chief(const char *op, const char *what)
 {
     cJSON *root = msg("chief.control");
     msg_string(&root, "op", op);
-    if (what && what[0]) msg_string(&root, !strcmp(op, "over") || !strcmp(op, "last") ? "by" : "decision", what);
+    if (what && what[0]) msg_string(&root, !strcmp(op, "next") ? "decision" : "by", what);
     return send_json(root);
 }
 

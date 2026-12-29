@@ -166,6 +166,7 @@ typedef struct {
         uint32_t early_at;               // a tap on the light before he was ever there: it waits a little for him
         uint32_t refused_at;             // when a touch found nobody there: the small "no" of the light, or of the row `refused`
         char refused[DEC_ID_MAX];
+        uint32_t asked_at;               // when a touch asked for one sentence: why he is not there, or what a hold has done
     } chief;
     decisions_t decisions;               // the screen left of the light
     pod_wall_t wall;

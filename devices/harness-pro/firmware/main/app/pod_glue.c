@@ -429,7 +429,7 @@ void pod_ui_begin(pod_ui_t *u, uint32_t now_ms)
 
 // Their words ended this short a time before the finger came down, by a pause or a tap: it meant the microphone, and what they
 // said is answered.
-enum { LIGHT_SAID_MS = 1000, LIGHT_HOLD_MS = 550 };
+enum { LIGHT_SAID_MS = 1000, LIGHT_HOLD_MS = 1200 };   // a slow press is no hold: at 550 somebody new had set him quiet and did not know
 
 // A tap on Chief's light. It means what they saw as the finger came down.
 static void light_tap(pod_ui_t *u, uint32_t now)
@@ -456,12 +456,14 @@ static void light_tap(pod_ui_t *u, uint32_t now)
     }
 }
 
-static void light_hold(pod_ui_t *u)
+// Quiet, or no more. A talk is over by it, which the computer knows by the hold; and it says at once what that has done.
+static void light_hold(pod_ui_t *u, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
+    pod_ui_talk_over(u, NULL);
     c->quiet = !c->quiet;
-    if (c->quiet) pod_ui_talk_over(u, NULL);   // the computer knows by `quiet`
-    say(u, c->quiet ? "quiet" : "voice", "");
+    c->asked_at = now ? now : 1;
+    say(u, c->quiet ? "quiet" : "voice", "hold");
 }
 
 // A row of DECISIONS: Chief tells that one, in a talk that begins with it or in the one that is on.
@@ -647,7 +649,7 @@ void pod_ui_note_over(pod_ui_t *u, bool sent, uint32_t now_ms)
 static void no(pod_ui_t *u, const char *row, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
-    c->refused_at = now ? now : 1;
+    c->refused_at = c->asked_at = now ? now : 1;
     pod_copy_str(c->refused, sizeof c->refused, row);
     if (c->gone) say(u, "seen", "");
 }
@@ -756,7 +758,7 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         now_ms - u->down_ms >= LIGHT_HOLD_MS && still(u, x, y)) {
         u->down = down;
         u->cancelled = *changed = true;
-        light_hold(u);
+        light_hold(u, now_ms);
         return;
     }
     if (u->down && !u->cancelled && !note && !looks(u) && u->nav.screen != POD_LIGHT && !u->sideways &&

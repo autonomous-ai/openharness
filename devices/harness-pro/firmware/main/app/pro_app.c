@@ -59,7 +59,7 @@ static const char *TAG = "pro";
 #define CHIEF_PAUSE_MS 1050u        // a pause this long ends what the person says to Chief
 #define CHIEF_HUSH_MS 450u          // one this long may: the computer begins on it, and drops that if they go on
 #define CHIEF_LED_MS 2500u          // they began the talk and say nothing: what waits may be brought
-#define CHIEF_ASKED_MS 10000u       // a tap that found him gone may be answered for so long; one before he was ever there waits for him
+#define CHIEF_ASKED_MS 10000u       // a tap that found him gone, or a hold, may be answered for so long; a tap before he was ever there waits for him
 #define CHIEF_THINK_MS 60000u       // a think nobody answers ends the talk
 #define CHIEF_DOUBT_MS 1000u        // a sound this old and still no voice is noise
 #define CHIEF_WORDS_MS 4000u        // a word was made out, and for this long none, though a voice as near as theirs goes on: they are done
@@ -351,6 +351,27 @@ static void clip_drop(void)
     s_clip.cut = true;
 }
 
+// Under the lock: the clip is over. The cable's reader tells the computer at its next tick. The microphone opens, unless he
+// said goodbye, or a touch has already decided what comes next.
+static void clip_end(bool played)
+{
+    struct pod_chief *c = &s_pod.model.chief;
+    s_clip.ok = played && !s_clip.cut;
+    pod_ui_spoke(&s_pod);
+    atomic_store(&s_clip_at, CLIP_ENDED);
+    if (!s_clip.cut && c->talk && !to_chief()) {   // an open microphone goes on as it is
+        if (s_clip.ends) {
+            pod_ui_talk_over(&s_pod, NULL);
+            s_over = "end";
+        } else {
+            pod_ui_turn_over(&s_pod, true, stamp());
+            c->listen_at += CHIEF_TURN_MS;
+        }
+    }
+    settle();
+    change();
+}
+
 static void clip_forget(void)
 {
     audio_silence();
@@ -454,14 +475,16 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
     if (answer) chief_has_words();
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
+    // One that they cut is over, also while the speaker still lets go of it: what he says to a hold comes as soon as that.
+    if (s_clip.cut && (atomic_load(&s_clip_at) == CLIP_READY || atomic_load(&s_clip_at) == CLIP_PLAYING)) clip_end(false);
     const int at = atomic_load(&s_clip_at);
     const bool again = id == s_clip.id && at != CLIP_NONE;
+    // What a touch asked for is said though he is gone or quiet, and under that very finger. One clip, and no talk.
+    const bool asked = ends && c->asked_at && ms() - c->asked_at < CHIEF_ASKED_MS;
     // The words a thinking light waits for. Else he goes on in the talk, before they say anything, or begins one, which he
     // never does over the person: not while they talk, record or touch, nor when they set him quiet.
     const bool wanted = c->thinking ? answer : !answer && !talking() &&
-        (c->talk || (!c->quiet && !s_pod.down && !c->recording && !pro_voice_open() && !begin_pending()));
-    // Gone, he can still say why, once they asked by a tap: one clip, and no talk.
-    const bool asked = !c->ready && ends && c->refused_at && ms() - c->refused_at < CHIEF_ASKED_MS;
+        (c->talk || (!c->recording && (asked || (!c->quiet && !s_pod.down && !pro_voice_open() && !begin_pending()))));
     const bool take = wanted && at != CLIP_READY && at != CLIP_PLAYING && (asked ? glass_awake() : chief_awake());
     if (again) {
         s_clip.ends = ends;   // known with its last sentence. A clip that is over stays over.
@@ -472,6 +495,7 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
             s_untold.over = s_over;
             s_over = NULL;
         }
+        if (asked) c->asked_at = 0;
         s_clip.id = id;
         s_clip.held = s_clip.total = 0;
         s_clip.ends = ends;
@@ -514,27 +538,6 @@ int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint
     }
     pro_app_unlock();
     return holds;
-}
-
-// Under the lock: the clip is over. The cable's reader tells the computer at its next tick. The microphone opens, unless he
-// said goodbye, or a touch has already decided what comes next.
-static void clip_end(bool played)
-{
-    struct pod_chief *c = &s_pod.model.chief;
-    s_clip.ok = played && !s_clip.cut;
-    pod_ui_spoke(&s_pod);
-    atomic_store(&s_clip_at, CLIP_ENDED);
-    if (!s_clip.cut && c->talk && !to_chief()) {   // an open microphone goes on as it is
-        if (s_clip.ends) {
-            pod_ui_talk_over(&s_pod, NULL);
-            s_over = "end";
-        } else {
-            pod_ui_turn_over(&s_pod, true, stamp());
-            c->listen_at += CHIEF_TURN_MS;
-        }
-    }
-    settle();
-    change();
 }
 
 uint32_t pro_app_chief_played(bool *ok, const char **over)

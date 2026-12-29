@@ -22,7 +22,8 @@ while Chief listens and it shuts, swipe away while Chief speaks and you hear the
 - Tap while Chief speaks and it stops to listen. Tap while it listens and the microphone is shut: what you said until then is
   answered, and it listens again only where it asks you something. Tap while it thinks and the talk is over.
 - In a loud office Chief goes by your voice, the nearest one, and answers when you are done.
-- Hold the light for quiet, and again to end it. Chief begins nothing while it is quiet.
+- Hold the light for more than a second for quiet, and again to end it. Chief says each time what that does, and begins nothing while it
+  is quiet.
 - Try "What's waiting?", "Why?", "Tell Docs to wait until Monday", "Just the first two", "The rest tomorrow" and "Louder".
 
 Chief says "Sent" once the agent has your words, and not before.
