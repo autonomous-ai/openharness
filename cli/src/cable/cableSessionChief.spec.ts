@@ -115,7 +115,7 @@ describe('which boards are told of Chief', () => {
     await greet()
     const kinds = port.sent.map(({ t }) => t)
     expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
-    expect(port.of('chief.')).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
+    expect(port.of('chief.')).toEqual([{ t: 'chief.over' }, { t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
     expect(volumes.of).toHaveBeenCalledWith(digestOf(PRO.mac))
     expect(start).toHaveBeenCalledOnce()
     expect(states.at(-1)).toEqual({ pro: true, quiet: false })
@@ -730,6 +730,46 @@ describe('the lists, and a Pro whose USB takes no burst', () => {
     await vi.waitFor(() => expect(listed(port)).toContain('notif.replace'))
     await settle()
     expect(listed(port)).toEqual(['machines.begin', 'machine', 'machines.end', 'swarms', 'agents.begin', 'agent', 'agent', 'agent', 'agent', 'agents.end', 'notif.replace'])
+  })
+
+  // A loaded computer took 3.4 s for a list of eight, and they had tapped the light after the second row (2026-12-29).
+  it.each([['agents', 'agent'], ['machines', 'machine']] as const)('one that is on its way as a talk begins stops there, and goes whole after it: %s', async (kind, row) => {
+    const many = Array.from({ length: 8 }, (_, i) => i + 1)
+    const { port } = await shown({
+      listBreath: { ms: 40, bytesPerMs: 32 }, listAgents: vi.fn(async () => many.map((i) => ({ id: `a${i}`, name: `agent ${i}`, engine: 'claude' }))), agentTotal: () => many.length,
+      listMachines: async () => ({ machines: many.map((i) => ({ id: `m${i}`, name: `Studio ${i}`, state: 'ready', local: i === 1 })), source: 'backend' as const }),
+    } as Partial<CableHost>)
+    const rows = () => port.sent.filter(({ t }) => t === row).length
+    port.say({ t: 'resync' })
+    await vi.waitFor(() => expect(rows()).toBe(2), { interval: 5, timeout: 3_000 })
+    port.say({ t: 'chief.control', op: 'talk' })
+    await settle()
+    const sent = port.sent.length
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    // The one that was being written, at most.
+    expect(port.sent.slice(sent).filter(({ t }) => LISTS.test(String(t))).length).toBeLessThanOrEqual(1)
+    expect(listed(port)).not.toContain(`${kind}.end`)
+    port.sent.length = 0
+    port.say({ t: 'chief.control', op: 'over', by: 'silence' })
+    await vi.waitFor(() => expect(listed(port)).toContain('clock'), { timeout: 5_000 })
+    const after = listed(port)
+    expect(after.slice(after.indexOf(`${kind}.begin`), after.indexOf(`${kind}.end`) + 1)).toEqual([`${kind}.begin`, ...many.map(() => row), `${kind}.end`])
+  })
+
+  it('wait for the end of what the devices say themselves, too, though the talk is over by then', async () => {
+    const { desk, port, session } = await shown()
+    port.heard = (packet) => { port.say({ t: 'chief.ack', id: packet.readUInt32LE(0), offset: packet.readUInt32LE(4) + packet.length - 12 }) }
+    port.say({ t: 'chief.control', op: 'talk' })
+    await settle()
+    await session.syncMachines(true)
+    desk.isOut('voice', true)
+    await vi.waitFor(() => expect(port.of('chief.say')).toHaveLength(1))
+    await session.syncAgents(true)
+    await settle()
+    expect(listed(port)).toEqual([])
+    port.say({ t: 'chief.played', id: port.of('chief.say')[0]!.id as number, ok: true })
+    await vi.waitFor(() => expect(listed(port)).toContain('agents.end'))
+    expect(port.sent.map(({ t }) => t).slice(0, 3)).toEqual(['chief.say', 'chief.gone', 'machines.begin'])
   })
 
   it('nor does an agent\'s line go into a talk, read every few seconds while it works', async () => {

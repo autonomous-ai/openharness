@@ -93,7 +93,7 @@ export interface ChiefPort {
   loud(): number | undefined
   /** This computer is locked, so the glass is dark. */
   asleep: boolean
-  /** The talk is over: the cable is free for what waited. */
+  /** The talk is over, or what was said after it: the cable is free for what waited. */
   over(): void
   /** What the person speaks, as they chose it on the Pro. */
   lang(): string
@@ -398,6 +398,8 @@ export class ChiefPro {
   get thinks(): boolean { return this.thinking !== undefined }
   /** A talk is on at it. */
   get talks(): boolean { return this.talk !== undefined }
+  /** It has the cable to itself: in a talk, and while anything is said. */
+  get hasCable(): boolean { return this.talks || this.clip !== undefined }
   get about(): string | undefined { return this.talk?.about }
   /** The clip it says, by its id. */
   get says(): number | undefined { return this.clip?.id }
@@ -421,6 +423,10 @@ export class ChiefPro {
     this.desk.cutOff = undefined
     if (performance.now() - cutOff.at <= BACK_MS) this.say({ id: ownId(), text: backSaid(this.port.lang()) }, { isOut: false })
   }
+
+  /** It greets a session that knows nothing of it, though it may be in a talk still: with the Harness from before this one, and nobody
+   *  answers it there. Nor does it know yet when Chief is not there. */
+  greeted(): void { void this.port.send({ t: this.desk.there ? 'chief.over' : 'chief.gone' }) }
 
   /** Chief's process went: what it was saying or was asked is over. */
   gone(says: boolean): void {
@@ -840,6 +846,7 @@ export class ChiefPro {
         if (!own) this.desk.tell({ said: { id: clip.id, ok } })
         else if (own.isOut && this.desk.outSince !== undefined && !this.isGone) this.leavesLight()
         mine.after?.()
+        if (!this.hasCable) this.port.over()
       } }
     this.clip = mine
     this.add(clip)

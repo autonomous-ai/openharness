@@ -299,6 +299,27 @@ describe('a Pro that says hello', () => {
   })
 })
 
+// Harness was back within the 15 s in which the Pro greets once: it still thought that Chief was there, a tap was answered by nobody, and
+// every list went into the middle of that talk.
+describe('a Pro that greets a Harness that has just started', () => {
+  it('hears that no talk is on, before Chief is there for it; where Chief is not there yet, that', async () => {
+    const { desk, heard, plug } = deskOf()
+    const pro = plug()
+    pro.pro.greeted()
+    await pro.pro.ready()
+    expect(pro.frames.slice(0, 3)).toEqual([{ t: 'chief.over' }, VOLUME, { t: 'chief.ready' }])
+    heard.open = false
+    const early = plug()
+    early.pro.greeted()
+    await early.pro.ready()
+    expect(early.frames).toEqual([{ t: 'chief.gone' }])
+    heard.open = true
+    desk.came()
+    await settled()
+    expect(early.frames.slice(0, 3)).toEqual([{ t: 'chief.gone' }, VOLUME, { t: 'chief.ready' }])
+  })
+})
+
 describe('what Chief shows', () => {
   it('the decisions and Live\'s order go to every Pro, within what one holds, and as a frame does', async () => {
     const { desk, plug } = deskOf()

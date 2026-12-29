@@ -1201,7 +1201,7 @@ export class CableSession {
   /** Or a talk with Chief is on, which has the cable to itself (#4851): [must], a list that has to go, does once it is over, as
    *  things are then, and the tick sends any other that changed. */
   private listsWait(must?: ListKind | false): boolean {
-    const talks = this.chief?.talks === true
+    const talks = this.chief?.hasCable === true
     if (talks && must) this.listsOwed.add(must)
     return talks || this.attachReading > 0
   }
@@ -1378,8 +1378,11 @@ export class CableSession {
    *  key. No re-send of its own: every such start brings a push of that list (the greeting's, or the Pro's machines.list
    *  and agents.list), and a re-send started before that push asked could not join it, so the list went whole twice
    *  (#5215). That push failing, the cleared key lets the tick send it. */
-  private cut(epoch: number, forget: () => void): boolean {
-    if (epoch === this.epoch) return false
+  private cut(epoch: number, forget: () => void, kind?: ListKind): boolean {
+    const isNew = epoch !== this.epoch, talks = kind !== undefined && this.chief?.hasCable === true
+    if (!isNew && !talks) return false
+    // A talk began on the way, and it goes whole after that. The device holds a list with no end for none.
+    if (!isNew) this.listsOwed.add(kind!)
     forget()
     return true
   }
@@ -3079,6 +3082,7 @@ export class CableSession {
       lang: () => this.greetedSettings?.voiceLang ?? this.host.voiceLang(),
       log: (line) => this.log(`cable: ${line}`),
     })
+    if (!keepalive) this.chief.greeted()
     this.chief.ready().catch((error: unknown) => this.fault(error))
   }
 
@@ -4072,7 +4076,7 @@ export class CableSession {
   private async send(msg: Message): Promise<boolean> {
     if (!this.link?.isOpen) return false
     // An agent's line as it works waits for no talk: the next one comes by itself.
-    if (msg.t === 'turn.activity' && this.chief?.talks) return true
+    if (msg.t === 'turn.activity' && this.chief?.hasCable) return true
     // A message over the frame cap is this side's bug, never a dead port: it is dropped and said, and the link stays up.
     // Closing over it took the whole dial down on every tap of a long model list (Diego, 2026-11-03).
     let frame: Uint8Array
@@ -4254,7 +4258,7 @@ export class CableSession {
     const forget = () => { this.lastAgentsKey = '' }
     await this.send({ t: 'agents.begin' })
     for (const a of agents) {
-      if (this.cut(epoch, forget)) return
+      if (this.cut(epoch, forget, 'agents')) return
       await this.send({
         t: 'agent',
         id: a.id,
@@ -4663,7 +4667,7 @@ export class CableSession {
     this.log(`cable: resync · ${lost ? `${lost[1] - lost[0] + 1} lost${frames ? ` · ${[...new Set(frames.map(([, { t }]) => t))].join(' ')}` : ', not known any more'}` : 'no number'}`)
     if (frames) return this.sendAgain(frames)
     // Most often a broken frame of the clip, which is sent again by itself. If one with a number is missing, the ping's shows it.
-    if (this.chief?.talks) { await this.send({ t: 'ping' }); return }
+    if (this.chief?.hasCable) { await this.send({ t: 'ping' }); return }
     const now = Date.now()
     if (now - this.resyncAt < 2_000) return
     this.resyncAt = now
@@ -4918,7 +4922,7 @@ export class CableSession {
     const forget = () => { this.lastMachinesKey = '' }
     await this.send({ t: 'machines.begin' })
     for (const m of machines) {
-      if (this.cut(epoch, forget)) return
+      if (this.cut(epoch, forget, 'machines')) return
       await this.send({ t: 'machine', id: m.id, name: m.name, state: m.state, local: m.local })
     }
     if (this.cut(epoch, forget)) return
@@ -5044,7 +5048,7 @@ export class CableSession {
     const agentId = this.desiredFocus
     const link = this.link
     const now = Date.now()
-    if (this.stopped || !this.isConnected || this.chief?.talks || !agentId || !this.canReadActivity()
+    if (this.stopped || !this.isConnected || this.chief?.hasCable || !agentId || !this.canReadActivity()
         || this.activityRefreshPending || this.activityReads.has(agentId)
         || now - (this.activityEndedAt.get(agentId) ?? -Infinity) < 3_000
         || (this.activityRefreshAgent === agentId && now - this.activityRefreshAt < 3_000)) return

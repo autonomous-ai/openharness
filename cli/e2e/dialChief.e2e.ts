@@ -72,7 +72,8 @@ describe('Chief on a Harness Pro\'s cable', () => {
 
   it('the Pro is told of Chief once Chief is there, never before', async () => {
     await pro.dial.next((m) => m.t === 'agents.end', 30_000, 'the greeting to end')
-    expect(pro.dial.messages.filter(({ t }) => String(t).startsWith('chief.'))).toEqual([])
+    // That it is not, as it may think so still from before Harness started.
+    expect(pro.dial.messages.map(({ t }) => String(t)).filter((t) => t.startsWith('chief.'))).toEqual(['chief.gone'])
     chief = createChiefClient(daemon.dataDir)
     await chief.list(ROWS)
     line = chief.openChief((one) => lines.push(one))
