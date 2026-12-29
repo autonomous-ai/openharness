@@ -1,8 +1,11 @@
 /** Chief's brain, put together: the decisions, the tools, and the two sessions that think and talk. */
+import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
-import type { OpenBrain } from '../types.js'
+import { atomicWriteFile } from '../../lib/secureState.js'
+import type { ChiefList, OpenBrain, Trace } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { isUrgent, rowsOf } from './list.js'
 import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
@@ -18,6 +21,8 @@ import { openTools } from './tools.js'
 
 /** Lines that are written together are told of together. */
 const WROTE_MS = 100
+/** What makes one more pressing than another is time and what its agent does: the list is looked at again after this. */
+const LIST_MS = 30_000
 /** The devices say within ten seconds whether this Chief is the one that thinks. With no word from them it is. */
 const ALONE_MS = 30_000
 
@@ -39,10 +44,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     },
   })
   const notes = await openNotes({ book, log })
-  const delivery = openDelivery({ reader, decisions, devices, trace })
   let talk: Talk | undefined
+  /** What is sent and kept in a talk is part of it. */
+  const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk })
   let think: { think: Think; session: Session } | undefined
-  const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace })
+  const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace })
 
   /** Whether it thinks here: undefined until the devices have said. */
@@ -80,12 +87,25 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
 
   talk = openTalk({
     book, reader, decisions, notes, delivery, devices, session, log, trace, about: last,
+    still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(true),
+    isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
     reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
   })
-  const light = (): void => { void devices.light(decisions.open().length) }
-  const unfollow = decisions.follow(light)
-  light()
+  let shown: string | undefined
+  /** DECISIONS on the Pro, sent again when a row came, went or moved; and with why each stands there, for whoever watches. */
+  const show = (): void => {
+    const all = rowsOf(decisions.open(), reader, Date.now()), rows = all.map(({ why: _, ...row }) => row), now = JSON.stringify(rows)
+    if (now === shown) return
+    shown = now
+    void devices.list(rows)
+    try {
+      atomicWriteFile(join(folder, 'list.json'), JSON.stringify({ at: new Date().toISOString(), rows: all.map(({ id, topic, agent, why }) => ({ id, topic, agent, why })) } satisfies ChiefList), 'cache')
+    } catch (error) { log(`the list was not written for who watches (${errorKind(error)})`) }
+  }
+  const unfollow = decisions.follow(() => { show(); talk!.changed() })
+  const looking = setInterval(show, LIST_MS)
+  show()
 
   return {
     line(line) {
@@ -97,6 +117,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     async close() {
       thinks(false)
       unfollow()
+      clearInterval(looking)
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])
       clearTimeout(telling)

@@ -36,7 +36,6 @@ export interface Answered {
   /** The clip it was said in. */
   clip: number
   /** The microphone opened after it. */
-  listen: boolean
   tongue: Tongue
   /** What they had just been asked. */
   asked?: Decision
@@ -85,7 +84,7 @@ export function openSecond({ reader, notes, reason, say, log, now = Date.now, tr
   notes: Notes
   reason: Reason
   /** Says it, if the Pro takes it. [from]: the step it came of. */
-  say: (text: string, listen: boolean, from: string) => Promise<boolean>
+  say: (text: string, from: string) => Promise<boolean>
   log: Log
   now?: () => number
   trace?: Trace
@@ -170,7 +169,7 @@ export function openSecond({ reader, notes, reason, say, log, now = Date.now, tr
       return log(`second: found something in ${took} ms, and they had gone on`)
     }
     over(`Thought on: ${read.say}`, 'it changes or adds to the answer, and they are still there: said once', runs)
-    log(await say(read.say, answered.listen, step) ? `second: said, in ${took} ms` : `second: found something in ${took} ms, and the Pro did not take it`)
+    log(await say(read.say, step) ? `second: said, in ${took} ms` : `second: found something in ${took} ms, and the Pro did not take it`)
   }
 
   const drop = (): void => {

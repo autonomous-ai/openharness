@@ -8,7 +8,7 @@ import { FEELINGS } from './feeling.js'
 import { buildersWords, plain, wrongTongue, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
-export interface Told { who: string; ok: boolean; held?: boolean; reason?: string; name?: true }
+export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true }
 
 /** 16 s is the longest clip the Pro has room for: 14 of them at 15 letters a second, as check.ts counts what is spoken. */
 export const MOST_LETTERS = 14 * 15
@@ -147,11 +147,11 @@ const list = (names: string[], and: string): string => names.length < 2 ? names.
 const some = (names: string[], and: string, others: (n: number) => string): string =>
   names.length <= 3 ? list(names, and) : `${names.slice(0, 2).join(', ')} ${and} ${others(names.length - 2)}`
 
-/** A few ways to say that it went: the same word every time is dull. */
-const WENT = { en: ['Sent!', 'Done, they have it.', 'On its way.'], vi: ['Gửi rồi nhé!', 'Xong, bên đó nhận rồi.', 'Đã chuyển lời.'] }
+/** A few ways to say that an agent has it: the same word every time is dull. "On its way" is said of what nobody has yet. */
+const WENT = { en: ['Sent!', 'Done, they have it.', 'They have it now.'], vi: ['Gửi rồi nhé!', 'Xong, bên đó nhận rồi.', 'Bên đó có rồi nhé.'] }
 const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
-  en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `On its way to ${who}.`],
-  vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `Xong, ${who} nhận rồi.`, (who) => `Đã chuyển lời cho ${who}.`],
+  en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `It is with ${who} now.`],
+  vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `Xong, ${who} nhận rồi.`, (who) => `${who} có rồi nhé.`],
 }
 /** What became of what the person decided or ordered in this turn. "Sent" is said of what an agent took, and of nothing else.
  *  [way]: which way to say it, another each time. */
@@ -159,16 +159,17 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
   const names = (of: Told[]): string[] => [...new Set(of.map((one) => one.who))]
   const took = names(told.filter((one) => one.ok && !one.held))
   const held = names(told.filter((one) => one.ok && one.held))
-  const not = told.filter((one) => !one.ok)
+  const not = told.filter((one) => !one.ok && !one.unknown), lost = names(told.filter((one) => one.unknown))
   const failed = names(not)
   // Who took it goes without saying when it was their question that was just answered. An order may have gone to the wrong one.
-  const only = held.length === 0 && failed.length === 0 && !told.some((one) => one.name)
+  const only = held.length === 0 && failed.length === 0 && lost.length === 0 && !told.some((one) => one.name)
   const out: string[] = []
   if (tongue === 'vi') {
     const nhom = (all: string[]) => some(all, 'và', (n) => `${n} agent khác`)
     if (took.length) out.push(only ? (took.length === 1 ? WENT.vi[way % 3] : took.length === 2 ? 'Gửi cả hai rồi nhé!' : `Gửi cả ${took.length} rồi nhé!`) : WENT_TO.vi[way % 3](nhom(took)))
     if (held.length) out.push(`[reassuring] ${nhom(held)} đang bận, làm xong sẽ nhận được.`)
     if (failed.length) out.push(`[sorry] Chưa gửi được cho ${nhom(failed)}.`)
+    if (lost.length) out.push(`[concerned] Không rõ ${nhom(lost)} đã nhận chưa. Xem lại trước khi gửi nữa nhé.`)
     return out.join(' ')
   }
   const them = (all: string[]) => some(all, 'and', (n) => `${n} others`)
@@ -178,6 +179,7 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0): string {
     const why = failed.length === 1 ? sayable(not[0].reason ?? '', 120) : ''
     out.push(`[sorry] That did not reach ${them(failed)}.${why ? ` ${/[.!?]$/.test(why) ? why : `${why}.`}` : ''}`)
   }
+  if (lost.length) out.push(`[concerned] I cannot tell whether it reached ${them(lost)}. Look before you send it again.`)
   return out.join(' ')
 }
 
@@ -206,13 +208,6 @@ export function countSaid(n: number, b: Behind, tongue: Tongue): string {
   const count = n === 1 ? 'One decision waits' : `${n} decisions wait`
   return more ? `${count} so far. ${more}` : `${count} for you.`
 }
-/** The same right before the first of them, in few words: that one is up to twelve seconds long, and a clip sixteen. */
-export function firstSaid(n: number, b: Behind, tongue: Tongue): string {
-  const left = b.since ? (tongue === 'vi' ? `từ ${clock(b.since)} chưa xem được agent nào` : `none looked at since ${clock(b.since)}`) : b.agents ? (tongue === 'vi' ? `còn ${b.agents} agent chưa đọc` : `${b.agents} agents still unread`) : tongue === 'vi' ? 'đang đọc tiếp' : 'still reading'
-  if (tongue === 'vi') return isBehind(b) ? `Mới có ${n} việc, ${left}. Đầu tiên:` : n === 1 ? 'Có một việc.' : `Có ${n} việc. Đầu tiên:`
-  return isBehind(b) ? `${n === 1 ? 'One' : n} so far, ${left}. First:` : n === 1 ? 'One thing.' : `${n} things. First:`
-}
-
 /** An option without the yes or no it begins with, as it is said back. */
 export const bareOption = (option: string): string => option.replace(/^(?:yes|no|có|không)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
 /** One option said back, as a question that a yes answers. */
@@ -251,7 +246,8 @@ export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' }
   return last.how === 'has' ? `Yes, ${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `Not yet: ${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `No, it did not reach ${who}.`
 }
 
-const COUNTS = { en: ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'], vi: ['', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín', 'mười', 'mười một', 'mười hai'] }
+/** Up to twelve in words. */
+export const COUNTS = { en: ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'], vi: ['', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín', 'mười', 'mười một', 'mười hai'] }
 /** Which of a few they mean; with none to name, only that. */
 export function whichSaid(names: string[], tongue: Tongue): string {
   if (names.length < 2 || names.length > 3) return tongue === 'vi' ? 'Agent nào?' : 'Which one?'
@@ -306,6 +302,13 @@ export function glanceSaid({ name, state, at, words }: { name: string; state: Ch
   return told ? `${is} It last said: ${told}` : is
 }
 
+/** The ways to say goodbye: another each time. */
+export const BYES: Record<Tongue, string[]> = { en: ['[cheerful] Bye!', '[happy] Talk soon.', '[cheerful] Okay, bye!'], vi: ['[cheerful] Chào nhé!', '[happy] Hẹn gặp sau.', '[cheerful] Ừ, chào nhé!'] }
+/** What was finished while they were away, of what they had asked for themselves. */
+export function doneSaid(all: Array<{ who: string; asked: string }>, tongue: Tongue): string {
+  const some = all.slice(0, 2).map(({ who, asked }) => tongue === 'vi' ? `${who} xong việc: ${asked}.` : `${who} is done with this: ${asked}.`)
+  return some.join(' ')
+}
 /** What is said when there is no answer to give. */
 export const SAID = {
   nothing: { en: '[cheerful] Nothing needs you right now.', vi: '[cheerful] Hiện không có gì cần quyết.' },
@@ -317,9 +320,11 @@ export const SAID = {
   wait: { en: '[curious] Leave it for later?', vi: '[curious] Để sau nhé?' },
   moment: { en: '[calm] Give me a moment.', vi: '[calm] Chờ một chút nhé.' },
   underway: { en: '[calm] It is on its way.', vi: '[calm] Đang gửi rồi.' },
-  /** After what one agent does, and only then. */
-  calm: { en: '[reassuring] It needs nothing from you.', vi: '[reassuring] Không cần làm gì thêm.' },
-  unknown: { en: '[sorry] I do not know that agent yet.', vi: '[sorry] Chưa biết agent đó.' },
+  settled: { en: '[happy] That one is settled.', vi: '[happy] Việc đó xong rồi.' },
+  busy: { en: '[calm] Okay, later.', vi: '[calm] Ừ, để sau nhé.' },
+  tomorrow: { en: '[cheerful] Okay, tomorrow.', vi: '[cheerful] Ừ, để mai.' },
+  welcome: { en: '[happy] Anytime.', vi: '[happy] Có gì đâu.' },
+  worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
   unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },

@@ -116,7 +116,7 @@ export async function startChief(): Promise<void> {
   ])
   await runChief({
     folder: () => chiefFolder(), modelAccess, openReader, openBrain, openChief: client.openChief, keys: client.chiefKeys,
-    devices: { light: client.chiefLight, say: client.chiefSay, end: client.chiefEnd, volume: client.chiefVolume, send: client.chiefSend, take: client.chiefTake, wrote: client.chiefWrote },
+    devices: { list: client.chiefList, say: client.chiefSay, end: client.chiefEnd, volume: client.chiefVolume, send: client.chiefSend, take: client.chiefTake, wrote: client.chiefWrote },
   }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
   // All is closed: the devices process's pipe is the last thing that holds this one open.
   process.stdin.destroy()

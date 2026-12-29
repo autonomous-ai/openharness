@@ -1,0 +1,156 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BUSY_MS, isBusy, openingSaid, openOpening, wantsIt, type Around, type Begun, type Opening } from './opening.js'
+import type { Waits } from './waiting.js'
+
+const topics: Record<string, string> = { a: 'Camera prices', b: 'Lamp arm', c: 'Mac 2' }
+let open: string[], around: Around, begun: { asked: Set<string>; at: number; busyUntil: number; times: number }
+let urgent: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
+const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id], agent: id }))
+const start = (): Opening => opening = openOpening({
+  waits, isUrgent: (id) => urgent.has(id), around: () => around, begun: () => begun as Begun,
+  begin: async (ids, back) => {
+    if (!isTaken) return false
+    said.push({ ids, ...(back && { back }) })
+    begun = { ...begun, asked: new Set([...begun.asked, ...ids]), at: Date.now(), times: begun.times + 1 }
+    return true
+  },
+  held: (id, why) => { held.push(`${id}: ${why}`) },
+})
+const opens = (id: string): void => { open.push(id); opening.changed() }
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
+  open = []
+  around = { pro: true, quiet: false, locked: false, isTalking: false, endedAt: 0 }
+  begun = { asked: new Set(), at: 0, busyUntil: 0, times: 0 }
+  urgent = new Set()
+  said = []
+  held = []
+  isTaken = true
+  start()
+})
+afterEach(() => { opening.close(); vi.useRealTimers() })
+
+describe('Chief begins a talk', () => {
+  it('as a decision opens, once for all that open within twenty seconds, and never again for those', async () => {
+    opens('a')
+    await pass(15_000)
+    expect(said).toEqual([])
+    opens('b')
+    await pass(5_100)
+    expect(said).toEqual([{ ids: ['a', 'b'] }])
+    await pass(60 * 60_000)
+    opening.poke()
+    await pass(60 * 60_000)
+    expect(said).toHaveLength(1)
+  })
+
+  it('for none that was there as Chief started, and for none that was over before', async () => {
+    opening.close()
+    open = ['a']
+    start()
+    opening.changed()
+    opens('b')
+    await pass(10_000)
+    open = ['a']
+    opening.changed()
+    await pass(60_000)
+    expect(said).toEqual([])
+  })
+
+  it.each([
+    ['no Pro is there', { pro: false }], ['the Pro is set quiet', { quiet: true }], ['the computer is locked', { locked: true }], ['they are talking', { isTalking: true }],
+  ] as const)('not while %s, and once that is over', async (why, is) => {
+    around = { ...around, ...is }
+    opens('a')
+    await pass(20_100)
+    expect(said).toEqual([])
+    expect(held).toEqual([`a: ${why}`])
+    around = { pro: true, quiet: false, locked: false, isTalking: false, endedAt: 0 }
+    opening.poke()
+    // A moment, for it to be known that they came back.
+    await pass(1_900)
+    expect(said).toEqual([])
+    await pass(200)
+    expect(said).toEqual([{ ids: ['a'] }])
+  })
+
+  it('not within a minute of a talk, nor twice in ten minutes unless it is urgent, nor for an hour after "later"', async () => {
+    around.endedAt = Date.now()
+    opens('a')
+    await pass(59_000)
+    expect(said).toEqual([])
+    await pass(1_100)
+    expect(said).toHaveLength(1)
+    opens('b')
+    await pass(9 * 60_000)
+    expect(said).toHaveLength(1)
+    expect(held.at(-1)).toBe('b: Chief began a talk less than ten minutes ago')
+    await pass(60_000)
+    expect(said).toHaveLength(2)
+    urgent.add('c')
+    opens('c')
+    await pass(20_100)
+    expect(said).toHaveLength(3)
+    begun.busyUntil = Date.now() + BUSY_MS
+    topics.d = 'Launch mail'
+    urgent.add('d')
+    opens('d')
+    await pass(BUSY_MS - 1_000)
+    expect(said).toHaveLength(3)
+    await pass(2_000)
+    expect(said).toHaveLength(4)
+  })
+
+  it('has said nothing where the Pro did not take it, and tries again', async () => {
+    isTaken = false
+    opens('a')
+    await pass(20_100)
+    expect(held).toEqual(['a: the Pro did not take it'])
+    isTaken = true
+    await pass(60_100)
+    expect(said).toEqual([{ ids: ['a'] }])
+  })
+
+  it('as they come back to something new, at once, and not when nothing came up', async () => {
+    opening.back([], 0)
+    await pass(1_000)
+    expect(said).toEqual([])
+    around.pro = false
+    opens('a')
+    opens('b')
+    await pass(30_000)
+    around.pro = true
+    opening.back(['a', 'b'], 1)
+    await pass(10)
+    expect(said).toEqual([{ ids: ['a', 'b'], back: { finished: 1 } }])
+    begun.at = 0
+    opening.back(['a'], 2)
+    await pass(10)
+    expect(said[1]).toEqual({ ids: [], back: { finished: 2 } })
+  })
+})
+
+describe('the words it begins with', () => {
+  const [one, two, three] = [1, 2, 3].map((n) => ['a', 'b', 'c'].slice(0, n).map((id) => ({ id, topic: topics[id], agent: id })))
+  it('are warm and short, name what it is about, and are never the same twice in a row', () => {
+    expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe("Hey, got a minute? It's about the camera prices.")
+    expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Got a minute? Three things, the camera prices first.')
+    expect(openingSaid(two, { times: 0, isBack: true, tongue: 'en' })).toBe('Welcome back. Two things came up. Got a minute?')
+    expect(openingSaid([], { times: 0, finished: 2, isBack: true, tongue: 'en' })).toBe('Welcome back. Two things you asked for are done. Want to hear?')
+    expect(openingSaid(one, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về Camera prices.')
+    for (const tongue of ['en', 'vi'] as const) for (const all of [one, three]) for (const isBack of [false, true]) for (let times = 0; times < 6; times++) {
+      const said = openingSaid(all, { times, isBack, tongue })
+      expect(said.length, said).toBeLessThanOrEqual(80)
+      expect(said).not.toBe(openingSaid(all, { times: times + 1, isBack, tongue }))
+      expect(said).toMatch(/\?/)
+    }
+  })
+
+  it('are answered with yes, what is it, or later', () => {
+    for (const words of ['yes', 'sure', 'yeah what is it', "what's up", 'go on', 'tell me', 'Mhmm', 'about what?', 'ừ nói đi', 'gì vậy', 'có', 'nghe nè']) { expect(wantsIt(words), words).toBe(true); expect(isBusy(words), words).toBe(false) }
+    for (const words of ['later', 'not now', "I'm busy", 'no', "I'm in a meeting", 'give me ten minutes', 'để sau nhé', 'đang bận', 'lát nữa']) { expect(isBusy(words), words).toBe(true); expect(wantsIt(words), words).toBe(false) }
+    for (const words of ['how is Site', 'tell Docs to wait', 'hmm']) { expect(wantsIt(words), words).toBe(false); expect(isBusy(words), words).toBe(false) }
+  })
+})

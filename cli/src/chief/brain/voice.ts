@@ -19,12 +19,13 @@ export interface Clip {
 }
 export interface Piece {
   text: string
-  listen: boolean
   /** The voice note this answers. */
   answers?: string
   from: string[]
   decision?: string
   code?: string[]
+  /** The talk is over with it. After anything else they are listened to. */
+  ends?: true
   /** The clip goes on after this. */
   more?: boolean
 }
@@ -43,8 +44,8 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
   const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean>; end: () => void; feeling?: Feeling; /** [clip]'s text as the voice gets it. */ felt: string }>()
 
   return {
-    say({ text, listen, answers, from, decision, code = [], more }, on) {
-      const lines = [...code, ...(listen ? ['the microphone opens after it'] : [])]
+    say({ text, answers, from, decision, code = [], ends, more }, on) {
+      const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
       let one = on && going.get(on.id)
       if (on && !one) return { clip: on, taken: Promise.resolve(false) }
       const felt = feelings.aloud(text, one?.feeling)
@@ -65,7 +66,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       const { clip } = one, its = one
       const give = async (): Promise<boolean> => {
         if (clip.isOver) return false
-        const took = await devices.say({ id: clip.id, text: felt.text, listen, ...(its.answers !== undefined && { answers: its.answers }), ...(more && { more }) })
+        const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }) })
         if (took) return true
         clip.isOver = true
         its.end()

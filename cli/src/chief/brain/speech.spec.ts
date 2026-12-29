@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { behindSaid, countSaid, firstSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, withoutClaims, type Behind, takesYes } from './speech.js'
+import { behindSaid, countSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, withoutClaims, type Behind, takesYes } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the music?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhạc đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -71,10 +71,6 @@ describe('"nothing needs you"', () => {
   it('is no more said of the rest when some wait', () => {
     expect(countSaid(2, some[0], 'en')).toBe('2 decisions wait so far. I am still reading 30 of your agents.')
     expect(countSaid(1, all, 'en')).toBe('One decision waits for you.')
-    expect(firstSaid(2, some[0], 'en')).toBe('2 so far, 30 agents still unread. First:')
-    expect(firstSaid(2, some[3], 'vi')).toBe('Mới có 2 việc, từ 10:05 chưa xem được agent nào. Đầu tiên:')
-    // The longest of them, and the longest decision, are one clip.
-    for (const left of some) for (const tongue of ['en', 'vi'] as const) expect(firstSaid(49, left, tongue).length + 1 + 180).toBeLessThanOrEqual(16 * 15)
   })
 })
 

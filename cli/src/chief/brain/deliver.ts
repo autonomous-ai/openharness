@@ -15,6 +15,8 @@ export interface Sent {
   agent: string
   ok: boolean
   held?: boolean
+  /** Nobody knows whether it arrived. */
+  unknown?: true
   reason?: string
   /** The person did not name this agent's question as they were asked it: they are told who got their words. */
   name?: true
@@ -107,8 +109,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     // Listen will read these words as the person's own; they are, but not typed.
     decisions.sending(agent, text)
     const machine = reader.agent(agent)?.machine
-    const answer = await devices.send({ agentId: agent, text, ...(machine && { machine }) }).catch(() => ({ ok: false, reason: undefined, held: undefined }))
-    const sent: Sent = { agent, ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(!answer.ok && answer.reason && { reason: answer.reason }), ...(name && { name }) }
+    const answer = await devices.send({ agentId: agent, text, ...(machine && { machine }), ...(decision && { decision }) }).catch(() => ({ ok: false, reason: undefined, held: undefined, unknown: undefined }))
+    const sent: Sent = { agent, ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(!answer.ok && answer.reason && { reason: answer.reason }), ...(name && { name }) }
     turn.sent.push(sent)
     trace({
       id: step, ms: Date.now() - since, title: sent.held ? `${who} is busy, and gets it when its turn ends` : sent.ok ? `${who} took it` : `${who} did not take it`,

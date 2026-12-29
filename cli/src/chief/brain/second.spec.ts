@@ -25,7 +25,7 @@ describe('what was found', () => {
 })
 
 describe('what it reads', () => {
-  const answered = (more: Partial<Answered> = {}): Answered => ({ heard: 'why is the shop stuck', answer: 'Its key is missing.', clip: 1, listen: false, tongue: 'en', view: false, step: '', ...more })
+  const answered = (more: Partial<Answered> = {}): Answered => ({ heard: 'why is the shop stuck', answer: 'Its key is missing.', clip: 1, tongue: 'en', view: false, step: '', ...more })
   const asked = async (reader: FakeReader, one: Answered): Promise<string> => {
     let text = ''
     const notes = await openNotes({ book: new Book(folder()), log: () => {} })
@@ -66,7 +66,7 @@ it('gives up after its time, and says in the log why there was none', async () =
     let stop: AbortSignal | undefined
     let fail: (error: Error) => void = () => {}
     const second = openSecond({ reader, notes: await openNotes({ book: new Book(folder()), log: () => {} }), say: async () => true, log: (line) => { logged.push(line) }, reason: ({ signal }) => { stop = signal; return new Promise((_, failed) => { fail = failed }) } })
-    const one: Answered = { heard: 'why', answer: 'x', clip: 1, listen: false, tongue: 'en', view: false, step: '' }
+    const one: Answered = { heard: 'why', answer: 'x', clip: 1, tongue: 'en', view: false, step: '' }
     second.after(one)
     while (!stop) await Promise.resolve()
     vi.advanceTimersByTime(SECOND_MS)

@@ -2,7 +2,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, Devices, Reader } from '../../types.js'
+import type { ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Reader } from '../../types.js'
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
 export const folder = (letters = 'aaaaaaaa'): string => {
@@ -80,18 +80,21 @@ export class FakeReader implements Reader {
 }
 
 export class FakeDevices implements Devices {
-  readonly lights: number[] = []
+  /** DECISIONS each time it was sent, and how many rows it had. */
+  readonly rows: ChiefRow[][] = []
+  get lights(): number[] { return this.rows.map((rows) => rows.length) }
   readonly clips: ChiefClip[] = []
   readonly sends: Array<{ agentId: string; text: string }> = []
+  /** How often nothing was said to what was heard. */
   ends = 0
-  /** Ends that said nothing was made of what was heard. */
+  /** And how often of those they were not listened to for longer: noise, or words for somebody else. */
   missed = 0
   /** What the agent does with words: takes them, unless a spec says otherwise. */
-  taking: (to: { agentId: string; text: string }) => Promise<{ ok: boolean; held?: boolean; reason?: string }> = async () => ({ ok: true })
+  taking: (to: { agentId: string; text: string }) => Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> = async () => ({ ok: true })
   private waiting: Array<() => void> = []
   private seen = 0
 
-  async light(waiting: number): Promise<void> { this.lights.push(waiting); this.wake() }
+  async list(rows: ChiefRow[]): Promise<void> { this.rows.push(rows); this.wake() }
   level: number | undefined = 8
   /** How loud each clip was. */
   readonly loud: Array<number | undefined> = []
@@ -121,12 +124,12 @@ export class FakeDevices implements Devices {
     this.wake()
     return true
   }
-  async end(missed = false): Promise<void> { this.ends++; if (missed) this.missed++; this.wake() }
+  async end(renews?: true): Promise<void> { this.ends++; if (!renews) this.missed++; this.wake() }
   /** Those they answered at another computer. */
   readonly elsewhere = new Set<string>()
   async take(id: string): Promise<boolean> { return !this.elsewhere.has(id) }
   wrote(): void { /* no other computer */ }
-  async send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }> {
+  async send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; unknown?: true; reason?: string }> {
     this.sends.push({ agentId: to.agentId, text: to.text })
     this.wake()
     return this.taking(to)

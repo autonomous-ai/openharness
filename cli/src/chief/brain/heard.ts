@@ -390,6 +390,12 @@ const PICTURE = new RegExp([
   '(?:is there )?(?:anything|something) new', 'any (?:news|updates?)', '(?:catch|bring) me up(?: to (?:speed|date))?', '(?:give me )?(?:a |an |the )?(?:quick )?(?:status|update|overview|summary|rundown)(?: report)?', 'update me', 'fill me in', 'what did i miss', 'what happened(?: while i was (?:away|gone|out|asleep)| last night| overnight| today)?', 'what have i missed',
   '(?:có )?gì mới(?: không)?(?: rồi)?', 'có chuyện gì(?: không| vậy)?', 'tình hình(?: sao| thế nào| ra sao)?(?: rồi)?', 'mọi (?:thứ|việc|chuyện) (?:sao|thế nào|ra sao|tới đâu|đến đâu)(?: rồi)?', 'sao rồi', 'thế nào rồi', 'đang có gì', 'có gì hot', 'báo cáo(?: nhanh)?', 'tóm tắt(?: nhanh)?', 'cập nhật(?: đi)?',
 ].map((one) => `(?:${one})`).join('|'), 'u')
+const BYE = whole('(?:(?:ok|okay|alright|all right|great|good|cool|perfect|well|thanks|thank you|yeah|yes|no|nope|ừ|rồi|cảm ơn|được rồi) )*(?:that s (?:all|it)(?: (?:for now|then|thanks|for today))?|that will be all|that ll be all|we re done|i m done|(?:good ?)?bye(?: bye)?|goodbye|see you(?: later| soon)?|talk (?:to you )?(?:later|soon)|have a good (?:one|day|night)|good night|cheers|thanks bye|thế thôi|vậy thôi|thế là xong|xong rồi|hết rồi|tạm biệt|chào nhé|bye nhé|hẹn gặp lại)(?: (?:chief|thanks|thank you|bye|then|nhé|nha|cảm ơn|đó))*')
+/** They end the talk. */
+export const saysBye = (text: string): boolean => BYE.test(plain(text))
+const THANKS = whole('(?:(?:ok|okay|great|cool|perfect|good|nice) )*(?:thanks|thank you|many thanks|thanks a lot|thank you (?:so|very) much|cảm ơn|cám ơn)(?: (?:chief|a lot|so much|very much|nhiều|nhé|nha))*')
+/** They thank, and say nothing else. */
+export const saysThanks = (text: string): boolean => THANKS.test(plain(text))
 /** They ask for the whole picture, not for one agent: the answer is what is new since they last talked. */
 export function asksPicture(text: string): boolean {
   const said = meant(text).join(' ')
@@ -452,11 +458,12 @@ const STUCK = /\b(?:stuck|blocked|waiting|waits|failing|failed|in trouble|having
 export const asksStuck = (text: string): boolean => isQuestion(text) && STUCK.test(text.normalize('NFC')) && /\b(?:who|anyone|anybody|any|which|what|everyone)\b|(?:^|\s)(?:ai|agent nào|cái nào|có ai|đứa nào|con nào)(?:\s|$)/iu.test(text.normalize('NFC'))
 
 /** Said to Chief alone, and answered with no model: the whole of what they said is one of these. */
-export type Short = 'next' | 'needs' | 'later' | 'again' | 'nothing'
+export type Short = 'skip' | 'next' | 'needs' | 'later' | 'again' | 'nothing'
 const SHORT: Record<Short, RegExp> = {
   next: whole('next|next one|next please|(?:and |so )?what(?: s| is) next|the next one|go on|keep going|continue|what else|anything else|tiếp|tiếp đi|tiếp theo|tiếp tục|cái tiếp|cái tiếp theo|cái khác|còn gì nữa|còn gì nữa không|gì nữa'),
-  needs: whole('(?:so )?what needs me|what do you need(?: from me)?|what(?: s| is) waiting(?: for me)?|what(?: s| is) (?:there )?for me|(?:is there )?anything (?:for me|that needs me|need me|needs me|waiting for me|to decide)|(?:do you|does anyone|does anybody) need me|who needs me|what do i (?:need|have) to (?:decide|do)|what should i decide|any decisions|any decisions for me|what are the decisions|có gì cần (?:(?:tôi|mình|anh|em|chị) )?(?:quyết|quyết định|duyệt)(?: không)?|có gì cần không|cần (?:quyết|duyệt) gì(?: không)?|có việc gì cần (?:quyết|duyệt|làm)(?: không)?|ai cần (?:tôi|mình|anh|em|chị)|đang chờ gì'),
-  later: whole('later|not now|maybe later|ask me later|remind me later|skip|skip it|skip this|skip that|do it later|let s do it later|để sau|để sau đi|để sau nhé|lát nữa|lát nữa đi|chút nữa|khi khác|bỏ qua|hỏi sau|hỏi lại sau'),
+  needs: whole('(?:so )?what needs me|what(?: s| is) (?:on )?(?:the|my) list|what do i have|what have you got(?: for me)?|how many (?:are )?(?:waiting|wait)(?: for me)?|(?:is there )?anything (?:the |my )?(?:team|agents) needs? (?:me for|from me)|đang có gì chờ|có mấy việc|what do you need(?: from me)?|what(?: s| is) waiting(?: for me)?|what(?: s| is) (?:there )?for me|(?:is there )?anything (?:for me|that needs me|need me|needs me|waiting for me|to decide)|(?:do you|does anyone|does anybody) need me|who needs me|what do i (?:need|have) to (?:decide|do)|what should i decide|any decisions|any decisions for me|what are the decisions|có gì cần (?:(?:tôi|mình|anh|em|chị) )?(?:quyết|quyết định|duyệt)(?: không)?|có gì cần không|cần (?:quyết|duyệt) gì(?: không)?|có việc gì cần (?:quyết|duyệt|làm)(?: không)?|ai cần (?:tôi|mình|anh|em|chị)|đang chờ gì'),
+  later: whole('later|not now|maybe later|ask me later|remind me later|do it later|let s do it later|để sau|để sau đi|để sau nhé|lát nữa|lát nữa đi|chút nữa|khi khác|hỏi sau|hỏi lại sau'),
+  skip: whole('skip|skip (?:it|this|that|this one|that one)|not this one|not that one|pass|bỏ qua|bỏ qua cái (?:này|đó)|cái này thôi khỏi'),
   again: whole('again|repeat|repeat that|repeat it|say that again|say it again|come again|what was that|what did you say|sorry what|pardon|nói lại|nói lại đi|nhắc lại|nhắc lại đi|gì cơ|hả|nói lại xem'),
   nothing: whole('never mind|nevermind|nothing|forget it|forget that|cancel|cancel that|thôi|thôi khỏi|không có gì|khỏi|bỏ đi'),
 }

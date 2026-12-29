@@ -95,7 +95,7 @@ describe('what another computer wrote', () => {
     const message = reader.write(site, 'agent', 'Open it?')
     const decision = { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'ship', agent: site.id, machine: 'm1', message: 7, saw: sawOf(message), question: 'Open it?', options: ['Yes', 'No'], facts: [], spoken: 'Open it now?', pick: 0, why: 'x', by: 'm' }
     await there((book) => { book.write('decisions', decision) })
-    brain.line({ touch: 'next', light: 0 })
+    brain.line({ touch: 'next', decision: 'd1-bbb' })
     expect((await devices.says()).text).toBe('Open it now?')
     brain.line({ taken: 'd1-bbb' })
     expect(devices.lights.at(-1)).toBe(0)

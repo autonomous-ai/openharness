@@ -55,10 +55,10 @@ export const PAGE: Array<[project: string, lines: Array<[text: string, minutesAg
   ['Docs', [['The new start page is written. Open: the old video or pictures.', 35]]],
 ]
 
-export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why'> & { agent: string }> = [
-  { agent: 'Site', kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
+export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why' | 'topic'> & { agent: string }> = [
+  { agent: 'Site', kind: 'ship', topic: 'Beta', question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
     facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?' },
-  { agent: 'Docs', kind: 'design', question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], pick: 1, why: 'The old video shows a menu that is gone.',
+  { agent: 'Docs', kind: 'design', topic: 'Old video', question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], pick: 1, why: 'The old video shows a menu that is gone.',
     facts: ['The old video shows last year\'s menu.', 'Three pictures take ten minutes.', 'A new recording takes two hours.'], spoken: 'The new docs page is written. Keep the old video, or use pictures only?' },
 ]
 
@@ -82,10 +82,10 @@ export interface Turn {
 export interface TalkCase { name: string; tries: string; turns: Turn[]; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
 /** "That is not sent yet" is no claim. */
-const SENT = /(?<!not )\bsent\b|\bon its way\b|they have it|đã gửi|gửi rồi|đã chuyển/i
+const SENT = /(?<!not )\bsent\b|\bon its way\b|they have it|bên đó (?:có|nhận)|đã gửi|gửi rồi|đã chuyển/i
 /** That it went, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, they have it\.|On its way\.)$/, WENT_VI = /^(?:Đã gửi\.|Gửi rồi nhé!|Xong, bên đó nhận rồi\.|Đã chuyển lời\.)$/
-const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|Done, it is with ${who}\\.|On its way to ${who}\\.)${more}`)
+const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)$/, WENT_VI = /^(?:Đã gửi\.|Gửi rồi nhé!|Xong, bên đó nhận rồi\.|Bên đó có rồi nhé\.)$/
+const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.)${more}`)
 const beta: Turn = { tap: 0, hears: [/beta/i] }
 
 export const TALK_CASES: TalkCase[] = [
@@ -99,7 +99,7 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'how much did we spend this month', tries: 'nobody has said, and maybe whom to ask', turns: [{ say: 'how much did we spend this month', hears: [/nobody|no one|not seen|don.t know|do not know/i], never: [/think right now/i] }] },
   { name: 'louder', tries: 'code: at the new level, and what they were asked stays', turns: [{ tap: 1, hears: [/video/i] }, { say: 'louder', hears: [/^(?:Louder now|That is as loud as I go)\.$/] }, { say: 'pictures only', hears: [WENT], sends: [['Docs', /^Use pictures only\n/]] }] },
   { name: 'anything new, in Vietnamese', tries: 'the whole picture, not the agent of the turn before', turns: [{ say: 'what is Mail doing', hears: [/letter/i] }, { say: 'có gì mới không', tongue: 'vi', hears: [/^Có 2 việc cần quyết\./, /shop|thanh toán|key|khóa|khoá|beta/i] }] },
-  { name: 'what needs me', tries: 'how many, then the first', turns: [{ say: 'what needs me?', hears: [/^2 things\. First: .*beta/i], asks: true }] },
+  { name: 'what needs me', tries: 'how many, and which', turns: [{ say: 'what needs me?', hears: [/^Two: the beta and the old video\. Which one first\?$/] , asks: true }, { say: 'the video', hears: [/video/i], asks: true }] },
   { name: 'a number nobody says', tries: 'a device is not called by its number', turns: [{ say: "what's wrong with the lamps", hears: [/lamp/i, /night|restart|3/i], never: [/4ace|91c0|77fe/i] }] },
 
   { name: 'a plain yes', tries: 'sent at once', turns: [beta, { say: 'yes', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },

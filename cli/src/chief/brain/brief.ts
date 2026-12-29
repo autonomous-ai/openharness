@@ -7,7 +7,7 @@ import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import type { Decisions } from './decisions.js'
 import type { Turn } from './deliver.js'
-import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, leavesIt, wantsMore, type Tongue } from './heard.js'
+import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, leavesIt, wantsMore, type Put, type Tongue } from './heard.js'
 import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -33,7 +33,44 @@ const NEWS = 8
 export const EVERYDAY = 'Everyday words: nothing of tests, branches, commits, parts of the code, or who is doing which.'
 
 /** [sent]: what the delivery to each agent answered. [view]: they had heard what Chief would do. */
-export interface Exchange { t: string; heard: string; said: string; table?: string; sent?: Array<{ agent: string; ok: boolean; held?: boolean }>; ms?: number; view?: true; /** The agent they touched, by name, when that was their question. */ tap?: string }
+export interface Exchange {
+  t: string
+  heard: string
+  said: string
+  table?: string
+  sent?: Array<{ agent: string; ok: boolean; held?: boolean }>
+  ms?: number
+  view?: true
+  /** What their next words are to, on whichever computer they say them. */
+  stands?: Stands
+  /** Chief began the talk with it, for these decisions: never again for them. */
+  began?: string[]
+  /** They said later to that: Chief begins none for an hour. */
+  busy?: true
+}
+/** What their next words are to, after something Chief said. */
+export interface Stands {
+  /** The option of the decision on the table that Chief put forward. */
+  put?: Put
+  /** The decision its question is about. */
+  asks?: string
+  /** The agent it offers to ask, and the question of theirs that nobody had answered. */
+  offer?: { agent: string; words: string }
+  /** It asked the decision's options back. */
+  isBack?: boolean
+  /** The decision it offered to put off. */
+  later?: string
+  /** An order for many, that goes with their yes. */
+  crowd?: { agents: string[]; message: string; words: string }
+  /** It asked for a minute, for these. */
+  opens?: string[]
+  /** It named what waits, these first, and asked which. */
+  picks?: string[]
+  /** These are put off until then with their yes. */
+  rest?: { ids: string[]; until: number; isTomorrow?: true }
+  /** What they picked and has not come yet. */
+  queue?: string[]
+}
 /** The agents that took their words. */
 export const took = (one: Exchange): string[] => [...new Set(one.sent?.filter((to) => to.ok).map((to) => to.agent))]
 
@@ -190,7 +227,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent, names.get(agent.id)!)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
         ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
-      if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : one.tap ? `They touched ${one.tap}. ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
+      if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
 
       if (isBehind(behind)) {
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`

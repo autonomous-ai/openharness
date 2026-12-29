@@ -117,7 +117,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   let thought: (clip: ChiefClip) => void = () => {}
   let said: ChiefClip | undefined
   const devices: Devices = {
-    light: async () => {},
+    list: async () => {},
     say: async (piece) => {
       // An answer comes a sentence at a time: it is heard whole here.
       const words = piece.text.replace(/\[[^\]]*\]\s*/g, '')
@@ -129,7 +129,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       return true
     },
     volume: async (level = 8) => level,
-    end: async (missed) => heard(missed ? 'missed' : 'ended'),
+    end: async (renews) => heard(renews ? 'ended' : 'missed'),
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
     take: async () => true, wrote: () => {},
   }
@@ -151,7 +151,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       const said = await new Promise<ChiefClip | 'missed' | 'ended' | undefined>((done) => {
         const late = setTimeout(() => done(undefined), TURN_MS)
         heard = (what) => { clearTimeout(late); done(what) }
-        talk!.line(turn.tap !== undefined ? { touch: 'next', light: turn.tap } : { heard: { id: `v${index}`, text: turn.say! } })
+        talk!.line(turn.tap !== undefined ? { touch: 'next', decision: decisions.open()[turn.tap]?.id ?? 'none' } : { heard: { id: `v${index}`, text: turn.say! } })
       })
       const ms = Date.now() - since
       const added = turn.adds ? await more : undefined
