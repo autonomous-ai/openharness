@@ -11,7 +11,7 @@ import type { Answer } from './look.js'
 import { tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { namesTwoWays, needsWays, questionOf, reasonOf, stiff, toneOf } from './sound.js'
 import { findAgent, handles } from './names.js'
-import { waitsOnlySaid } from './speech.js'
+import { isUntold, waitsOnlySaid } from './speech.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
 
 /** The same choice in other words. */
@@ -214,7 +214,8 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
         const { asks } = seen
         const { yes: _, no: __, ...bare } = checked.decision
         const { unlike } = seen, other = unlike?.words && areIts(unlike.words, bare.options) ? unlike.words : undefined
-        const first = unlike?.first && !other && !unspeakable(`${unlike.first} ${bare.spoken}`) ? unlike.first : undefined
+        // Of one that they only hear to be waiting that says nothing.
+        const first = unlike?.first && !other && !isUntold(bare) && !unspeakable(`${unlike.first} ${bare.spoken}`) ? unlike.first : undefined
         const said = other && { spoken: other.spoken, topic: other.topic, ...(other.yes !== undefined && { yes: other.yes }), ...(other.no !== undefined && { no: other.no }) }
         const opened = decisions.add(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) }
           : other ? { ...bare, ...said, facts: [...(other.fact ? [other.fact] : []), ...bare.facts].slice(0, 8) }

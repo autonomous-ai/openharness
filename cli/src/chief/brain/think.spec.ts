@@ -683,6 +683,11 @@ describe('what two of three looks would bring', () => {
     for (const [what, said] of [['cannot be read', () => 'I am not sure.'], ['does not come', () => Promise.reject(new Error('gone'))]] as const) it(`and code says what it knows where the model's answer ${what}`, async () => {
       expect((await settled(said)).made[1]).toMatchObject({ spoken: 'This came after the one you settled. The key was refused all afternoon. Get another one?', topic: 'Shop key again', yes: 0, no: 1 })
     })
+    it('says nothing of the settled one where they only hear that something waits', async () => {
+      // No look has words for it that hold: the number is in no message.
+      const made: Answer = { ...second, question: 'Give the shop 7 more keys?', spoken: 'The shop wants 7 more keys. Give them?' }
+      expect((await settled(() => 'I am not sure.', { looks: [made, made, made] })).made[1]!.spoken).toBe('shop waits for a decision only you can make. Do you want to hear it?')
+    })
     it('opens without it where it takes too long, and says it once it is there', async () => {
       const late = () => new Promise<string>((done) => setTimeout(() => done(JSON.stringify(NEW)), 60))
       const it = await settled(late, { checkWaitMs: 5 })
