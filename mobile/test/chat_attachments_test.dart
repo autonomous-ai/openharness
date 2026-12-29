@@ -33,6 +33,12 @@ class _Recording extends TerminalSession {
   }
 
   @override
+  Future<bool> appPaste(String text) async {
+    puts.add('appPaste:$text');
+    return true;
+  }
+
+  @override
   Future<UploadEnd> pasteImage(Uint8List pngBytes, {bool app = false}) async {
     puts.add('picture${app ? ':app' : ''}');
     return UploadEnd.pasted;
@@ -80,7 +86,7 @@ void main() {
       }
 
       expect(reports, isEmpty);
-      expect(session.puts, ['file:notes.txt:app', 'picture:app']);
+      expect(session.puts, ['file:notes.txt:app', 'appPaste: ', 'picture:app']);
     },
   );
 }
