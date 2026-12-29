@@ -66,6 +66,7 @@ const DID = [
 /** Said on its own after an order or an answer: that it is done, when an agent was only told. */
 const ACTED = [
   claim('(?:all set|approved|confirmed|noted|copy that|scheduled|cancell?ed|started|stopped|paused|opened|closed|published|deployed|merged|deleted|launched|updated|fixed)\\b'),
+  /^\p{Lu}[\p{L}\p{N} '’-]{0,40}? (?:is|are) (?:now |already )?(?:on it|at it|doing (?:it|that)|(?:starting|opening|stopping|closing|publishing|deploying|merging|deleting|sending|running) (?:it|that|them))\b/u,
   claim('(?:now )?\\p{L}+ing (?:it|that|this|them|those|both|everything)\\b(?! (?:is|was|would|could|means|needs)\\b)'),
   claim(`(?:it|that|this|(?:the|your) \\p{L}+)(?:['’]s| is| are)(?: now| all)* (?:approved|confirmed|scheduled|cancell?ed|started|stopped|paused|opened|published|deployed|merged|deleted|launched)\\b`),
   claim(`${ME}(?:đã|vừa|đang|sẽ) (?:duyệt|dừng|mở|đóng|xoá|xóa|huỷ|hủy|đăng|bật|tắt|hoãn|dời|lưu|ghi nhận|triển khai|xử lý|làm|cho)\\b`), claim('(?:mở|dừng|đóng|xoá|xóa|đăng|làm|duyệt|hoãn)(?: \\p{L}+){0,2} (?:luôn|ngay|liền)\\b'),

@@ -7,7 +7,7 @@ describe('what an agent took is said by code alone', () => {
   const unlessSent = ['Sent.', 'Sent to Site.', "I've told Site to wait.", 'I told Site.', 'Okay, I have passed that on to Docs.', "It's on its way.", 'Done.', 'Done!', 'All done.', 'Your answer has been sent.', 'That is sent.',
     'Site has been told.', 'Site now has your answer.', 'I just forwarded it.', 'Recorded.', 'Your answer went to Site.', 'Site has your answer.', 'I gave Site the go-ahead.', 'Docs knows your decision.',
     'Đã gửi.', 'Em đã gửi cho Site rồi.', 'Gửi rồi.', 'Xong.', 'Được rồi, đã báo Site.']
-  const acting = ['Okay, opening it now.', 'Approved.', 'All set.', 'Ok, mở luôn tối nay.', 'Đã duyệt.', 'Đã dừng việc dọn dẹp đến mai.', 'The cleaning is stopped until tomorrow.', 'Opening it tonight.'.replace('it tonight', 'it now')]
+  const acting = ['Okay, opening it now.', 'Approved.', 'All set.', 'Ok, mở luôn tối nay.', 'Đã duyệt.', 'Đã dừng việc dọn dẹp đến mai.', 'The cleaning is stopped until tomorrow.', 'Opening it now.', 'Site is on it.', 'Docs is starting it now.']
   const clean = { text: 'The site is live.', claimed: true }
 
   it.each([...always, ...unlessSent])('takes out "%s"', (claim) => {

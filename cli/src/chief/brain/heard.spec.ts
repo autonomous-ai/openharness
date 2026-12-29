@@ -32,7 +32,7 @@ describe('a choice', () => {
   })
   it('is a plain yes or no only where one option begins so', () => {
     const open = { options: ['Yes, open it', 'No, keep it closed'], spoken: beta.spoken }
-    for (const words of ['Yes.', 'yeah go ahead', 'uh huh', 'okay do it', 'ừ', 'được', 'Có, làm đi']) expect(choiceOf(open, words), words).toBe(0)
+    for (const words of ['Yes.', 'Yeah let us do that one then.', "let's do it", 'yeah go ahead', 'uh huh', 'okay do it', 'ừ', 'được', 'Có, làm đi']) expect(choiceOf(open, words), words).toBe(0)
     for (const words of ['No.', 'nope', "don't", 'chưa', 'không']) expect(choiceOf(open, words), words).toBe(1)
     for (const words of ['yes but not Europe', 'is it ready', 'yes?', 'no idea', 'okay so what is it', 'maybe']) expect(choiceOf(open, words), words).toBeUndefined()
     expect(choiceOf({ options: ['Blue', 'White'], spoken: 'Blue or white?' }, 'yes')).toBeUndefined()

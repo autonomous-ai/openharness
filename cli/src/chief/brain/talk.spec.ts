@@ -148,6 +148,12 @@ describe('a decision', () => {
       mind = () => claim
       expect((await say('yes for the US first')).text, claim).toBe('That is not sent yet. Say it once more?')
     }
+    // Nor when their words are no answer that code knows: with a decision before them, a claim is still one.
+    for (const claim of ['Okay, opening it now.', 'All set.', 'Site is on it.', 'Ok, mở luôn tối nay.']) {
+      await tap()
+      mind = () => claim
+      expect((await say('the night one sounds about ready I guess')).text, claim).toBe('That is not sent yet. Say it once more?')
+    }
     expect(devices.sends).toEqual([])
   })
 
@@ -581,6 +587,42 @@ describe('the one they mean', () => {
     expect((await say('tell the disk agent to go on')).text).toBe('Free up disk space, or Disk check?')
     expect(asked[2]).toMatch(/"disk" could be (?:Free up disk space or Disk check|Disk check or Free up disk space): ask which, with both names\./)
     expect(asked).toHaveLength(3)
+  })
+})
+
+describe('an order Chief asked back about', () => {
+  it('is whole with their answer, and is forgotten when they say something else', async () => {
+    mind = () => 'Which one, Site or Docs?'
+    await say('tell them to stop the cleaning')
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Stop the cleaning.', words: 'stop the cleaning' }); return '-' }
+    expect((await say('the docs one')).text).toBe('Sent to Docs.')
+    expect(asked[1]).toContain('You asked them back about this order of theirs: "tell them to stop the cleaning". What they say now answers that.')
+    expect(devices.sends[0].text).toBe('Stop the cleaning.\n\nWhat I said aloud to Chief: "tell them to stop the cleaning … the docs one"')
+    // Sent, it is over: the next words are no part of it.
+    mind = () => 'Fine.'
+    await say('and Site is fine I guess')
+    expect(asked[2]).not.toContain('You asked them back')
+    mind = () => 'Which one, Site or Docs?'
+    await say('tell them to stop')
+    mind = () => 'Docs is idle.'
+    await say("what's Docs doing")
+    expect(asked[4]).not.toContain('You asked them back')
+  })
+
+  it('needs the model to do it: with no tool called, nothing but a question is said', async () => {
+    mind = () => 'Which one, Site or Docs?'
+    await say('tell them to stop')
+    mind = () => 'Okay, Docs is stopped.'
+    expect((await say('Docs')).text).toBe('That is not sent yet. Say it once more?')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('takes "the first one" after it named the options', async () => {
+    const merge = open(site, 'Hold the four, or merge all?', { options: ['Hold the four', 'Merge all of them'], spoken: 'Four of them clash. What shall we do?' })
+    await tap()
+    expect((await say('okay do that')).text).toBe('Which one: Hold the four, or Merge all of them?')
+    expect((await say('the first one')).text).toBe('Sent.')
+    expect(decisions.get(merge.id)).toMatchObject({ call: 0 })
   })
 })
 

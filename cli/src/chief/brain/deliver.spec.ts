@@ -106,6 +106,29 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(devices.sends.map((one) => one.agentId)).toEqual([disk.id])
   })
 
+  it('finishes the order Chief asked back about with who it is for', async () => {
+    const asked = { before: 'Which one, Site or Docs?', earlier: 'tell them to stop the cleaning' }
+    expect(await delivery.tell(turn('Site', asked), { agents: ['Site'], message: 'Stop the cleaning.', words: 'stop the cleaning' })).toMatchObject({ ok: true })
+    // Whatever the model makes of it, the agent gets the order and not the word "Docs".
+    expect(await delivery.tell(turn('the docs one', asked), { agents: ['Docs'], message: 'Go on with the deploy.', words: 'the docs one' })).toMatchObject({ ok: true })
+    expect(devices.sends.map((one) => one.text)).toEqual([
+      'Stop the cleaning.\n\nWhat I said aloud to Chief: "tell them to stop the cleaning … Site"',
+      'tell them to stop the cleaning\n\nWhat I said aloud to Chief: "tell them to stop the cleaning … the docs one"',
+    ])
+  })
+
+  it('does not let the model choose between two that fit alike', async () => {
+    reader.add('Disk')
+    const other = reader.add('Disk check')
+    const twin = reader.add('disk', { id: 'twin-0000', machineName: 'Mac 2' })
+    expect(await delivery.tell(turn('tell the disk agent to stop'), { agents: ['disk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: false, why: expect.stringMatching(/"disk" could be .* or .*Ask which, with both names/) })
+    expect(devices.sends).toEqual([])
+    expect(await delivery.tell(turn('tell both disk agents to stop'), { agents: ['disk on Mac 2', 'Disk on Mac 1'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
+    expect(await delivery.tell(turn('the mac two one', { before: 'Disk on Mac 1, or disk on Mac 2?', earlier: 'tell the disk agent to stop' }), { agents: ['disk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
+    expect(devices.sends.at(-1)!.agentId).toBe(twin.id)
+    expect(devices.sends.some((one) => one.agentId === other.id)).toBe(false)
+  })
+
   it('takes a bare yes for an order only when Chief had asked', async () => {
     expect(await delivery.tell(turn('yes', { before: 'Docs is done.' }), { agents: ['Docs'], message: 'Go on.', words: 'yes' })).toMatchObject({ ok: false })
     expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?' }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: true })

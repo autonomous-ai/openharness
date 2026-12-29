@@ -89,7 +89,7 @@ const only = (options: string[], is: (option: string) => boolean): number | unde
 /** The option [words] are, when they are exactly one. */
 export const optionOf = (options: string[], words: string): number | undefined => { const said = plain(words); return only(options, (option) => said !== '' && option === said) }
 
-const forms = (words: string): string[] => { const said = plain(words), bare = said.replace(BEFORE, ''); return [said, bare, bare.replace(AFTER, '')] }
+const forms = (words: string): string[] => { const said = plain(words).replace(/(?:^| )let us(?= )/g, " let s").trim(), bare = said.replace(BEFORE, ''); return [said, bare, bare.replace(AFTER, '')] }
 const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.test(form) || ASSENT.test(form))
 const isNo = (words: string): boolean => forms(words).some((form) => SAID_NO.test(form))
 /** Nothing but a yes or a no: it is about what was just put to them, and says nothing by itself. */
@@ -112,9 +112,10 @@ export const saysWhat = (words: string): boolean => content(words).some((word) =
 /**
  * The option they chose of a decision they were just asked, when code can tell: its own words, a yes or a no where one option
  * begins so, "the second one" where they heard the options in that order. [forward] is the one Chief put forward last, its own
- * view among them: a yes is to that, and a no is then no answer. Anything more is for the model.
+ * view among them: a yes is to that, and a no is then no answer. [before]: what Chief said last, which may have named them all
+ * again. Anything more is for the model.
  */
-export function choiceOf(d: Pick<Decision, 'options' | 'spoken'>, words: string, forward?: number): number | undefined {
+export function choiceOf(d: Pick<Decision, 'options' | 'spoken'>, words: string, forward?: number, before = ''): number | undefined {
   for (const form of forms(words)) {
     const exact = optionOf(d.options, form)
     if (exact !== undefined) return exact
@@ -123,8 +124,8 @@ export function choiceOf(d: Pick<Decision, 'options' | 'spoken'>, words: string,
   if (isYes(words)) return forward ?? only(d.options, (option) => YES_OPTION.test(option))
   if (isNo(words)) return forward === undefined ? only(d.options, (option) => NO_OPTION.test(option)) : undefined
   const nth = NTH.findIndex((one) => forms(words).some((form) => one.test(form)))
-  const heard = d.options.map((option) => plain(d.spoken).indexOf(plain(option)))
-  return nth >= 0 && nth < d.options.length && heard.every((at, i) => at >= 0 && (i === 0 || at > heard[i - 1])) ? nth : undefined
+  const inOrder = [before, d.spoken].some((said) => { const at = d.options.map((option) => plain(said).indexOf(plain(option))); return at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1])) })
+  return nth >= 0 && nth < d.options.length && inOrder ? nth : undefined
 }
 
 /**
@@ -150,7 +151,7 @@ const UNSURE = /^(?:(?:i |i m |tôi |em |mình )?(?:no idea|no clue|not sure|don
 export function isAnswer(d: Pick<Decision, 'options'>, text: string): boolean {
   if (isQuestion(text)) return false
   // "Okay, the page looks broken" is no yes; "okay" is. "No idea" is no no.
-  const said = meant(text).join(' ') || plain(text)
+  const said = (meant(text).join(' ') || plain(text)).replace(/^let us(?= )/, 'let s')
   if (UNSURE.test(said)) return false
   return FIRST_YES.test(said) || FIRST_NO.test(said) || HAS_NTH.test(said) || shares(text, d.options.join(' '))
 }

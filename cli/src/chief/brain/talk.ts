@@ -44,6 +44,8 @@ export const TALK_HOLDS = 10_000
 const ANSWER_MS = 45_000
 /** What was just asked is what a "yes" is about, for this long. */
 const TABLE_MS = 10 * 60_000
+/** An order Chief asked back about is still meant for this long. */
+const ORDER_MS = 2 * 60_000
 const KEEP_MS = 30 * 24 * 60 * 60_000
 
 /** A turn of theirs, as it is answered. */
@@ -221,7 +223,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     }
     if (asked) {
       const retry = asked.sent !== undefined && isRetry(heard)
-      const choice = choiceOf(asked, heard, turn.forward)
+      const choice = choiceOf(asked, heard, turn.forward, turn.before)
       if (choice !== undefined || retry) {
         turn.code.push(retry ? 'what they answered before is tried again' : `that is the option "${asked.options[choice!]}" of what they were just asked${turn.forward === choice && isYesOrNo(heard) ? ', which Chief had put forward last' : ''}`)
         // Sent before a model could have read it.
@@ -269,14 +271,16 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       void finish(turn, '', { heardBySession: true })
     }
     // They answered what they were asked, or gave an order. With no tool called for it, nothing was done.
-    const acting = (asked !== undefined && isAnswer(asked, heard)) || isOrder(heard)
+    const acting = (asked !== undefined && isAnswer(asked, heard)) || isOrder(heard) || turn.earlier !== undefined
+    // With a decision before them, whatever is no question may be taken for an answer: "Okay, opening it now" is a claim then.
+    const strict = acting || (asked !== undefined && !isQuestion(heard))
     const sentBefore = isQuestion(heard) && past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
     const ask = async (words: string): Promise<{ text: string; claimed: boolean }> => {
       try {
         const reply = await session.ask(words, { timeoutMs: ANSWER_MS, signal })
         if (reply.run) turn.runs.push(reply.run)
-        const said = withoutClaims(sayable(reply.text, 1_000), { acting: acting || turn.sent.length > 0, sentBefore })
+        const said = withoutClaims(sayable(reply.text, 1_000), { acting: strict || turn.sent.length > 0, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
         return { claimed: said.claimed, text: /^[\s.–—-]*$/.test(said.text) ? '' : said.text }
       } catch (error) {
@@ -300,7 +304,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       reply = await ask(brief.compose(turn, { asked: onTable(), past, unheard: past.slice(-EXCHANGES), tongue, behind: behind() }).text)
     }
     // "The disk agent" is one agent when no other fits as well: asking whether they mean it is asking twice.
-    const whom = isOrder(heard) ? named(reader.agents(), heard) : undefined
+    const whom = isOrder(heard) || turn.earlier ? named(reader.agents(), heard) : undefined
     const only = whom?.one.length === 1 && !whom.either.length ? whom.one[0].agent : undefined
     const back = questionsIn(reply.text)
     if (!did() && only && !turn.spoken && back && mentioned(reader.agents(), back).some((one) => one.agent.id === only.id)) {
@@ -341,12 +345,28 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     await finish(turn, reply.text || (turn.sent.length ? '' : turn.did ? SAID.okay[tongue] : SAID.sorry[tongue]), { heardBySession: true, forward: reply.text ? forward : undefined, view: told.view })
   }
 
+  /** Their order that Chief asked back about, when these words answer that. */
+  const unfinished = (): string | undefined => {
+    const said: string[] = []
+    let from = now()
+    for (const one of past.toReversed()) {
+      const at = Date.parse(one.t)
+      if (!one.heard || one.sent?.length || !one.said.includes('?') || from - at > ORDER_MS) return undefined
+      said.unshift(one.heard)
+      if (isOrder(one.heard)) return said.join(' … ')
+      from = at
+    }
+    return undefined
+  }
+
   const answer = async (id: string, heard: string): Promise<void> => {
     const abort = new AbortController()
     const last = recent(), asked = onTable()
+    // A new order, or a question, leaves the one before it.
+    const earlier = isOrder(heard) || isQuestion(heard) ? undefined : unfinished()
     tongue = tongueOf(heard, tongue)
     const turn: Answering = {
-      id, heard, since: now(), before: last?.text ?? '', ...(asked && { asked, table: asked.id }), ...(asked && last?.forward !== undefined && { forward: last.forward }),
+      id, heard, since: now(), before: last?.text ?? '', ...(earlier && { earlier }), ...(asked && { asked, table: asked.id }), ...(asked && last?.forward !== undefined && { forward: last.forward }),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, code: [], runs: [],
       step: trace({ kind: 'heard', title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }),
     }

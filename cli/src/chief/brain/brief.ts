@@ -194,6 +194,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       } else if (asksStuck(turn.heard)) {
         text += 'They ask which agents cannot go on: only those in <stuck>, each by name, and on what. Work that is slow, or a test or a pull request that fails, is not an agent that is stuck.\n'
       }
+      if (turn.earlier) text += `You asked them back about this order of theirs: "${turn.earlier}". What they say now answers that. With it the order is whole: call tell.\n`
       // A transcriber knows no names ("chip cable" is what it made of "chief cable"), and a person says half of one. Who is meant
       // is settled here, so the model asks back only when two fit alike.
       const { one, either } = named(all, turn.heard)

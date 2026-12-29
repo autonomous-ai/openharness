@@ -165,7 +165,7 @@ const NUMBERS = new Map(['zero không', 'one một', 'two hai', 'three ba', 'fou
 const counted = (word: string): string => NUMBERS.get(word) ?? word
 
 const tokens = (text: string): string[] => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim().split(' ').filter(Boolean)
-const telling = (text: string): string[] => tokens(text).filter((word) => !FUNCTION.has(word) && !GENERIC.has(word))
+const telling = (text: string): string[] => tokens(text).filter((word) => !FUNCTION.has(word) && !GENERIC.has(word)).map(counted)
 /** Its letters alone, with numbers as digits. */
 const joined = (text: string): string => tokens(text).map(counted).join('')
 
