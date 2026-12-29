@@ -103,17 +103,21 @@ export type ChiefLine =
 
 export interface ChiefClip {
   id: number
+  /** Whole sentences. */
   text: string
   /** The voice note this answers. Without it Chief speaks first. */
   answers?: string
-  /** Open the microphone after it. */
+  /** Open the microphone after it. Of a clip that comes in pieces, the last piece's counts. */
   listen: boolean
+  /** The clip goes on: the next one under the same [id] adds to it, and each is spoken as it comes. The last has none, and
+   *  may have no text. One `said` tells the end of them all. */
+  more?: true
 }
 
 /** The devices process, as the brain uses it. */
 export interface Devices {
   light(waiting: number): Promise<void>
-  /** False: no Pro, asleep, quiet or already speaking. */
+  /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
   /** Nothing to say. [missed]: nothing could be made of what was heard, so the microphone may open again. */
   end(missed?: boolean): Promise<void>
