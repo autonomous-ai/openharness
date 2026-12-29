@@ -45,5 +45,16 @@ and let a simple reader look for the answer in them where a coin decided it.
 In 16 bits where it fits: Unsloth [advises against](https://unsloth.ai/docs/models/qwen3.5/fine-tune) 4 bits for Qwen3.5. PyTorch is
 the last built for CUDA 12.6, which runs on any NVIDIA driver from 525; PyPI's own needs 580.
 
-`sweep.py` compares models and methods on made-up people, and on a person's own decisions as they stood before their newest
-fifth.
+## Which method
+
+SFT: the model is shown the person's letter. The answer is one letter that is known, so there is nothing to explore: GRPO
+guesses at it and is told right or wrong, the same lesson with noise in it, and DPO only learns that one letter beats
+another. On the smallest Qwen (0.8B), 160 made-up decisions, each shown three times, 40 held out, 20 of them right before:
+
+| | Right after | Minutes on a Mac |
+|---|---|---|
+| SFT | 32 and 33, in two runs | 2 |
+| DPO | 27, at its own learning rate; 20 at SFT's | 8 |
+
+`sweep.py` makes this comparison, and that of sizes, on three made-up people; on a person's own decisions it compares sizes
+alone, as they stood before their newest fifth.

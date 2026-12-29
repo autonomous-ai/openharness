@@ -41,13 +41,13 @@ def is_right(completions, right, **_):
     return [float(completion.strip()[:1] == letter) for completion, letter in zip(completions, right)]
 
 
-# Each has a trainer of TRL's, what that reads, and its settings. The first is the one that is used; the others are what
-# sweep.py holds it against.
+# Each has a trainer of TRL's, what that reads, and its settings, with a learning rate of its own: at SFT's, DPO first makes
+# both letters unlikely. The first is the one that is used; the others are what sweep.py holds it against.
 METHODS = {
     # Shown the person's letter.
     "sft": (SFTTrainer, lambda row, end: {"prompt": row["prompt"], "completion": row["right"] + end}, lambda same: {"args": SFTConfig(max_length=None, **same)}),
     # Shown their letter over another.
-    "dpo": (DPOTrainer, lambda row, end: {"prompt": row["prompt"], "chosen": row["right"] + end, "rejected": row["wrong"] + end}, lambda same: {"args": DPOConfig(max_length=None, **same)}),
+    "dpo": (DPOTrainer, lambda row, end: {"prompt": row["prompt"], "chosen": row["right"] + end, "rejected": row["wrong"] + end}, lambda same: {"args": DPOConfig(max_length=None, **same | {"learning_rate": 5e-5})}),
     # Eight guesses at each, and 1 for theirs.
     "grpo": (
         GRPOTrainer,
