@@ -661,7 +661,8 @@ later. Rotating the key: delete every `product_usage_activity` document first. L
 marks live prevents deleting a person's marks when they turn sharing off.
 
 The daily counts by account are on in the backend by default, so the CLI's release starts them: an account's first day
-is the whole UTC day after one of its computers first asks. Tim and the phone show the new text once they are
+is the UTC day one of its computers first asks, from that moment on; after sharing was turned off or the rows were
+erased, the next whole UTC day. Tim and the phone show the new text once they are
 updated, and the old text until then. The conditions are on #6375.
 
 Suggested visible release note:
