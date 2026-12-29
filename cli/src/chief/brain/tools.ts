@@ -13,13 +13,13 @@ import type { ChiefAgent, ChiefMessage, Log, Reader, Trace } from '../types.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
-import { content, plain, theirWords } from './heard.js'
+import { content, plain, takesBack, theirWords } from './heard.js'
 import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp, writeSection } from './page.js'
 import { untraced } from './steps.js'
-import { timeIn } from './when.js'
+import { putsOff, timeIn } from './when.js'
 
 export interface ToolAccess { url: string; token: string }
 
@@ -273,8 +273,10 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         // The one it names, else the one they were just asked: a model once refused itself with an id that was none.
         const named = decisions.get(text(input.decision)), d = named && isOpen(named) ? named : decisions.get(turn.table ?? '')
         if (!d || !isOpen(d)) throw new Refused('That is not a waiting decision. Give the id of one that is.')
+        if (!putsOff(turn.heard, now())) throw new Refused(`They said nothing of putting it off: "${turn.heard}". Nothing was changed. Answer what they said.`)
         const ahead = (time: number | undefined): time is number => time !== undefined && time > now() && time < now() + 60 * 24 * 3_600_000
-        const until = [timeIn(text(input.until), now()), timeIn(turn.heard, now())].find(ahead) ?? now() + LATER_MS
+        // Their own time first: what code can read of it is what they said.
+        const until = [timeIn(turn.heard, now()), timeIn(text(input.until), now())].find(ahead) ?? now() + LATER_MS
         decisions.close(d.id, 'later', { until: new Date(until).toISOString() })
         turn.did = true
         return `Put off until ${stamp(until)}. Say so in a few words.`
@@ -294,6 +296,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const words = text(input.words) ? theirWords(turn.heard, text(input.words)) : undefined
         if (text(input.words) && words === undefined) throw new Refused(`They did not say that. words is a part of what they just said: "${turn.heard}"`)
         if (!drop && words === undefined) throw new Refused('Give the rule in words, or the number of one to drop.')
+        const old = drop ? notes.rules()[drop - 1] : undefined
+        if (old !== undefined && !takesBack(turn.heard, old, notes.rules().length)) throw new Refused(`They did not take that rule back: "${turn.heard}". Nothing was changed.`)
         const gone = drop ? notes.dropRule(drop) : undefined
         if (drop && gone === undefined) throw new Refused(`There is no rule ${drop}.`)
         // Taking a rule back is not a rule.

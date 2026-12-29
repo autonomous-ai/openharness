@@ -68,6 +68,10 @@ export function laterAt(text: string, now: number, aWhile: number, isOffered = f
   return time !== undefined && time > now ? time : now + aWhile
 }
 
+const PUTS_OFF = /(?:^| )(?:later|not (?:now|today|yet|tonight|right now)|another (?:time|day)|some other (?:time|day)|busy|skip|postpone|delay|put (?:\p{L}+ ){1,5}off|hold (?:(?:it|that|this) )?off|remind|come back|when i (?:m|am|get|have)|after (?:lunch|dinner|work|the)|để sau|để đó|lát|hoãn|dời|khi khác|bận|chưa rảnh|nhắc|chút nữa|từ từ)(?= |$)/u
+/** They said something of putting it off, or when. Without that no model puts anything off. */
+export const putsOff = (text: string, now: number): boolean => PUTS_OFF.test(plain(text)) || timeIn(text, now) !== undefined
+
 /** "Tomorrow at 9", "tonight at 8", "in an hour": as a person says when. */
 export function whenSaid(time: number, now: number, tongue: Tongue): string {
   const then = new Date(time), minutes = Math.round((time - now) / MINUTE)

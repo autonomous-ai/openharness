@@ -155,14 +155,14 @@ describe('a decision', () => {
     const beta = open(site, 'Open the beta to everyone tonight?')
     devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
     await tap()
-    expect(await say('Yes')).toMatchObject({ text: 'That did not reach Site. It has stopped.' })
+    expect(await say('Yes')).toMatchObject({ text: 'That did not reach Site. It has stopped. Send it again?' })
     // "Try again" is about what they answered, and needs no model.
-    expect(await say('try again')).toMatchObject({ text: 'That did not reach Site. It has stopped.' })
+    expect(await say('try again')).toMatchObject({ text: 'That did not reach Site. It has stopped. Send it again?' })
     mind = async () => {
       await decide(beta.id, 'open it now', 'Yes')
       return "I've sent it to Site. Docs is idle."
     }
-    expect((await say('open it now, and how are the docs')).text).toBe('That did not reach Site. It has stopped. Docs is idle.')
+    expect((await say('open it now, and how are the docs')).text).toBe('That did not reach Site. It has stopped. Docs is idle. Send it again?')
     expect(decisions.open()).toHaveLength(1)
   })
 
@@ -653,7 +653,7 @@ describe('an answer is over within twelve seconds of their last word: ten are th
     landed({ ok: true })
     await pass(5_000)
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said' })
-    expect(asked).toHaveLength(1)
+    expect(asked).toEqual([])
     expect(devices.sends).toHaveLength(1)
 
     const docsNext = open(docs, 'Publish the guide?', { options: ['Yes', 'No'] })
@@ -664,8 +664,14 @@ describe('an answer is over within twelve seconds of their last word: ten are th
     await pass(5_100)
     landed({ ok: false, reason: 'It has stopped.' })
     await pass(5_000)
-    expect(devices.clips.slice(-2)).toMatchObject([{ text: 'It is on its way.' }, { text: 'That did not reach Docs. It has stopped.' }])
+    expect(devices.clips.slice(-2)).toMatchObject([{ text: 'It is on its way.' }, { text: 'That did not reach Docs. It has stopped. Send it again?' }])
     expect(devices.clips.at(-1)).not.toHaveProperty('answers')
+    // The very same words go again with their yes, and never by themselves.
+    devices.taking = async () => ({ ok: true })
+    hear('yes')
+    await pass(100)
+    expect(devices.sends.slice(-2).map(({ text }) => text)).toEqual(Array(2).fill(expect.stringMatching(/^yes, but without the video\n/)))
+    expect(decisions.get(docsNext.id)).toMatchObject({ how: 'said' })
     expect(devices.clips.map(({ text }) => text).join(' ')).not.toMatch(/say it once more/i)
   })
 
@@ -992,7 +998,7 @@ describe('the music (the owner, 11:30)', () => {
     await tap()
     mind = async () => ((await delivery.decide(talk.turn(), { decision: beta.id, option: 'Open it', words: 'mở đi nhưng đừng mở cho châu Âu', clear: false })).ok ? '-' : 'Mở cho mọi người, trừ châu Âu, chứ?')
     expect((await say('mở đi nhưng đừng mở cho châu Âu')).text).toMatch(WENT_VI)
-    expect(devices.sends.at(-1)!.text).toContain('What I said aloud to Chief: "mở đi nhưng đừng mở cho châu Âu"')
+    expect(devices.sends.at(-1)!.text).toMatch(/^mở đi nhưng đừng mở cho châu Âu\n\nThat is my answer to "The beta is ready/)
     for (const words of ['only play it in the evening', 'wait until Monday', 'the music at half the volume', 'use the birds and the rain', 'chỉ buổi tối thôi']) {
       const d = open(site, 'Drop the music?', music)
       await tap()
@@ -1111,11 +1117,12 @@ describe('a model that is late, or fails', () => {
 
   it('and where code knows nothing they hear that it takes a moment, and then the answer, once', async () => {
     let calls = 0
-    mind = (text, options) => (++calls <= 2 ? never(text, options) : 'It went well: they want ten more.')
+    // Slow, and not lost: it goes on with what it has begun.
+    mind = (text, options) => (++calls === 1 ? never(text, options) : new Promise((done) => setTimeout(() => done('It went well: they want ten more.'), 7_000)))
     hear('how was the meeting with the bank')
     await pass(10_100)
     expect(devices.clips.at(-1)).toMatchObject({ text: 'Give me a moment.' })
-    await pass(4_100)
+    await pass(6_100)
     expect(devices.clips.at(-1)).toMatchObject({ text: 'It went well: they want ten more.' })
     expect(devices.clips.at(-1)).not.toHaveProperty('answers')
     // Not twice: then it is said that it cannot.

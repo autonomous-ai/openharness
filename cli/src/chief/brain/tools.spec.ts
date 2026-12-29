@@ -270,9 +270,10 @@ describe('Talk', () => {
     decisions.close(d.id, 'moved_on')
     const e = open()
     saying('ask me tomorrow at nine', { table: e.id })
-    const at = new Date(Date.now() + 20 * 3_600_000)
-    expect(await use('talk', 'later', { until: at.toISOString() })).toMatchObject({ refused: false })
-    expect(Math.abs(Date.parse(decisions.get(e.id)!.until!) - at.getTime())).toBeLessThan(1_000)
+    // Theirs, and not what the model makes of it.
+    expect(await use('talk', 'later', { until: new Date(Date.now() + 50 * 24 * 3_600_000).toISOString() })).toMatchObject({ refused: false })
+    const until = new Date(decisions.get(e.id)!.until!)
+    expect([until.getHours(), until.getTime() - Date.now() < 48 * 3_600_000]).toEqual([9, true])
   })
 
   it('remembers a rule in their words alone, and drops one they take back', async () => {

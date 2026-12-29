@@ -55,7 +55,10 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 
   it('never sends the opposite of what they said', async () => {
     const said = turn('no not yet', { table: beta.id })
-    expect(await delivery.decide(said, { decision: beta.id, option: 'Yes', words: 'no not yet' })).toMatchObject({ ok: false })
+    expect(await delivery.decide(said, { decision: beta.id, option: 'Yes', words: 'no not yet' })).toMatchObject({ ok: true })
+    // What they said goes, and not what the model took it for.
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^no not yet\n/) }])
+    beta = open(site, 'Open the beta to everyone tonight?')
     expect(await delivery.decide(turn('no problem, open it', { table: beta.id }), { decision: beta.id, option: 'Yes', words: 'no problem, open it' })).toMatchObject({ ok: true })
   })
 
@@ -210,7 +213,7 @@ describe('what the delivery answered is what stands', () => {
   it('leaves the decision open when no agent took it', async () => {
     devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
     const said = turn('yes', { table: beta.id })
-    expect(await delivery.decide(said, { decision: beta.id, option: 'Yes', words: 'yes' })).toEqual({ ok: true, sent: [{ agent: site.id, ok: false, reason: 'It has stopped.' }] })
+    expect(await delivery.decide(said, { decision: beta.id, option: 'Yes', words: 'yes' })).toMatchObject({ ok: true, sent: [{ agent: site.id, ok: false, reason: 'It has stopped.' }] })
     expect(decisions.open().map((d) => d.id)).toEqual([beta.id])
     expect(decisions.get(beta.id)).toMatchObject({ sent: [{ ok: false }] })
     expect(decisions.get(beta.id)!.how).toBeUndefined()

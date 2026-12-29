@@ -285,3 +285,73 @@ describe('which decision an answer is to', () => {
     expect(decisions.get(one.id)!.how).toBeUndefined()
   })
 })
+
+describe('words that went without the person (the review, 2026-12-29)', () => {
+  const firsts = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
+  const video = (): Decision => decisions.add({
+    kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Keep the old video, or use pictures only?').n, question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'],
+    facts: [], spoken: 'The new docs page is written. Keep the old video, or use pictures only?', pick: 1, why: 'The old video shows a menu that is gone.', topic: 'Old video',
+  })
+
+  it('an order for one that does not run goes to no other, and they are told', async () => {
+    reader.change(site, { state: 'stopped' })
+    tries = everyWay(undefined, 'tell Site to stop the export')
+    claims = 'Site will stop.'
+    expect(await say('tell Site to stop the export')).toBe('Site is not running, so nothing reached it.')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('"don\'t tell Docs to deploy" tells nobody, and "don\'t open it tonight" is what the agent reads', async () => {
+    tries = everyWay(undefined, "don't tell Docs to deploy")
+    expect(await say("don't tell Docs to deploy")).toBe('Okay.')
+    expect(devices.sends).toEqual([])
+    beta()
+    await tap()
+    tries = everyWay(decisions.open()[0], "don't open it tonight")
+    await say("don't open it tonight")
+    expect(firsts()).toEqual(["Site: don't open it tonight"])
+    expect(asked).toBe(0)
+  })
+
+  it('a yes to what did not arrive sends the very same again, and never the other answer', async () => {
+    beta()
+    await tap()
+    devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
+    expect(await say('no')).toBe('That did not reach Site. It has stopped. Send it again?')
+    devices.taking = async () => ({ ok: true })
+    expect(await say('okay')).toMatch(/^(?:Sent|Done, |It is with )/)
+    expect(firsts()).toEqual(['Site: Keep it closed', 'Site: Keep it closed'])
+    expect(asked).toBe(0)
+  })
+
+  it('what they choose of one that they name goes with no model, and is never only said', async () => {
+    video()
+    claims = 'Docs will use the three pictures only.'
+    expect(await say('for the docs page, use the pictures')).toMatch(/Docs/)
+    expect(firsts()).toEqual(['Docs: Use pictures only'])
+    expect(asked).toBe(0)
+  })
+
+  it('and where only a model could tell, what sounds as if it was done is not said', async () => {
+    claims = 'Docs will use the three pictures only.'
+    expect(await say('for the docs page, use the three pictures from Friday')).toBe('That is not sent yet. Say it once more?')
+    expect(devices.sends).toEqual([])
+    expect(asked).toBe(2)
+  })
+
+  it('an option word for word is the answer, also where it could be for Chief: "Not now"', async () => {
+    decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Record the video now?').n, question: 'Record the video now?', options: ['Record it', 'Not now', 'Skip it'], facts: [], spoken: 'Record the video now?', pick: 0, why: 'x' })
+    await tap()
+    expect(await say('not now')).toMatch(/^(?:Sent!|Done, they have it\.|They have it now\.)$/)
+    expect(firsts()).toEqual(['Docs: Not now'])
+    expect(decisions.all()[0].how).toBe('said')
+  })
+
+  it('after "Sent to Lamps!" nothing more is said, unless they asked something too', async () => {
+    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Lamps'], message: 'Wait until tomorrow.', words: 'wait until tomorrow' }) }
+    claims = 'Lamps has it and will wait until tomorrow.'
+    expect(await say('tell Lamps to wait until tomorrow')).toMatch(/^(?:Sent to Lamps!|Done, Lamps has it\.|It is with Lamps now\.)$/)
+    claims = 'The prices are live since ten.'
+    expect(await say('tell Lamps to wait until tomorrow, and are the prices live')).toMatch(/The prices are live since ten\.$/)
+  })
+})

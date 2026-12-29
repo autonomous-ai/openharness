@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isFinal, type Put } from './heard.js'
+import { against, agrees, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -139,8 +139,8 @@ describe('a yes, as code understands it', () => {
     // "Your idea" is one only where Chief has put one forward.
     const needsPut = ['go with your idea', 'as you say', 'theo ý đó nhé']
     for (const words of needsPut) expect(understood({ ...music, yes: 1, no: 0 }, words), words).toBeUndefined()
-    for (const words of [...assents.filter((one) => !needsPut.includes(one)), 'Mhmm.', 'mm-hmm', 'Uh-huh', 'yup', 'ừ', 'ừm', 'ừa', 'dạ']) expect(understood({ ...music, yes: 1, no: 0 }, words), words).toEqual({ option: 1, sure: true, told: true })
-    for (const words of ['no', 'nah', 'Uh-uh.', 'nuh-uh', 'không', 'dạ không']) expect(understood({ ...music, yes: 1, no: 0 }, words), words).toEqual({ option: 0, sure: true, not: true, told: true })
+    for (const words of [...assents.filter((one) => !needsPut.includes(one)), 'Mhmm.', 'mm-hmm', 'Uh-huh', 'yup', 'ừ', 'ừm', 'ừa', 'dạ']) expect(understood({ ...music, yes: 1, no: 0 }, words), words).toEqual({ option: 1, sure: true })
+    for (const words of ['no', 'nah', 'Uh-uh.', 'nuh-uh', 'không', 'dạ không']) expect(understood({ ...music, yes: 1, no: 0 }, words), words).toEqual({ option: 0, sure: true, not: true })
     const beta = { options: ['Yes, open it', 'Keep it closed'], spoken: 'Open it tonight?' }
     expect(understood(beta, 'mhm')).toEqual({ option: 0, sure: true })
     expect(understood(beta, 'nope')).toEqual({ option: 1, sure: true, not: true })
@@ -187,18 +187,35 @@ it('its view is its pick, whatever other words that shares', () => {
   expect(viewOf(key, 0, 'I would skip it tonight.')).toBe(2)
 })
 
-it('what cannot be taken back is known by its kind and by its words, and not doing it is never that', () => {
-  const of = (kind: 'ship' | 'design', options: string[]) => ({ kind, options })
-  expect(isFinal(of('ship', ['Yes, open it', 'No']), { option: 0, sure: true })).toBe(true)
-  expect(isFinal(of('ship', ['Yes, open it', 'No, keep it closed']), { option: 1, sure: true, not: true })).toBe(false)
-  expect(isFinal(of('design', ['Yes, and drop the old tables', 'No']), { option: 0, sure: true })).toBe(true)
-  expect(isFinal(of('design', ['Blue', 'No, delete both']), { option: 1, sure: true, not: true })).toBe(true)
-  expect(isFinal(of('design', ['Blue', 'White']), { option: 0, sure: true })).toBe(false)
+it('they know what they say yes to: what cannot be taken back is done only when they heard it, by its kind and by its words', () => {
+  const of = (kind: 'ship' | 'fix', options: string[]) => ({ kind, options }), yes = { option: 0, sure: true } as const, no = { option: 1, sure: true, not: true } as const
+  expect(isTold(of('ship', ['Yes, open it', 'No']), yes, 'Open the beta tonight?')).toBe(true)
+  expect(isTold(of('ship', ['Yes, to all customers', 'No']), yes, 'Open the beta tonight?')).toBe(false)
+  expect(isTold(of('ship', ['Yes, open it', 'No, keep it closed']), no, 'Open the beta tonight?')).toBe(true)
+  expect(isTold(of('fix', ['Yes, and drop the old tables', 'No']), yes, 'Run the cleanup?')).toBe(false)
+  expect(isTold(of('fix', ['Yes, and drop the old tables', 'No']), yes, 'Run the cleanup, and drop the old tables?')).toBe(true)
+  expect(isTold(of('fix', ['Blue', 'No, delete both']), no, 'Blue?')).toBe(false)
+  expect(isTold(of('fix', ['Yes, in all three places', 'No']), yes, 'Fix the title?')).toBe(true)
 })
 
-it('they say in their own words what they want of it', () => all(isOwnAnswer,
-  ['only for the US, Europe next week', 'only for the US', 'wait until Monday', 'hold it until the euros are tested', 'keep the old one for a week', 'use the blue one but darker', 'except Europe', 'chỉ mở cho Mỹ thôi', 'đợi thứ hai đi'],
-  ['yes', 'no', 'yes, but not in Europe', 'only if you tell me why', 'show me first', 'hold on', 'wait', 'not sure', 'not now', 'what about the euros', 'how is Site', 'tell Docs to wait', 'the page looks broken', 'only me']))
+it('what is not to be is never sent as what is', () => {
+  for (const [option, words] of [['Open the beta tonight', "don't open the beta tonight"], ['Yes, open it', 'never open it'], ['Deploy.', "tell Docs not to deploy"], ['Do not deploy.', 'tell Docs to deploy'], ['Mở luôn', 'đừng mở'], ['Mở luôn', 'không mở']]) expect(agrees(option, words), `${option} / ${words}`).toBe(false)
+  for (const [option, words] of [['Keep it closed', 'no, keep it closed'], ['No, leave it', "don't run it"], ['No, keep it closed', 'keep it closed'], ['Yes, open it', 'yes, open it'], ['Do not deploy.', "tell Docs they shouldn't deploy"]]) expect(agrees(option, words), `${option} / ${words}`).toBe(true)
+  expect(forbidden("don't tell Docs to deploy")).toEqual({ not: "don't tell Docs to deploy", rest: '' })
+  expect(forbidden("don't tell Docs, tell Site to wait")).toEqual({ not: "don't tell Docs", rest: 'tell Site to wait' })
+  for (const words of ["tell Docs: don't send the letters", "don't open it", "don't tell me", 'tell Docs to wait', 'đừng mở']) expect(forbidden(words), words).toBeUndefined()
+})
+
+it('one that is named and was not asked just now is chosen of by its own words alone', () => {
+  const video = { question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], spoken: 'The new docs page is written. Keep the old video, or use pictures only?' }
+  for (const words of ['for the docs page, use the pictures', 'use pictures only for Docs', 'Docs: use the pictures']) expect(chosenOf(video, words, 'Old video Docs'), words).toBe(1)
+  expect(chosenOf(video, 'keep the video in Docs', 'Docs')).toBe(0)
+  for (const words of ['for the docs page, what about the video', 'how are the pictures in Docs', "don't use the pictures in Docs", 'use the pictures in Docs and publish it', 'the Docs video is old', 'not sure about the pictures']) expect(chosenOf(video, words, 'Old video Docs'), words).toBeUndefined()
+})
+
+it('they say in their own words what they want of it', () => all((words) => isOwnAnswer(words, 'Open the beta to everyone tonight?'),
+  ['yes, but not in Europe', 'open it, but not in Europe', "don't open it tonight", 'mở cho mọi người, trừ châu Âu', 'only for the US, Europe next week', 'only for the US', 'wait until Monday', 'hold it until the euros are tested', 'keep the old one for a week', 'use the blue one but darker', 'except Europe', 'chỉ mở cho Mỹ thôi', 'đợi thứ hai đi'],
+  ['yes', 'no', "don't worry about it", 'say that again, but slower', 'skip it until tomorrow', 'only if you tell me why', 'show me first', 'hold on', 'wait', 'not sure', 'not now', 'what about the euros', 'how is Site', 'tell Docs to wait', 'the page looks broken', 'only me']))
 
 it('they are in doubt, or need a moment', () => all(doubts,
   ["hmm I don't know", 'not sure yet', 'maybe', 'let me think', 'hold on', 'wait', 'wait a second', 'I guess so', 'it depends', 'hard to say', 'what do you think', 'chưa biết', 'để coi', 'không chắc', 'khoan đã', 'đợi chút', 'có lẽ', 'chắc vậy'],
