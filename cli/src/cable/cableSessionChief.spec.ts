@@ -334,6 +334,35 @@ describe('what the person says to Chief', () => {
     }
   })
 
+  // The Pro says it once the note is gone, which is when its words are in: called unheard before that, Chief would say it again.
+  it('what Chief says behind a note to an agent waits for that note, and for its words to be made out', async () => {
+    const answers: Array<(said: Transcription) => void> = []
+    const { desk, lines, port, greet } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
+    await greet()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const said = () => lines.filter((line) => 'said' in line)
+    port.heard = (packet) => port.say({ t: 'chief.ack', id: 41, offset: packet.readUInt32LE(4) + packet.length - 12 })
+    port.say({ t: 'chief.control', op: 'talk' })
+    port.say({ t: 'voice.begin', agentId: 'a1', lang: 'en', sr: 16_000, uploadId: 'n1' })
+    port.pcm(Buffer.concat(heardClip()))
+    expect(desk.say({ id: 41, text: 'And the lamp.' })).toBe(true)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect([port.of('chief.say').length, said()]).toEqual([1, []])
+    port.say({ t: 'voice.end', uploadId: 'n1' })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect([answers.length, said()]).toEqual([1, []])
+    answers[0]!(says(WORDS))
+    await vi.advanceTimersByTimeAsync(4_000)
+    port.say({ t: 'chief.played', id: 41, ok: true })
+    expect(said()).toEqual([{ said: { id: 41, ok: true } }])
+    // With the note gone, a clip that is not heard of again is over.
+    expect(desk.say({ id: 42, text: 'And this.' })).toBe(true)
+    port.heard = (packet) => port.say({ t: 'chief.ack', id: 42, offset: packet.readUInt32LE(4) + packet.length - 12 })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(said().at(-1)).toEqual({ said: { id: 42, ok: false } })
+  })
+
   it('while the microphone is open, Chief does not speak first', async () => {
     const { port, greet, desk } = await plugged()
     await greet()

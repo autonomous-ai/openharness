@@ -58,7 +58,7 @@ export interface ChiefPort {
   send(frame: Frame): Promise<boolean>
   /** One frame of sound. Rejects when it did not go. */
   sound(packet: Buffer): Promise<void>
-  /** Whom the person's open microphone is for. */
+  /** Whom the person's open microphone is for. An agent's note counts until its words are in and answered, as on the Pro. */
   talking(): 'chief' | 'agent' | undefined
   /** What they have said so far of a note to Chief, how much of its sound that does not reach yet, and whether it can still
    *  change; `ChiefPro.listened` is told as there is more. None where the words come at its end alone. */

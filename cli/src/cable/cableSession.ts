@@ -1145,6 +1145,8 @@ export class CableSession {
   private chief?: ChiefPro
   /** The last note to Chief that is over and still being made out. What they record next does not end it: a "yes" was lost so. */
   private chiefNote?: ChiefNote
+  /** Notes to an agent that are over and not answered yet: the Pro has one on its glass until then, and says nothing of Chief's. */
+  private agentNotes = 0
   /** When each agent was last asked, by performance.now(), within ASK_REPEAT_MS, and Infinity while its words are on their
    *  way: a repeat is dropped. */
   private readonly askedAt = new Map<string, number>()
@@ -3030,7 +3032,7 @@ export class CableSession {
         if (!this.link?.isOpen || this.transfer) throw new Error(this.transfer ? 'an update has the cable' : 'the port is closed')
         await this.put(this.link, encodeCableFrame(CableType.Pcm, packet))
       },
-      talking: () => this.voice ? (this.voice.chief ? 'chief' : 'agent') : undefined,
+      talking: () => this.voice ? (this.voice.chief ? 'chief' : 'agent') : this.agentNotes > 0 ? 'agent' : undefined,
       words: () => this.voice?.chief ? this.voiceSegments?.soFar?.() : undefined,
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       log: (line) => this.log(`cable: ${line}`),
@@ -3572,6 +3574,8 @@ export class CableSession {
       this.voiceSegments = undefined
       note = this.chiefNote = { uploadId: this.voiceUploadId, over: new Promise((resolve) => { isOver = resolve }), before: before?.over }
     }
+    const isAgents = turn !== null && !note
+    if (isAgents) this.agentNotes++
     // A voice.end with no turn ends none: its recording's end was said already.
     let ended = !turn && !refused
     const other = review || (!!turn && otherVoice(turn))
@@ -3593,6 +3597,7 @@ export class CableSession {
       if (this.voiceSegments === segments) this.voiceSegments = undefined
       isOver()
       if (this.chiefNote === note) this.chiefNote = undefined
+      if (isAgents) this.agentNotes--
       // An exit that decided nothing returned because a newer recording, an abort or the port closing took the turn:
       // the words reached no agent.
       end({ outcome: 'cancelled', agentId: turn?.agentId })
