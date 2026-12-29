@@ -10,8 +10,9 @@
  * agent's limit changed (`limits`), and `harness eye` an agent's
  * look or listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer,
  * the file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the
- * Eye's module (cable/eye/eye.ts); and the Desktop that the computer unlocked (`unlock`), which wakes a Pro's glass, or
- * locked (`lock`), which turns it off;
+ * Eye's module (cable/eye/eye.ts); the Desktop that the computer unlocked (`unlock`), which wakes a Pro's glass, or
+ * locked (`lock`), which turns it off; and Chief's process what a Harness Pro shows, says and sends for it (`chiefLight`,
+ * `chiefSay`, `chiefEnd`, `chiefKeys`, `chiefSend`), and holds the stream it hears the person on (`chief`);
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
  * Who may connect is the core's own answer (lib/localSocket.ts): a 0600 socket in a folder that is this account's
@@ -59,6 +60,7 @@ import {
 import type { ReminderCard } from '../lib/dialReminder.js'
 import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
+import type { ChiefClip, ChiefLine } from '../chief/types.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
  *  across them is what this many could send at its rate on one, so a sender that opens one per message is held to that
@@ -73,6 +75,8 @@ const LISTENER_TIMEOUT_MS = 2_000
 
 /** What a handler returns for a body that is not a message of its type. */
 export const REFUSED: unique symbol = Symbol('refused')
+/** What a handler returns for a message that is right and cannot be done now: answered 409, and not counted as dropped. */
+export const NOT_NOW: unique symbol = Symbol('not now')
 
 export interface ListenerHandler {
   /** The largest body of this type, in bytes. */
@@ -80,8 +84,8 @@ export interface ListenerHandler {
   /** How many of this type one connection may send in any second; every connection together, LISTENER_MAX_CONNECTIONS
    *  times that. */
   perSecond: number
-  /** The parsed body, `type` included. `REFUSED`, nothing (taken), or the answer, or a promise of one. `gone` aborts
-   *  when the sender's connection closes before the answer, or the listener does. */
+  /** The parsed body, `type` included. `REFUSED`, `NOT_NOW`, nothing (taken), or the answer, or a promise of one. `gone`
+   *  aborts when the sender's connection closes before the answer, or the listener does. */
   handle(message: Record<string, unknown>, gone: AbortSignal): unknown
   /** How long its answer may take once its message is read, for a type that waits on more than this computer:
    *  LISTENER_TIMEOUT_MS when absent. Its connection has the 2 s again once it answered. */
@@ -396,6 +400,10 @@ export async function openDevicesListener(
     try {
       const answer = await handler.handle(message, gone.signal)
       if (answer === REFUSED) return drop(res, 400, 'refused')
+      if (answer === NOT_NOW) {
+        res.writeHead(409).end()
+        return
+      }
       reply = JSON.stringify(answer)
     } catch {
       return drop(res, 500, 'failed')
@@ -1070,6 +1078,156 @@ export function orcaFrontHandler(
         && terminals.every((handle): handle is string => typeof handle === 'string' && ORCA_HANDLE.test(handle)))) return REFUSED
       if (!isOrcaWorkspace(workspace)) return REFUSED
       front(terminals, workspace)
+    },
+  }
+}
+
+/** One a second on a connection: Chief's process opens it again after it ends, and a loop cannot churn it. */
+export const CHIEF_PER_SECOND = 1
+/** Its longest message, `{"type":"chief","standby":false}`, is 32 bytes. */
+export const CHIEF_MAX_BYTES = 64
+/** Lines waiting for one that drains, which has 2 s: a person says and touches a few in that time, so more is a Pro that
+ *  loops. */
+export const CHIEF_LINES_MAX = 32
+
+export interface ChiefStream {
+  handler: ListenerStreamHandler
+  isOpen(): boolean
+  /** Whether a Pro with Chief is there and awake, and set quiet: said as a stream opens and on each change. */
+  pro(state: { pro: boolean; quiet: boolean }): void
+  /** False, with nothing kept, when nobody hears it: no stream is open, or it reads nothing. */
+  tell(line: ChiefLine): boolean
+}
+
+/**
+ * The stream Chief's process holds open (devices/harness-pro/docs/chief.md, "At the devices' listener"): a line for what
+ * the person says to Chief, each touch, and what came of each clip, in the order they came. What a person said is told
+ * to a stream that is open or to nobody: said a minute later to a Chief that started again, it would be answered out of
+ * nowhere. A line leaves the process here and nowhere else: the log says only that the stream opened and why it ended.
+ */
+export function chiefStream({ log, ended }: {
+  log(line: string): void
+  /** Run once the open stream ends, for any reason: what waits for Chief's answer gets none. */
+  ended(): void
+}): ChiefStream {
+  let state = { pro: false, quiet: false }
+  let open: { put(line: ChiefLine): boolean } | undefined
+
+  return {
+    handler: {
+      maxBytes: CHIEF_MAX_BYTES,
+      perSecond: CHIEF_PER_SECOND,
+      open: (_message, stream) => {
+        const lines: ChiefLine[] = [state]
+        let writable = false
+        const next = (): void => {
+          if (writable && lines.length > 0 && stream.write(lines[0])) {
+            writable = false
+            lines.shift()
+          }
+        }
+        const mine = {
+          put: (line: ChiefLine): boolean => {
+            if (lines.length >= CHIEF_LINES_MAX) return false
+            lines.push(line)
+            next()
+            return true
+          },
+        }
+        open = mine
+        log('[devices] chief · open')
+        stream.ended.addEventListener('abort', () => {
+          log(`[devices] chief · ended · ${stream.ended.reason}`)
+          // A newer stream is the open one by the time the older ends.
+          if (open !== mine) return
+          open = undefined
+          ended()
+        })
+        stream.onWritable(() => {
+          writable = true
+          next()
+        })
+      },
+    },
+    isOpen: () => open !== undefined,
+    pro: (now) => {
+      if (now.pro === state.pro && now.quiet === state.quiet) return
+      state = { pro: now.pro, quiet: now.quiet }
+      open?.put(state)
+    },
+    tell: (line) => open?.put(line) ?? false,
+  }
+}
+
+/** The most Chief says or sends in one go, in letters. A clip holds a tenth of it; an agent's words are a person's
+ *  decision, not a document. */
+export const CHIEF_TEXT_MAX = 4_000
+/** A text of that many letters, six bytes each at most once escaped, and its ids. */
+export const CHIEF_TEXT_MAX_BYTES = 6 * CHIEF_TEXT_MAX + 512
+/** The numbers a Pro reads as a clip's: a positive 32-bit one. */
+export const CHIEF_CLIP_ID_MAX = 0x7fffffff
+/** A Pro holds as many agents, and refuses a longer list whole (`POD_AGENTS_MAX`). */
+export const CHIEF_KEYS_MAX = 100
+/** An agent's id as a Pro holds it, in bytes (`ID_MAX`, its end included). */
+const PRO_AGENT_ID_BYTES = 48
+/** That many ids, each quoted with a comma after it. */
+export const CHIEF_KEYS_MAX_BYTES = CHIEF_KEYS_MAX * (PRO_AGENT_ID_BYTES + 3) + 64
+/** How long a send may take to be answered: past the slowest route's own bound, the 85 s an agent in the Herdr app can
+ *  take (cable/hosts/hcClient.ts). devices/chiefClient.ts waits a little longer. */
+export const CHIEF_SEND_MS = 120_000
+/** On a connection. Chief's light changes a few times a minute; a decision several agents wait on goes to each at once. */
+export const CHIEF_MESSAGES_PER_SECOND = 10
+
+/** What the devices do for Chief (cable/chiefPro.ts, cable/chiefSend.ts). */
+export interface ChiefActs {
+  light(waiting: number): void
+  /** False: no Pro to say it now. */
+  say(clip: ChiefClip): boolean
+  end(): void
+  keys(ids: string[]): void
+  send(to: { agentId: string; text: string }): Promise<{ ok: true; held: boolean } | { ok: false; reason: string }>
+}
+
+const isAgentId = (id: unknown, maxBytes: number): id is string =>
+  typeof id === 'string' && id !== '' && Buffer.byteLength(id) <= maxBytes && !CONTROL_CHAR.test(id)
+const isChiefText = (text: unknown): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= CHIEF_TEXT_MAX
+
+/** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
+ *  sent are words between the person and their agents. */
+export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefSend', ListenerHandler> {
+  const perSecond = CHIEF_MESSAGES_PER_SECOND
+  return {
+    chiefLight: {
+      maxBytes: 64,
+      perSecond,
+      handle: ({ waiting }) => {
+        if (typeof waiting !== 'number' || !Number.isSafeInteger(waiting) || waiting < 0) return REFUSED
+        chief.light(waiting)
+      },
+    },
+    chiefSay: {
+      maxBytes: CHIEF_TEXT_MAX_BYTES,
+      perSecond,
+      handle: ({ id, text, answers, listen }) => {
+        if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > CHIEF_CLIP_ID_MAX || !isChiefText(text)
+          || (answers !== undefined && (typeof answers !== 'string' || answers === '')) || typeof listen !== 'boolean') return REFUSED
+        return chief.say({ id, text, ...(answers !== undefined && { answers }), listen }) ? { ok: true } : NOT_NOW
+      },
+    },
+    chiefEnd: bareHandler(32, perSecond, () => chief.end()),
+    chiefKeys: {
+      maxBytes: CHIEF_KEYS_MAX_BYTES,
+      perSecond,
+      handle: ({ ids }) => {
+        if (!Array.isArray(ids) || ids.length > CHIEF_KEYS_MAX || !ids.every((id): id is string => isAgentId(id, PRO_AGENT_ID_BYTES - 1))) return REFUSED
+        chief.keys([...new Set(ids)])
+      },
+    },
+    chiefSend: {
+      maxBytes: CHIEF_TEXT_MAX_BYTES,
+      perSecond,
+      answerMs: CHIEF_SEND_MS,
+      handle: ({ agentId, text }) => isAgentId(agentId, 128) && isChiefText(text) ? chief.send({ agentId, text }) : REFUSED,
     },
   }
 }

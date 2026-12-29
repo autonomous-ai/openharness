@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import type { ChiefLine } from '../chief/types.js'
 import { listenLocalSocket, type LocalSocketServer } from '../lib/localSocket.js'
-import { createChiefClient, SEND_WAIT_MS } from './chiefClient.js'
+import { createChiefClient, KEYS_MAX, SEND_WAIT_MS } from './chiefClient.js'
 import type { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 import { devicesListenerPath } from './listenerPath.js'
 
@@ -40,8 +40,8 @@ describe('the stream', () => {
     const { client, opens, lines } = byHand()
     client.openChief((line) => lines.push(line))
     expect(opens[0]!.message).toEqual({ type: 'chief' })
-    const good = [PRO, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '' } }, { touch: 'next', light: 0 },
-      { touch: 'later' }, { touch: 'stop' }, { said: { id: 7, ok: true } }]
+    const good = [PRO, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '' } }, { touch: 'next', light: 3 },
+      { touch: 'next', light: 0, agent: 'a1' }, { touch: 'later' }, { touch: 'stop' }, { said: { id: 7, ok: true } }]
     opens[0]!.say(...good)
     opens[0]!.say({ pro: true }, { heard: { id: 1, text: 'no' } }, { heard: null }, { touch: 'next' }, { touch: 'next', light: 0.5 },
       { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, [PRO], null, 7, {})
@@ -150,7 +150,7 @@ describe('the stream', () => {
     expect(opens[3]!.message).toEqual({ type: 'chief' })
   })
 
-  it('says the light again each time it opens, the newest', async () => {
+  it('says the light and Live\'s order again each time it opens, the newest', async () => {
     vi.useFakeTimers()
     const { client, opens, told } = byHand()
     client.openChief(() => {})
@@ -160,11 +160,13 @@ describe('the stream', () => {
     expect(told).toEqual([])
     await client.chiefLight(2)
     await client.chiefLight(3)
+    await client.chiefKeys(['a2', 'a1'])
+    told.length = 0
     opens[0]!.end()
     await vi.advanceTimersByTimeAsync(1_000)
     opens[1]!.say(PRO, { touch: 'stop' })
     await settled()
-    expect(told.map(({ waiting }) => waiting)).toEqual([2, 3, 3])
+    expect(told).toEqual([{ type: 'chiefLight', waiting: 3 }, { type: 'chiefKeys', ids: ['a2', 'a1'] }])
   })
 
   it('close ends it for good', async () => {
@@ -195,6 +197,8 @@ describe('what Chief sends', () => {
     await client.chiefSay({ id: 7, text: 'Open it?', answers: 'v1', listen: true })
     await client.chiefSay({ id: 8, text: 'The beta is ready.', listen: false })
     await client.chiefEnd()
+    await client.chiefKeys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
+    expect(told.pop()).toEqual({ type: 'chiefKeys', ids: Array.from({ length: KEYS_MAX }, (_, i) => `a${i}`) })
     expect(told).toEqual([
       { type: 'chiefLight', waiting: 2 },
       { type: 'chiefSay', id: 7, text: 'Open it?', answers: 'v1', listen: true },

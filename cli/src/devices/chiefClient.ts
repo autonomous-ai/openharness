@@ -1,8 +1,8 @@
 /**
  * Chief's end of the devices' listener (devices/harness-pro/docs/chief.md, "At the devices' listener"): the stream
  * `chief`, on which the devices say what the person said to their Pro and touched on it, and what Chief sends them, its
- * light, a clip, nothing to say, and words for an agent. Chief's process alone uses it, and nothing here throws: with no
- * devices there is no Pro, a clip is not taken, and words are not sent.
+ * light, a clip, nothing to say, Live's order, and words for an agent. Chief's process alone uses it, and nothing here
+ * throws: with no devices there is no Pro, a clip is not taken, and words are not sent.
  */
 import type { ChiefClip, ChiefLine, Devices } from '../chief/types.js'
 import { env } from '../config/env.js'
@@ -17,6 +17,8 @@ const RETRY_MAX_MS = 30_000
 const LINE_MAX = 256 * 1024
 /** Past the devices' own bound on a delivery (services/devicesListener.ts CHIEF_SEND_MS), so its answer is the one heard. */
 export const SEND_WAIT_MS = 125_000
+/** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
+export const KEYS_MAX = 100
 
 export interface ChiefClient {
   /** Hands on each line of the stream until `close`, and opens it again when it ends. While it is not open there is no Pro:
@@ -27,6 +29,8 @@ export interface ChiefClient {
   /** True once the devices took it: one `said` line tells what came of it. */
   chiefSay(clip: ChiefClip): ReturnType<Devices['say']>
   chiefEnd(): ReturnType<Devices['end']>
+  /** Live's order: the agents the person wrote to, the last first. The first KEYS_MAX, said again as the light is. */
+  chiefKeys(ids: readonly string[]): Promise<void>
   /** What really happened, a refusal in plain words. */
   chiefSend(to: { agentId: string; text: string }): ReturnType<Devices['send']>
 }
@@ -38,10 +42,10 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, heard, touch, light, said } = value
+  const { pro, quiet, heard, touch, light, agent, said } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text } }
-  if (touch === 'next' && typeof light === 'number' && Number.isInteger(light)) return { touch, light }
+  if (touch === 'next' && typeof light === 'number' && Number.isInteger(light)) return { touch, light, ...(typeof agent === 'string' && { agent }) }
   if (touch === 'later' || touch === 'stop') return { touch }
   if (object(said) && typeof said.id === 'number' && typeof said.ok === 'boolean') return { said: { id: said.id, ok: said.ok } }
   return null
@@ -63,14 +67,16 @@ export function createChiefClient(dataDir: string, deps: {
   const tell = deps.tell ?? tellDevices
   const ask = deps.ask ?? askDevices
   const stream = deps.stream ?? streamDevices
-  let waiting: number | undefined
-  let lights: Promise<unknown> = Promise.resolve()
-  /** One at a time, the newest at its turn, so an older light never lands last. */
-  const sendLight = (): Promise<void> => {
-    const sent = lights.then(async () => { await tell(dataDir, { type: 'chiefLight', waiting }) })
-    lights = sent
-    return sent
+  /** What the devices show until they are told otherwise: said when it changes, one at a time so an older one never lands
+   *  last, and again to devices that started again, which know none. */
+  const shown = <T>(message: (now: T) => { type: string } & Record<string, unknown>) => {
+    let now: { value: T } | undefined
+    let line: Promise<void> = Promise.resolve()
+    const again = (): Promise<void> => line = line.then(async () => { if (now) await tell(dataDir, message(now.value)) })
+    return { again, say: (value: T): Promise<void> => { now = { value }; return again() } }
   }
+  const light = shown((waiting: number) => ({ type: 'chiefLight', waiting }))
+  const keys = shown((ids: readonly string[]) => ({ type: 'chiefKeys', ids }))
   /** Clips the devices have, whose `said` has not come. */
   const saying = new Set<number>()
 
@@ -103,8 +109,10 @@ export function createChiefClient(dataDir: string, deps: {
             }
             const line = lineOf(text)
             if (!line) continue
-            // Devices that started again know no light.
-            if (!told && waiting !== undefined) void sendLight()
+            if (!told) {
+              void light.again()
+              void keys.again()
+            }
             told = true
             give(line)
           }
@@ -128,10 +136,8 @@ export function createChiefClient(dataDir: string, deps: {
         },
       }
     },
-    chiefLight(count) {
-      waiting = count
-      return sendLight()
-    },
+    chiefLight: light.say,
+    chiefKeys: (ids) => keys.say(ids.slice(0, KEYS_MAX)),
     async chiefSay({ id, text, answers, listen }) {
       // Before it is asked: a clip that fails at once is told on the stream before this answer is read.
       saying.add(id)
@@ -160,4 +166,5 @@ export const openChief: ChiefClient['openChief'] = (onLine) => client().openChie
 export const chiefLight: ChiefClient['chiefLight'] = (waiting) => client().chiefLight(waiting)
 export const chiefSay: ChiefClient['chiefSay'] = (clip) => client().chiefSay(clip)
 export const chiefEnd: ChiefClient['chiefEnd'] = () => client().chiefEnd()
+export const chiefKeys: ChiefClient['chiefKeys'] = (ids) => client().chiefKeys(ids)
 export const chiefSend: ChiefClient['chiefSend'] = (to) => client().chiefSend(to)

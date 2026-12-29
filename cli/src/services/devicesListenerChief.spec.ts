@@ -1,0 +1,279 @@
+/** Chief's part of the devices' listener (devicesListener.ts), and with it the client Chief's process speaks to it by
+ *  (devices/chiefClient.ts), on a real socket. */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { request } from 'node:http'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ChiefLine } from '../chief/types.js'
+import { createChiefClient, KEYS_MAX, SEND_WAIT_MS } from '../devices/chiefClient.js'
+import { devicesListenerPath } from '../devices/listenerPath.js'
+import {
+  CHIEF_CLIP_ID_MAX, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
+  chiefHandlers, chiefStream, NOT_NOW, openDevicesListener, REFUSED, type ChiefActs, type DevicesListener, type ListenerHandler, type ListenerStream, type StreamEnd,
+} from './devicesListener.js'
+
+const listeners: DevicesListener[] = []
+const dirs: string[] = []
+afterEach(async () => {
+  for (const listener of listeners.splice(0)) await listener.close()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const NONE = { pro: false, quiet: false }
+const AWAKE = { pro: true, quiet: false }
+const STOP = { touch: 'stop' } as const
+
+/** Chief's stream, what it logged and how often it said that nobody hears it any more. */
+function chiefOf() {
+  const logged: string[] = []
+  const ended = vi.fn()
+  return { chief: chiefStream({ log: (line) => logged.push(line), ended }), logged, ended }
+}
+/** A stream as the listener hands one to open: it takes a line only when the test says it can. */
+function handMade() {
+  const over = new AbortController()
+  const lines: unknown[] = []
+  let run = (): void => {}
+  let free = false
+  const stream: ListenerStream = {
+    write: (line) => {
+      if (!free) return false
+      free = false
+      lines.push(line)
+      return true
+    },
+    onWritable: (listener) => { run = listener },
+    finish: () => {},
+    ended: over.signal,
+  }
+  return { stream, lines, drain: (times = 1) => { for (; times > 0; times--) { free = true; run() } }, end: (reason: StreamEnd) => over.abort(reason) }
+}
+
+describe('Chief\'s stream', () => {
+  it('its message fits, a standby\'s too', () => {
+    const { chief } = chiefOf()
+    expect(chief.handler.maxBytes).toBe(CHIEF_MAX_BYTES)
+    expect(Buffer.byteLength('{"type":"chief","standby":false}')).toBeLessThanOrEqual(CHIEF_MAX_BYTES)
+  })
+
+  it('says how the Pro is as it opens, then each line in the order it came, one at a time', () => {
+    const { chief } = chiefOf()
+    chief.pro(AWAKE)
+    const one = handMade()
+    chief.handler.open({ type: 'chief' }, one.stream)
+    expect(chief.isOpen()).toBe(true)
+    expect(chief.tell({ heard: { id: 'v', text: 'Yes.' } })).toBe(true)
+    chief.pro({ pro: true, quiet: true })
+    expect(chief.tell(STOP)).toBe(true)
+    expect(one.lines).toEqual([])
+    one.drain()
+    expect(one.lines).toEqual([AWAKE])
+    one.drain(5)
+    expect(one.lines).toEqual([AWAKE, { heard: { id: 'v', text: 'Yes.' } }, { pro: true, quiet: true }, STOP])
+    // With nothing waiting, a line goes as it comes.
+    chief.tell(STOP)
+    expect(one.lines).toHaveLength(5)
+  })
+
+  it('says a change of the Pro once, and what it is now to the next stream', () => {
+    const { chief } = chiefOf()
+    const one = handMade()
+    chief.handler.open({ type: 'chief' }, one.stream)
+    one.drain()
+    chief.pro(NONE)
+    chief.pro(AWAKE)
+    chief.pro({ ...AWAKE })
+    one.drain(3)
+    expect(one.lines).toEqual([NONE, AWAKE])
+    one.end('gone')
+    chief.pro(NONE)
+    const next = handMade()
+    chief.handler.open({ type: 'chief' }, next.stream)
+    next.drain()
+    expect(next.lines).toEqual([NONE])
+  })
+
+  it('tells nobody what no stream hears, and keeps none of it', () => {
+    const { chief, ended } = chiefOf()
+    expect(chief.isOpen()).toBe(false)
+    expect(chief.tell(STOP)).toBe(false)
+    const one = handMade()
+    chief.handler.open({ type: 'chief' }, one.stream)
+    one.drain(3)
+    expect(one.lines).toEqual([NONE])
+    one.end('stalled')
+    expect(ended).toHaveBeenCalledOnce()
+    expect(chief.isOpen()).toBe(false)
+    expect(chief.tell(STOP)).toBe(false)
+  })
+
+  it('an older stream\'s end changes nothing for the newer one', () => {
+    const { chief, ended, logged } = chiefOf()
+    const older = handMade(), newer = handMade()
+    chief.handler.open({ type: 'chief' }, older.stream)
+    chief.handler.open({ type: 'chief', standby: true }, newer.stream)
+    older.end('replaced')
+    expect(ended).not.toHaveBeenCalled()
+    expect(chief.tell(STOP)).toBe(true)
+    newer.drain(2)
+    expect(newer.lines).toEqual([NONE, STOP])
+    expect(logged).toEqual(['[devices] chief · open', '[devices] chief · open', '[devices] chief · ended · replaced'])
+  })
+
+  it('holds no more than a person says while one line drains', () => {
+    const { chief } = chiefOf()
+    chief.handler.open({ type: 'chief' }, handMade().stream)
+    // The first is how the Pro is.
+    for (let i = 1; i < CHIEF_LINES_MAX; i++) expect(chief.tell(STOP)).toBe(true)
+    expect(chief.tell(STOP)).toBe(false)
+  })
+})
+
+function acts() {
+  const did = {
+    light: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(),
+    send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
+  }
+  return { did, handlers: chiefHandlers(did) }
+}
+const gone = new AbortController().signal
+const handle = (handler: ListenerHandler, message: Record<string, unknown>) => handler.handle(message, gone)
+
+describe('Chief\'s messages', () => {
+  it('a light is a whole number from 0', () => {
+    const { did, handlers } = acts()
+    for (const waiting of [0, 2, 49, 1_000]) expect(handle(handlers.chiefLight, { type: 'chiefLight', waiting })).toBeUndefined()
+    expect(did.light.mock.calls).toEqual([[0], [2], [49], [1_000]])
+    for (const waiting of [-1, 1.5, '2', null, undefined, NaN, Infinity]) expect(handle(handlers.chiefLight, { type: 'chiefLight', waiting })).toBe(REFUSED)
+    expect(did.light).toHaveBeenCalledTimes(4)
+  })
+
+  const CLIP = { type: 'chiefSay', id: 7, text: 'Open it?', listen: true }
+
+  it('a clip is handed on as its fields alone: taken, or not now', () => {
+    const { did, handlers } = acts()
+    expect(handle(handlers.chiefSay, { ...CLIP, extra: 'x' })).toEqual({ ok: true })
+    expect(handle(handlers.chiefSay, { ...CLIP, answers: 'v1', id: CHIEF_CLIP_ID_MAX })).toEqual({ ok: true })
+    expect(did.say.mock.calls).toEqual([[{ id: 7, text: 'Open it?', listen: true }], [{ id: CHIEF_CLIP_ID_MAX, text: 'Open it?', answers: 'v1', listen: true }]])
+    did.say.mockReturnValue(false)
+    expect(handle(handlers.chiefSay, CLIP)).toBe(NOT_NOW)
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['no id', { id: undefined }], ['an id of 0', { id: 0 }], ['half an id', { id: 1.5 }], ['an id in words', { id: '7' }],
+    ['an id past what a Pro reads', { id: CHIEF_CLIP_ID_MAX + 1 }], ['no text', { text: undefined }], ['an empty text', { text: ' \n' }],
+    ['a text too long', { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }], ['an empty answer', { answers: '' }], ['an answer that is no id', { answers: 7 }],
+    ['no word on listening', { listen: undefined }],
+  ])('a clip with %s is refused', (_name, over) => {
+    const { did, handlers } = acts()
+    expect(handle(handlers.chiefSay, { ...CLIP, ...over })).toBe(REFUSED)
+    expect(did.say).not.toHaveBeenCalled()
+  })
+
+  it('nothing to say is its bare message', () => {
+    const { did, handlers } = acts()
+    expect(handle(handlers.chiefEnd, { type: 'chiefEnd' })).toBeUndefined()
+    expect(did.end).toHaveBeenCalledOnce()
+    expect(handle(handlers.chiefEnd, { type: 'chiefEnd', id: 7 })).toBe(REFUSED)
+    expect(did.end).toHaveBeenCalledOnce()
+  })
+
+  it('Live\'s order is a Pro\'s worth of ids, each once', () => {
+    const { did, handlers } = acts()
+    const ids = Array.from({ length: CHIEF_KEYS_MAX }, (_, i) => `${i}`.padStart(47, 'a'))
+    expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids })).toBeUndefined()
+    expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids: ['b', 'a', 'b'] })).toBeUndefined()
+    expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids: [] })).toBeUndefined()
+    expect(did.keys.mock.calls).toEqual([[ids], [['b', 'a']], [[]]])
+    for (const bad of [undefined, 'a', [...ids, 'x'], [''], [7], ['a'.repeat(48)], ['a\n'], ['ờ'.repeat(16)]]) {
+      expect(handle(handlers.chiefKeys, { type: 'chiefKeys', ids: bad })).toBe(REFUSED)
+    }
+    expect(did.keys).toHaveBeenCalledTimes(3)
+    expect(Buffer.byteLength(JSON.stringify({ type: 'chiefKeys', ids }))).toBeLessThanOrEqual(CHIEF_KEYS_MAX_BYTES)
+  })
+
+  it('words for an agent are handed on, and answered with what came of them', async () => {
+    const { did, handlers } = acts()
+    expect(await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', extra: 1 })).toEqual({ ok: true, held: false })
+    expect(did.send.mock.calls).toEqual([[{ agentId: 'a1', text: 'Ship it.' }]])
+    for (const bad of [{ agentId: '' }, { agentId: 7 }, { agentId: 'a'.repeat(129) }, { agentId: 'a\u0007' }, { text: '' }, { text: '  ' }, { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }, { text: 7 }]) {
+      expect(handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', ...bad })).toBe(REFUSED)
+    }
+    expect(did.send).toHaveBeenCalledOnce()
+  })
+
+  it('the longest message fits, and the client waits past the devices\' own bound', () => {
+    // A control letter is six bytes once escaped.
+    const longest = { type: 'chiefSay', id: CHIEF_CLIP_ID_MAX, text: `a${'\u0001'.repeat(CHIEF_TEXT_MAX - 1)}`, answers: 'v'.repeat(64), listen: false }
+    expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
+    expect(SEND_WAIT_MS).toBeGreaterThan(CHIEF_SEND_MS)
+    expect(KEYS_MAX).toBe(CHIEF_KEYS_MAX)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices, on a real socket', () => {
+  async function both() {
+    const dir = mkdtempSync('/tmp/hdc-')
+    dirs.push(dir)
+    const { did, handlers } = acts()
+    const { chief, ended, logged } = chiefOf()
+    const path = devicesListenerPath(dir)!
+    const listener = await openDevicesListener({ path, handlers: { chief: chief.handler, ...handlers }, log: (line) => logged.push(line) })
+    listeners.push(listener!)
+    return { client: createChiefClient(dir), chief, did, ended, listener: listener!, logged, path }
+  }
+  const raw = (path: string, body: unknown): Promise<number> => new Promise((resolve, reject) => {
+    const sent = request({ socketPath: path, agent: false, method: 'POST', path: '/' }, (res) => { res.resume().on('end', () => resolve(res.statusCode!)) })
+    sent.on('error', reject)
+    sent.end(JSON.stringify(body))
+  })
+
+  it('what the person says reaches Chief, and what Chief says and sends reaches the devices', async () => {
+    const { client, chief, did } = await both()
+    chief.pro(AWAKE)
+    const lines: ChiefLine[] = []
+    await client.chiefLight(2)
+    const open = client.openChief((line) => lines.push(line))
+    await vi.waitFor(() => expect(lines).toEqual([AWAKE]))
+    // Said again as the stream opened.
+    await vi.waitFor(() => expect(did.light.mock.calls).toEqual([[2], [2]]))
+    const said: ChiefLine[] = [{ heard: { id: 'v1', text: 'Mở cho mọi người đi.' } }, { touch: 'next', light: 0, agent: 'a1' }, { touch: 'later' }]
+    for (const line of said) chief.tell(line)
+    await vi.waitFor(() => expect(lines).toEqual([AWAKE, ...said]))
+
+    expect(await client.chiefSay({ id: 7, text: 'Open it?', answers: 'v1', listen: true })).toBe(true)
+    expect(did.say).toHaveBeenLastCalledWith({ id: 7, text: 'Open it?', answers: 'v1', listen: true })
+    did.say.mockReturnValue(false)
+    expect(await client.chiefSay({ id: 8, text: 'Hello.', listen: false })).toBe(false)
+    await client.chiefEnd()
+    expect(did.end).toHaveBeenCalledOnce()
+    await client.chiefKeys(['a2', 'a1'])
+    expect(did.keys).toHaveBeenLastCalledWith(['a2', 'a1'])
+    did.send.mockResolvedValue({ ok: false, reason: 'It has a question open on its screen.' })
+    expect(await client.chiefSend({ agentId: 'a1', text: 'Ship it.' })).toEqual({ ok: false, reason: 'It has a question open on its screen.' })
+    open.close()
+    await vi.waitFor(() => expect(chief.isOpen()).toBe(false))
+  })
+
+  it('409 is "not now": answered, and never counted as a message dropped', async () => {
+    const { did, path } = await both()
+    did.say.mockReturnValue(false)
+    const clip = { type: 'chiefSay', id: 1, text: 'Hello.', listen: false }
+    expect(await raw(path, clip)).toBe(409)
+    did.say.mockReturnValue(true)
+    expect(await raw(path, clip)).toBe(200)
+    expect(await raw(path, { ...clip, id: 0 })).toBe(400)
+    expect(await raw(path, { type: 'chiefLight', waiting: 1 })).toBe(204)
+  })
+
+  it('the devices going is told to Chief as no Pro', async () => {
+    const { client, chief, listener, ended } = await both()
+    chief.pro(AWAKE)
+    const lines: ChiefLine[] = []
+    const open = client.openChief((line) => lines.push(line))
+    await vi.waitFor(() => expect(lines).toEqual([AWAKE]))
+    await listener.close()
+    await vi.waitFor(() => expect(lines).toEqual([AWAKE, NONE]))
+    expect(ended).toHaveBeenCalledOnce()
+    open.close()
+  })
+})
