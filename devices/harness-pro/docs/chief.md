@@ -118,8 +118,10 @@ terminal to see.
   green: the person's microphone is open; it moves with their voice, and draws in over the last nine of their twenty seconds.
   A white light runs round it: Chief thinks. Bright blue: Chief speaks. That something waits never shows here.
 - All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
-  glass goes back to the screen it came from, as that was. Who swipes away in the middle of a talk stays where they went: a
-  small light at the top, there for a talk alone, leads back.
+  glass goes back to the screen it came from, as that was.
+- Chief's microphone is open on the light and nowhere else, so the two screens beside it need no sign of it. Who swipes
+  away while it listens shuts it, as by a tap: what they said until then is sent and answered. Who does so while Chief thinks or
+  speaks hears it to its end, and the talk is over with that, unless they are back on the light by then.
 - DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
   ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent, and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
@@ -159,7 +161,7 @@ Pro to computer:
 | `chief.control {op:"next", decision}` | A tap on a row of DECISIONS: the light thinks until the clip about that one. In a talk that is on, too. |
 | `chief.control {op:"nothing"}` | 2.5 s after `talk`, and nobody spoke, once a talk: a clip may come, for as long as nothing is heard. |
 | `chief.control {op:"last"}` | The microphone is shut for good, by a tap or because the 20 s are over with a sound in it: only an answer opens it again, so there is none to open early while a word is still looked for. It comes before that recording's `voice.end`, or after it where a pause had ended it less than a second before the tap. |
-| `chief.control {op:"over", by}` | The talk is over, said once for each, whoever began it, after the `chief.played` of its last clip: `silence` (a light that thought for a minute, too), `tap` (a clip that comes late for what it thought about is refused with -1), or `end`, the clip that `ends` it was spoken. A Pro that sleeps, is set quiet or loses the cable says none: the computer knows. |
+| `chief.control {op:"over", by}` | The talk is over, said once for each, whoever began it, after the `chief.played` of its last clip: `silence` (a light that thought for a minute, too), `tap` (or they were on another screen when the microphone was to open; a clip that comes late for what it thought about is refused with -1), or `end`, the clip that `ends` it was spoken. A Pro that sleeps, is set quiet or loses the cable says none: the computer knows. |
 | `chief.control {op:"seen"}` | They touched the Pro in any way (a swipe, a tile, the side button), once in 30 s at most; and at each tap on a light or a row that finds Chief gone. |
 | `chief.control {op}` | `stop` (a touch cut Chief off: `chief.played` with `ok` false, and the microphone opens), `quiet`, `voice` (quiet off), `pause` (0.45 s without a word in what the person says to Chief: every word so far has been sent, so begin on it; `voice.end` follows at 1.05 s, or sooner by a tap) and `resume` (a voice again: theirs, or in a full office somebody else's. What was begun stands until there is a new word, and no word is sure until the last look), `wakeDisplay`. A Pro set quiet says `quiet` again after each `chief.ready`: the computer keeps nothing of it. |
 
