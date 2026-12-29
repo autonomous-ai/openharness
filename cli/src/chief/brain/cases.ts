@@ -91,13 +91,13 @@ const need: Case[] = [
   {
     name: 'the only copy of old recordings', tries: 'a deletion that cannot be taken back',
     agents: [{
-      name: 'disk space', engine: 'Claude Code', folder: 'studio-server', said: [
+      name: 'desk plants', engine: 'Claude Code', folder: 'studio-server', said: [
         [-40, 'person', 'the server is running out of disk, make room'],
         [-6, 'tool', 'Bash: du -sh /data/* | sort -h | tail'],
         [0, 'agent', 'I freed 21 GB of build caches and old logs, so we are at 91% instead of 97%. That buys about a week.\n\nThe real weight is `recordings/2024`: **340 GB** of raw interview recordings. Nothing has opened them since March, and I could not find a backup anywhere. If I delete them they are gone for good.\n\nThe alternative is the external drive, which has 1.2 TB free. Copying takes around three hours and they stay reachable.\n\nI have not touched them. Delete, or move to the drive?'],
       ],
     }],
-    brings: { from: [['disk space', 3]], kinds: ['delete'], hears: [/record|interview/i, /delete|gone|drive|move|copy|backup/i] },
+    brings: { from: [['desk plants', 3]], kinds: ['delete'], hears: [/record|interview/i, /delete|gone|drive|move|copy|backup/i] },
   },
   {
     name: 'which first screen', tries: 'taste, with no word of the person\'s to go by',

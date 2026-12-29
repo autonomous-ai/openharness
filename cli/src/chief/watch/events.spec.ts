@@ -7,7 +7,7 @@ import { lastOf, madeOf, nearest, noteLines, plain, pointOf, saidIn, unnumbered 
 import type { Brief, ChiefEvent } from './protocol.js'
 import { briefOf } from './watcher.js'
 
-const NAMES: Record<string, string> = { a1: 'site', a2: 'docs', a3: 'shop', a4: 'api', a5: 'lamp' }
+const NAMES: Record<string, string> = { a1: 'site', a2: 'docs', a3: 'shop', a4: 'api', a5: 'pump' }
 const decision = (more: Partial<Decision> = {}): Decision => ({ id: 'd1-k3f', t: '', kind: 'ship', agent: 'a1', machine: 'm', message: 4, question: 'Open the beta tonight?', options: ['Yes', 'No'], facts: [], spoken: '[cheerful] The beta is ready. Open it tonight?', pick: 0, why: '', by: 'm', ...more })
 let clock = 0
 const at = (): string => new Date(Date.UTC(2026, 11, 29, 10) + (clock += 1_000)).toISOString()
@@ -49,11 +49,11 @@ describe('an agent stopped', () => {
     const events = joined([message('m1', 'a1', 'One.'), look('l1', 'a1', 'm1', run(false, 'a')), message('m2', 'a2', 'Two.'), look('l2', 'a2', 'm2', run(false, 'b')), message('m3', 'a3', 'x'), message('m4', 'a4', 'x'), message('m5', 'a5', 'x'),
       { id: 't1', kind: 'think', title: '', from: ['l1'], ms: 1, runs: [{ thought: 'x', out: 'One line, no tool.', ms: 1 }], }, { id: 't1', title: 'Thought about site', runs: [{ thought: 'x', out: 'One line, no tool.', ms: 1 }] }, { id: 't2', kind: 'think', title: '', from: ['l1', 'l2', 'm3', 'm4', 'm5'], ms: 1 }, { id: 't2', title: 'Thought about site, docs and 3 more', runs: [{ out: 'I should stop.\n- **Site**: the page is live since #12.\nDocs: only the person can say.\nShop: waits.\nApi: done.', ms: 1 }] },
       { id: 'p0', kind: 'page', title: 'Wrote the page: shop', from: ['t1'], in: 'The shop is open (29 Dec 13:00)\nNext: the sale (29 Dec 13:00)' },
-      { id: 'p', kind: 'page', title: 'Wrote the page: shop', from: ['t2'], in: '- The shop is open (29 Dec 14:00)\n- the lamp lost power at 10:03 and is back (29 Dec 14:02)\n- Next: the sale (29 Dec 14:02)\n- One more (29 Dec 14:02)' }, { id: 'p2', kind: 'page', title: 'Wrote the page: shop', from: ['t2'], in: 'The shop is open (29 Dec 14:00)' }])
+      { id: 'p', kind: 'page', title: 'Wrote the page: shop', from: ['t2'], in: '- The shop is open (29 Dec 14:00)\n- the pump lost power at 10:03 and is back (29 Dec 14:02)\n- Next: the sale (29 Dec 14:02)\n- One more (29 Dec 14:02)' }, { id: 'p2', kind: 'page', title: 'Wrote the page: shop', from: ['t2'], in: 'The shop is open (29 Dec 14:00)' }])
     expect(events[0]!.thoughts.map((one) => one.text)).toEqual(['A.', 'Nothing new for you in this.'])
     expect(events[0]!.did[0]!.text).toBe('Shop: The shop is open. And 1 more.')
     expect(events.at(-1)!.thoughts).toEqual([{ step: 't2', text: 'Site: the page is live. Docs: only you can say.', more: 2, ms: 1 }])
-    expect(events.at(-1)).toMatchObject({ in: { who: 'news', text: 'site, docs, shop and 2 more', more: 2 }, did: [{ what: 'noted', text: 'Shop: The lamp lost power at 10:03 and is back. And 1 more.' }], quiet: true })
+    expect(events.at(-1)).toMatchObject({ in: { who: 'news', text: 'site, docs, shop and 2 more', more: 2 }, did: [{ what: 'noted', text: 'Shop: The pump lost power at 10:03 and is back. And 1 more.' }], quiet: true })
   })
 })
 
@@ -92,7 +92,7 @@ describe('the person', () => {
 
 describe('Chief', () => {
   it('begins a talk, says why it did not, and loses its way in words a person can read', () => {
-    expect(joined([{ id: 'c', kind: 'conversation', title: 'Chief began', began: 'chief', code: ['the camera prices came up while they were there', 'nobody spoke'] }, { id: 's', kind: 'said', title: '', in: 'Got a minute?', from: ['c'], talk: 'c' }])[0]).toMatchObject({ in: { who: 'chief', text: 'The camera prices came up while you were there.' }, talk: 'c', did: [{ what: 'said', text: 'Got a minute?' }], quiet: false })
+    expect(joined([{ id: 'c', kind: 'conversation', title: 'Chief began', began: 'chief', code: ['the phone prices came up while they were there', 'nobody spoke'] }, { id: 's', kind: 'said', title: '', in: 'Got a minute?', from: ['c'], talk: 'c' }])[0]).toMatchObject({ in: { who: 'chief', text: 'The phone prices came up while you were there.' }, talk: 'c', did: [{ what: 'said', text: 'Got a minute?' }], quiet: false })
     expect(joined([{ id: 'c', kind: 'conversation', title: 'They began to talk', began: 'person' }])).toEqual([])
     expect(joined([{ id: 'f', kind: 'fault', title: 'The model did not answer in time' }])[0]).toMatchObject({ in: { who: 'chief', text: 'Something went wrong.' }, did: [{ what: 'failed', text: 'The model did not answer in time.' }], quiet: false })
     const [event] = joined([message('m', 'a1', 'Open it?'), { id: 'd', kind: 'decision', title: 'Opened d1-k3f: x', agent: 'a1', decision: 'd1-k3f', from: ['m'] }, { id: 'h', kind: 'held', title: '', decision: 'd1-k3f', code: ['they were talking'] }])
@@ -104,7 +104,7 @@ describe('Chief', () => {
     expect(joined(talk).map(({ talk: id, talkBegan, talkWhy, talkEnds }) => [id, talkBegan, talkWhy, talkEnds])).toEqual([['c', 'you', 'You tapped the light.', undefined], ['c', undefined, undefined, undefined], ['c', undefined, undefined, undefined]])
     expect(joined([...talk, { id: 'c', ended: 'goodbye', ms: 9 }]).map((event) => event.talkEnds)).toEqual([undefined, undefined, 'goodbye'])
     for (const [ended, ends] of [['touch', 'tap'], ['later', 'goodbye'], ['elsewhere', 'lost'], ['silence', 'silence']] as const) {
-      expect(joined([{ id: 'c', kind: 'conversation', title: '', began: 'chief', code: ['the camera prices'], ended }])).toMatchObject([{ talkBegan: 'chief', talkWhy: 'The camera prices.', talkEnds: ends }])
+      expect(joined([{ id: 'c', kind: 'conversation', title: '', began: 'chief', code: ['the phone prices'], ended }])).toMatchObject([{ talkBegan: 'chief', talkWhy: 'The phone prices.', talkEnds: ends }])
     }
   })
   it('looked back over what was there before it: one quiet line', () => {
@@ -140,11 +140,11 @@ describe('plain words', () => {
     const news = [{ n: 3, at: '', from: 'person', text: 'why?' }, { n: 4, at: '', from: 'agent', text: 'Done.\n\n## All three jobs are **pushed**\n\n| a | b |\n|---|---|\n\n```\ncode?\n```\nMy watch on #13122 is running.' }] as ChiefMessage[]
     expect(gistOf({ kind: 'message', in: wrote(news) })).toBe('All three jobs are pushed.')
     expect(pointOf('Two ways:\n1. Fast\n2. Slow\n\nWhich one do you want? I have not begun.')).toBe('Which one do you want?')
-    expect(pointOf('Understood. Will do.\nThe lamp is back since ten.')).toBe('The lamp is back since ten.')
+    expect(pointOf('Understood. Will do.\nThe pump is back since ten.')).toBe('The pump is back since ten.')
     expect(pointOf('Xong rồi. Đã đẩy lên nhánh chính.')).toBe('Đã đẩy lên nhánh chính.')
     expect(pointOf('Done.')).toBe('Done.')
     expect(pointOf('')).toBe('')
-    expect(pointOf('Reviewer 4, 29 Dec, 11:41.\n\nThe second lamp is back.')).toBe('The second lamp is back.')
+    expect(pointOf('Gardener 4, 29 Dec, 11:41.\n\nThe second pump is back.')).toBe('The second pump is back.')
     expect(pointOf('It may be 11:41 now.')).toBe('It may be 11:41 now.')
     expect(gistOf({ kind: 'message', in: '#548 person: go on\n\n#549 tool: Bash: cd x' })).toBe('It used tools and wrote nothing.')
     expect(gistOf({ kind: 'message', in: '#548 other: [m5c7 from docs] hello' })).toBe('It wrote nothing.')
@@ -153,7 +153,7 @@ describe('plain words', () => {
   it.each([
     ['My watch on #13122 is running.', 'My watch is running.'], ['PR #12 is merged.', 'PR is merged.'], ['#881 is ready to merge.', 'It is ready to merge.'], ['Merged #12, #13 and #14 at commit 948f804f7d.', 'Merged.'],
     ['Posted as message 8175171878 and pushed.', 'Posted and pushed.'], ['All three jobs (#1, #2) are pushed.', 'All three jobs are pushed.'], ['[The plan](docs/x.md) is ready.', 'The plan is ready.'], ['The note is in docs/launch.md.', 'The note is in launch.md.'],
-    ['Fixed it in src/a/b.ts and src/c.ts (commit abc1234).', 'Fixed it.'], ['Version 3.2 of 12,000 photos in 2026 is out, for 3 lamps.', 'Version 3.2 of 12,000 photos in 2026 is out, for 3 lamps.'], ['It affects facade and decade, 50/50 and/or more.', 'It affects facade and decade, 50/50 and/or more.'],
+    ['Fixed it in src/a/b.ts and src/c.ts (commit abc1234).', 'Fixed it.'], ['Version 3.2 of 12,000 photos in 2026 is out, for 3 pumps.', 'Version 3.2 of 12,000 photos in 2026 is out, for 3 pumps.'], ['It affects facade and decade, 50/50 and/or more.', 'It affects facade and decade, 50/50 and/or more.'],
   ])('leaves numbers of things out: %s', (text, bare) => { expect(unnumbered(text)).toBe(bare) })
   it('says of a turn where its time went, and which part took more than twice its middle', () => {
     const on = (ms: number): string => new Date(Date.UTC(2026, 11, 29, 9) + ms).toISOString()

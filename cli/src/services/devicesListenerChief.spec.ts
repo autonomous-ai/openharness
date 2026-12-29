@@ -164,7 +164,7 @@ const handle = (handler: ListenerHandler, message: Record<string, unknown>) => h
 describe('Chief\'s messages', () => {
   it('the decisions are rows with an id a Pro takes, each handed on as its fields alone', () => {
     const { did, handlers } = acts()
-    const row: ChiefRow = { id: 'd142-k3f', topic: 'Camera prices', agent: 'lamp arm' }
+    const row: ChiefRow = { id: 'd142-k3f', topic: 'Phone prices', agent: 'button edge' }
     const longest = Array.from({ length: CHIEF_ROWS_MAX }, (_, i) => ({ id: `${i}`.padStart(24, 'd'), topic: '\u0001'.repeat(CHIEF_ROW_TEXT_MAX - 1) + 'x', agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX), urgent: true as const,
       options: Array.from({ length: CHIEF_OPTIONS_MAX }, () => '\u0001'.repeat(CHIEF_OPTION_MAX - 1) + 'x') }))
     for (const rows of [[], [{ ...row, why: 'x' }, { ...row, urgent: true }], longest]) expect(handle(handlers.chiefList, { type: 'chiefList', rows })).toBeUndefined()
@@ -297,7 +297,7 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
     const { client, chief, did } = await both()
     chief.pro(AWAKE)
     const lines: ChiefLine[] = []
-    const row: ChiefRow = { id: 'd1', topic: 'Camera prices', agent: 'lamp arm' }
+    const row: ChiefRow = { id: 'd1', topic: 'Phone prices', agent: 'button edge' }
     await client.chiefList([row])
     const open = client.openChief((line) => lines.push(line))
     await vi.waitFor(() => expect(lines).toEqual([AWAKE]))

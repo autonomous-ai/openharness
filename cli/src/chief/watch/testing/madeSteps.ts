@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { ChiefAgent, Decision, Step } from '../../types.js'
 import { stepsFolder, tellRunning } from '../store.js'
 
-const NAMES = ['checkout', 'store release', 'photo import', 'nightly export', 'docs links', 'onboarding', 'dark mode', 'windows installer', 'pricing page', 'billing', 'search rewrite', 'api cleanup', 'mobile login', 'disk space', 'i18n sweep', 'thumbs', 'saved items', 'launch lead', 'price cache', 'banner', 'crm connector', 'upload test', 'invoice rounding', 'booking backend']
+const NAMES = ['checkout', 'store release', 'photo import', 'nightly export', 'docs links', 'onboarding', 'dark mode', 'windows installer', 'pricing page', 'billing', 'search rewrite', 'api cleanup', 'mobile login', 'storage', 'i18n sweep', 'thumbs', 'saved items', 'launch lead', 'price cache', 'banner', 'crm connector', 'upload test', 'invoice rounding', 'booking backend']
 const REPORT = (name: string, i: number): string => `The ${name} work is done and pushed.\n\n**Changes**\n- Moved the slow part off the main thread\n- Added \`retry\` with a limit of ${3 + i % 4}\n- Kept the old path behind a flag\n\n**Checks**\n| Suite | Result |\n|---|---|\n| unit | ${200 + i} passed |\n| end to end | ${10 + i % 9} passed |\n\n\`\`\`ts\nexport const limit = ${3 + i % 4}\n\`\`\`\n\nNothing is left open. I will pick up the next item on the list.`
 const ASKS = (name: string): string => `The ${name} is ready on staging and every check is green.\n\nProduction is untouched. The weekend sale opens **Friday at 09:00**, and the old version is the one that carried the last sale.\n\nShould I put this live today, or hold it until the sale is over?`
 

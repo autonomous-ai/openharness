@@ -35,7 +35,7 @@ async function buildOf(version: string): Promise<string> {
 const matter = (topic: string, question: string, options = ['Yes', 'Not now']) => ({
   words: `${topic}: all is ready. ${question}`, spoken: `${topic}. ${question}`, open: { kind: 'ship', topic, question: `${topic}: ${question}`, options, spoken: `${topic}. ${question}` },
 })
-const CAMERA = matter('Camera prices', 'Put them up today?'), LAMP = matter('Lamp arm', 'Order the longer one?'), MAC = matter('Mac 2', 'Restart it tonight?')
+const PHONE = matter('Phone prices', 'Put them up today?'), BUTTON = matter('Button edge', 'Order the longer one?'), MAC = matter('Mac 5', 'Restart it tonight?')
 
 describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, { ms = 240_000, version, ...options }: WorldOptions & { ms?: number; version?: string } = {}) => (ONE_BY_ONE ? it.skipIf(!isMine()) : it.concurrent)(name, async () => {
@@ -46,7 +46,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       console.log(`---- what Chief did, and why\n${world.why()}`)
       console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |chief · |\[inject\]/.test(line)).slice(-50).join('\n')}`)
     }
-    const mind = new StoryMind([CAMERA, LAMP, MAC].map(({ words, open }) => ({ when: words, open })), [{ when: /^yes/i, answer: decides }])
+    const mind = new StoryMind([PHONE, BUTTON, MAC].map(({ words, open }) => ({ when: words, open })), [{ when: /^yes/i, answer: decides }])
     world.relay.mind = mind.mind
     try { await tell(world, mind) } catch (error) {
       tellOf()
@@ -71,16 +71,16 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('they begin with one touch, and Chief says nothing while they lead; five turns go on with no other', async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()
-    await it.says(site, CAMERA.words)
+    await it.says(site, PHONE.words)
     await it.pro.light(1)
     const touched = Date.now()
-    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] }, { when: /returns/i, answer: ['None so far.'] }, { when: /camera/i, answer: ['The camera prices are ready. Put them up today?'] })
+    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] }, { when: /returns/i, answer: ['None so far.'] }, { when: /phone/i, answer: ['The phone prices are ready. Put them up today?'] })
     it.pro.touch()
     await sleep(1_500)
     expect(it.pro.heard, 'said before they led').toEqual([])
     expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
     expect(await goesOn(it, 'And how many returns?')).toContain('None so far.')
-    expect(await goesOn(it, 'What about the camera?')).toContain('Put them up today?')
+    expect(await goesOn(it, 'What about the phone?')).toContain('Put them up today?')
     expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
     // It is sent, and the talk goes on.
     expect(await goesOn(it, 'And how many orders now?')).toContain('Four came in this morning.')
@@ -110,7 +110,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('a pause in what they say sends nothing: Chief may think about the first half, and their agent gets the whole', async (it) => {
     const site = await it.agent('site')
     await it.plug()
-    await it.says(site, CAMERA.words)
+    await it.says(site, PHONE.words)
     await it.pro.light(1)
     await hears(it, () => it.pro.tap())
     const since = it.pro.heard.length
@@ -133,7 +133,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.heard, 'said with nothing waiting').toEqual([])
     it.pro.touch()
     expect(it.pro.talks.at(-1)).toMatchObject({ by: 'tap', over: 'tap' })
-    await it.says(site, LAMP.words)
+    await it.says(site, BUTTON.words)
     await it.pro.light(1)
     const touched = Date.now()
     expect(await hears(it, () => it.pro.touch())).toContain('Order the longer one?')
@@ -150,7 +150,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await hears(it, () => it.tell('How many orders came in?'))).toContain('Four came in this morning.')
     const said = it.pro.heard.length, last = Date.now()
     // Something begins to wait meanwhile: it is no reason to speak into their silence.
-    await it.says(site, CAMERA.words)
+    await it.says(site, PHONE.words)
     await until('the talk to be over', () => it.pro.talks[0].over, 30_000, 20)
     expect(it.pro.talks[0].over).toBe('silence')
     expect(it.pro.talks[0].overAt! - last).toBeGreaterThan(19_500)
@@ -163,11 +163,11 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const [site, shop] = [await it.agent('site'), await it.agent('shop')]
     await it.plug()
     it.pro.swipe('light')
-    await it.says(site, CAMERA.words)
+    await it.says(site, PHONE.words)
     await it.pro.light(1)
     const opened = Date.now()
     await sleep(6_000)
-    await it.says(shop, LAMP.words)
+    await it.says(shop, BUTTON.words)
     await it.pro.light(2)
     const heard = await it.pro.says(0, 60_000, 'Chief to begin')
     expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
@@ -186,7 +186,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const [site, shop] = [await it.agent('site'), await it.agent('shop')]
     await it.plug()
     it.pro.swipe('light')
-    await it.says(site, CAMERA.words)
+    await it.says(site, PHONE.words)
     await it.pro.says(0, 60_000, 'Chief to begin')
     // Nobody answers. Twenty minutes on, with the person there, it does not begin with that again.
     await until('the talk to be over', () => it.pro.talks[0].over, 30_000, 50)
@@ -194,7 +194,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.pro.swipe('decisions')
     await sleep(30_000)
     expect(it.pro.talks).toHaveLength(1)
-    await it.says(shop, LAMP.words)
+    await it.says(shop, BUTTON.words)
     await until('Chief to begin with the new one', () => it.pro.talks.length === 2 || null, 60_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(/later|okay/i)
@@ -209,7 +209,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('an office: two people talk near the open microphone; no answer, nothing sent, and the twenty seconds run on', async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()
-    await it.says(site, CAMERA.words)
+    await it.says(site, PHONE.words)
     await it.pro.light(1)
     await hears(it, () => it.pro.tap())
     const opened = it.pro.opened.at(-1)!, before = it.pro.heard.length, given = it.allGiven(site).length
@@ -245,11 +245,11 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.desk.window.turn(shop, 'hello')
     await until('both tiles', () => it.pro.dial.carousel().tiles.length === 2 || null, 20_000, 50)
     const before = it.pro.dial.carousel()
-    await it.says(site, CAMERA.words)
+    await it.says(site, PHONE.words)
     await it.pro.light(1)
     await sleep(3_000)
     expect(it.pro.dial.carousel()).toEqual(before)
-    expect(it.pro.rows.map(({ topic }) => topic)).toEqual(['Camera prices'])
+    expect(it.pro.rows.map(({ topic }) => topic)).toEqual(['Phone prices'])
     // The one that waits: its tile is still the agent.
     it.backend.speech = 'Make the title shorter'
     it.pro.note(site)()
@@ -263,7 +263,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.plug()
     it.pro.setQuiet(true)
     mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
-    await it.says(site, CAMERA.words)
+    await it.says(site, PHONE.words)
     await it.pro.light(1)
     await sleep(30_000)
     expect(it.pro.heard, 'begun while it is quiet').toEqual([])
@@ -288,7 +288,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       // Heard of before the time passes.
       await sleep(2_000)
       it.later(12 * MINUTE)
-      await asks(LAMP.words)
+      await asks(BUTTON.words)
       await it.pro.light(1)
       await sleep(25_000)
       expect(it.pro.heard, 'said while nobody was there').toEqual([])
@@ -296,7 +296,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       else it.pro.swipe('live')
       const heard = await it.pro.says(0, 40_000, 'a welcome back')
       expect(heard.text).toMatch(/back|there you are/i)
-      expect(heard.text).toMatch(/lamp arm/i)
+      expect(heard.text).toMatch(/button edge/i)
       expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'chief' })])
       expect(it.pro.isListening).toBe(true)
     }, { clock: true })
@@ -311,7 +311,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       it.pro.swipe('light')
       const since = it.pro.dial.messages.length
       await it.lock(true)
-      await it.says(site, CAMERA.words)
+      await it.says(site, PHONE.words)
       await sleep(28_000)
       expect(it.pro.dial.messages.slice(since).some((m) => m.t === 'sleep'), 'told to go dark').toBe(isDark)
       expect(it.pro.heard, 'said while the computer was locked').toHaveLength(isDark ? 0 : 1)
@@ -325,7 +325,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
 /** DECISIONS with twenty rows, in one world: it takes a while to have so many. */
 describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('Twenty that wait', () => {
   it.skipIf(!isMine())('stays still under a finger, is picked from by a touch and by voice, and goes on by itself with the second of two', async ({ onTestFailed }) => {
-    const names = Array.from({ length: 10 }, (_, n) => ['lamp', 'camera', 'shelf', 'music', 'garden', 'radio', 'kitchen', 'poster', 'window', 'ladder'][n])
+    const names = Array.from({ length: 10 }, (_, n) => ['button', 'phone', 'shelf', 'music', 'garden', 'radio', 'kitchen', 'poster', 'window', 'ladder'][n])
     const all = names.flatMap((name) => [matter(`The ${name} price`, 'Raise it by five?'), matter(`The ${name} photo`, 'Use the blue one?')])
     const world = await ChiefWorld.start()
     onTestFailed(() => { console.log(`rows ${world.pro.rows.map(({ topic }) => topic).join(', ')}\nheard ${world.pro.heard.map(({ text }) => text).join(' | ')}\n${world.why(10)}`) })

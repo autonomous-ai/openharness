@@ -15,7 +15,7 @@ describe('they ask how much is left', () => {
     'còn bao nhiêu token', 'hết hạn mức chưa', 'hạn mức còn nhiều không', 'limit sao rồi', 'sắp hết token chưa',
   ])('"%s"', (words) => { expect(asksLimits(words)).toBe(true) })
   it.each([
-    'how is Site', 'how is the beta', 'raise the upload limit to ten', 'the limit on the page looks wrong', 'tell Docs to write about the limit of each plan', 'what is the speed limit in the lamp code', 'are we out of milk', 'how much did we spend this month', 'run it', 'is it out yet', 'giới hạn số người dùng là mười', 'yes',
+    'how is Site', 'how is the beta', 'raise the upload limit to ten', 'the limit on the page looks wrong', 'tell Docs to write about the limit of each plan', 'what is the speed limit in the pump code', 'are we out of milk', 'how much did we spend this month', 'run it', 'is it out yet', 'giới hạn số người dùng là mười', 'yes',
   ])('"%s" is something else', (words) => { expect(asksLimits(words)).toBe(false) })
 })
 

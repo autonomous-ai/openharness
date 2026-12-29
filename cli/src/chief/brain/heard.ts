@@ -216,8 +216,8 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
 
 /** The words that carry a meaning, whole. */
 const telling = (text: string): string[] => meant(text).filter((word) => word.length > 1 && !COMMON.has(word))
-/** The option these words were before a transcriber took them for others ("Trouble music on block" was "Drop the music"): every
- *  word of it is there, and one at least only by its sound. "Turn the music down" is an order of its own: "turn" is no "drop". */
+/** The option these words were before a transcriber took them for others ("Trouble label on rock" was "Drop the label"): every
+ *  word of it is there, and one at least only by its sound. "Turn the label down" is an order of its own: "turn" is no "drop". */
 export function misheard(options: string[], words: string): number | undefined {
   const heard = telling(words)
   const found = options.flatMap((option, index) => {
@@ -266,7 +266,7 @@ export function isTold(d: Pick<Decision, 'kind' | 'options' | 'yes' | 'no'>, cho
   const option = d.options[choice.option]
   if (within(option, told)) return true
   const isLasting = (plain(option).match(FINAL) ?? []).some((word) => !within(word, told))
-  // "Did you mean for the music to go?" is "Drop the music" in other words: Think said so, and they heard what it is done to.
+  // "Did you mean for the label to go?" is "Drop the label" in other words: Think said so, and they heard what it is done to.
   const isSame = (choice.not ? d.no : d.yes) === choice.option && within(plain(option).replace(FINAL, ' '), told)
   return (!isLasting || isSame) && (choice.not === true || !FINAL_KINDS.includes(d.kind))
 }
@@ -385,7 +385,7 @@ export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words)
 const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 'tất', 'cả', 'mọi', 'người', 'tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
 /**
  * There is something to do in [words] for an agent that heard nothing of the talk: said to it ("tell Docs to wait"), or begun as
- * an order is ("stop Lamps until tomorrow", "Site should wait"). [names]: the words that only name whom. A question to Chief,
+ * an order is ("stop Pumps until tomorrow", "Site should wait"). [names]: the words that only name whom. A question to Chief,
  * how something looks, a doubt and a bare name are nothing to carry out.
  */
 export function ordersIt(words: string, names: string[]): boolean {
@@ -461,7 +461,7 @@ export function isAbout(words: string, asks: string): boolean {
   return things.length ? things.filter(has).length * 2 >= things.length : all.length > 0 && all.every(has)
 }
 /**
- * What they want of one that waits, where they name it first or last and apart: "the docs one, use topics", "the lamp, tonight",
+ * What they want of one that waits, where they name it first or last and apart: "the docs one, use topics", "the pump, tonight",
  * "use dates for the guide". [isIt]: they said THE one, or speak of what is asked ([asks]: the question and its options), so it
  * answers that. By a name or a topic alone it may be for the agent, or for somebody in the room: "the green box, put it on the
  * shelf". Undefined: they do not name it so.

@@ -1418,7 +1418,7 @@ describe('Chief at the devices', () => {
   it('comes and goes with its stream, and its process with the first Pro and the devices', async () => {
     const { began, desk, end, frames, lines, open, port, stopped, tell } = begin()
     expect(began).toHaveBeenCalledOnce()
-    expect(tell('chiefList', { rows: [{ id: 'd1', topic: 'Camera prices', agent: 'lamp arm' }] })).toBeUndefined()
+    expect(tell('chiefList', { rows: [{ id: 'd1', topic: 'Phone prices', agent: 'button edge' }] })).toBeUndefined()
     expect(frames).toEqual([])
     open()
     await eventually(() => expect(frames.map(({ t }) => t)).toEqual(['chief.control', 'chief.ready', 'chief.light', 'chief.list', 'chief.keys']))
@@ -1447,7 +1447,7 @@ describe('Chief at the devices', () => {
     // Words may follow: the way to each computer that is there is opened.
     expect(line.mock.calls).toEqual([['m2']])
     // Taken, though this computer has no voice for it.
-    expect(tell('chiefSay', { id: 7, text: 'The camera prices.' })).toEqual({ ok: true })
+    expect(tell('chiefSay', { id: 7, text: 'The phone prices.' })).toEqual({ ok: true })
     pro.heard('Thanks.')
     tell('chiefEnd', { renews: true })
     await eventually(() => expect(of('chief.end').at(-1)).toEqual({ t: 'chief.end', renews: true }))

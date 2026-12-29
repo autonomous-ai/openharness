@@ -17,7 +17,7 @@ export const MOST_LETTERS = 14 * 15
 
 export const sentences = (text: string): string[] => text.match(/[^.!?…]+(?:[.!?…]+(?=\s|$)|[.!?…]+(?=\S)[^.!?…]*)*[.!?…]*/gu)?.map((one) => one.trim()).filter(Boolean) ?? []
 
-/** What only a computer calls a thing: groups of letters and digits held together (lamp-4ace, SN-2024-0012, e2:e0:00:0c), a
+/** What only a computer calls a thing: groups of letters and digits held together (pump-7b2d, SN-2024-0012, e2:e0:00:0c), a
  *  long number, a hash. A model or a version (claude-opus-5-6, UTF-8) is not one. */
 const ID = /\b(?:(?:[\p{L}\p{N}]+[-_:])+(?:[\p{L}\p{N}]*\d[\p{L}\p{N}]*\p{L}[\p{L}\p{N}]*|\p{L}[\p{L}\p{N}]*\d[\p{L}\p{N}]{2,}|\d{3,})(?:[-_:][\p{L}\p{N}]+)*|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}|\d{7,})\b/giu
 const nameless = (id: string): string => { const kind = /^\p{L}{3,}(?=[-_:])/u.exec(id)?.[0]; return kind ? `one ${kind}` : '' }

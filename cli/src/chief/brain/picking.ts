@@ -1,9 +1,9 @@
 /**
- * Picking from DECISIONS by voice: "what's waiting?", "just the camera and the lamp", "not the lamp", "the rest tomorrow".
+ * Picking from DECISIONS by voice: "what's waiting?", "just the phone and the button", "not the button", "the rest tomorrow".
  * All of it is code, in both languages: a model is not asked which of them they mean.
  *
  * A pick is known by what is left of it. The ways to ask for one are taken off ("let's do … first"), and every word that is
- * left has to name something that waits; so "the lamp is broken" and "tell the lamp to stop" are none. And nothing is a pick
+ * left has to name something that waits; so "the button is broken" and "tell the button to stop" are none. And nothing is a pick
  * that may answer the question they were just asked: "the first one", with two options open, is the option.
  */
 import { LATER_MS } from './decisions.js'
@@ -24,7 +24,7 @@ export interface Before {
   /** What they were just asked a minute for, or whether it may wait [until] then: a time by itself is for these. */
   about?: { ids: string[]; until?: number }
 }
-/** `all`: they ask what waits. `next`: the one after this. `later` beside `take`: "the camera now, the rest tomorrow". `rest`:
+/** `all`: they ask what waits. `next`: the one after this. `later` beside `take`: "the phone now, the rest tomorrow". `rest`:
  *  they said "the rest", not which. */
 export type Picked =
   | { all: true }
@@ -71,13 +71,13 @@ const WAYS = inside('one|ones|first|let s|do|take|start with|start from|go to|go
 const ABOUT = inside('one|question|thing|decision|about|cái|việc|vụ|câu|chuyện')
 /** Between the words of a name, and in none. */
 const SMALL = new Set('the a an of for in on at to s của cho ở'.split(' '))
-/** Several of one kind, and all of them are meant: "both lamp ones", "mấy cái đèn". */
+/** Several of one kind, and all of them are meant: "both button ones", "mấy cái nút". */
 const MANY = inside('ones|both|all the|all|those|these|mấy cái|mấy việc|mấy vụ|những cái|những|các|cả hai|cả ba')
 
 const REST = '(?:all |all of )?(?:the )?(?:rest|others|other ones|remaining ones|remaining)(?: of (?:them|it|the list))?|everything else|anything else|all the others|(?:tất cả )?(?:những|mấy|các) (?:cái|việc|vụ) (?:khác|kia|còn lại)|(?:(?:cái|việc|phần|mấy) )?còn lại|phần còn lại'
 const EVERY = 'all|all of (?:them|it|those|these)|them all|everything|every one|every one of them|each of them|every single one|the whole list|the list|all the decisions|all \\p{L}+ of them|all (?:of )?the ones|tất cả|tất cả luôn|tất cả các cái|tất tần tật|hết|hết luôn|hết tất cả|toàn bộ|từng cái|từng cái một|cái nào cũng (?:làm|được)|cả danh sách'
 const TOGETHER = 'both|both of them|all three|all three of them|the three|those three|those two|the two|cả hai|cả ba|cả hai cái|cả ba cái'
-/** All but one: "everything except the lamp", "tất cả trừ đèn". */
+/** All but one: "everything except the button", "tất cả trừ nút". */
 const BUT = /^(.*?)(?:^| )(but not|and not|except for|except|excluding|apart from|other than|without|but|minus|ngoại trừ|ngoài|trừ ra|trừ|nhưng không|mà không|không có|chứ không(?: phải)?|not)(?: )(.+)$/u
 const LEAVE = start('(?:let s |we can |you can |i want to |please |just )*(?:not|don t do|do not do|don t bring|no need for|skip|skip over|leave out|leave|forget|forget about|pass on|ignore|never mind|i (?:don t|do not) (?:want|need)|no(?! (?:the|that|this|it)(?: |$)))|(?:(?:anh|em|chị|tôi|mình) )?(?:không lấy|không làm|không cần|không phải|không|chưa cần|đừng|bỏ qua|bỏ|khỏi|khỏi cần|trừ|miễn)')
 const KEEP = start('keep|hold on to|giữ|giữ lại|để lại'), RATHER = start('no|nope|nah|yes|yeah|make it|make that|rather|better|say|let s say|không|ừ|thôi')
@@ -138,7 +138,7 @@ const thingsOf = (word: string): number[] => [...THINGS.get(word) ?? [], ...THIN
 const NOT_HEARD = new Set('ship stop send sell call hold keep drop text some come make take more move here there them then than than what when with that this work wait want need good best last lost late'.split(' '))
 /** Of these alone nobody can tell which: "the old one". */
 const VAGUE = new Set('old new other same big small good bad best long short more less next last right wrong only some any every no not it cũ mới khác to nhỏ đó này'.split(' '))
-/** So near in letters or in sound a word was heard as another: "lamb" is "lamp", and "send" is no "Site". */
+/** So near in letters or in sound a word was heard as another: "bottom" is "button", and "send" is no "Site". */
 const HEARD = 0.74
 /** How well [word] is one of [known]: 3 as it is, 2 in the other language or as a transcriber writes it, 0 not at all. */
 function fits(word: string, known: readonly string[]): number {
@@ -173,7 +173,7 @@ class Names {
   }
 
   /** Those that [phrase] names best, all of its words: by topic before by agent, and in "the one about Europe" by what is
-   *  asked. With a word that names nothing, only what sounds like the whole of it: "lamb harm" is the lamp arm. */
+   *  asked. With a word that names nothing, only what sounds like the whole of it: "bottom edge" is the button edge. */
   find(phrase: readonly string[], isAbout: boolean): { rows: string[]; byAgent?: true } {
     const by = phrase.map((word) => this.of(word))
     const scored = this.all.map(({ row }, i) => ({ row, each: by.map((of) => of[i].by || (isAbout && of[i].isAsked ? 1 : 0)) })).filter(({ each }) => each.every((score) => score > 0)).map(({ row, each }) => ({ row, score: each.reduce((sum, score) => sum + score, 0) }))
@@ -185,8 +185,8 @@ class Names {
     return { rows: near.length && near[0].near >= HEARD && near[0].near - (near[1]?.near ?? 0) >= 0.1 ? [near[0].row.id] : [] }
   }
 
-  /** Several said in a row with nothing between them, each by its whole topic: "radio photo ladder price". Else none: "the camera
-   *  shop" is no camera and no shop. */
+  /** Several said in a row with nothing between them, each by its whole topic: "radio photo ladder price". Else none: "the phone
+   *  shop" is no phone and no shop. */
   inARow(phrase: readonly string[]): string[] {
     const ids: string[] = []
     for (let at = 0; at < phrase.length;) {
@@ -232,7 +232,7 @@ function namesIn(text: string, names: Names, { from, others, unasked, canPlace }
   const ids: string[] = []
   let rest: true | undefined, isByAgent: true | undefined, which: string[] | undefined
   const flat = peel(text.split(/[,;.!?…]+/).map(plain).filter(Boolean).join(' | '), LEAD)
-  // "The lamp before the camera", "the camera after the lamp".
+  // "The button before the phone", "the phone after the button".
   const before = /^(.+?) (?:before|trước khi|rồi mới tới) (.+)$/u.exec(flat), after = /^(.+?) (?:after|sau khi) (.+)$/u.exec(flat)
   const parts = before ? [before[1], before[2]] : after ? [after[2], after[1]] : flat.replace(AND, ' | ').split('|').map((part) => part.trim())
   // "One and three": places, where each of them is a number.
@@ -344,7 +344,7 @@ export function pick(said: string, rows: readonly Waits[], before: Before, now: 
     if (when?.isDay && !peel(when.left, PUT_OFF, OFF, RATHER)) return { later: about, until: when.until }
     if (until !== undefined) {
       if (isPlainYes(said)) return { later: about, until }
-      // "Yes, but not the lamp", "keep the lamp".
+      // "Yes, but not the button", "keep the button".
       const out = BUT.exec(text)?.[3] ?? (LEAVE.test(text) || KEEP.test(text) ? peel(text, LEAVE, KEEP) : undefined), found = out ? names(out) : null
       if (found) { if ('which' in found) return { which: found.which }; const later = about.filter((id) => !found.ids.includes(id)); return later.length ? { later, until } : null }
     }
@@ -354,7 +354,7 @@ export function pick(said: string, rows: readonly Waits[], before: Before, now: 
   const all = every(text)
   if (all) return { take: [...all] }
 
-  // "The camera now, and the rest tomorrow": what a time is said with is put off, and what is before it is for now.
+  // "The phone now, and the rest tomorrow": what a time is said with is put off, and what is before it is for now.
   const clauses = said.normalize('NFC').split(/[,;.!?…]+|(?<= )(?:and|but|then|và|còn(?! lại)|nhưng|rồi)(?= )/iu).map((clause) => plain(clause)).filter(Boolean)
   const timed = clauses.length > 1 && !untilIn(clauses.slice(0, -1).join(' '), now) ? untilIn(clauses.at(-1)!, now) : undefined
   if (timed && whole(REST).test(peel(timed.left, PUT_OFF, OFF, LEAD, TAIL))) {
@@ -378,7 +378,7 @@ export function pick(said: string, rows: readonly Waits[], before: Before, now: 
   if (OF_THE_WORK.test(text)) return null
   const but = BUT.exec(text)
   const kept = but ? peel(but[1], LEAD, TAIL) : '', isAllBut = !kept || whole(EVERY).test(kept) || whole('anything|any of them|cái gì|gì cũng').test(kept)
-  // "The camera, but the lamp first" leaves none out.
+  // "The phone, but the button first" leaves none out.
   if (but && (but[2] !== 'but' || (kept && isAllBut)) && !LEAVE.test(text)) {
     const out = names(but[3])
     if (out) {
@@ -401,7 +401,7 @@ export function pick(said: string, rows: readonly Waits[], before: Before, now: 
   return { take: found.ids, ...(found.rest && { rest: true as const }) }
 }
 
-/** The one of [rows] that they name, and want to talk about now: "let's do the lamp arm", "what about the camera prices?" */
+/** The one of [rows] that they name, and want to talk about now: "let's do the button edge", "what about the phone prices?" */
 export function wantsTopic(rows: readonly Waits[], said: string): string | undefined {
   const got = pick(said, rows, { queue: [] }, 0)
   return got && 'take' in got && got.take.length === 1 && !got.later ? got.take[0] : undefined
@@ -422,11 +422,11 @@ export function countSaid(n: number, tongue: Tongue): string {
 }
 
 const BIGGER = 'more|less|fewer|better|worse|shorter|longer|faster|slower|cheaper|larger|bigger|smaller|higher|lower|newer|older|quicker|brighter|darker|lighter|warmer|colder|clearer|simpler|safer|easier|earlier|later|closer|wider|narrower|stronger|weaker|harder|softer|louder|quieter|deeper|tighter|smarter|plainer|thinner|thicker|nicer'
-/** Words before which no "the" can stand, or that say no thing but what is done or asked: "how to pay", "two lamps", "moving the shop". */
+/** Words before which no "the" can stand, or that say no thing but what is done or asked: "how to pay", "two buttons", "moving the shop". */
 const NO_THE = new RegExp(`^(?:the|a|an|my|your|our|his|her|its|their|this|that|these|those|how|what|when|where|who|why|which|whether|if|no|not|all|both|every|each|any|some|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|to|in|on|at|with|without|for|after|before|by|from|yes|${BIGGER}) |^\\p{L}{2,}ing(?:$| (?:the|a|an|my|your|our|his|her|its|their|this|that|to|in|on|at|with|without|for|from|by|up|out|off|over|again)(?: |$))`, 'iu')
-/** More than one: "camera prices", "prices of the lamp". A "lens" and a "status" are one. */
+/** More than one: "phone prices", "prices of the button". A "lens" and a "status" are one. */
 const isMany = (topic: string): boolean => { const head = topic.split(/ (?:of|for|in|on|with|to|from|at|by|after|before|and|or) /)[0]; return /(?<![sui])s$/.test(head) && !/(?:^| )(?:gas|lens|canvas|atlas|bias|alias|series)$/i.test(head) }
-/** A topic as it stands in a sentence: "the lamp arm", "camera prices", "shorter answers", "Mac 2", "Site's question". */
+/** A topic as it stands in a sentence: "the button edge", "phone prices", "shorter answers", "Mac 5", "Site's question". */
 export function inWords(topic: string, tongue: Tongue): string {
   // As it is said: "shorter-answers" is two words, and "UTF-8" is one.
   const said = topic.replace(/(?<=\p{Ll})-(?=\p{Ll})/gu, ' ')
@@ -435,14 +435,14 @@ export function inWords(topic: string, tongue: Tongue): string {
   return NO_THE.test(said) || isMany(said) ? inside : `the ${inside}`
 }
 
-/** "Twenty. The camera prices, the lamp arm and Mac 2 matter most. Which ones?" Up to three are all named. */
+/** "Twenty. The phone prices, the button edge and Mac 5 matter most. Which ones?" Up to three are all named. */
 export function whatWaits(rows: readonly Waits[], tongue: Tongue): string {
   const names = list(rows.slice(0, NAMED).map(({ topic }) => inWords(topic, tongue)), tongue === 'vi' ? 'và' : 'and'), n = countSaid(rows.length, tongue)
   if (tongue === 'vi') return rows.length <= NAMED ? `Có ${n} việc: ${names}. Cái nào trước?` : `Có ${n} việc. Gấp nhất là ${names}. Cái nào trước?`
   return rows.length <= NAMED ? `${upper(n)}: ${names}. Which one first?` : `${upper(n)}. ${upper(names)} matter most. Which ones?`
 }
 
-/** "Three more: the welcome script, the guide structure and the cadence image." */
+/** "Three more: the opening speech, the menu layout and the garden image." */
 export function moreWaits(rows: readonly Waits[], tongue: Tongue): string {
   const names = list(rows.slice(0, NAMED).map(({ topic }) => inWords(topic, tongue)), tongue === 'vi' ? 'và' : 'and'), n = countSaid(rows.length, tongue)
   if (tongue === 'vi') return rows.length <= NAMED ? `Còn ${n} việc: ${names}.` : `Còn ${n} việc. Gấp nhất là ${names}.`
@@ -471,7 +471,7 @@ export function offSaid(later: readonly string[], until: number, rows: readonly 
   const when = whenSaid(until, now, tongue), these = theseSaid(later, rows, tongue)
   return tongue === 'vi' ? `[cheerful] Ừ, ${when} sẽ hỏi lại${these && ` về ${these}`}.` : `[cheerful] Okay, I will ask you ${these && `about ${these} `}${when}.`
 }
-/** Of those that their words fit alike: "The lamp arm, or the lamp voice?" */
+/** Of those that their words fit alike: "The button edge, or the button voice?" */
 export function whichTopicSaid(topics: readonly string[], tongue: Tongue): string {
   const some = topics.slice(0, NAMED).map((topic) => inWords(topic, tongue)), or = tongue === 'vi' ? 'hay' : 'or'
   if (topics.length > NAMED) return tongue === 'vi' ? `Có ${countSaid(topics.length, 'vi')} cái như vậy: ${list(some, 'và')}… Cái nào?` : `${upper(countSaid(topics.length, 'en'))} fit that: ${list(some, 'and')} among them. Which one?`

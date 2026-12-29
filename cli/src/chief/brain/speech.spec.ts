@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { behindSaid, countSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, withoutClaims, type Behind, takesYes } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
-  for (const question of ['For the US only?', 'Drop the music?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhạc đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
+  for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
   for (const question of ['What would you like instead?', 'Which one, Site or Docs?', 'So which one?', 'If not that, what then?', 'How loud?', 'Keep it, or drop it?', 'Vậy muốn thế nào?', 'Cái nào?', 'Giữ hay bỏ?', 'What would you like to hear?']) expect(takesYes(question), question).toBe(false)
 })
 
@@ -73,9 +73,9 @@ describe('"nothing needs you"', () => {
   it('is no more said of the rest when some wait', () => {
     expect(countSaid(['the beta', 'the old video'], some[0], 'en')).toBe('Two wait so far: the beta and the old video. I am still reading 30 of your agents.')
     expect(countSaid(['the beta'], all, 'en')).toBe('One thing waits for you: the beta.')
-    expect(countSaid(Array(18).fill('the lamp price'), all, 'en')).toBe('Eighteen wait for you, the lamp price first.')
+    expect(countSaid(Array(18).fill('the pump price'), all, 'en')).toBe('Eighteen wait for you, the pump price first.')
     expect(countSaid(['Beta', 'Video cũ'], all, 'vi')).toBe('Có hai việc cần quyết: Beta và Video cũ.')
-    expect(countSaid(Array(18).fill('Giá đèn'), all, 'vi')).toBe('Có mười tám việc cần quyết, gấp nhất là Giá đèn.')
+    expect(countSaid(Array(18).fill('Giá ghế'), all, 'vi')).toBe('Có mười tám việc cần quyết, gấp nhất là Giá ghế.')
   })
 })
 
@@ -85,11 +85,11 @@ describe('what is said aloud', () => {
     expect(sayable('d12: the beta is ready')).toBe('the beta is ready')
   })
   it('calls a thing what a person does, not its number', () => {
-    expect(sayable('Restart lamp-4ace tonight?')).toBe('Restart one lamp tonight?')
+    expect(sayable('Restart pump-7b2d tonight?')).toBe('Restart one pump tonight?')
     expect(sayable('The board SN-2024-0012-77 is dead.')).toBe('The board is dead.')
     expect(sayable('Its address is e2:e0:00:00:00:0c.')).toBe('Its address is.')
     expect(sayable('It is in commit 3f9ab21c now.')).toBe('It is in commit now.')
-    for (const text of ['Use claude-opus-5-6 for it.', 'Mood 2 is done.', 'It is UTF-8.', 'Version 1.2 is out in 2026.', 'All 31 checks pass on the T480.', 'The sign-in page is up.', '12,000 people use it.']) expect(sayable(text)).toBe(text)
+    for (const text of ['Use claude-opus-5-6 for it.', 'Grid 2 is done.', 'It is UTF-8.', 'Version 1.2 is out in 2026.', 'All 31 checks pass on the T480.', 'The sign-in page is up.', '12,000 people use it.']) expect(sayable(text)).toBe(text)
   })
   it('is whole sentences, no longer than a clip', () => {
     const long = Array.from({ length: 30 }, (_, i) => `Sentence number ${i} is here.`).join(' ')

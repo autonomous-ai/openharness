@@ -165,7 +165,7 @@ export class ChiefRelay {
   }
 }
 
-export const KEY = `Lamp_${'z'.repeat(32)}`
+export const KEY = `Pump_${'z'.repeat(32)}`
 
 /** Samples to a bit: a millisecond. */
 const BIT = 16

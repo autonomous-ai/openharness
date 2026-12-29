@@ -2,7 +2,7 @@
  * What each agent is called: one name to say, made here once for Talk, Think and a decision alike, and found again in what
  * the person said, which reaches us through a transcriber that knows no names ("chip cable" for "chief-cable").
  *
- * A title is what a person or an agent once typed, or a terminal's ("user@host:~/work/shop-monitor-2026-09-21-10-47"). Said
+ * A title is what a person or an agent once typed, or a terminal's ("user@host:~/work/shop-planner-2026-08-14-09-32"). Said
  * aloud it has no path, host, date, id or shortcut, and no more than about four words.
  */
 import type { ChiefAgent } from '../types.js'
@@ -49,7 +49,7 @@ export function tidy(title: string): string {
     .replace(/\b\d{1,2}[:h]\d{2}(?::\d{2})?\b/g, ' ')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ')
     .replace(/[^\p{L}\p{N}\p{M}\s'’&+]+/gu, ' ')
-  // An id or a pull request's number is no part of a name; "Mood 2", "T480" and "2026" are.
+  // An id or a pull request's number is no part of a name; "Grid 2", "T480" and "2026" are.
   const words = text.split(/\s+/).filter((word) => word && !/^(?=.*\d)[0-9a-f]{4,}$/i.test(word) || /^(?:19|20)\d\d$/.test(word)).filter((word) => !/^\d{3}$/.test(word))
   const name = words.join(' ').slice(0, FULL_CHARS).trim()
   return UNNAMED.test(name) ? '' : name
@@ -59,7 +59,7 @@ const full = (agent: ChiefAgent): string => tidy(agent.name) || tidy(lastFolder(
 
 /** At most four words of it: what is done for a title that begins with doing something, else what it is, which comes last. */
 export function shorten(name: string): string {
-  // "Find out why the lamps restart at night" is about the lamps.
+  // "Find out why the pumps restart at night" is about the pumps.
   const words = name.replace(/^(?:find out|figure out|investigate|look into|check|see|debug|explain|understand) (?:why|how|what|if|whether) (?:the |our |my )?/i, '').split(' ')
   if (words.length <= SPOKEN_WORDS) return words.join(' ')
   const says = (word: string): boolean => !FUNCTION.has(word.toLowerCase())
@@ -118,7 +118,7 @@ export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
     return [...groups.values()]
   }
   for (const group of groupsOf(agents.filter(runs), (agent) => shorten(full(agent)))) {
-    // Two long titles that end alike keep their length: "high" and "low frequency inference business model".
+    // Two long titles that end alike keep their length: "high" and "low mountain bakery business model".
     for (const same of group.length === 1 ? [group] : groupsOf(group, full)) {
       const name = same.length === group.length ? shorten(full(same[0])) : full(same[0])
       const each = same.length === 1 ? undefined : apart(same, name)
@@ -184,14 +184,14 @@ export function soundsLike(a: string, b: string): boolean {
 }
 /** How much two phrases sound alike with their words run together, 0 to 1. */
 export const soundsNear = (a: string, b: string): number => alikeWhole(joined(a), joined(b))
-/** How alike two names are when their words run together or split: "Lambo SPM" and "lampOS PM" (measured, 2026-12-29). Below
+/** How alike two names are when their words run together or split: "Rambo SPM" and "rampOS PM" (measured, 2026-12-29). Below
  *  [least] it is any number below it. */
 function alikeWhole(a: string, b: string, least = 0): number {
   const one = sound(a), other = sound(b), whole = atMost(a, b) >= least ? like(a, b) : 0
   return one.length >= 3 && other.length >= 3 && atMost(one, other) * 0.97 >= least ? Math.max(whole, like(one, other) * 0.97) : whole
 }
 
-/** A number comes as a word in both languages: "builder two b", "Builder hai B". */
+/** A number comes as a word in both languages: "painter two b", "Painter hai B". */
 const NUMBERS = new Map(['zero không', 'one một', 'two hai', 'three ba', 'four bốn', 'five năm', 'six sáu', 'seven bảy', 'eight tám', 'nine chín', 'ten mười', 'eleven', 'twelve']
   .flatMap((words, n) => words.split(' ').map((word): [string, string] => [word, String(n)])))
 const counted = (word: string): string => NUMBERS.get(word) ?? word
@@ -258,7 +258,7 @@ function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: s
 
 /** Right before an agent's name, with or without "the": "tell dogs to wait". Not "to": that is before what it should do. */
 const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn với của hỏi kêu nhờ cho và hoặc'.split(' '))
-/** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Theme. */
+/** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Thyme. */
 const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa tất cả mọi người ai mình'.split(' '))
 const isNobody = (words: string[]): boolean => words.every((word) => NOBODY.has(word) || FUNCTION.has(word))
 /** Beside a name, and no part of it unless it is written so. Taken in with it they make another's name by chance: "Ben to" sounds
@@ -298,7 +298,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   /** A name stands at [at]: after "tell", "tell the". */
   const stands = (at: number): boolean => { const before = DETERMINERS.has(words[at - 1]) ? words[at - 2] : words[at - 1]; return before !== undefined && BEFORE_A_NAME.has(before) }
 
-  // "The disk agent", "that inference business one", "agent docs", "con docs": said to be an agent, whatever it is called.
+  // "The desk agent", "that bakery business one", "agent docs", "con docs": said to be an agent, whatever it is called.
   for (const [at, word] of words.entries()) {
     const phrase: string[] = []
     if (AN_AGENT.has(word)) for (let i = at - 1; i >= 0 && phrase.length < 4 && !DETERMINERS.has(words[i]) && !BEFORE_A_NAME.has(words[i]); i--) phrase.unshift(words[i])
@@ -335,7 +335,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       else if (rare.length) take(agent, rare[0].word, rare.some(({ word, at }) => word.length >= 4 && stands(at)) ? SURE : 0.5)
     }
   }
-  // A name inside another's ("Site" in "Site monitor") is not said when the longer one is.
+  // A name inside another's ("Site" in "Site planner") is not said when the longer one is.
   return [...best.values()].sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
 }
@@ -361,7 +361,7 @@ export function namedIn(agents: ChiefAgent[], text: string): ChiefAgent[] {
 export function named(agents: ChiefAgent[], text: string): { one: Mention[]; either: Mention[][] } {
   const groups = new Map<string, Mention[]>()
   for (const mention of mentioned(agents, text)) if (mention.score >= SURE) groups.set(mention.heard, [...groups.get(mention.heard) ?? [], mention])
-  // Its very name is nobody else's: "Reviewer 1" beside a Reviewer 4.
+  // Its very name is nobody else's: "Gardener 1" beside a Gardener 4.
   const all = [...groups.values()].map((group) => group.filter((one) => one.score === group[0].score || (group[0].score < 1 && group[0].score - one.score < CLEAR)))
   return { one: all.filter((group) => group.length === 1).map(([only]) => only), either: all.filter((group) => group.length > 1) }
 }

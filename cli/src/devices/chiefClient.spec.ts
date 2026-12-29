@@ -35,14 +35,14 @@ function byHand() {
 /** Every promise already settled has run. */
 const settled = () => vi.advanceTimersByTimeAsync(0)
 
-const ROW = { id: 'd1', topic: 'Camera prices', agent: 'lamp arm' }
+const ROW = { id: 'd1', topic: 'Phone prices', agent: 'button edge' }
 
 describe('the stream', () => {
   it('hands on each of the devices\' lines, and nothing that is not one', () => {
     const { client, opens, lines } = byHand()
     client.openChief((line) => lines.push(line))
     expect(opens[0]!.message).toEqual({ type: 'chief' })
-    const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { perhaps: { id: 'v3', text: 'Keep the music', unsure: ['music'] } }, { heard: { id: 'v3', text: 'Keep the music', ms: 9, unsure: ['music'] } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'talk' },
+    const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { perhaps: { id: 'v3', text: 'Keep the label', unsure: ['label'] } }, { heard: { id: 'v3', text: 'Keep the label', ms: 9, unsure: ['label'] } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'talk' },
       { touch: 'next', decision: 'd1' }, { touch: 'stop' }, { nothing: true }, { over: 'silence' }, { over: 'tap' }, { over: 'end' }, { over: 'lost' }, { over: 'elsewhere' }, { talks: true }, { talks: false }, { seen: true }, { locked: true }, { locked: false }, { said: { id: 7, ok: true } },
       { sent: { id: 'h1', agentId: 'a1', ok: true } }, { sent: { id: 'h2', agentId: 'a1', ok: false, reason: 'It was closed before it took them.' } },
       { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }]

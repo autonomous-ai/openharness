@@ -308,9 +308,9 @@ describe('what Chief shows', () => {
   it('a row is one line, cut at a word to what it holds, and says when it is urgent', async () => {
     const { desk, plug } = deskOf()
     const pro = plug()
-    desk.list([{ id: 'd1', topic: 'Giá của  máy ảnh\nở châu Âu và ở Mỹ cho năm sau', agent: 'a'.repeat(90), urgent: true }])
+    desk.list([{ id: 'd1', topic: 'Giá của  cái ghế\nở châu Âu và ở Mỹ cho năm sau', agent: 'a'.repeat(90), urgent: true }])
     await settled()
-    expect(pro.sentOf('chief.list')[0]!.items).toEqual([{ id: 'd1', topic: 'Giá của máy ảnh ở châu Âu và ở…', agent: `${'a'.repeat(45)}…`, urgent: true }])
+    expect(pro.sentOf('chief.list')[0]!.items).toEqual([{ id: 'd1', topic: 'Giá của cái ghế ở châu Âu và ở…', agent: `${'a'.repeat(45)}…`, urgent: true }])
     for (const text of Object.values((pro.sentOf('chief.list')[0]!.items as ChiefRow[])[0]!)) expect(Buffer.byteLength(String(text))).toBeLessThanOrEqual(48)
   })
 
@@ -936,7 +936,7 @@ describe('a clip that comes in pieces', () => {
     desk.say(clip({ text: 'One moment.', answers, more: true }))
     await pass(20_000)
     expect([speaks(pro), said(lines)]).toEqual([true, []])
-    expect(desk.say(clip({ text: 'It waits for the lamp.', answers }))).toBe(true)
+    expect(desk.say(clip({ text: 'It waits for the button.', answers }))).toBe(true)
     await settled()
     expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
     expect(pro.sentOf('chief.say')).toHaveLength(1)
@@ -1288,7 +1288,7 @@ describe('a talk', () => {
     const { desk, lines, noted, plug } = deskOf()
     const pro = plug()
     pro.plays = false
-    pro.note('And the lamp?')
+    pro.note('And the button?')
     desk.say(clip({ answers: noted() }))
     await settled()
     pro.talks = 'agent'

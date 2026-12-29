@@ -142,7 +142,7 @@ describe('a look', () => {
       docs: [[-5, 'person', 'Write them'], [0, 'agent', 'Written.']],
     }))
     rules.push('Releases go out on Mondays')
-    notes.writePage('## Shop\n- It sells (29 Dec 13:00)\n\n## Mirror\n- It shines (29 Dec 13:00)\n')
+    notes.writePage('## Shop\n- It sells (29 Dec 13:00)\n\n## Coral\n- It shines (29 Dec 13:00)\n')
     await turn(0)
     expect(looked).toHaveLength(2)
     const [shop] = looked

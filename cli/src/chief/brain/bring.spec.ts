@@ -50,14 +50,14 @@ describe('the words for a decision', () => {
   })
 
   it('say which option a bare yes and a bare no take, where the question is one of yes and no', () => {
-    const music = { ...yes, question: 'Keep the music?', options: ['Keep the music in', 'Drop the music'], spoken: 'The music is gone from the film. Did you mean for the music to go?', yes: 1, no: 0, facts: [] }
+    const label = { ...yes, question: 'Keep the label?', options: ['Keep the label in', 'Drop the label'], spoken: 'The label is gone from the film. Did you mean for the label to go?', yes: 1, no: 0, facts: [] }
     const of = (a: Answer, screen?: string[]) => { const { yes: y, no: n } = wordings({ name: 'film', answers: [a], screen })[0]!; return [y, n] }
-    expect(of(music)).toEqual([1, 0])
+    expect(of(label)).toEqual([1, 0])
     // On a screen the options stand in another order.
-    expect(of(music, ['Drop the music', 'Keep the music in'])).toEqual([1, 0])
-    expect(of({ ...music, options: ['Drop it', 'Keep the music in', 'drop it'] })).toEqual([undefined, undefined])
+    expect(of(label, ['Drop the label', 'Keep the label in'])).toEqual([1, 0])
+    expect(of({ ...label, options: ['Drop it', 'Keep the label in', 'drop it'] })).toEqual([undefined, undefined])
     // What is said in its place is another question.
-    expect(of({ ...music, spoken: 'Merge feat/music_cut now?' })).toEqual([undefined, undefined])
+    expect(of({ ...label, spoken: 'Merge feat/label_cut now?' })).toEqual([undefined, undefined])
   })
 
   it('are cut to the question and what fits before it', () => {

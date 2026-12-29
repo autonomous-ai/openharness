@@ -62,7 +62,7 @@ const says = (text: string): boolean => !EMPTY.test(text) && (text.match(/[\p{L}
 const MONTH = '(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec|january|february|march|april|august|september|october|november|december)'
 const DATED = new RegExp(String.raw`\b\d{1,2}:\d\d\b|\b\d{1,2}\.? ${MONTH}\b|\b${MONTH} \d{1,2}\b`, 'i')
 const DATES = new RegExp(String.raw`\b\d{1,2}(?::\d\d)+\b|\b\d{1,2}\.? ${MONTH}\b|\b${MONTH} \d{1,2}\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:at|on)\b`, 'gi')
-/** "Reviewer 4, 29 Dec, 11:41.": who it is and when, and nothing more. */
+/** "Gardener 4, 29 Dec, 11:41.": who it is and when, and nothing more. */
 const isByline = (text: string): boolean => DATED.test(text) && (text.replace(DATES, ' ').match(/\p{L}+/gu)?.length ?? 0) < 3
 /** All that is said in [text], a sentence each, with nothing that says nothing: at most [most]. */
 export const saidIn = (text: string, most = 40): string[] => {

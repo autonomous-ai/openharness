@@ -1133,7 +1133,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       code.push('it said again what they had not understood, and is asked for what is behind it')
       reply = await ask(`That is what they have just heard, and it told them nothing. Say who asks: ${background.who}, and what it works on for them. Say why it needs them now. Then the question, in words a friend would use. Answer ${inSay(tongue)}`)
     }
-    // "The disk agent" is one agent when no other fits as well: asking whether they mean it is asking twice.
+    // "The desk agent" is one agent when no other fits as well: asking whether they mean it is asking twice.
     const whom = isOrder(heard) || maybe || turn.earlier ? named(reader.agents(), heard) : undefined
     const only = whom?.one.length === 1 && !whom.either.length ? whom.one[0].agent : undefined
     const back = questionsIn(reply.text)
@@ -1174,7 +1174,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         }
       }
     }
-    // "Sent to Lamps! Lamps has it and will wait until tomorrow." After the first of that they know.
+    // "Sent to Pumps! Pumps has it and will wait until tomorrow." After the first of that they know.
     if (turn.sent.length && !turn.left && !turn.spoken) reply.text = questionsIn(reply.text)
     // What was not begun is asked for again when it cannot be said as it is. What was is over, but for what comes after it.
     const why = turn.spoken || turn.words || !reply.text ? undefined : isOwners ? notPlain(reply.text, heard) : undefined

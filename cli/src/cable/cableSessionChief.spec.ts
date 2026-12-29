@@ -346,7 +346,7 @@ describe('what the person says to Chief', () => {
     port.say({ t: 'chief.control', op: 'talk' })
     port.say({ t: 'voice.begin', agentId: 'a1', lang: 'en', sr: 16_000, uploadId: 'n1' })
     port.pcm(Buffer.concat(heardClip()))
-    expect(desk.say({ id: 41, text: 'And the lamp.' })).toBe(true)
+    expect(desk.say({ id: 41, text: 'And the button.' })).toBe(true)
     await vi.advanceTimersByTimeAsync(20_000)
     expect([port.of('chief.say').length, said()]).toEqual([1, []])
     port.say({ t: 'voice.end', uploadId: 'n1' })

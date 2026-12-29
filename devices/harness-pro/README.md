@@ -18,7 +18,7 @@ open for 20 seconds, so neither of you starts over. Say bye, or nothing, and the
 
 - Tap while Chief speaks and it stops to listen. Tap while it listens or thinks and the talk is over.
 - Hold the light for quiet, and again to end it. Chief begins nothing while it is quiet.
-- Try "What's waiting?", "Why?", "Tell Docs to wait until Monday", "Just the camera and the lamp", "The rest tomorrow" and
+- Try "What's waiting?", "Why?", "Tell Docs to wait until Monday", "Just the phone and the button", "The rest tomorrow" and
   "Louder".
 
 Chief says "Sent" once the agent has your words, and not before.

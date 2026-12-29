@@ -121,11 +121,11 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   })
 
   it('sends to the one they mean by half of its name, whatever else is a word like another\'s name', async () => {
-    const disk = reader.add('Free up disk space on the server')
+    const desk = reader.add('Cut back desk plants on the server')
     reader.add('Tomorrow list')
     reader.add('Stop button')
-    expect(await delivery.tell(turn('tell the disk agent to stop cleaning until tomorrow'), { agents: ['Free up disk space'], message: 'Stop cleaning until tomorrow.', words: 'stop cleaning until tomorrow' })).toMatchObject({ ok: true })
-    expect(devices.sends.map((one) => one.agentId)).toEqual([disk.id])
+    expect(await delivery.tell(turn('tell the desk agent to stop cleaning until tomorrow'), { agents: ['Cut back desk plants'], message: 'Stop cleaning until tomorrow.', words: 'stop cleaning until tomorrow' })).toMatchObject({ ok: true })
+    expect(devices.sends.map((one) => one.agentId)).toEqual([desk.id])
   })
 
   it('finishes the order Chief asked back about with who it is for', async () => {
@@ -140,13 +140,13 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   })
 
   it('does not let the model choose between two that fit alike', async () => {
-    reader.add('Disk')
-    const other = reader.add('Disk check')
-    const twin = reader.add('disk', { id: 'twin-0000', machineName: 'Mac 2' })
-    expect(await delivery.tell(turn('tell the disk agent to stop'), { agents: ['disk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: false, why: expect.stringMatching(/"disk" could be .* or .*Ask which, with both names/) })
+    reader.add('Desk')
+    const other = reader.add('Desk check')
+    const twin = reader.add('desk', { id: 'twin-0000', machineName: 'Mac 2' })
+    expect(await delivery.tell(turn('tell the desk agent to stop'), { agents: ['desk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: false, why: expect.stringMatching(/"desk" could be .* or .*Ask which, with both names/) })
     expect(devices.sends).toEqual([])
-    expect(await delivery.tell(turn('tell both disk agents to stop'), { agents: ['disk on Mac 2', 'Disk on Mac 1'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
-    expect(await delivery.tell(turn('the mac two one', { before: 'Disk on Mac 1, or disk on Mac 2?', earlier: 'tell the disk agent to stop' }), { agents: ['disk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
+    expect(await delivery.tell(turn('tell both desk agents to stop'), { agents: ['desk on Mac 2', 'Desk on Mac 1'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
+    expect(await delivery.tell(turn('the mac two one', { before: 'Desk on Mac 1, or desk on Mac 2?', earlier: 'tell the desk agent to stop' }), { agents: ['desk on Mac 2'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true })
     expect(devices.sends.at(-1)!.agentId).toBe(twin.id)
     expect(devices.sends.some((one) => one.agentId === other.id)).toBe(false)
   })

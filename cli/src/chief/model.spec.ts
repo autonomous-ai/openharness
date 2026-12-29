@@ -82,24 +82,24 @@ afterEach(() => { rmSync(KEY_FILE, { force: true, recursive: true }); clearAuthS
 
 describe('with a key file', () => {
   it('goes straight to the relay it names, and asks the Harness server for nothing', async () => {
-    keyFile(JSON.stringify({ key: 'Lamp_abc', url: `${relay.url}/root/` }))
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: `${relay.url}/root/` }))
     const access = (await modelAccess(log))!
     expect(access).toEqual({ baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function) })
-    expect(await access.key()).toBe('Lamp_abc')
-    expect(await printed()).toEqual({ code: 0, out: 'Lamp_abc\n', err: '' })
+    expect(await access.key()).toBe('Pump_abc')
+    expect(await printed()).toEqual({ code: 0, out: 'Pump_abc\n', err: '' })
     expect(await voiceAccess(log, async () => { throw new Error('never asked') })).not.toBeNull()
     expect(backend.asked).toEqual([])
     expect(lines).toEqual([])
   })
 
   it.each<[string, () => void]>([
-    ['no JSON', () => keyFile('Lamp_abc')],
-    ['no address', () => keyFile('{"key":"Lamp_abc"}')],
+    ['no JSON', () => keyFile('Pump_abc')],
+    ['no address', () => keyFile('{"key":"Pump_abc"}')],
     ['no key', () => keyFile('{"url":"https://relay.example"}')],
-    ['a key that is no header', () => keyFile('{"key":"Lamp abc\\n","url":"https://relay.example"}')],
-    ['an address in the clear', () => keyFile('{"key":"Lamp_abc","url":"http://relay.example"}')],
-    ['an address that is none', () => keyFile('{"key":"Lamp_abc","url":"relay.example"}')],
-    ['a file others can write', () => keyFile('{"key":"Lamp_abc","url":"https://relay.example"}', 0o666)],
+    ['a key that is no header', () => keyFile('{"key":"Pump abc\\n","url":"https://relay.example"}')],
+    ['an address in the clear', () => keyFile('{"key":"Pump_abc","url":"http://relay.example"}')],
+    ['an address that is none', () => keyFile('{"key":"Pump_abc","url":"relay.example"}')],
+    ['a file others can write', () => keyFile('{"key":"Pump_abc","url":"https://relay.example"}', 0o666)],
     ['a link', () => { mkdirSync(dirname(KEY_FILE), { recursive: true }); symlinkSync('/etc/hosts', KEY_FILE) }],
     ['more than a key', () => keyFile(`{"key":"${'x'.repeat(5_000)}","url":"https://relay.example"}`)],
   ])('says how the file must be when it has %s, and does not use the sign-in in its place', async (_what, write) => {
@@ -220,16 +220,16 @@ describe('the key held in memory', () => {
   })
 
   it('is the file\'s with a key file, read again when it is refused', async () => {
-    keyFile(JSON.stringify({ key: 'Lamp_abc', url: relay.url }))
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
     const { key } = (await modelAccess(log))!
-    keyFile(JSON.stringify({ key: 'Lamp_new', url: relay.url }))
-    expect(await key()).toBe('Lamp_abc')
-    expect(await key('Lamp_abc')).toBe('Lamp_new')
-    expect(await key()).toBe('Lamp_new')
+    keyFile(JSON.stringify({ key: 'Pump_new', url: relay.url }))
+    expect(await key()).toBe('Pump_abc')
+    expect(await key('Pump_abc')).toBe('Pump_new')
+    expect(await key()).toBe('Pump_new')
     rmSync(KEY_FILE)
-    expect(await key('Lamp_new')).toBe('Lamp_new')
+    expect(await key('Pump_new')).toBe('Pump_new')
     keyFile('{}')
-    await expect(key('Lamp_new')).rejects.toBeInstanceOf(NoKey)
+    await expect(key('Pump_new')).rejects.toBeInstanceOf(NoKey)
     expect(backend.asked).toEqual([])
   })
 })
@@ -244,10 +244,10 @@ describe('the voice', () => {
 
   it('is the relay\'s with a key file, as the relay is asked, with the feeling that is tagged in the words', async () => {
     relay.reply = sound
-    keyFile(JSON.stringify({ key: 'Lamp_abc', url: relay.url }))
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
     expect((await all((await voice()).speak('[happy] Đúng. Yes.', never))).equals(pcm)).toBe(true)
     expect(relay.asked[0]).toMatchObject({
-      path: '/elevenlabs/text-to-speech/cgSgspJ2msm6clMCkdW9/stream?output_format=pcm_16000', headers: { 'xi-api-key': 'Lamp_abc' },
+      path: '/elevenlabs/text-to-speech/cgSgspJ2msm6clMCkdW9/stream?output_format=pcm_16000', headers: { 'xi-api-key': 'Pump_abc' },
       body: { text: '[happy] Đúng. Yes.', model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04, stability: 0.35 } },
     })
   })
@@ -335,9 +335,9 @@ describe('the helper\'s command', () => {
 
   const LOADER = fileURLToPath(new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url))
   it.skipIf(process.platform === 'win32').each(['entry.ts', 'leanEntry.ts', 'cli.ts'])('prints the key and nothing else, run by /bin/sh from %s', async (entry) => {
-    keyFile(JSON.stringify({ key: 'Lamp_abc', url: 'https://relay.example' }))
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: 'https://relay.example' }))
     const command = keyHelper(process.platform, [process.execPath, '--import', LOADER, fileURLToPath(new URL(`../${entry}`, import.meta.url))])
     const { stdout, stderr } = await promisify(execFile)('/bin/sh', ['-c', command], { env: { PATH: process.env.PATH, HOME: accountHome() }, timeout: 60_000 })
-    expect({ stdout, stderr }).toEqual({ stdout: 'Lamp_abc\n', stderr: '' })
+    expect({ stdout, stderr }).toEqual({ stdout: 'Pump_abc\n', stderr: '' })
   }, 60_000)
 })

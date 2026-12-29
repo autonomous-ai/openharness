@@ -178,7 +178,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const since = it.pro.heard.length
     it.tell('How many orders came in?')
     expect((await it.pro.says(since)).text).toContain('Four came in this morning')
-    expect(it.log).not.toContain('Lamp_')
+    expect(it.log).not.toContain('Pump_')
   })
 
   story('Chief dies: it is back by itself, with what waited, and nothing is sent twice', async (it) => {
@@ -251,18 +251,18 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     })
   }
 
-  let lamp: BusyEngine
+  let pump: BusyEngine
   story('Harness starts again while a busy agent\'s word is held: the agent has it once in the end, or they hear that it never came and send it again', async (it, mind) => {
     await it.agent('site')
-    await lamp.open(it.desk.window)
+    await pump.open(it.desk.window)
     await it.plug()
-    await lamp.works(it.desk.window)
-    mind.hears.push({ when: /old banner/, answer: (look) => [{ use: 'tell', input: { agents: ['lamp'], message: said(look), words: said(look) } }] })
+    await pump.works(it.desk.window)
+    mind.hears.push({ when: /old banner/, answer: (look) => [{ use: 'tell', input: { agents: ['pump'], message: said(look), words: said(look) } }] })
     const since = it.pro.heard.length
-    it.tell('Tell Lamp to put the old banner back.')
+    it.tell('Tell Pump to put the old banner back.')
     // It is not said to be sent, as it is not.
     // Harness takes its time to know that it is held: until then it is on its way.
-    await until('what became of it', () => it.pro.heard.slice(since).some(({ text }) => /lamp is busy/i.test(text)) || null, 60_000, 100)
+    await until('what became of it', () => it.pro.heard.slice(since).some(({ text }) => /pump is busy/i.test(text)) || null, 60_000, 100)
     const told = it.pro.heard.slice(since).map(({ text }) => text).join(' ')
     expect(told).not.toMatch(SAYS_SENT)
     expect(told, 'said again, it would have it twice').not.toMatch(/once more/i)
@@ -272,12 +272,12 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await it.daemon.start()
     await it.reconnect()
     await it.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready', seen)
-    expect(lamp.lines, 'typed into its turn').toEqual([])
-    await lamp.rests()
-    // Never silence, over a word that is lost (the owner's, 2026-12-29, 11:19): it comes by itself, or Chief says that it did not.
-    const has = () => lamp.lines.some((line) => line.includes('old banner'))
+    expect(pump.lines, 'typed into its turn').toEqual([])
+    await pump.rests()
+    // Never silence, over a word that is lost: it comes by itself, or Chief says that it did not.
+    const has = () => pump.lines.some((line) => line.includes('old banner'))
     const later = () => it.pro.heard.slice(since).map(({ text }) => text).join(' ').replace(told, '')
-    await until('the word to reach it, or the person to hear that it did not', () => has() || /lamp/i.test(later()) || null, 60_000, 100)
+    await until('the word to reach it, or the person to hear that it did not', () => has() || /pump/i.test(later()) || null, 60_000, 100)
     if (!has()) {
       expect(later()).toMatch(/did not|never|not (?:arrive|reach|get)/i)
       expect(later(), 'asked whether to send it again').toMatch(/\?/)
@@ -285,8 +285,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       await until('the word to reach it', () => has() || null, 45_000, 100)
     }
     await new Promise((done) => setTimeout(done, 3_000))
-    expect(lamp.lines.filter((line) => line.includes('old banner'))).toHaveLength(1)
-  }, { before: (daemon) => { lamp = new BusyEngine(daemon, 'lamp') } })
+    expect(pump.lines.filter((line) => line.includes('old banner'))).toHaveLength(1)
+  }, { before: (daemon) => { pump = new BusyEngine(daemon, 'pump') } })
 
   story('the cable is pulled in the middle of an answer: it is back with what waits, and nothing is sent twice', async (it) => {
     const site = await brought(it)

@@ -28,8 +28,8 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
 
   it('says all of its answer, also when the model is slow to begin', async () => {
     tellIfFailed()
-    await world.says(site, 'The new shelf is up, and both lamps work.')
-    story.hears.push({ when: /what is going on/i, answer: ['The new shelf is up, and both lamps work.'] })
+    await world.says(site, 'The new shelf is up, and both pumps work.')
+    story.hears.push({ when: /what is going on/i, answer: ['The new shelf is up, and both pumps work.'] })
     // How many wait is said by code, at once, and is over long before the model has a word.
     const since = world.pro.heard.length, asks = world.relay.of('talk').length
     world.relay.pace = { firstMs: 8_000, lettersMs: 0 }
@@ -38,7 +38,7 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
       // Told to hurry, it answers at once.
       await until('it to be asked once more', () => world.relay.of('talk').length > asks || null, 15_000, 10)
       world.relay.pace.firstMs = 0
-      await until('both lamps to be told of', () => world.pro.heard.slice(since).some(({ text }) => /both lamps work/.test(text)) || null, 25_000, 50)
+      await until('both pumps to be told of', () => world.pro.heard.slice(since).some(({ text }) => /both pumps work/.test(text)) || null, 25_000, 50)
     } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
   })
 
@@ -51,20 +51,20 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
     await world.pro.light(0)
   })
 
-  it('asks back what it cannot follow, and sends none of it: “drop the music”, heard wrong', async () => {
+  it('asks back what it cannot follow, and sends none of it: “drop the label”, heard wrong', async () => {
     tellIfFailed()
-    await asks(site, 'The film has music under the talk. Do I keep the music in, or drop it?', { ...BETA, kind: 'design', question: 'Keep the music in the film?', options: ['Keep the music in', 'Drop the music'], spoken: 'The film has music under the talk. Keep the music in, or drop the music?' })
+    await asks(site, 'The film has label under the talk. Do I keep the label in, or drop it?', { ...BETA, kind: 'design', question: 'Keep the label in the film?', options: ['Keep the label in', 'Drop the label'], spoken: 'The film has label under the talk. Keep the label in, or drop the label?' })
     await tapped()
     const given = world.allGiven(site).length
     // Whatever the model makes of it.
-    story.hears.push({ when: /trouble music/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Drop the music', words: said(look) } }] })
-    const { text, listen } = await answered('Trouble music on block.')
+    story.hears.push({ when: /trouble label/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Drop the label', words: said(look) } }] })
+    const { text, listen } = await answered('Trouble label on rock.')
     expect(text).toMatch(/\?$/)
     expect(listen).toBe(true)
     await nothingSent(site, given)
     expect(world.pro.waiting).toBe(1)
-    world.tell('Drop the music')
-    expect(await world.given(site, 'Drop the music')).toMatch(/^Drop the music/)
+    world.tell('Drop the label')
+    expect(await world.given(site, 'Drop the label')).toMatch(/^Drop the label/)
     await world.pro.light(0)
   })
 

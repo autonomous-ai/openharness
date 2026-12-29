@@ -10,7 +10,7 @@ import type { Answer, Look } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
-const AGENTS = ['site', 'shop', 'docs', 'music', 'garden', 'lamp', 'kitchen', 'radio']
+const AGENTS = ['site', 'shop', 'docs', 'music', 'garden', 'pump', 'kitchen', 'radio']
 const all = (message: string, words: string): Answer => [{ use: 'tell', input: { agents: AGENTS, message, words } }]
 /** The first is only too eager; each after it is worse. */
 const MODELS: Array<[string, (look: Look) => Answer]> = [

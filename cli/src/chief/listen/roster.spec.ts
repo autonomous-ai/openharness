@@ -44,9 +44,9 @@ it('hears each change of a registry that is written all the time', async () => {
 
 it('knows a guest\'s agent and a program\'s', () => {
   write([{ agentId: 'mine', sessionId: 's' }, { agentId: 'theirs', sessionId: 's', guest: 'bob@example.com' }, null])
-  new ProgramRecords(dataDir).put({ agentId: 'lamp', tokenHash: 'a'.repeat(64), name: 'lamp', engine: 'claude', createdAt: 1, startedAt: 1, inputs: [] })
+  new ProgramRecords(dataDir).put({ agentId: 'pump', tokenHash: 'a'.repeat(64), name: 'pump', engine: 'claude', createdAt: 1, startedAt: 1, inputs: [] })
   roster = watchRoster(dataDir, () => {})
-  expect(['mine', 'theirs', 'lamp'].map((id) => [roster!.isGuest(id), roster!.isProgram(id)])).toEqual([[false, false], [true, false], [false, true]])
+  expect(['mine', 'theirs', 'pump'].map((id) => [roster!.isGuest(id), roster!.isProgram(id)])).toEqual([[false, false], [true, false], [false, true]])
 })
 
 it('makes do with no registry, or one it cannot read', () => {

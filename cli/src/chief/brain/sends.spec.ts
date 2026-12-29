@@ -20,7 +20,7 @@ let tries: () => Promise<void>
 let asked: number
 let claims: string
 
-const NAMES = ['Site', 'Docs', 'Shop', 'Mail', 'Cleaner', 'Free up disk space', 'Lamps', 'Prices']
+const NAMES = ['Site', 'Docs', 'Shop', 'Mail', 'Cleaner', 'Cut back desk plants', 'Pumps', 'Prices']
 
 beforeEach(async () => {
   const book = new Book(folder())
@@ -67,7 +67,7 @@ describe('sends nothing, whatever a model tries', () => {
     // They ask, or say how something is.
     'why tonight', 'what about the euros', 'how many checks passed', 'the page looks broken', 'I love the new logo', 'sao lại tối nay', 'trang đó nhìn lạ quá',
     // Nobody can follow them.
-    'the lamps one', 'that one', 'them', 'Trouble music on block', 'Purple monkey dishwasher', 'and', 'the other thing', 'cái kia',
+    'the pumps one', 'that one', 'them', 'Trouble label on rock', 'Purple monkey dishwasher', 'and', 'the other thing', 'cái kia',
   ])('"%s", to "Open it to everyone tonight?"', async (words) => {
     const d = beta()
     await tap()
@@ -80,7 +80,7 @@ describe('sends nothing, whatever a model tries', () => {
   })
 
   it.each([
-    "hmm I don't know", 'maybe', 'yes', 'no', 'okay', 'do that', 'the lamps one', 'the first one', 'tell them to stop until tomorrow', 'They should all stop now.', 'Stop.', 'Tell it to go on.', 'Bảo tụi nó dừng đến mai.', "Hmm, I don't know.", 'tell it to stop', 'tell that one to wait', 'stop them all right now please maybe', 'bảo tụi nó dừng đi', 'bảo nó dừng lại', 'tell the agent to stop',
+    "hmm I don't know", 'maybe', 'yes', 'no', 'okay', 'do that', 'the pumps one', 'the first one', 'tell them to stop until tomorrow', 'They should all stop now.', 'Stop.', 'Tell it to go on.', 'Bảo tụi nó dừng đến mai.', "Hmm, I don't know.", 'tell it to stop', 'tell that one to wait', 'stop them all right now please maybe', 'bảo tụi nó dừng đi', 'bảo nó dừng lại', 'tell the agent to stop',
     'how is Site', 'Docs looks great', 'I think Site is slow', 'tell Docs', 'ask Site', 'Site', 'bảo Docs',
   ])('"%s", with nothing asked and nobody just spoken of', async (words) => {
     tries = everyWay(undefined, words)
@@ -127,7 +127,7 @@ describe('sends at once, with no question back', () => {
 
   it.each([
     ['tell Docs to wait', ['Docs'], 'Wait.'], ['tell Site to stop until tomorrow', ['Site'], 'Stop until tomorrow.'], ['Site and Docs should wait until Monday', ['Site', 'Docs'], 'Wait until Monday.'], ['ask Docs how many pages are left', ['Docs'], 'How many pages are left?'],
-    ['stop Lamps until tomorrow', ['Lamps'], 'Stop until tomorrow.'], ['tell the lamps one to go on', ['Lamps'], 'Go on.'], ['bảo Docs dừng lại', ['Docs'], 'Dừng lại.'], ['nhắn Site chạy lại bản test', ['Site'], 'Chạy lại bản test.'], ['nói với Mail là chìa khóa tới rồi', ['Mail'], 'Chìa khóa tới rồi.'],
+    ['stop Pumps until tomorrow', ['Pumps'], 'Stop until tomorrow.'], ['tell the pumps one to go on', ['Pumps'], 'Go on.'], ['bảo Docs dừng lại', ['Docs'], 'Dừng lại.'], ['nhắn Site chạy lại bản test', ['Site'], 'Chạy lại bản test.'], ['nói với Mail là chìa khóa tới rồi', ['Mail'], 'Chìa khóa tới rồi.'],
   ] as const)('"%s"', async (words, agents, message) => {
     tries = async () => { await delivery.tell(talk.turn(), { agents: [...agents], message, words }) }
     await say(words)
@@ -146,10 +146,10 @@ describe('whom an order goes to is what they said, never what a model makes of i
       expect(await say(words)).toBe('Which one?')
       expect(devices.sends).toEqual([])
     }
-    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Lamps'], message: 'Stop until tomorrow.', words: 'the lamps one' }) }
-    await say('the lamps one')
-    expect(devices.sends).toMatchObject([{ text: 'Stop until tomorrow.\n\nWhat I said aloud to Chief: "tell them to stop until tomorrow … the lamps one"' }])
-    expect(reader.agent(devices.sends[0].agentId)!.name).toBe('Lamps')
+    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Pumps'], message: 'Stop until tomorrow.', words: 'the pumps one' }) }
+    await say('the pumps one')
+    expect(devices.sends).toMatchObject([{ text: 'Stop until tomorrow.\n\nWhat I said aloud to Chief: "tell them to stop until tomorrow … the pumps one"' }])
+    expect(reader.agent(devices.sends[0].agentId)!.name).toBe('Pumps')
     // Nor does the answer alone go, when the model gives nothing else.
     tries = async () => { await delivery.tell(talk.turn(), { agents: ['Prices'], message: 'the prices one', words: 'the prices one' }) }
     await say('the prices one')
@@ -350,7 +350,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   })
 
   it('one that they name gets what they want of it in their own words; what is not so is never said (the lead, 13:10 and 14:05)', async () => {
-    const screen = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Add the short screen?').n, question: 'Add the short screen to the guide?', options: ['Add it', 'Leave it out'], facts: [], spoken: 'The guide needs a start. Add the short screen?', pick: 0, why: 'x', topic: 'Guide structure' })
+    const screen = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Add the short screen?').n, question: 'Add the short screen to the guide?', options: ['Add it', 'Leave it out'], facts: [], spoken: 'The guide needs a start. Add the short screen?', pick: 0, why: 'x', topic: 'Menu layout' })
     claims = 'The docs guide will use topics instead of the short screen.'
     // Who says the one answers that question.
     expect(await say('the docs one, use topics')).toMatch(/Docs/)
@@ -378,13 +378,13 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(await say('tell Mail to hold the letters')).toMatch(/^(?:Sent to Mail!|Done, it is with Mail\.|It is with Mail now\.)$/)
     expect(asked).toBe(0)
     expect(firsts()).toEqual(['Mail: Hold the letters.'])
-    expect(await say('tell Lamps to wait until tomorrow, and is the price page live')).toMatch(/^(?:Sent to Lamps!|Done, it is with Lamps\.|It is with Lamps now\.) The price page is live since ten\.$/)
-    expect(firsts().at(-1)).toBe('Lamps: Wait until tomorrow.')
+    expect(await say('tell Pumps to wait until tomorrow, and is the price page live')).toMatch(/^(?:Sent to Pumps!|Done, it is with Pumps\.|It is with Pumps now\.) The price page is live since ten\.$/)
+    expect(firsts().at(-1)).toBe('Pumps: Wait until tomorrow.')
     expect([asked, devices.sends.length]).toEqual([1, 2])
     // Whether it has it, and did it, is what was sent and what it wrote since.
     expect(await say('did Mail stop')).toMatch(/Mail/)
-    expect(await say('did Lamps get it')).toBe('Yes, Lamps has it.')
-    expect(await say('did Lamps wait')).toBe("Lamps has it, and hasn't written since.")
+    expect(await say('did Pumps get it')).toBe('Yes, Pumps has it.')
+    expect(await say('did Pumps wait')).toBe("Pumps has it, and hasn't written since.")
     // Of two or more at once they are asked first.
     expect(await say('tell Site and Docs to stop until tomorrow')).toBe('Both, stop until tomorrow?')
     expect(await say('no')).toBe('Okay.')
@@ -396,12 +396,12 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   })
 
   it('an order for one that is only heard alike, or that is only a wish, is asked about first', async () => {
-    reader.add('Mirror PM')
+    reader.add('Coral PM')
     claims = 'The price page is live since ten.'
-    expect(await say('ask Mira to stop, and is the price page live')).toBe('Shall I tell Mirror PM: stop?')
+    expect(await say('ask Cora to stop, and is the price page live')).toBe('Shall I tell Coral PM: stop?')
     expect(devices.sends).toEqual([])
-    expect(await say('yes')).toMatch(/Mirror PM.*The price page is live since ten\.$/)
-    expect(firsts()).toEqual(['Mirror PM: Stop.'])
+    expect(await say('yes')).toMatch(/Coral PM.*The price page is live since ten\.$/)
+    expect(firsts()).toEqual(['Coral PM: Stop.'])
     expect(await say('I want Docs to stop')).toBe('Shall I tell Docs: stop?')
     expect(await say('no')).toBe('Okay.')
     for (const words of ['tell them to wait', 'ask them to stop', 'tell the team to stop']) await say(words)
@@ -442,12 +442,12 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(await say('what comes next in Docs')).toBe('Docs will add the payments page on Thursday.')
   })
 
-  it('after "Sent to Lamps!" nothing more is said, unless they asked something too', async () => {
-    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Lamps'], message: 'Wait until tomorrow.', words: 'wait until tomorrow' }) }
-    claims = 'Lamps has it and will wait until tomorrow.'
-    expect(await say('tell Lamps to wait until tomorrow')).toMatch(/^(?:Sent to Lamps!|Done, it is with Lamps\.|It is with Lamps now\.)$/)
+  it('after "Sent to Pumps!" nothing more is said, unless they asked something too', async () => {
+    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Pumps'], message: 'Wait until tomorrow.', words: 'wait until tomorrow' }) }
+    claims = 'Pumps has it and will wait until tomorrow.'
+    expect(await say('tell Pumps to wait until tomorrow')).toMatch(/^(?:Sent to Pumps!|Done, it is with Pumps\.|It is with Pumps now\.)$/)
     claims = 'The prices are live since ten.'
-    expect(await say('tell Lamps to wait until tomorrow, and are the prices live')).toMatch(/The prices are live since ten\.$/)
+    expect(await say('tell Pumps to wait until tomorrow, and are the prices live')).toMatch(/The prices are live since ten\.$/)
   })
 })
 

@@ -29,9 +29,9 @@ it('is urgent while its time is ahead, and for an hour after it', () => {
 })
 
 it('is a row each, named also when nobody named it, with why it stands there', () => {
-  const rows = rowsOf([decision('d3', 'idle', at(13), { topic: 'Camera prices', due: at(17) }), decision('d1', 'asking', at(12)), decision('d2', 'working', at(11), { question: 'Which one?' })], reader, NOW)
+  const rows = rowsOf([decision('d3', 'idle', at(13), { topic: 'Phone prices', due: at(17) }), decision('d1', 'asking', at(12)), decision('d2', 'working', at(11), { question: 'Which one?' })], reader, NOW)
   expect(rows).toEqual([
-    { id: 'd3', topic: 'Camera prices', agent: 'the idle one', urgent: true, why: 'its agent stands still, and it has to be settled by 29 Dec 17:00, open since 29 Dec 13:00' },
+    { id: 'd3', topic: 'Phone prices', agent: 'the idle one', urgent: true, why: 'its agent stands still, and it has to be settled by 29 Dec 17:00, open since 29 Dec 13:00' },
     { id: 'd1', topic: 'Monthly price', agent: 'the asking one', why: 'its agent stands still on it, open since 29 Dec 12:00' },
     { id: 'd2', topic: 'the working one\'s question', agent: 'the working one', why: 'its agent works on beside it, open since 29 Dec 11:00' },
   ])

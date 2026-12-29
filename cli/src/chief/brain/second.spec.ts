@@ -38,7 +38,7 @@ describe('what it reads', () => {
 
   it('is the words of the agents it is about, within its room', async () => {
     const reader = new FakeReader()
-    for (const name of ['Site', 'Docs', 'Mail', 'Prices', 'Lamps']) reader.write(reader.add(name), 'agent', 'All is well here.')
+    for (const name of ['Site', 'Docs', 'Mail', 'Prices', 'Pumps']) reader.write(reader.add(name), 'agent', 'All is well here.')
     const shop = reader.add('Shop')
     for (let i = 0; i < 60; i++) reader.write(shop, 'agent', `${i} ${'and more of it '.repeat(200)}`)
     const provider = reader.add('Provider')

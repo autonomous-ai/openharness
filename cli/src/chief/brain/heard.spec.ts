@@ -29,23 +29,23 @@ it('a sound is no turn', () => all(isNoise, ['uh', 'Um...', 'hmm', 'Ờ', 'uh, u
 it('a hum says yes or no with no word', () => all(isHum, ['Mhmm.', 'mhm', 'Mm-hmm', 'mm hm', 'M-hm', 'Uh-huh.', 'uh huh', 'Um-hmm', 'ừ', 'Ừm', 'ừa', 'Dạ', 'Uh-uh', 'Nuh-uh.'], ['hmm', 'mm', 'uh', 'yes', 'ừ làm đi', 'hum', 'ah', 'human']))
 
 describe('words that a transcriber got wrong', () => {
-  const music = ['Keep the music in', 'Drop the music']
+  const label = ['Keep the label in', 'Drop the label']
   it('are the option they sound like, when each word of it is there', () => {
-    for (const [words, option] of [['Trouble music on block.', 1], ['Drug the music', 1], ['drop the musing', 1], ['Keeper music in', 0]] as const) expect(misheard(music, words), words).toBe(option)
-    for (const words of ['drop the music', 'only play it in the evening', 'the music at half the volume', 'turn the music down', 'is the music too loud', 'Purple monkey dishwasher', 'wait until Monday']) expect(misheard(music, words), words).toBeUndefined()
+    for (const [words, option] of [['Trouble label on rock.', 1], ['Drug the label', 1], ['drop the labour', 1], ['Keeper label in', 0]] as const) expect(misheard(label, words), words).toBe(option)
+    for (const words of ['drop the label', 'only play it in the evening', 'the label at half the volume', 'turn the label down', 'is the label too loud', 'Purple monkey dishwasher', 'wait until Monday']) expect(misheard(label, words), words).toBeUndefined()
     expect(misheard(['Hold the four and merge the rest', 'Merge all of them'], 'hold two of them')).toBeUndefined()
   })
   it('are nearest to the one that sounds clearly more like them, or to none', () => {
-    expect(nearest(music, 'Trouble music on block')).toBe(1)
-    expect(nearest(music, 'Purple monkey dishwasher')).toBeUndefined()
+    expect(nearest(label, 'Trouble label on rock')).toBe(1)
+    expect(nearest(label, 'Purple monkey dishwasher')).toBeUndefined()
   })
   it('are plain when they begin as an answer does, whatever limit comes with it', () => {
     for (const words of ['open it but not in Europe', 'mở đi nhưng đừng mở cho châu Âu', 'yes but only for the US', "don't, wait for the euros"]) expect(readsAsAnswer(words, ''), words).toBe('plain')
-    expect(readsAsAnswer('the music of the neighbours', 'Drop the music?')).toBe('maybe')
+    expect(readsAsAnswer('the label of the neighbours', 'Drop the label?')).toBe('maybe')
   })
   it('read as no answer when they share nothing with the question and do not begin as one', () => {
-    const about = 'Did you mean for the music to go? Keep the music in Drop the music The test plays spoken stops'
-    for (const words of ['only play it in the evening', 'wait until Monday', 'use the birds', 'nine euros', 'on Friday', 'chỉ buổi tối thôi', 'để mai', 'the music at half volume', "don't touch it"]) expect(readsAsAnswer(words, about), words).toBeDefined()
+    const about = 'Did you mean for the label to go? Keep the label in Drop the label The print shows short names'
+    for (const words of ['only play it in the evening', 'wait until Monday', 'use the birds', 'nine euros', 'on Friday', 'chỉ buổi tối thôi', 'để mai', 'the label at half volume', "don't touch it"]) expect(readsAsAnswer(words, about), words).toBeDefined()
     for (const words of ['Purple monkey dishwasher', 'chuckle on the table', 'bầu trời xanh ngắt', '']) expect(readsAsAnswer(words, about), words).toBeUndefined()
   })
 })
@@ -135,12 +135,12 @@ describe('a yes, as code understands it', () => {
     for (const words of assents) for (const how of ['view', 'back'] as const) expect(understood(merge, words, { option: 1, how }), words).toEqual({ option: 1, sure: true })
   })
   it('is the option that Think says a yes takes, or that begins so itself, when one thing was asked', () => {
-    const music = { options: ['Keep the music in', 'Drop the music'], spoken: 'One correction: the music stays in. Did you mean for the music to go?' }
+    const label = { options: ['Keep the label in', 'Drop the label'], spoken: 'One correction: the label stays in. Did you mean for the label to go?' }
     // "Your idea" is one only where Chief has put one forward.
     const needsPut = ['go with your idea', 'as you say', 'theo ý đó nhé']
-    for (const words of needsPut) expect(understood({ ...music, yes: 1, no: 0 }, words), words).toBeUndefined()
-    for (const words of [...assents.filter((one) => !needsPut.includes(one)), 'Mhmm.', 'mm-hmm', 'Uh-huh', 'yup', 'ừ', 'ừm', 'ừa', 'dạ']) expect(understood({ ...music, yes: 1, no: 0 }, words), words).toEqual({ option: 1, sure: true })
-    for (const words of ['no', 'nah', 'Uh-uh.', 'nuh-uh', 'không', 'dạ không']) expect(understood({ ...music, yes: 1, no: 0 }, words), words).toEqual({ option: 0, sure: true, not: true })
+    for (const words of needsPut) expect(understood({ ...label, yes: 1, no: 0 }, words), words).toBeUndefined()
+    for (const words of [...assents.filter((one) => !needsPut.includes(one)), 'Mhmm.', 'mm-hmm', 'Uh-huh', 'yup', 'ừ', 'ừm', 'ừa', 'dạ']) expect(understood({ ...label, yes: 1, no: 0 }, words), words).toEqual({ option: 1, sure: true })
+    for (const words of ['no', 'nah', 'Uh-uh.', 'nuh-uh', 'không', 'dạ không']) expect(understood({ ...label, yes: 1, no: 0 }, words), words).toEqual({ option: 0, sure: true, not: true })
     const beta = { options: ['Yes, open it', 'Keep it closed'], spoken: 'Open it tonight?' }
     expect(understood(beta, 'mhm')).toEqual({ option: 0, sure: true })
     expect(understood(beta, 'nope')).toEqual({ option: 1, sure: true, not: true })
@@ -180,7 +180,7 @@ describe('a yes, as code understands it', () => {
 
 it('its view is its pick, whatever other words that shares', () => {
   const key = ['You add the key', 'Hardware team adds it', 'Skip it tonight']
-  expect(viewOf(key, 1, "I'd have the hardware team add it - they hold the lamp's password, and there's still time before tonight's build.")).toBe(1)
+  expect(viewOf(key, 1, "I'd have the hardware team add it - they hold the pump's password, and there's still time before tonight's build.")).toBe(1)
   expect(viewOf(key, 1, 'Add it, there is time tonight.')).toBe(1)
   expect(viewOf(key, 1, 'It should wait for them.')).toBe(1)
   // It said another one outright.
@@ -224,7 +224,7 @@ it('they take it back in the same breath', () => {
   for (const words of ['tell Docs to stop, just kidding', 'tell Docs to stop just kidding', 'open it, no wait', 'open it tonight. never mind', 'tell Docs to wait, no, forget it', 'bảo Docs dừng, à thôi', 'bảo Docs dừng à không']) expect(takenBack(words), words).toBe(true)
   for (const words of ['tell Docs to cancel that', 'tell Docs to forget it', 'tell Docs never mind', 'have Docs cancel that', 'bảo Docs thôi bỏ đi', 'just kidding', 'never mind', 'tell Docs to stop', 'forget the old video', "tell Docs I'm not kidding about it", 'open it']) expect(takenBack(words), words).toBe(false)
   // Asked whether to cancel it, or to forget it, that is the answer.
-  const late = { question: 'Cancel the camera order?', spoken: 'The camera order is late. Should I cancel it?', options: ['Cancel it', 'Keep it'] }, old = { question: 'Sửa bản nhập cũ?', spoken: 'Bản nhập cũ bị hỏng. Sửa hay bỏ đi?', options: ['Sửa', 'Bỏ đi'] }
+  const late = { question: 'Cancel the phone order?', spoken: 'The phone order is late. Should I cancel it?', options: ['Cancel it', 'Keep it'] }, old = { question: 'Sửa bản nhập cũ?', spoken: 'Bản nhập cũ bị hỏng. Sửa hay bỏ đi?', options: ['Sửa', 'Bỏ đi'] }
   for (const words of ['yes, cancel it', 'okay, cancel that', 'too late, cancel it']) expect(takenBack(words, late), words).toBe(false)
   expect(takenBack('ừ, bỏ đi', old)).toBe(false)
   for (const words of ['yes, never mind', 'yes, no wait', 'cancel it, no wait', 'yes, forget it', 'yes, just kidding']) expect(takenBack(words, late), words).toBe(true)

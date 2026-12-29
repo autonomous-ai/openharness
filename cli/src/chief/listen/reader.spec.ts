@@ -725,7 +725,7 @@ describe('who wrote it', () => {
   })
 
   it('takes a program\'s reply, and a program\'s own harness, for a program\'s', async () => {
-    const agent = here.agent('api'), owned = here.agent('lamp')
+    const agent = here.agent('api'), owned = here.agent('pump')
     here.messages.push({ tabId: 'replied', to: [{ machineId: 'here', agentId: agent.id }], text: 'try once more', at: here.now })
     programs.add(owned.id)
     here.turn(agent, 'try once more', 'Trying.')

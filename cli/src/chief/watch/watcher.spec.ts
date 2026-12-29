@@ -203,7 +203,7 @@ describe('events', () => {
   const at = (n: number) => `2026-12-29T10:00:${String(n + 10)}.000Z`
   it('come a page at a time, newest first, by agent, by every word wherever in them it stands, and those that reached the person', async () => {
     state(agent(), agent({ id: 'a2', name: 'docs' }))
-    write({ id: 'm1', at: at(0), kind: 'message', title: '', agent: 'a1', in: '#1 agent: The camera is ready.' }, { id: 'm2', at: at(1), kind: 'message', title: '', agent: 'a2', in: '#1 agent: Done.' },
+    write({ id: 'm1', at: at(0), kind: 'message', title: '', agent: 'a1', in: '#1 agent: The phone is ready.' }, { id: 'm2', at: at(1), kind: 'message', title: '', agent: 'a2', in: '#1 agent: Done.' },
       { id: 'l1', at: at(2), kind: 'look', title: '', agent: 'a1', from: ['m1'], in: 'about prices', ms: 1, runs: [run(false)] }, { id: 'h', at: at(3), kind: 'heard', title: '', in: 'what is new', ms: 1 }, { id: 's', at: at(4), kind: 'said', title: '', in: 'Two are done.', from: ['h'], ms: 1 })
     const one = await watcher()
     const ids = async (more: object = {}) => { const { events, more: rest } = await ask<'events'>(one, { get: 'events', ...more }); return [events.map((event) => event.id).join(' '), rest] }
@@ -211,9 +211,9 @@ describe('events', () => {
     expect(await ids({ limit: 1 })).toEqual(['h', true])
     expect(await ids({ before: 'h', limit: 1 })).toEqual(['m2', true])
     expect(await ids({ agent: 'a1' })).toEqual(['m1', false])
-    expect(await ids({ words: 'CAMERA prices' })).toEqual(['m1', false])
+    expect(await ids({ words: 'Phone prices' })).toEqual(['m1', false])
     expect(await ids({ only: 'you' })).toEqual(['h', false])
-    expect(await ask<'event'>(one, { get: 'event', id: 'l1' })).toMatchObject({ event: { id: 'm1', in: { name: 'site', text: 'The camera is ready.' } }, steps: [{ id: 'm1' }, { id: 'l1', in: 'about prices', runs: [{ out: expect.stringContaining('because') }] }] })
+    expect(await ask<'event'>(one, { get: 'event', id: 'l1' })).toMatchObject({ event: { id: 'm1', in: { name: 'site', text: 'The phone is ready.' } }, steps: [{ id: 'm1' }, { id: 'l1', in: 'about prices', runs: [{ out: expect.stringContaining('because') }] }] })
     expect(await one.ask({ get: 'event', id: 'none' })).toHaveProperty('error')
   })
 
@@ -282,9 +282,9 @@ it('tells the words of a thought while it is written, once its step is read, and
 describe('the list', () => {
   it('has what waits in the Pro\'s order, then what it was not sent', async () => {
     writeFileSync(join(folder, 'decisions.jsonl'), ['d1', 'd2', 'd3'].map((id, i) => JSON.stringify({ id, t: `2026-12-29T10:00:0${i}.000Z`, agent: 'a1', question: `${id}?` })).join('\n'))
-    writeFileSync(join(folder, 'list.json'), JSON.stringify({ at: now(), rows: [{ id: 'd3', topic: 'Camera prices', agent: 'a1', why: 'a time is near' }, { id: 'gone', topic: 'x', agent: 'a1', why: '' }, { id: 'd2', topic: 'Lamp arm', agent: 'a1', why: 'newer' }] }))
+    writeFileSync(join(folder, 'list.json'), JSON.stringify({ at: now(), rows: [{ id: 'd3', topic: 'Phone prices', agent: 'a1', why: 'a time is near' }, { id: 'gone', topic: 'x', agent: 'a1', why: '' }, { id: 'd2', topic: 'Button edge', agent: 'a1', why: 'newer' }] }))
     const one = await watcher()
-    expect(stands(one).waiting.map(({ id, topic }) => [id, topic])).toEqual([['d3', 'Camera prices'], ['d2', 'Lamp arm'], ['d1', undefined]])
+    expect(stands(one).waiting.map(({ id, topic }) => [id, topic])).toEqual([['d3', 'Phone prices'], ['d2', 'Button edge'], ['d1', undefined]])
     writeFileSync(join(folder, 'list.json'), 'not json')
     await shown(one)
     expect(stands(one).waiting.map((each) => each.id)).toEqual(['d1', 'd2', 'd3'])

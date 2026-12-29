@@ -18,8 +18,8 @@ export type Order = {
 } & (
   /** Whom it is for, by id. */
   | { agents: string[]; asks?: undefined }
-  /** The one it may be for: they are asked first. They said one word of its name ("the disk agent") or what sounds like it ("Mira"
-   *  for Mirror PM), it is a word like any other ("the shop"), or this may be a wish and no order ("I want Docs to stop"). */
+  /** The one it may be for: they are asked first. They said one word of its name ("the desk agent") or what sounds like it ("Cora"
+   *  for Coral PM), it is a word like any other ("the shop"), or this may be a wish and no order ("I want Docs to stop"). */
   | { asks: string; agents?: undefined }
 )
 
@@ -61,7 +61,7 @@ const ONE_OF = set('other third fourth fifth old number')
 const NAME_WORDS = 12
 
 /** How many words [said] begins with that are of [its] name as they are written, where there are two or more and no other agent has
- *  them all: "disk space" of Free up disk space. Else 0; undefined where others have them too, and nobody can tell whose. */
+ *  them all: "desk plants" of Cut back desk plants. Else 0; undefined where others have them too, and nobody can tell whose. */
 function partOf(its: ChiefAgent, said: string[], agents: ChiefAgent[]): number | undefined {
   const names = namesOf(agents), known = (agent: ChiefAgent): Set<string> => { const { say, full } = names.get(agent.id)!; return new Set(wordsOf(`${say} ${full}`).map(({ text }) => text)) }
   const all = known(its), end = said.findIndex((word) => !all.has(word)), part = said.slice(0, end < 0 ? said.length : end)
@@ -69,11 +69,11 @@ function partOf(its: ChiefAgent, said: string[], agents: ChiefAgent[]): number |
   const many = part.length ? agents.filter((agent) => { const one = known(agent); return part.every((word) => one.has(word)) }).length : 0
   return many > 1 ? undefined : part.length >= 2 ? part.length : 0
 }
-/** Also in a name, and after one: "tell Desk lamp to stop", of a Desk lamp that learns to sing. */
+/** Also in a name, and after one: "tell Wall clock to stop", of a Wall clock that learns to chime. */
 const BETWEEN = set('to that is and not of the là')
 
 /** Those named at the start of [text], and what comes after. Undefined: somebody is not. `isMaybe`: of one of them
- *  they said one word, or what only sounds like it, or it may be a thing ("the shop", "the mail guy"). `areAgents`: they are said to be ("the disk agent"). */
+ *  they said one word, or what only sounds like it, or it may be a thing ("the shop", "the mail guy"). `areAgents`: they are said to be ("the desk agent"). */
 function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: string; isMaybe: boolean; areAgents: boolean } | undefined {
   const words = wordsOf(text), ids: string[] = []
   let isMaybe = false, areAgents = true
@@ -235,7 +235,7 @@ export function order(heard: string, agents: ChiefAgent[]): Order | undefined {
   if (CONDITION.test(message.replace(SEEN, ' ')) || (WAITS_FOR.test(message) && !message.match(SEEN))) return undefined
   if (nots(all).join() !== nots(`${/^no,? i said/iu.test(all) ? 'no ' : ''}${message} ${besides}`).join()) return undefined
   const its = { message: ended(message), ...(besides && { besides }) }
-  // "Let the radio run", "I want Docs to stop": it may be meant for nobody, unless they ask it of Chief.
+  // "Let the kettle run", "I want Docs to stop": it may be meant for nobody, unless they ask it of Chief.
   const isWish = !whom.areAgents && !TOLD.test(asked) && !/^let .* know /iu.test(asked) && !(isAsked || /(?<![\p{L}])(?:please|you to|làm ơn)(?![\p{L}])/iu.test(all))
   if (!whom.isMaybe && !isWish) return { agents: whom.ids, ...its }
   return whom.ids.length === 1 && !(whom.isMaybe && isWish) ? { asks: whom.ids[0], ...its } : undefined

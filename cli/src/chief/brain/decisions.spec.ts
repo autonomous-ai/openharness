@@ -125,9 +125,9 @@ describe('what no longer waits, with no model', () => {
 
   // One "Yes" at the keyboard closed both questions of an agent, and the older was never asked again (chief-check, 2026-12-29).
   it('takes a bare yes at the keyboard for the newest question of its agent alone', async () => {
-    const price = ask(site, 'Raise the lamp price by five?', { yes: 0, no: 1 })
+    const price = ask(site, 'Raise the pump price by five?', { yes: 0, no: 1 })
     vi.advanceTimersByTime(1_000)
-    const photo = ask(site, 'Use the blue lamp photo?', { yes: 0, no: 1 })
+    const photo = ask(site, 'Use the blue pump photo?', { yes: 0, no: 1 })
     // What it asked since was read, and answers nothing.
     decisions.stands(price.id, reader.agent(site.id)!.at)
     vi.advanceTimersByTime(1_000)
@@ -137,7 +137,7 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.open().map((d) => d.id)).toEqual([price.id])
     // The same question in other words is no other one.
     vi.advanceTimersByTime(1_000)
-    reader.write(site, 'agent', 'The photo is in. So, raise the lamp price by five?')
+    reader.write(site, 'agent', 'The photo is in. So, raise the pump price by five?')
     reader.write(site, 'person', 'yes')
     await settled()
     expect(decisions.get(price.id)).toMatchObject({ how: 'typed', call: 0 })

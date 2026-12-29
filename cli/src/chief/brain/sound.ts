@@ -203,7 +203,7 @@ export function topicFrom({ question, spoken }: Pick<Decision, 'question' | 'spo
 /** What [d] is called, whoever named it; [name]: its agent's. */
 export const topicFor = (d: Pick<Decision, 'topic' | 'question' | 'spoken'>, name: string): string => d.topic ?? topicFrom(d) ?? `${name || 'One agent'}'s question`
 
-/** The first of [said] that no other open decision has, so "the camera prices" is one of them. With all taken, its agent's
+/** The first of [said] that no other open decision has, so "the phone prices" is one of them. With all taken, its agent's
  *  [name] is put to it; with none said, code names it. */
 export function ownTopic(said: Array<string | undefined>, d: Pick<Decision, 'question' | 'spoken'>, taken: string[], name: string): string {
   const has = new Set(taken.map(plain))

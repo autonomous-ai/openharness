@@ -67,7 +67,7 @@ describe('One talk on two Pros at two computers', () => {
   const hears = async (desk: Desk, line: ChiefLine, since: number): Promise<number> =>
     (await until(`${desk === studio ? 'the studio' : 'the laptop'} to be told ${JSON.stringify(line)}`, () => desk.told.find((one) => one.at >= since && JSON.stringify(one.line) === JSON.stringify(line)) ?? null, 10_000, 5)).at - since
   /** Chief says it with nothing asked: it begins a talk, or goes on in one. */
-  const begins = (desk: Desk): Promise<boolean> => desk.chief.chiefSay({ id: ++clips, text: 'Got a minute? It is about the camera prices.' })
+  const begins = (desk: Desk): Promise<boolean> => desk.chief.chiefSay({ id: ++clips, text: 'Got a minute? It is about the phone prices.' })
   const ends = async (desk: Desk): Promise<void> => { await hears(desk, { over: 'tap' }, taps(desk)) }
 
   it('Chief begins where they were last and not at the other, and the other knows that a talk is on until it is over', async () => {

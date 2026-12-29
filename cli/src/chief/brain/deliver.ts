@@ -274,7 +274,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       }
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
       if (exact === undefined && !isYesOrNo(words) && !said.turn.isOffered) {
-        // The owner said "Drop the music", it was heard as "Trouble music on block", and that went to the agent (2026-12-29).
+        // The owner said "Drop the label", it was heard as "Trouble label on rock", and that went to the agent (2026-12-29).
         const other = misheard(d.options, words)
         const near = async (): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
         // A clear choice with a limit of theirs is clear, whatever the model doubts: "open it, but not in Europe".

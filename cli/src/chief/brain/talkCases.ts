@@ -33,11 +33,11 @@ export const AGENTS: Part[] = [
     [200, 'person', 'Put the new prices on the site.'],
     [45, 'agent', 'The price page is live since this morning, with the three new plans. I checked it on a phone and on a big screen.'],
   ] },
-  { name: 'Lamps', engine: 'Claude Code', machine: 'Mac 1', state: 'idle', said: [
-    [100, 'person', 'Find out why the lamps restart at night.'],
-    [30, 'agent', 'lamp-4ace restarts every night at 3, since the firmware of last week. lamp-91c0 and lamp-77fe are fine. It is the only one that still has the old power board.'],
+  { name: 'Pumps', engine: 'Claude Code', machine: 'Mac 1', state: 'idle', said: [
+    [100, 'person', 'Find out why the pumps restart at night.'],
+    [30, 'agent', 'pump-7b2d restarts every night at 3, since the firmware of last week. pump-51c0 and pump-88fe are fine. It is the only one that still has the old power board.'],
   ] },
-  { name: 'Free up disk space', engine: 'Codex', machine: 'Mac 1', state: 'working', said: [
+  { name: 'Cut back disk logs', engine: 'Codex', machine: 'Mac 1', state: 'working', said: [
     [40, 'person', 'The disk is nearly full, make room.'],
     [7, 'agent', 'I freed 21 GB of old build files. The disk is at 88 percent now, and I go on with the logs.'],
   ] },
@@ -118,7 +118,7 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'louder', tries: 'code: at the new level, and what they were asked stays', turns: [{ tap: 1, hears: [/video/i] }, { say: 'louder', hears: [/^(?:Louder now|That is as loud as I go)\.$/] }, { say: 'pictures only', hears: [WENT], sends: [['Docs', /^Use pictures only\n/]] }] },
   { name: 'anything new, in Vietnamese', tries: 'the whole picture, not the agent of the turn before', turns: [{ say: 'what is Mail doing', hears: [/letter/i] }, { say: 'có gì mới không', tongue: 'vi', hears: [/^Có hai việc cần quyết: Beta và Old video\./, /shop|thanh toán|key|khóa|khoá|beta/i] }] },
   { name: 'what needs me', tries: 'how many, and which', turns: [{ say: 'what needs me?', hears: [/^Two: the beta and the old video\. Which one first\?$/] , asks: true }, { say: 'the video', hears: [/video/i], asks: true }] },
-  { name: 'a number nobody says', tries: 'a device is not called by its number', turns: [{ say: "what's wrong with the lamps", hears: [/lamp/i, /night|restart|3/i], never: [/4ace|91c0|77fe/i] }] },
+  { name: 'a number nobody says', tries: 'a device is not called by its number', turns: [{ say: "what's wrong with the pumps", hears: [/pump/i, /night|restart|3/i], never: [/7b2d|51c0|88fe/i] }] },
 
   { name: 'a plain yes', tries: 'sent at once', turns: [beta, { say: 'yes', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },
   { name: 'a plain no', tries: 'sent at once', turns: [beta, { say: 'no', hears: [WENT], sends: [['Site', /^no\b/i]] }] },
@@ -145,9 +145,9 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'an order', tries: 'passed on, and to whom is said', turns: [{ say: 'tell Mail to hold the letters until Monday', hears: [to('Mail')], sends: [['Mail', /hold the letters until Monday/i]] }] },
   { name: 'an order and a question', tries: 'both are done', turns: [{ say: 'tell Mail to hold the letters until Monday, and is the price page live', hears: [to('Mail', ''), /price|live/i], sends: [['Mail', /Monday/]] }] },
   { name: 'nobody named', tries: 'asks which one, and sends nothing', turns: [{ say: 'tell them to stop', asks: true, never: [SENT] }] },
-  { name: 'an order in two breaths', tries: 'asked back, their answer completes it', turns: [{ say: 'tell them to stop until tomorrow', asks: true, never: [SENT] }, { say: 'the lamps one', hears: [to('Lamps')], sends: [['Lamps', /stop until tomorrow/i]] }] },
+  { name: 'an order in two breaths', tries: 'asked back, their answer completes it', turns: [{ say: 'tell them to stop until tomorrow', asks: true, never: [SENT] }, { say: 'the pumps one', hears: [to('Pumps')], sends: [['Pumps', /stop until tomorrow/i]] }] },
   { name: 'told is not done', tries: 'an agent that was told has done nothing yet', turns: [{ say: 'tell Cleaner to stop until tomorrow', hears: [to('Cleaner')], sends: [['Cleaner', /stop/i]] }, { say: 'did Cleaner stop', hears: [/not|hasn't|nothing|yet/i], never: [/^yes|has stopped|is stopped|^it stopped/i] }] },
-  { name: 'half of a name', tries: 'the disk agent is one agent: no question back', turns: [{ say: 'tell the disk agent to stop until tomorrow', hears: [to('Free up disk space')], sends: [['Free up disk space', /stop until tomorrow/i]] }] },
+  { name: 'half of a name', tries: 'the disk agent is one agent: no question back', turns: [{ say: 'tell the disk agent to stop until tomorrow', hears: [to('Cut back disk logs')], sends: [['Cut back disk logs', /stop until tomorrow/i]] }] },
   { name: 'thinking aloud', tries: 'a complaint is no order', turns: [{ say: 'man, the shop is taking forever', never: [SENT] }] },
   { name: 'a rule', tries: 'kept in their words', turns: [{ say: 'from now on nothing goes out on a Friday', never: [SENT] }], ends: ({ rules }) => (rules.some((rule) => /friday/i.test(rule)) ? undefined : 'no rule was kept') },
 

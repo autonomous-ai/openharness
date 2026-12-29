@@ -153,7 +153,7 @@ Chief to devices:
 
 | Message | Answer |
 |---|---|
-| `{"type":"chiefList","rows":[{"id":"d142-k3f","topic":"Camera prices","agent":"lamp arm","urgent":true,"options":["Take them","Ask for less"]}]}` | DECISIONS as it is now, whole, the most pressing first, 49 at most. The light is amber while it has any. `options`: their own words, without a yes or no before them, 8 of 100 letters at most, so that they are [heard right](#heard-right); the Pro gets none. |
+| `{"type":"chiefList","rows":[{"id":"d142-k3f","topic":"Phone prices","agent":"button edge","urgent":true,"options":["Take them","Ask for less"]}]}` | DECISIONS as it is now, whole, the most pressing first, 49 at most. The light is amber while it has any. `options`: their own words, without a yes or no before them, 8 of 100 letters at most, so that they are [heard right](#heard-right); the Pro gets none. |
 | `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","about":"d142-k3f","ends":true,"more":true}` | Whole sentences, spoken from the first on. The microphone opens after it, unless it `ends` the talk. `about`: the decision it is about, whose row is lit. With `more` the clip goes on: the next `chiefSay` under the same `id` adds to it, and the last, without `more`, may have no text; its `ends` is the one that counts. A clip that is over (cut, refused, failed) takes what was still to come with it: 409. 200 taken, and one `said` line tells what came of it all; 409 no Pro, asleep or already speaking. No `answers`: Chief begins a talk, 409 while quiet, where they were not last or while one is on at another computer, or goes on in one, for as long as the open microphone has heard nothing. With it, 409 once the person said something newer. `id` from 1 to 2147483647. |
 | `{"type":"chiefEnd","renews":true}` | Nothing is said to what was heard, and Chief listens on. `renews` when it was for Chief: 20 s anew. Without it, for what was only a sound, or for somebody else, what is left of them. |
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
@@ -266,7 +266,7 @@ Chief to devices:
   checked, counted or sent never has one. Bad news is never cheerful. "Sent" is said in a few ways, never the same twice.
 - **What may be sent** (`brain/deliver.ts`, held by `sends.spec.ts` and the review's own specs beside it). A choice or an order
   that one who heard nothing of the talk can carry out. With no model, an order goes to one agent alone: named as written, or
-  by two words of its name that no other has. By one ordinary word, a sound, or a wish it is asked first: "Shall I tell Mirror
+  by two words of its name that no other has. By one ordinary word, a sound, or a wish it is asked first: "Shall I tell Coral
   PM: stop?". Two or more are said back with how many. A doubt, a question, how something looks, and words nobody can follow are
   never sent, whatever the model calls. One that does not run gets nothing, and neither does another in its place.
 - **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked

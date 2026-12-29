@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BUSY_MS, busyUntil, isBusy, isWait, openingSaid, openOpening, wantsIt, type Around, type Begun, type Opening } from './opening.js'
 import type { Waits } from './picking.js'
 
-const topics: Record<string, string> = { a: 'Camera prices', b: 'Lamp arm', c: 'Mac 2' }
+const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
 let open: string[], around: Around, begun: { asked: Set<string>; at: number; busyUntil: number; times: number }
 let urgent: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id], agent: id }))
@@ -135,11 +135,11 @@ describe('Chief begins a talk', () => {
 describe('the words it begins with', () => {
   const [one, two, three] = [1, 2, 3].map((n) => ['a', 'b', 'c'].slice(0, n).map((id) => ({ id, topic: topics[id], agent: id })))
   it('are warm and short, name what it is about, and are never the same twice in a row', () => {
-    expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe("Hey, got a minute? It's about camera prices.")
-    expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Got a minute? Three things, camera prices first.')
+    expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe("Hey, got a minute? It's about phone prices.")
+    expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Got a minute? Three things, phone prices first.')
     expect(openingSaid(two, { times: 0, isBack: true, tongue: 'en' })).toBe('Welcome back. Two things came up. Got a minute?')
     expect(openingSaid([], { times: 0, finished: 2, isBack: true, tongue: 'en' })).toBe('Welcome back. Two things you asked for are done. Want to hear?')
-    expect(openingSaid(one, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về Camera prices.')
+    expect(openingSaid(one, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về Phone prices.')
     for (const tongue of ['en', 'vi'] as const) for (const all of [one, three]) for (const isBack of [false, true]) for (let times = 0; times < 6; times++) {
       const said = openingSaid(all, { times, isBack, tongue })
       expect(said.length, said).toBeLessThanOrEqual(80)

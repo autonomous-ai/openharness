@@ -38,7 +38,7 @@ describe('Chief on a Harness Pro\'s cable', () => {
   let clips = 0
   /** The one in a pane, once it is there. */
   let agent = ''
-  const ROWS = [{ id: 'd1-abc', topic: 'Camera prices', agent: 'lamp arm', urgent: true as const }, { id: 'd2-abc', topic: 'Opening the beta', agent: 'api' }]
+  const ROWS = [{ id: 'd1-abc', topic: 'Phone prices', agent: 'button edge', urgent: true as const }, { id: 'd2-abc', topic: 'Opening the beta', agent: 'api' }]
   /** Chief hears the next line that [is] so. */
   const hears = (what: string, is: (line: ChiefLine) => boolean, since: number) => until(what, () => lines.slice(since).find(is) ?? null, 30_000, 50)
 
@@ -135,7 +135,7 @@ describe('Chief on a Harness Pro\'s cable', () => {
     const since = lines.length, before = pro.heard.length
     pro.pick('d1-abc')
     await hears('the row', (line) => 'touch' in line && line.touch === 'next', since)
-    expect(await chief.chiefSay({ id: ++clips, text: 'The camera prices.', about: 'd1-abc' })).toBe(true)
+    expect(await chief.chiefSay({ id: ++clips, text: 'The phone prices.', about: 'd1-abc' })).toBe(true)
     await pro.says(before)
     expect(pro.lit).toBe('d1-abc')
     pro.touch()
@@ -208,14 +208,14 @@ describe('Chief on a Harness Pro\'s cable', () => {
     const since = lines.length, before = pro.heard.length, ends = overs().length, frames = window.frames.length
     pro.pick('d1-abc')
     await hears('the row', (line) => 'touch' in line, since)
-    expect(await chief.chiefSay({ id: ++clips, text: 'The camera prices.' })).toBe(true)
+    expect(await chief.chiefSay({ id: ++clips, text: 'The phone prices.' })).toBe(true)
     await pro.says(before)
     backend.speech = 'And the changelog.'
     const done = pro.note(agent)
-    expect(await chief.chiefSay({ id: ++clips, text: 'And the lamp.' })).toBe(true)
+    expect(await chief.chiefSay({ id: ++clips, text: 'And the button.' })).toBe(true)
     await until('the clip to be there', () => pro.speaking || null, 15_000, 50)
     done()
-    expect((await pro.says(before + 1)).text).toBe('And the lamp.')
+    expect((await pro.says(before + 1)).text).toBe('And the button.')
     expect(await hears('that it was said', (line) => 'said' in line && line.said.id === clips, since)).toEqual({ said: { id: clips, ok: true } })
     // The note is the agent's, and the talk is on.
     await window.waitFor((f) => f.type === 'turn_started' && f.agentId === agent && f.payload?.userMessage === 'And the changelog.', 45_000, 'the note', frames)
@@ -241,6 +241,6 @@ describe('Chief on a Harness Pro\'s cable', () => {
     const log = daemon.log()
     expect(log).toContain('[chief] send · taken')
     expect(log).toMatch(/chief: talk over · they began · \d+ turns · end · \d+s/)
-    for (const word of ['zebra', 'Camera', 'the changelog', 'Open it to everyone', 'every check of it', 'build is red', 'but Europe', KEY, relay.url]) expect(log).not.toContain(word)
+    for (const word of ['zebra', 'Phone', 'the changelog', 'Open it to everyone', 'every check of it', 'build is red', 'but Europe', KEY, relay.url]) expect(log).not.toContain(word)
   })
 })

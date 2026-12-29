@@ -46,7 +46,7 @@ describe('how a decision sounds', () => {
     expect(stiff('Mua cả hai hay chỉ ống rộng?', { topic: 'Mẫu ống kính' })).toBe('it does not say what it is about')
     expect(stiff('Mua cả hai mẫu ống kính nhé?', { topic: 'Mẫu ống kính' })).toBeUndefined()
     expect(stiff('Delete the old recordings with no backup?', { topic: 'Old recordings' })).toBeUndefined()
-    expect(stiff('Two samples are left. Buy both?', { topic: 'Camera prices' })).toBeUndefined()
+    expect(stiff('Two samples are left. Buy both?', { topic: 'Phone prices' })).toBeUndefined()
   })
 
   it('is contracted as people speak, and never where they would not', () => {
@@ -130,7 +130,7 @@ describe('why it is theirs, and why Chief would choose as it does', () => {
 
 describe('what a decision is called', () => {
   it.each([
-    ['Camera prices', 'Camera prices'], ['  "the lamp arm." ', 'Lamp arm'], ['decision about the menu name', 'Menu name'], ['Giá máy ảnh', 'Giá máy ảnh'], ['tên cho cái menu mới', 'Tên cho cái menu mới'], ['Thư mời - gửi khi nào', 'Thư mời'], ['Camera prices: which list', 'Camera prices'], ['Double charge, December 27', 'Double charge, December 27'],
+    ['Phone prices', 'Phone prices'], ['  "the button edge." ', 'Button edge'], ['decision about the menu name', 'Menu name'], ['Giá điện thoại', 'Giá điện thoại'], ['tên cho cái menu mới', 'Tên cho cái menu mới'], ['Thư mời - gửi khi nào', 'Thư mời'], ['Phone prices: which list', 'Phone prices'], ['Double charge, December 27', 'Double charge, December 27'],
     ['Prices', undefined], ['Whether to put the new page up', undefined], ['Which colour?', undefined], ['feat/checkout v2', undefined], ['d12 prices', undefined], ['', undefined], [undefined, undefined],
   ])('takes %s as %s', (said, is) => expect(topicOf(said)).toBe(is))
 
@@ -141,15 +141,15 @@ describe('what a decision is called', () => {
   it('is named by what is said when its question names nothing, and by its agent when nothing does', () => {
     expect(topicFrom({ question: 'Put it live?', spoken: 'The checkout is ready. Put it live tonight?' })).toBe('Checkout')
     expect(topicFor({ question: 'Which one?', spoken: 'Which one?' }, 'Site')).toBe('Site\'s question')
-    expect(topicFor({ topic: 'Lamp arm', question: 'Which one?', spoken: '' }, 'Site')).toBe('Lamp arm')
+    expect(topicFor({ topic: 'Button edge', question: 'Which one?', spoken: '' }, 'Site')).toBe('Button edge')
   })
 
   it('is its own among those that wait', () => {
     const of = (question: string) => ({ question, spoken: question })
-    expect(ownTopic(['Camera prices', 'Price list'], of('Which price?'), [], 'billing')).toBe('Camera prices')
-    expect(ownTopic(['Camera prices', 'Price list'], of('Which price?'), ['camera prices'], 'billing')).toBe('Price list')
-    expect(ownTopic(['Camera prices'], of('Which camera prices?'), ['Camera prices'], 'billing page')).toBe('Camera prices, billing')
-    expect(ownTopic(['Camera prices'], of('Which camera prices?'), ['Camera prices', 'Camera prices, billing', 'Camera prices, billing page'], 'billing page')).toBe('Camera prices, 2')
+    expect(ownTopic(['Phone prices', 'Price list'], of('Which price?'), [], 'billing')).toBe('Phone prices')
+    expect(ownTopic(['Phone prices', 'Price list'], of('Which price?'), ['phone prices'], 'billing')).toBe('Price list')
+    expect(ownTopic(['Phone prices'], of('Which phone prices?'), ['Phone prices'], 'billing page')).toBe('Phone prices, billing')
+    expect(ownTopic(['Phone prices'], of('Which phone prices?'), ['Phone prices', 'Phone prices, billing', 'Phone prices, billing page'], 'billing page')).toBe('Phone prices, 2')
     expect(ownTopic([undefined, 'x'], of('Which monthly price?'), [], 'billing')).toBe('Monthly price')
   })
 })

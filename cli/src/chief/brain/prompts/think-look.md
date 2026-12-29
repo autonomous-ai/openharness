@@ -46,13 +46,13 @@ Ask so that a bare yes or no answers it: name the way that changes something, an
 
 spoken, topic, question and options are in the language the person writes to this agent in.
 
-topic: what a person would call this choice, to pick it out of twenty others: two to four words, the thing itself, never the agent's name: "Camera prices", "Lamp arm", "Giá máy ảnh".
+topic: what a person would call this choice, to pick it out of twenty others: two to four words, the thing itself, never the agent's name: "Phone prices", "Button edge", "Giá điện thoại".
 
 tone: how you would say it: concerned when something went wrong or may be lost, cheerful when something is ready, curious for all else.
 
 due: the time today by which it has to be settled, copied from the messages: "before 17:00", "tonight". Empty when they name none, or another day.
 
-yes and no: they answer spoken in one word, half listening. "Did you mean for the music to go?" with the options "Keep the music" and "Drop the music": yes is 1, no is 0. Both are null when spoken names two ways: "tonight, or after the sale?"
+yes and no: they answer spoken in one word, half listening. "Did you mean for the label to go?" with the options "Keep the label" and "Drop the label": yes is 1, no is 0. Both are null when spoken names two ways: "tonight, or after the sale?"
 
 facts: up to 8, the next things the person would ask about this choice, each with its answer from the messages, close to their words: "Can it be undone? No, there is no backup." Leave out what the messages do not say, and never work an answer out yourself: whether it can be undone, only when they tell.
 

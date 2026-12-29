@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefLine } from '../chief/types.js'
 import { ChiefHeld, endOf, LOST, type ChiefHeldDeps, type Seen } from './chiefHeld.js'
 
-beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-29T11:19:28+07:00') }) })
+beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-29T10:20:30+07:00') }) })
 afterEach(() => { vi.useRealTimers() })
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
@@ -41,7 +41,7 @@ describe('words an agent did not have yet', () => {
     asks('Something else')
     await pass(60_000)
     expect(told).toEqual([])
-    expect(deps.look).toHaveBeenLastCalledWith('m2', 'a1', new Date('2026-12-29T11:19:27+07:00').getTime())
+    expect(deps.look).toHaveBeenLastCalledWith('m2', 'a1', new Date('2026-12-29T10:20:29+07:00').getTime())
     asks('Yes, open it.\nBut not to Europe.')
     await pass(5_000)
     expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: true } }])
@@ -173,7 +173,7 @@ describe('over a restart', () => {
     expect(JSON.parse(readFileSync(deps.file, 'utf8'))).toEqual({ held: [] })
   })
 
-  // The owner's answer of 11:19:28: it was being typed as Harness started again, and the agent worked on for hours.
+  // An answer that was being typed as Harness started again, and the agent worked on for hours.
   it('of Harness, on an agent that works on they are lost with its next prompt: nothing here holds them any more', async () => {
     const { asks, follow, restart, told } = setup()
     const id = follow()

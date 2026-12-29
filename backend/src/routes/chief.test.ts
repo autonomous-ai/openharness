@@ -40,7 +40,7 @@ const fakes = vi.hoisted(() => {
         return { count: row ? 1 : 0 }
       }),
     },
-    user: { id: 'u1', email: 'dee@example.com', role: 'user', autonomousEnv: 'prod' },
+    user: { id: 'u1', email: 'kim@example.com', role: 'user', autonomousEnv: 'prod' },
   }
 })
 vi.mock('../lib/bus.js', () => ({ pub: fakes.pub }))
@@ -78,7 +78,7 @@ beforeAll(async () => {
   registerJsonBodyParser(app)
   // An account service's token is a sign-in with no Harness session behind it.
   registerAuthMiddleware(app, async (token, plane, options) => (token === 'sso-token'
-    ? { sub: 'u1', email: 'dee@example.com', role: 'user', autonomousEnv: 'prod' } : authenticateAccessToken(token, plane, options)))
+    ? { sub: 'u1', email: 'kim@example.com', role: 'user', autonomousEnv: 'prod' } : authenticateAccessToken(token, plane, options)))
   await app.register(chiefRoutes)
   app.get('/api/auth/me', async () => ({ success: true }))
   await app.listen({ port: 0, host: '127.0.0.1' })

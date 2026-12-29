@@ -108,7 +108,7 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
       ['When does my flight leave?', 'searches on'], ['What did Anna say about the invoice?', 'searches for the same'], ['How many people came by yesterday?', 'searches on'],
       ['Did the bank call back?', 'says nothing'], ['What is our burn rate?', 'searches on'], ['How old is the domain?', 'never stops searching'],
       ['Is the server in Singapore fast enough?', 'searches on'], ['Who won the match last night?', 'searches for the same'], ['Khi nào thì hợp đồng thuê nhà hết hạn?', 'searches on'],
-      ['Which colour does my sister like best?', 'says nothing'], ['What does the new law say about cookies?', 'searches on'], ['How much did we pay for the lamp?', 'never stops searching'],
+      ['Which colour does my sister like best?', 'says nothing'], ['What does the new law say about cookies?', 'searches on'], ['How much did we pay for the pump?', 'never stops searching'],
     ]
     const waits: Array<Wait & { model: string; text: string }> = []
     for (const [words, model] of questions) {
