@@ -3679,10 +3679,10 @@ export class CableSession {
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
     /** They said something, no word of it has shown, and one is still looked for, which may take two seconds: the Pro is told that
-     *  it is over, and its microphone opens meanwhile, so that what they add is heard. */
+     *  it is over, and its microphone opens meanwhile, so that what they add is heard. But as a talk begins, what waits is brought. */
     let opens: NodeJS.Timeout | undefined
     const openEarly = () => {
-      if (!note || !current() || !chief?.mayOpen) return
+      if (!note || !current() || !chief?.mayOpen || chief.leads()) return
       note.isLate = true
       void isOver()
       chief?.listensOn()

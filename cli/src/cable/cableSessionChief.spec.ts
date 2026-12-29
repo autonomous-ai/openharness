@@ -524,6 +524,26 @@ describe('a note to Chief whose words are still looked for', () => {
     expect([port.of('voice.transcript'), port.of('chief.end')].map((frames) => frames.length)).toEqual([1, 1])
   })
 
+  it('is no word as a talk begins: what waits first is brought, and a word that is found after all is answered in its place', async () => {
+    const answers: Array<(said: Transcription) => void> = []
+    const one = await streamed({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
+    one.desk.list([{ id: 'd1', topic: 'Phone prices', agent: 'api' }])
+    await one.sound(Buffer.concat(heardClip()))
+    const at = performance.now()
+    one.over()
+    await vi.waitFor(() => expect(one.lines).toContainEqual({ nothing: true }))
+    expect(performance.now() - at).toBeLessThan(500)
+    expect(one.desk.say({ id: 5, text: 'The phone prices.' })).toBe(true)
+    await vi.waitFor(() => expect(one.port.of('chief.say')).toEqual([{ t: 'chief.say', id: 5, answer: true, ends: false }]))
+    one.say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    answers[0]!(says('Hello?'))
+    await vi.waitFor(() => expect(one.notes()).toEqual(['Hello?']))
+    expect(one.lines).toContainEqual({ said: { id: 5, ok: false } })
+    expect(one.desk.say({ id: 6, text: 'Here.', answers: noteOf(one.lines).id })).toBe(true)
+    expect(one.port.of('chief.end')).toEqual([])
+  })
+
   it('answers what they said after it, when they went on, with both told in their order', async () => {
     const { desk, lines, port, second, notes, streams } = await looked()
     await vi.waitFor(() => expect(streams).toHaveLength(2))
