@@ -6,8 +6,9 @@
 import type { Decision } from '../types.js'
 import { isQuestion, isYes, plain, understood, type Tongue } from './heard.js'
 import { whenSaid } from './when.js'
+import { led } from './words.js'
 
-const LED = '(?:(?:so|then|and|but|well|ok|okay|oh|ah|hmm?|um|uh|no|yes|yeah|sure|please|actually|just|maybe|honestly|i m not sure|not sure|i don t know(?: yet)?|thì|thôi|vậy|ừ|à|khoan|chưa biết) )*'
+const LED = led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops', 'thinks', 'doubts'])
 const I = '(?:let me|lemme|i ll|i will|i need to|i have to|i ve got to|i got to|i gotta|gotta|i want to|i should|i d like to|we ll|we need to|we have to|let us)', WHO = '(?:anh|em|chị|tôi|mình|tụi anh|bọn anh)', MORE = '(?: .+)?'
 const TIME = [
   `${I} (?:really |just |first )?(?:think|sleep|reflect|mull)(?: (?:about|on|over|it over)(?: .+)?| (?:first|a bit|a little|a while|for .+))?`, `i (?:am|m) (?:still )?thinking(?: about .+)?`,

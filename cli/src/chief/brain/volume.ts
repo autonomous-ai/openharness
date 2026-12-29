@@ -4,6 +4,7 @@
  */
 import type { Decision, Devices } from '../types.js'
 import { plain, saysNot, type Tongue } from './heard.js'
+import { led } from './words.js'
 
 /** `unheard`: they want the last thing again, louder. */
 export type Loudness = 'louder' | 'quieter' | 'most' | 'least' | 'unheard' | { level: number }
@@ -16,7 +17,7 @@ const STEP = 2
 
 const whole = (...patterns: string[]): RegExp => new RegExp(`^(?:${patterns.join('|')})$`, 'u')
 const inside = (...patterns: string[]): RegExp => new RegExp(`(?:^| )(?:${patterns.join('|')})(?= |$)`, 'u')
-const HEAD = /^(?:(?:chief|hey|hi|ok|okay|oke|uh|um|so|well|no|sorry|what|and|but|please|ê|này|ơi) )+/u
+const HEAD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops'], 'what|ơi')}`, 'u')
 const ASKING = /^(?:(?:can|could|would|will) you|(?:i want|i need|i d like) you to|you (?:need|have) to|you should|làm ơn|hãy)(?: please)? /u
 const TAIL = /(?: (?:a (?:bit|little|lot)|please|for me|now|then|more|again|thanks|thank you|chief|một chút|một tí|chút|tí|xíu|nữa|đi|nhé|nha|ạ|giúp|với|vậy|cái))+$/u
 const MUCH = '(?:(?:just )?(?:a (?:bit|little|lot)|much|even|still|way|far) )?'

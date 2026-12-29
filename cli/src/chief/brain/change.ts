@@ -7,6 +7,7 @@ import type { Decision } from '../types.js'
 import { clauses, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
 import { yesOrNoIn } from './other.js'
 import { bareOption } from './speech.js'
+import { led } from './words.js'
 
 /** What was sent last, and the question it answered where it was an answer. */
 export interface Gone { agents: string[]; decision?: Decision }
@@ -18,14 +19,14 @@ const LED = /^(?:(?:no|nope|nah|wait|oh|hey|sorry|hmm?|well|ok|okay|actually|rat
 const NOT = /^(?:not|không phải|đừng) (?:the )?/u
 const OTHER = /^(?:(?:the|cái) )?(?:other|kia)(?: (?:one|cái|cơ))?$/u
 /** They want back what was sent, whatever is before them. */
-const BACK = /^(?:(?:no|wait|oh|sorry|actually|please|chief|à|ơ|thôi) )*(?:(?:cancel|undo|scratch|revert) (?:that|it|this)|cancel|(?:i )?(?:have |ve )?changed my mind|take (?:it|that) back|don t (?:send|do) (?:it|that)|huỷ (?:nó|đi|cái đó)|hủy (?:nó|đi|cái đó)|rút lại|đổi ý(?: rồi)?|đừng (?:gửi|làm)(?: nữa)?)(?: (?:please|now|again|nhé|đi))*$/u
+const BACK = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'no', 'stops'])}(?:(?:cancel|undo|scratch|revert) (?:that|it|this)|cancel|(?:i )?(?:have |ve )?changed my mind|take (?:it|that) back|don t (?:send|do) (?:it|that)|huỷ (?:nó|đi|cái đó)|hủy (?:nó|đi|cái đó)|rút lại|đổi ý(?: rồi)?|đừng (?:gửi|làm)(?: nữa)?)(?: (?:please|now|again|nhé|đi))*$`, 'u')
 /** One of these at least is in what halts it: "Sorry" alone halts nothing. */
 const HALTS = /(?:^| )(?:no|nope|nah|wait|not yet|không|khoan|nhầm)(?= |$)/u
 /** And these only where nothing else was asked since, or that in the same breath: "no" alone is its answer. */
 const HALT = /^(?:(?:no|nope|nah|wait|oh|sorry|actually|not yet|à|ơ|không|khoan|đã|nhầm|rồi)(?: |$))+$/u
 
 /** So does this, where nothing was asked since: "never mind", right after "Sent to Van!", was met with silence, and Van went on with it. */
-const NEVER = /^(?:(?:no|oh|ah|well|wait|sorry|actually|ok|okay|you know what|à|ơ|thôi) )*(?:never ?mind|forget (?:it|that|about (?:it|that))|bỏ đi|quên đi)(?: (?:it|that|then|please|now|nhé|đi))*$/u
+const NEVER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'], 'you know what')}(?:never ?mind|forget (?:it|that|about (?:it|that))|bỏ đi|quên đi)(?: (?:it|that|then|please|now|nhé|đi))*$`, 'u')
 
 /** They stop what has just been sent, whatever else is before them: "wait, no", "undo that". */
 export const halts = (heard: string): boolean => { const words = plain(heard); return BACK.test(words) || NEVER.test(words) || (HALT.test(words) && HALTS.test(words)) }

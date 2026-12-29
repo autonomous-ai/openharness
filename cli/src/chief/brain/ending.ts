@@ -9,6 +9,7 @@ import type { Decision } from '../types.js'
 import { clauses, content, isAbout, isQuestion, isYes, plain, saysWhen, tellsOf, type Choice, type Tongue } from './heard.js'
 import { yesOrNoIn } from './other.js'
 import { tellSaid } from './speech.js'
+import { led } from './words.js'
 
 const has = (words: string, flags = 'u'): RegExp => new RegExp(`(?<=^| )(?:${words})(?= |$)`, flags)
 const BETWEEN = '(?: \\S+){0,4}'
@@ -48,7 +49,7 @@ const endsOf = (one: string, names: string[]): Ending | undefined => {
 /** 'it': by a word for it alone, which is all of it where nothing was asked that could go. */
 export type Ending = 'all' | 'it'
 /** "Can you cancel the project?" is an order put politely. */
-const POLITE = /^(?:(?:hey|ok|okay|so|and|please|chief|yes|no) )*(?:can|could|will|would) you /u
+const POLITE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no'])}(?:can|could|will|would) you `, 'u')
 /** Whether [words] end a whole project. Not "should we?", nor "don't". [names]: the agents they name, as they were heard. */
 export function endingIn(words: string, names: string[] = []): Ending | undefined {
   const all = clauses(words).filter((one) => !isQuestion(one) || POLITE.test(plain(one))).map((one) => endsOf(one, names))

@@ -3,6 +3,7 @@
  * the tool times that were no times (2026-12-29): "ask me again tomorrow at nine" was refused, and nothing was put off.
  */
 import { plain, type Tongue } from './heard.js'
+import { led } from './words.js'
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const NUMBERS = new Map(['zero không', 'one a an một', 'two hai', 'three ba', 'four bốn', 'five năm', 'six sáu', 'seven bảy', 'eight tám', 'nine chín', 'ten mười', 'eleven', 'twelve'].flatMap((words, n) => words.split(' ').map((word): [string, number] => [word, n])))
@@ -81,7 +82,7 @@ export function timeIn(text: string, now: number): number | undefined {
   return !isToday || time > now ? time : isNamed ? now + HOUR : time + 24 * HOUR
 }
 
-const ASKED_LATER = /^(?:(?:ok|okay|no|nope|not now|hmm|well|please|yeah|just|maybe|can you|could you|chief|ừ|thôi|không) )*(?:ask (?:me |us )?(?:again|about (?:it|this|that)|later|this|that)|ask me(?= )|remind me|bring (?:it|this|that) (?:back|up)|come back (?:to|with) (?:it|this|that|me)|get back to me|(?:let s )?(?:talk about|discuss|decide|look at) (?:it|this|that)|(?:put|push) (?:it|this|that) off|(?:i ll )?(?:decide|think about it|answer|tell you)(?= (?:later|tomorrow|tonight|in |after |at |on |next ))|later|not now|another time|hỏi lại|hỏi (?:anh|em|chị|tôi|mình|lại)|nhắc(?: lại)?(?: (?:anh|em|chị|tôi|mình))?|để sau|lát nữa|chút nữa|khi khác|hoãn)(?= |$)/u
+const ASKED_LATER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops', 'thinks', 'doubts'], 'not now')}(?:ask (?:me |us )?(?:again|about (?:it|this|that)|later|this|that)|ask me(?= )|remind me|bring (?:it|this|that) (?:back|up)|come back (?:to|with) (?:it|this|that|me)|get back to me|(?:let s )?(?:talk about|discuss|decide|look at) (?:it|this|that)|(?:put|push) (?:it|this|that) off|(?:i ll )?(?:decide|think about it|answer|tell you)(?= (?:later|tomorrow|tonight|in |after |at |on |next ))|later|not now|another time|hỏi lại|hỏi (?:anh|em|chị|tôi|mình|lại)|nhắc(?: lại)?(?: (?:anh|em|chị|tôi|mình))?|để sau|lát nữa|chút nữa|khi khác|hoãn)(?= |$)`, 'u')
 /** They ask for it again some time, or say later. */
 export const asksLater = (text: string): boolean => ASKED_LATER.test(plain(text))
 /** They want it brought to them again, at a time of theirs or in a while; undefined: they do not. [isOffered]: Chief had just

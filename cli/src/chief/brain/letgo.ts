@@ -8,12 +8,13 @@
  */
 import type { Decision } from '../types.js'
 import { content, isForChief, isNo, isOrder, isQuestion, isYes, plain, saysNot, shares, understood, within } from './heard.js'
+import { led } from './words.js'
 
 type Asked = Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'yes' | 'no'>
 /** 'now': by itself. 'soon': it sounds solved, or may be about one of two things to do. */
 export type LetGo = 'now' | 'soon'
 
-const LED = '(?:(?:so|then|and|but|well|ok|okay|oh|ah|no|yes|yeah|just|please|actually|anyway|i think|i guess|i said|i told you|like i said|as i said|you can|you may|we can|let s|that|whoever asked(?: that| this| it)?|thì|thôi|vậy|ừ|cứ|mà|à|nên|rồi) )*'
+const LED = led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops', 'thinks'], 'i told you|like i said|as i said|you can|you may|we can|let s|that|whoever asked(?: that| this| it)?')
 const END = '(?: (?:any ?more|any longer|now|then|please|already|again|really|for good|thanks|thank you|at all|nữa|đâu|đi|nhé|nha|rồi|luôn))*'
 const IT = '(?:(?:this|that) one|it|this|that|these|those|them|everything|nó|cái đó|cái này|việc đó|việc này|vụ đó|vụ này)', WHO = '(?:i|we|you|they|he|she)'
 /** What stands where a name may. `thing`: what is not wanted. `trouble`: what is over. `works`: what does again. `act`: what is not to be done. */
@@ -30,7 +31,7 @@ const whole = (pattern: string): RegExp => new RegExp(`^${LED}(?:${pattern})${EN
 const NOTHING_MORE = new RegExp(`^${LED}$`, 'u')
 /** "Nobody did it" had closed the question as settled. */
 const NOBODY = /(?:^| )(?:nobody|no one|none|neither|not one|(?:không|chưa|chả|chẳng) ai)(?= |$)/u
-const BY_SELF = /^(?:(?:no|oh|well|yes|yeah|ok|okay|actually|but|à|ừ) )*(?:(?:i|we|tôi|mình|anh|em|chị|tớ) |(?:it|this|that|these|those)(?: one)? (?:is|s|was|were|are|re|has|have|got) |(?:nó |việc đó |cái đó |vụ này )?(?:đã )?(?:giải quyết|xử lý|làm|trả lời|quyết|xong)(?= |$))/u
+const BY_SELF = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no', 'stops'])}(?:(?:i|we|tôi|mình|anh|em|chị|tớ) |(?:it|this|that|these|those)(?: one)? (?:is|s|was|were|are|re|has|have|got) |(?:nó |việc đó |cái đó |vụ này )?(?:đã )?(?:giải quyết|xử lý|làm|trả lời|quyết|xong)(?= |$))`, 'u')
 const OF_OTHERS = /(?:^| )(?:him|her|before|again)(?= |$)/u
 /** `over`: the trouble is gone, so what was asked for is not needed. `done`: what was asked for is done, or decided. */
 const WAYS: Array<[kind: 'lets' | 'need' | 'over' | 'done' | 'sounds', ways: RegExp[]]> = [
@@ -104,7 +105,7 @@ export function leaving(d: Pick<Decision, 'options' | 'no'>): number | undefined
   return not.length === 1 ? not[0] : undefined
 }
 /** They agree to what Chief had just asked them of its own, or said back: "right" and "correct" are no answer to anything else. */
-export const agrees_ = (words: string): boolean => isYes(words) || /^(?:(?:yes|yeah|ok|okay|oh|ah|hmm?|well|ừ|dạ|vâng) )*(?:right|true|phải|phải rồi)(?: (?:yes|yeah|chief|then|exactly|correct))*$/u.test(plain(words))
+export const agrees_ = (words: string): boolean => isYes(words) || new RegExp(`^${led(['sounds', 'joins', 'okays', 'yes'])}(?:right|true|phải|phải rồi)(?: (?:yes|yeah|chief|then|exactly|correct))*$`, 'u').test(plain(words))
 /** "Yes, print it tomorrow", to "Shall I tell Bakery: print the new menu tomorrow?": a yes with words of that alone, and no other "not". */
 export const agreesTo = (heard: string, offered: string): boolean => {
   const said = plain(heard), rest = said.replace(/^(?:(?:yes|yeah|yep|yup|sure|ok|okay|exactly|right|ừ|có|dạ|vâng|(?:no |as |like )?i (?:said|say)) )+/u, '')

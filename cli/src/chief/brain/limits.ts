@@ -5,6 +5,7 @@
 import type { ChiefAccount } from '../types.js'
 import { plain, type Tongue } from './heard.js'
 import { whenSaid } from './when.js'
+import { led } from './words.js'
 
 const HOUR = 60 * 60_000
 const LENGTH = { session: 5 * HOUR, week: 7 * 24 * HOUR }
@@ -14,7 +15,7 @@ const OLD_MS = 6 * HOUR
 const LEAST = 0.05
 
 const LIMIT = '(?:(?:usage|token|rate|session|weekly|plan|claude|codex) )?(?:limits?|quotas?|allowance|tokens|usage|credits?)', HẠN = '(?:hạn mức|giới hạn|quota|token|limit|lượt)'
-const ASKS = new RegExp(`^(?:(?:so|and|hey|chief|ok|okay|well|now|then) )*(?:${[
+const ASKS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops'])}(?:${[
   `how(?: s| is| are| about| do| does)? (?:the |our |my |your |it with the |we (?:doing )?(?:on|with) (?:the |our )?)*${LIMIT}(?: (?:look|looking|doing|going|now|today|this week|left|holding up))*`, `(?:what(?: s| is| are| about)|how much|how many)(?: of)? (?:the |our |my |left of (?:the |our |my )?)*${LIMIT}(?: (?:is|are|do i have|do we have|have we|have i|got|left|now|status|today|this week|used|at))*`,
   `(?:are|is|will|do|did|have) (?:we|i|it|they|any(?:one|thing)|all|claude|codex)(?: (?:be|get|going to|gonna|close to|near|about to|at|hit|hitting|still))* (?:(?:run|running) out(?: of (?:${LIMIT}))?|out of ${LIMIT}|(?:the |our |a |any )?${LIMIT}|at risk)(?: (?:soon|today|tonight|this week|yet|left|now))*`,
   `(?:any|is there(?: any| a)?) (?:risk|danger)(?: (?:of|with|on|from) (?:running out|hitting)?(?: ?(?:the |our )?${LIMIT})?)?`, `(?:do|have) (?:we|i) (?:have |got )?(?:enough|any)(?: ${LIMIT})?(?: left)?(?: for (?:today|tonight|the week|this week))?`,

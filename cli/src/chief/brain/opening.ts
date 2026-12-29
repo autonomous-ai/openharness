@@ -273,7 +273,7 @@ export function whenIn(words: string, at: number): number | undefined {
 }
 const PUTS_OFF = only(NOT_NOW), NOT_NOW_THEN = only(GREETS, YES_THEN, NOT_NOW, WAIT, MINUTES, 'nhé|nha|nè|ạ|đi|đã|em|vậy')
 
-const HELLO = /^(?:(?:oh|well|ok|okay|à|ơ) )*(?:(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$/u
+const HELLO = new RegExp(`^${led(['sounds', 'joins', 'okays'])}(?:(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$`, 'u')
 /** Nothing but a greeting, or its name. */
 export const isGreeting = (words: string): boolean => HELLO.test(plain(words))
 /** To "Got a minute?": they want to hear it. That is the one question then, so a greeting, a hum or "what is it" is the yes: to

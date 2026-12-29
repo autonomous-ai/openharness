@@ -4,6 +4,7 @@
  */
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
+import { led } from './words.js'
 
 export type Tongue = 'en' | 'vi'
 
@@ -116,7 +117,7 @@ const NTH = [
   whole('(?:the )?(?:third|3rd|number three)(?: one| option)?|(?:cái |phương án )?(?:thứ ba|thứ 3|số ba|số 3)'),
 ]
 const HAS_NTH = has('first|second|third|last|former|latter|đầu tiên|thứ nhất|thứ hai|thứ ba|cuối')
-const BEFORE = /^(?:(?:chief|um|uh|well|so|oh|hmm|i say|i d say|i would say|let s go with|go with|i ll take|i pick|i choose|chọn|lấy) )+/u
+const BEFORE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'thinks'], 'let s go with|go with|i ll take|i pick|i choose|chọn|lấy')}`, 'u')
 const AFTER = /(?: (?:please|thanks|thank you|chief|then|nhé|nha|đi|ạ|luôn))+$/u
 
 const only = (options: string[], is: (option: string) => boolean): number | undefined => {
@@ -139,7 +140,7 @@ const TO_WHAT = whole('(?:(?:ok|okay|yes|yeah|alright|sure|right|good|let s|go w
 /** A yes that says nothing of what to: "that one" does. */
 export const isPlainYes = (words: string): boolean => isYes(words) && !forms(words).some((form) => TO_WHAT.test(form))
 /** They do not know, or need a moment. That is no answer, whatever comes with it: a model once sent "I don't know" as one. */
-const DOUBTS = whole('(?:(?:h+m+|u+m+|u+h+|well|so|ok|okay|oh|ah|ờ|ừm|à|ừ|thì) )*(?:' + [
+const DOUBTS = whole(`${led(['sounds', 'joins', 'okays', 'yes'])}(?:` + [
   '(?:(?:i|we) )?(?:really |honestly |just |still )*(?:don t|do not|dunno|didn t)(?: really)?(?: know)(?: .*)?', 'dunno(?: .*)?', '(?:i have |i ve )?(?:got )?no (?:idea|clue)(?: .*)?', '(?:(?:i m|i am|we re|im) )?(?:still |really |honestly )*(?:not|un) ?(?:so |really |too |quite |entirely |yet )?(?:sure|certain|decided)(?: .*)?', '(?:i m |i am )?(?:still )?(?:undecided|unsure|torn|thinking)(?: .*)?',
   'maybe(?: .*)?', 'perhaps(?: .*)?', 'possibly(?: .*)?', 'probably(?: .*)?', '(?:i )?(?:guess|suppose)(?: .*)?', '(?:it )?(?:might|could) be(?: .*)?', '(?:it |that )?(?:all )?depends(?: .*)?', '(?:let me|i (?:need|have|want|ve got|got) to|i ll have to|gotta|i ll) think(?: .*)?', '(?:just )?(?:give me |gimme )?(?:a|one|another|two) (?:sec|secs|second|seconds|moment|minute|minutes)(?: .*)?',
   '(?:hold on|hang on|wait|wait up)(?: (?:a|one) (?:sec|second|moment|minute|bit))?', '(?:that s |it s )?(?:hard|difficult|tough|tricky) to (?:say|tell|decide|choose)(?: .*)?', '(?:that s a )?(?:good question|tough one|tough call|hard one)', 'what do you think(?: .*)?', 'i can(?:t| t| not|not) (?:decide|say|tell|choose)(?: .*)?',
@@ -385,7 +386,7 @@ export function isAnswer(d: Pick<Decision, 'options'>, text: string): boolean {
 /** What takes back all that was said before it, wherever it stands. */
 const NOT_MEANT = /(?:^| )(?:just kidding|(?:i m |just )?(?:kidding|joking)|no wait|wait no|actually no|on second thought(?: no)?|i take that back|scratch that|strike that|đùa(?: thôi| đấy| tí| chút)|nói chơi thôi|à không|à thôi)$/u
 /** And what an agent may be told to do as well: only where it stands by itself. "Tell Docs to cancel that" is an order. */
-const NOT_THAT = /^(?:(?:no|wait|oh|ok|okay|actually|well|but|and|or|so|nhưng|mà|thôi|à) )*(?:never ?mind(?: that| it)?|forget (?:it|that|about it)|cancel (?:that|it)|that was a joke|maybe not|or maybe not|thôi|thôi khỏi|thôi bỏ đi|bỏ đi|quên đi|khỏi)$/u
+const NOT_THAT = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'no', 'stops'])}(?:never ?mind(?: that| it)?|forget (?:it|that|about it)|cancel (?:that|it)|that was a joke|maybe not|or maybe not|thôi|thôi khỏi|thôi bỏ đi|bỏ đi|quên đi|khỏi)$`, 'u')
 /** They take back in the same breath what they said: nothing of it goes to anyone. "Yes, cancel it" is the answer where [asked] is
  *  whether to cancel it. */
 export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spoken'>): boolean {
@@ -450,7 +451,7 @@ export function saysAll(text: string, words: string, asked: string, names: strin
   const known = new Set([...its, ...content(asked).filter((word) => !other.has(word)), ...names.flatMap((name) => content(name))])
   return content(words).every((word) => known.has(word) || PASSING.has(word))
 }
-const NOT_TOLD = /^(?:(?:no|please|ok|okay|wait|hey|chief|and|but|just|thôi|à|này) )*(?:don t|do not|never|no need to|(?:you )?(?:don t|do not) (?:need|have) to|đừng|khỏi|không cần|chưa cần|khoan(?: hãy)?) (?:tell|ask|message|notify|remind|warn|inform|bảo|nhắn|báo|nhờ|dặn|hỏi|nói (?:với|cho|gì))(?! (?:me|us|tôi|anh|em|chị|mình)(?= |$))(?= |$)/u
+const NOT_TOLD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops'])}(?:don t|do not|never|no need to|(?:you )?(?:don t|do not) (?:need|have) to|đừng|khỏi|không cần|chưa cần|khoan(?: hãy)?) (?:tell|ask|message|notify|remind|warn|inform|bảo|nhắn|báo|nhờ|dặn|hỏi|nói (?:với|cho|gì))(?! (?:me|us|tôi|anh|em|chị|mình)(?= |$))(?= |$)`, 'u')
 /** What in [words] says not to tell somebody something, and the rest of them. Undefined when nothing does. */
 export function forbidden(words: string): { not: string; rest: string } | undefined {
   const parts = words.split(/[,.;!?…]+\s*|\s(?:but|instead|and then|nhưng|thay vào đó)\s/iu).filter(Boolean), not = parts.filter((part) => NOT_TOLD.test(plain(part)))
@@ -472,7 +473,7 @@ const TELLS = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i nee
 /** And one that is to be passed on, whoever it is for: "tell them to go". "Get the door" is said to whoever is near. */
 export const passesOn = (text: string): boolean => isOrder(text) && TELLS.test(meant(text).join(' '))
 const SHOULD = /(?:^| )(?:should|must|shall|(?:need|needs|has|have|had better) to|can (?:go|start|stop|continue|proceed)|(?:cần|phải|nên|cứ|hãy|được phép))(?= )/u
-const TO_CHIEF = /^(?:(?:please|ok|okay|hey|chief|can you|could you|and|so|now) )*(?:(?:show|give|tell|read|get|let|send|bring|remind|play|find|explain|say|ask|keep|help|wake|call) (?:me|us)|(?:check|look|see|watch|find out|figure out|explain|describe|summari[sz]e|say|speak|repeat|read|talk|list|compare|think|remember|note|forget|kiểm tra|xem|coi|đọc|nói|kể|giải thích|tóm tắt|nhớ|ghi nhớ|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe)))(?= |$)/u
+const TO_CHIEF = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:show|give|tell|read|get|let|send|bring|remind|play|find|explain|say|ask|keep|help|wake|call) (?:me|us)|(?:check|look|see|watch|find out|figure out|explain|describe|summari[sz]e|say|speak|repeat|read|talk|list|compare|think|remember|note|forget|kiểm tra|xem|coi|đọc|nói|kể|giải thích|tóm tắt|nhớ|ghi nhớ|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe)))(?= |$)`, 'u')
 /** Said to Chief itself, though it begins as an order does: "show me what Docs did". */
 export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words))
 /** Verbs that only say to pass something on, and words that only say to whom. */
@@ -527,7 +528,7 @@ export function saysWhen(words: string): boolean {
   if (isQuestion(words) || !(TIME.test(said) || AT_HOUR.test(said)) || A_MEAL.test(said)) return false
   return said.replace(new RegExp(TIME, 'gu'), ' ').replace(/ +/g, ' ').trim().replace(CLOCK, ' ').replace(/ +/g, ' ').trim().replace(AROUND_TIME, ' ').trim() === ''
 }
-const ONLY = /^(?:(?:yes|yeah|ok|okay|no|well|but|and|then|just) )*(?:only|just|except|but not|not (?:in|on|for|at|before|until)|wait (?:until|till|for)|chỉ|trừ|đợi|chờ (?:đến|tới))(?= )/u
+const ONLY = new RegExp(`^${led(['sounds', 'joins', 'kind', 'okays', 'yes', 'no'])}(?:only|just|except|but not|not (?:in|on|for|at|before|until)|wait (?:until|till|for)|chỉ|trừ|đợi|chờ (?:đến|tới))(?= )`, 'u')
 /**
  * Own words answer a question only where they speak of it, or, to one that takes a yes or a no, where they say when, or only what.
  * "Let me ask my wife first" and 131 more of the 1,882 that the review tries went to an agent as its answer, for their first word alone.
@@ -691,7 +692,7 @@ const PICTURE = new RegExp([
 ].map((one) => `(?:${one})`).join('|'), 'u')
 const BYE = whole('(?:(?:ok|okay|alright|all right|great|good|cool|perfect|well|thanks|thank you|yeah|yes|no|nope|ừ|rồi|cảm ơn|được rồi) )*(?:that s (?:all|it)(?: (?:for now|then|thanks|for today))?|that will be all|that ll be all|we re done|i m done|(?:good ?)?bye(?: bye)?|goodbye|see you(?: later| soon)?|talk (?:to you )?(?:later|soon)|have a good (?:one|day|night)|good night|cheers|thanks bye|thế thôi|vậy thôi|thế là xong|xong rồi|hết rồi|tạm biệt|chào nhé|bye nhé|hẹn gặp lại)(?: (?:chief|thanks|thank you|bye|then|nhé|nha|cảm ơn|đó))*')
 const HUSH = '(?:stop|stop it|stop talking|be quiet|quiet|shut up|hush|enough|that s enough|im đi|im lặng|dừng|dừng lại|thôi đi)'
-const TO_HUSH = whole(`(?:(?:ok|okay|oh|please|no|hey|thôi) )*(?:chief(?: ơi)? (?:please )?${HUSH}|${HUSH} chief|stop talking|be quiet|shut up|hush|im đi|im lặng)(?: (?:please|now|thanks|đi|nhé|nha))*`)
+const TO_HUSH = whole(`${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'])}(?:chief(?: ơi)? (?:please )?${HUSH}|${HUSH} chief|stop talking|be quiet|shut up|hush|im đi|im lặng)(?: (?:please|now|thanks|đi|nhé|nha))*`)
 /** They tell Chief itself to stop: by its name, or by what nobody says to an agent. "Stop." alone may be for one. */
 export const wantsQuiet = (text: string): boolean => TO_HUSH.test(plain(text))
 /** They end the talk. */
@@ -751,7 +752,7 @@ const BACKGROUND = whole([
   'i (?:don t|do not|didn t) (?:understand|get it|get that|follow|remember)(?: (?:that|this|it|the question|you))?', 'i (?:don t|do not) know what (?:this|that|it|you)(?: \\p{L}+){0,4}', 'i m (?:lost|confused)', 'which (?:one|project|agent|thing|task) is (?:this|that|it)(?: about)?', 'remind me what (?:this|that|it) (?:is|was)(?: about)?',
   '(?:đang )?(?:nói|hỏi) (?:về )?(?:cái )?gì(?: vậy| thế| đấy| đó)?', '(?:cái |việc |chuyện )?(?:này|đó|đấy) là (?:cái |việc |chuyện )?(?:gì|sao)(?: vậy| thế)?', '(?:là|nghĩa là|ý là|tức là) (?:sao|gì)(?: vậy| thế)?', 'chuyện gì(?: vậy| thế| đấy)?', 'ai hỏi(?: vậy| thế)?', 'sao (?:lại )?hỏi(?: (?:tôi|mình|anh|em|chị))?(?: vậy)?', '(?:tôi |mình |anh |em |chị )?(?:không|chưa|chẳng) hiểu(?: gì| lắm| câu hỏi)?', '(?:cho )?(?:xin )?(?:thêm )?bối cảnh',
 ].join('|'))
-const WHICH_ONE = /^(?:(?:wait|sorry|hm+|so|and|ok|okay|oh|ờ|ủa|khoan) )*(?:(?:which|(?:which|what) (?:one|thing))(?: (?:is|was|s) (?:that|this|it))?(?: (?:again|now))*|(?:cái|vụ|việc|chuyện) nào(?: (?:vậy|thế|đó|đấy|ta|nhỉ|nữa))*)$/u
+const WHICH_ONE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'stops'])}(?:(?:which|(?:which|what) (?:one|thing))(?: (?:is|was|s) (?:that|this|it))?(?: (?:again|now))*|(?:cái|vụ|việc|chuyện) nào(?: (?:vậy|thế|đó|đấy|ta|nhỉ|nữa))*)$`, 'u')
 /** They ask which one is before them: the thing and whose it is, and no more. "What is it about?" asks for what is behind it. */
 export const asksWhichOne = (text: string): boolean => WHICH_ONE.test(plain(text))
 /** They do not know what they are being asked: who, what for, why them. Not "pardon?", which wants it again. */
@@ -774,17 +775,17 @@ const STUCK = /\b(?:stuck|blocked|waiting|waits|failing|failed|in trouble|having
 export const asksStuck = (text: string): boolean => isQuestion(text) && STUCK.test(text.normalize('NFC')) && /\b(?:who|anyone|anybody|any|which|what|everyone)\b|(?:^|\s)(?:ai|agent nào|cái nào|có ai|đứa nào|con nào)(?:\s|$)/iu.test(text.normalize('NFC'))
 
 /** "Did you see the match?": of what a person saw or did, which Chief never did. */
-export const asksAPerson = (words: string): boolean => /^(?:(?:hey|so|and|oh|well|ok|okay) )*(?:did|have|were|had) you (?:(?:ever|also|even|already|guys) )*(?:see|seen|hear|heard|watch|watched|eat|eaten|sleep|slept|go|gone|been|get home|meet|met|bring|brought|buy|bought|drive|driven|have (?:lunch|dinner|breakfast))(?= |$)/u.test(plain(words))
+export const asksAPerson = (words: string): boolean => new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:did|have|were|had) you (?:(?:ever|also|even|already|guys) )*(?:see|seen|hear|heard|watch|watched|eat|eaten|sleep|slept|go|gone|been|get home|meet|met|bring|brought|buy|bought|drive|driven|have (?:lunch|dinner|breakfast))(?= |$)`, 'u').test(plain(words))
 const STOPS = /(?:^| )(?:the|a|an|my|your|our|their|his|its|this one is|and|or|but|if|that s|because|so that|than|as|which|is|are|was|were|can you|could you|can i|can we|i|we|i want|i want to|i need|i need to|i would like|i d like|let s|tell|ask|what about|how about|what s|thằng|cái|con|cái vụ|cái con|vụ|mấy|những|các|và|nhưng|hoặc|nếu|thì là|vì|bởi vì|của|với|về|cho|bảo|nhắn|hỏi|nói với|hỏi thằng|bảo con|anh muốn|tôi muốn)$/u
 /** A word that goes before another, after a thing: "the score on". By itself it may end a sentence: "what's going on", "who is it for". */
 const HANGS = /(?:^| )(?:the|a|an|my|our|your|this|that|any|some) \p{L}+(?: \p{L}+)? (?:on|of|for|with|from|in|at|by|into|about)$/u
 const GOES_TOGETHER = /(?:ing|^go|^gone|^carry|^come|^hold|^hang|^keep|^log|^sign|^turn|^switch|^bring|^send|^check|^look|^wait|^count|^drop|^plug|^move|^put|^leave|^stay|^get|^let)$/u
 /** And what ends in a small word and is whole: "how far it is", "as they are", "what they want to", "đừng hỏi". */
 const WHOLE = /\p{L} (?:it|that|this|they|he|she|we|you|there|i) (?:is|are|was|were|am)$|(?:^| )(?:(?:what|whatever|if|when|where|as|how|who) (?:\p{L}+ ){0,2}|(?:don t|do not|didn t|doesn t|not|never) )(?:want|need|have|like|used|able|going) to$|(?:^| )(?:(?:đừng|đi|thôi|ừ|dạ|không|chưa|để \p{L}+) (?:hỏi|cho|về|với|bảo|nhắn)|của con)$/u
-const TOLD = /^(?:(?:ok|okay|so|and|then|hey|chief|please|can you|could you|rồi|à|ừ) )*(?:tell|ask|bảo|nhắn|nói với|hỏi|kêu|báo) (?:the )?@$/u
+const TOLD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes'])}(?:tell|ask|bảo|nhắn|nói với|hỏi|kêu|báo) (?:the )?@$`, 'u')
 /** The head of a sentence and nothing more, also with the full stop that a recognizer puts there: "But." was answered with how a project
  *  stood (2026-12-29). "So?" is a question. */
-const BEGUN = /^(?:(?:um+|uh+|eh+|oh|ah|well|ờ+m*|à) )*(?:but|and|so|because|cause|or|if|when|although|though|unless|while|plus|nhưng|nhưng mà|mà|và|vì|bởi vì|tại|tại vì|nếu|nếu mà|còn|với lại)$/u
+const BEGUN = new RegExp(`^${led(['sounds'])}(?:but|and|so|because|cause|or|if|when|although|though|unless|while|plus|nhưng|nhưng mà|mà|và|vì|bởi vì|tại|tại vì|nếu|nếu mà|còn|với lại)$`, 'u')
 export const isBegun = (words: string): boolean => BEGUN.test(plain(words)) && !words.includes('?')
 /** What they say stops in the middle, as a pause cut it: "What is the state of", "tell Docs to". What comes next belongs to it.
  *  [names]: the agents they name, where nothing had asked whom: "Tell Docs." has no order in it yet. */
@@ -804,7 +805,8 @@ export const letsItBe = (words: string): boolean => !isQuestion(words) && LET_BE
 export const asksAgain = (words: string): boolean => { const all = parted(words); return ONE_SOUND.test(words) || (all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one)))) }
 /** "Huh?" was a sound to code, and got nothing for good. */
 const ONE_SOUND = /^\W*(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
-const AGAIN = /^(?:(?:sorry|excuse me|wait|oh|chief|and|but) )*(?:what (?:was|did) (?:said|that|it|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|before))*|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$/u
+// No sounds before it: "uh, huh?" would be every "uh-huh".
+const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what (?:was|did) (?:said|that|it|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|before))*|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$`, 'u')
 
 /** Said to Chief alone, and answered with no model: the whole of what they said is one of these. */
 export type Short = 'skip' | 'next' | 'needs' | 'later' | 'again' | 'nothing'

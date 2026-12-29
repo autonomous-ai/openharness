@@ -4,6 +4,7 @@
  */
 import type { Decision } from '../types.js'
 import { content, isNo, isQuestion, isYes, plain, saysNot, tellsOf, understood, wantsForMe, type Choice } from './heard.js'
+import { led } from './words.js'
 
 const HEAD = /^\s*(yes|yeah|yep|yup|sure|ok|okay|no|nope|nah|có|không|ừ|vâng|dạ|được)\s*[,.!–-]+\s*(?=\S)/iu
 type Asked = Pick<Decision, 'question' | 'options' | 'spoken' | 'yes' | 'no'>
@@ -25,7 +26,7 @@ export function choiceOf(d: Asked, heard: string): Choice | undefined {
   return { option, sure: typeof led !== 'object' || !led.sure || led.option === option }
 }
 
-const FORWARD = /^(?:(?:yes|yeah|yep|ok|okay|sure|well|so|and|then|please|just|chief|ừ|rồi|cứ) )*(?:go ahead|go for it|go on with it|move (?:forward|ahead)|do it|let s (?:do it|go)|proceed|why not|get it (?:done|out)|make it happen|làm đi|làm luôn|tiến hành|triển luôn|sao không)(?: (?:with (?:it|that|this)|and do it|then|please|now|chief|đi|luôn|nhé))*$/u
+const FORWARD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes'])}(?:go ahead|go for it|go on with it|move (?:forward|ahead)|do it|let s (?:do it|go)|proceed|why not|get it (?:done|out)|make it happen|làm đi|làm luôn|tiến hành|triển luôn|sao không)(?: (?:with (?:it|that|this)|and do it|then|please|now|chief|đi|luôn|nhé))*$`, 'u')
 /** An option that lets the thing rest. */
 const RESTS = /^(?:hold|leave|skip|wait|keep|postpone|delay|pause|stop|don t|do not|not|giữ|để|khoan|chờ|đợi|hoãn|đừng|chưa|thôi|bỏ qua)(?= |$)/u
 /** "Go ahead", "move forward with it", "why not": the option that does the thing, whichever way the question was put. "Hold it?" took them
