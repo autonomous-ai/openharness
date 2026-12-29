@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -239,6 +239,22 @@ describe('browser assets', () => {
       expect(kept.subarray(-8).toString()).toBe('the end\n')
       expect(readFileSync(small, 'utf8')).toBe('started\n')
       expect(readdirSync(dir).sort()).toEqual(['chrome.log', 'xvnc.log'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // The image runs these files as they are, with no build step to catch a script that does not parse or link. Only
+  // playwright-core, which is in the image and not here, is stood in for.
+  it('the tool server loads with its real modules, and exits once its input closes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-browser-tools-'))
+    try {
+      for (const name of assetNames().filter(name => name.endsWith('.mjs'))) writeFileSync(join(dir, name), onDisk(name))
+      const fake = join(dir, 'node_modules', 'playwright-core')
+      mkdirSync(fake, { recursive: true })
+      writeFileSync(join(fake, 'package.json'), JSON.stringify({ name: 'playwright-core', type: 'module', main: 'index.js' }))
+      writeFileSync(join(fake, 'index.js'), 'export const chromium = {}\n')
+      expect(() => execFileSync(process.execPath, [join(dir, 'browser-tools.mjs')], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 })).not.toThrow()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
