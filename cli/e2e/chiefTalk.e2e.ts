@@ -425,6 +425,32 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(without).toEqual([])
   })
 
+  // "Yes." to nothing, made out late: by its first letters the question of the talk before was put to them again, and then the same "Yes."
+  // came as their last word, and was the answer to it (chiefHurry.e2e.ts, seed 7).
+  for (const isPut of [true, false]) story(`one yes is one answer: said before the question, it is none to it, however late it is made out${isPut ? '' : ', and they had never heard that'}`, async (it) => {
+    const site = await it.agent('site')
+    await it.plug()
+    await it.says(site, PHONE.words)
+    await it.pro.light(1)
+    const wrong: string[] = []
+    for (const finalMs of [20, 300, 700, 1_400]) {
+      it.backend.speechStream = { wordMs: 20, finalMs }
+      if (isPut) expect(await hears(it, () => it.pro.pick(it.pro.rows[0]!.id))).toContain(PHONE.spoken)
+      it.pro.hangUp()
+      await sleep(700)
+      const since = it.pro.heard.length, given = it.allGiven(site).length
+      it.tell('Yes.')
+      await until('something to be said to that', () => it.pro.heard[since] ?? null, 15_000, 20)
+      await sleep(finalMs + 2_500)
+      const got = it.allGiven(site).slice(given)
+      if (got.length) wrong.push(`made out after ${finalMs} ms, with “${it.pro.heard.slice(since).map(({ text }) => text).join(' ')}”: ${got[0]}`)
+      if (it.pro.waiting !== 1) break
+      it.pro.hangUp()
+      await sleep(700)
+    }
+    expect(wrong).toEqual([])
+  })
+
   // Under load a computer gets no time for two seconds now and then, at 80 it was one answer in thirty. It gave the clip up as one that the
   // Pro does not take, and the Pro, which had it by then, sat there with half of it.
   story('is heard also when the cable stands still for a moment, for as long as a computer under load does', async (it, mind) => {
