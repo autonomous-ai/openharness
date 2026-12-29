@@ -526,7 +526,7 @@ describe('the questions a chief of staff is asked', () => {
 
   it('"did it do that" is answered from what the agent said since it was told', async () => {
     expect((await say('tell Site to stop the cleaning until tomorrow')).text).toMatch(wentTo('Site'))
-    expect((await say('did Site stop it')).text).toBe("Site has it, and hasn't written since.")
+    expect((await say('did Site stop it')).text).toBe("Not that I know. Site has your word, and hasn't written since.")
     await new Promise((done) => setTimeout(done, 2))
     reader.write(site, 'agent', 'I stopped the cleaning.')
     expect((await say('did Site stop it')).text).toBe('Site has it, and wrote: I stopped the cleaning.')

@@ -385,7 +385,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     // Whether it has it, and did it, is what was sent and what it wrote since.
     expect(await say('did Mail stop')).toMatch(/Mail/)
     expect(await say('did Pumps get it')).toBe('Yes, Pumps has it.')
-    expect(await say('did Pumps wait')).toBe("Pumps has it, and hasn't written since.")
+    expect(await say('did Pumps wait')).toBe("Not that I know. Pumps has your word, and hasn't written since.")
     // Of two or more at once they are asked first.
     expect(await say('tell Site and Docs to stop until tomorrow')).toBe('Both, stop until tomorrow?')
     expect(await say('no')).toBe('Okay.')

@@ -272,7 +272,9 @@ const isOf = (what: string, words: string): boolean => { const known = content(w
 
 /** The agents whose doing they ask about: whether they have it, answered it or did it. Those they name, or else those that the
  *  last of [sent] went to. Nothing: they ask something else, or of something else than what was sent. */
-export function asksDone(heard: string, agents: ChiefAgent[], sent: readonly SentTo[]): string[] | undefined {
+export const asksDone = (heard: string, agents: ChiefAgent[], sent: readonly SentTo[]): string[] | undefined => whetherDone(heard, agents, sent)?.whom
+/** The same, and whether they ask if it was done, and not only if it has their word. */
+export function whetherDone(heard: string, agents: ChiefAgent[], sent: readonly SentTo[]): { whom: string[]; isDid: boolean } | undefined {
   let said = ` ${plain(clean(heard)).replace(/(?<=^| )(did|has|have|is|are|was|were|does)n t(?= )/g, '$1')} `.replace(REALLY, '')
   // Where a name stands nothing else could: what is around it has to be the question.
   const names = mentioned(agents, said).filter((one) => one.score >= NAMED), ids: string[] = []
@@ -290,16 +292,16 @@ export function asksDone(heard: string, agents: ChiefAgent[], sent: readonly Sen
   // "It" beside a name is what was said to it.
   const whom = ids.length ? ids : last ? sent.filter(({ at }) => at === last.at).map(({ agent }) => agent) : []
   if (!whom.length) return undefined
-  if (HAS_IT.test(one)) return whom
+  if (HAS_IT.test(one)) return { whom, isDid: false }
   const told = TOLD_IT.exec(one)?.groups, did = told ? undefined : DID_IT.exec(one)?.groups
   if (!told && !did) return undefined
   const what = told ? told.en ?? told.vi ?? '' : did!.en ?? did!.vi ?? did!.no ?? 'done'
-  if (told && !what) return whom
+  if (told && !what) return { whom, isDid: false }
   // One that was never told anything has only that for an answer, and it is none to "is Site done".
   return whom.every((id) => {
     const its = sent.findLast(({ agent }) => agent === id)?.words
     return its === undefined ? told !== undefined || HALTS.test(what) : (!told && DONE.test(what)) || (HALTS.test(what) && TO_HALT.test(its)) || isOf(what, its)
-  }) ? whom : undefined
+  }) ? { whom, isDid: !told } : undefined
 }
 
 /** What is known of an agent that they ask about. */
@@ -319,8 +321,9 @@ const IS: Record<ChiefState, Record<Tongue, string>> = {
   failed: { en: 'It stopped on a failure.', vi: 'Nó dừng vì lỗi.' }, stopped: { en: 'It is closed.', vi: 'Nó đã đóng.' }, gone: { en: 'It is closed.', vi: 'Nó đã đóng.' },
 }
 
-/** Whether each has it, and what it wrote since: made from what is known, with nothing guessed. */
-export function sinceSaid(all: readonly Since[], tongue: Tongue): string {
+/** Whether each has it, and what it wrote since: made from what is known, with nothing guessed. [isDid]: they ask whether it did it, and
+ *  hear that first. "Did Cleaner stop?" got "Cleaner has it, and is at work." (2026-12-29). */
+export function sinceSaid(all: readonly Since[], tongue: Tongue, isDid = false): string {
   const isVi = tongue === 'vi', join = (names: string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${isVi ? 'và' : 'and'} ${names.at(-1)}`)
   const same = new Map<string, Since[]>()
   for (const one of all) { const key = JSON.stringify([one.sent, one.state, one.wrote]); same.set(key, [...same.get(key) ?? [], one]) }
@@ -332,6 +335,10 @@ export function sinceSaid(all: readonly Since[], tongue: Tongue): string {
     const has = isVi ? `${who} nhận rồi` : `${who} ${isOne ? 'has' : 'have'} it`
     if (short) return `${has}, ${isVi ? 'và viết' : 'and wrote'}: ${/[.!?…]$/.test(short) ? short : `${short}.`}`
     if (state === 'asking') return isVi ? `${has}, và đang hỏi lại.` : `${has}, and ${isOne ? 'asks' : 'ask'} you something now.`
+    if (isDid) {
+      const isAtIt = state === 'working', your = isVi ? '' : `${who} ${isOne ? 'has' : 'have'} your word`
+      return isVi ? `${isAtIt ? 'Chưa' : 'Chưa thấy'}. ${has}, ${isAtIt ? 'vẫn đang làm' : 'chưa viết gì thêm'}.` : isAtIt ? `Not yet. ${your}, and ${isOne ? 'is' : 'are'} still at work.` : `Not that I know. ${your}, and ${isOne ? 'hasn\'t' : 'haven\'t'} written since.`
+    }
     if (state === 'working') return isVi ? `${has}, đang làm.` : `${has}, and ${isOne ? 'is' : 'are'} at work.`
     return isVi ? `${has}, chưa viết gì thêm.` : `${has}, and ${isOne ? 'hasn\'t' : 'haven\'t'} written since.`
   }).join(' ')

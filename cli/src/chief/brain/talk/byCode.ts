@@ -19,7 +19,7 @@ import { nearTo } from '../near.js'
 import { greetSaid, isGreeting, quietSaid, whenIn } from '../opening.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, moreWaits, offSaid, wantsTopic } from '../picking.js'
-import { asksDone, order, sinceSaid } from '../plain.js'
+import { order, sinceSaid, whetherDone } from '../plain.js'
 import { arrivedSaid, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, viewSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
@@ -474,11 +474,11 @@ export function openByCode(talk: Talking): ByCode {
     if (sent) return did('they ask whether their words arrived: answered from what the delivery said', () => talk.finish(turn, arrived(sent.of === undefined ? undefined : named.find((one) => one.heard === sent.of)!.agent.id)))
     // Whether an agent has their word, or did what they ordered: from what was sent, and what it wrote since.
     const gone = talk.past.flatMap((one) => (one.sent ?? []).map((to) => ({ agent: to.agent, at: one.t, words: one.heard, ok: to.ok, held: to.held === true && !((talk.reader.agent(to.agent)?.personAt ?? '') > one.t) })))
-    const done = asksDone(heard, talk.reader.agents(), gone)
-    if (done) return did('they ask whether it has their word, or did it: from what was sent and what it wrote since', async () => talk.finish(turn, sinceSaid(await Promise.all(done.map(async (id) => {
+    const done = whetherDone(heard, talk.reader.agents(), gone)
+    if (done) return did('they ask whether it has their word, or did it: from what was sent and what it wrote since', async () => talk.finish(turn, sinceSaid(await Promise.all(done.whom.map(async (id) => {
       const last = gone.findLast((one) => one.agent === id), wrote = last && (await talk.reader.read(id, { limit: 14 })).findLast((one) => one.from === 'agent' && one.at > last.at)?.text
       return { who: talk.nameOf(id), state: talk.reader.agent(id)?.state ?? 'gone', ...(last && { sent: { ok: last.ok, held: last.held } }), ...(wrote && { wrote }) }
-    })), talk.tongue)))
+    })), talk.tongue, done.isDid)))
     // "Good", to news: they heard it. What they want done now they say.
     if (turn.stands.tells && (isYes(heard) || isGlad(heard))) return did('they have heard the news, and want nothing: nothing is said', () => talk.finish(turn, ''))
     const short = shortOf(heard)

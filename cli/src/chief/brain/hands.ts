@@ -90,6 +90,8 @@ const HANDS = /(?<!\p{L})(?:leave|hand|ask|consult|check|talk|speak|chat|work|co
 const isOfIt = (clause: string, name: string | undefined, known: ReadonlySet<string>): boolean => content((name ? clause.replace(name, ' ') : clause).replace(HANDS, ' ')).every((word) => known.has(word))
 
 const ASKS_VI = /(?:^|\s)(?:hỏi|bàn với|nói chuyện với|trao đổi với|kiểm tra với)(?=\s)/iu
+/** With an agent's name it may be whom they want to speak to themselves. */
+const SPEAKS = /(?<!\p{L})(?:talk|speak|chat|ask|nói chuyện|trao đổi|hỏi)(?!\p{L})/iu
 /** Whom they hand [d] to. Undefined: they do not. [isOf]: whether that is the name of the agent that asks. */
 export function handsTo(words: string, d: Pick<Decision, 'question' | 'options' | 'spoken' | 'topic' | 'facts' | 'why' | 'yes' | 'no'>, isOf: (name: string) => 'asker' | 'other' | undefined): { name?: string; isAsker?: boolean } | undefined {
   // Not clauses(): for that "talk to Mia" is about the talk.
@@ -105,7 +107,7 @@ export function handsTo(words: string, d: Pick<Decision, 'question' | 'options' 
   // "Ask Bakery", to what Bakery had asked, wants more of it, and answers nothing.
   if (whose.includes('asker') && all.some((one, at) => found[at] && [ASKS, RUNS, WRITES].some((pattern) => pattern.test(one)) || ASKS_VI.test(one))) return undefined
   // "Ask Garden to water the roses" is for Garden.
-  if (whose.includes('other') && all.some((one) => isOrder(one))) return undefined
+  if (whose.includes('other') && all.some((one) => isOrder(one) || SPEAKS.test(one))) return undefined
   return { ...(names[0] && { name: names[0] }), ...(whose[0] === 'asker' && { isAsker: true }) }
 }
 

@@ -293,6 +293,12 @@ describe('what became of it', () => {
     ['two alike', [one(), one({ who: 'Docs' })], "Site and Docs have it, and haven't written since.", 'Site và Docs nhận rồi, chưa viết gì thêm.'],
     ['two apart', [one(), one({ who: 'Docs', wrote: 'Held.' })], "Site has it, and hasn't written since. Docs has it, and wrote: Held.", 'Site nhận rồi, chưa viết gì thêm. Docs nhận rồi, và viết: Held.'],
   ])('%s', (_, all, en, vi) => { expect([sinceSaid(all, 'en'), sinceSaid(all, 'vi')]).toEqual([en, vi]) })
+  it('and begins with whether it did it where that is what they ask', () => {
+    expect([sinceSaid([one({ state: 'working' })], 'en', true), sinceSaid([one({ state: 'working' })], 'vi', true)]).toEqual([expect.stringMatching(/^Not yet\. .+ has your word, and is still at work\.$/), expect.stringMatching(/^Chưa\. .+ nhận rồi, vẫn đang làm\.$/)])
+    expect(sinceSaid([one({ state: 'idle' })], 'en', true)).toMatch(/^Not that I know\. .+ has your word, and hasn't written since\.$/)
+    // What it wrote tells more.
+    expect(sinceSaid([one({ state: 'idle', wrote: 'I stopped the cleaning.' })], 'en', true)).toMatch(/I stopped the cleaning/)
+  })
 
   it('is short, whatever it wrote', () => {
     const said = sinceSaid([one({ wrote: `I looked at ${'every page of it and '.repeat(40)} that is all` })], 'en')
