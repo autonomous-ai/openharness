@@ -37,7 +37,7 @@ export interface Better {
   beside: number
 }
 
-type Asked = Pick<Decision, 'kind' | 't' | 'question' | 'options' | 'facts' | 'spoken'>
+type Asked = Pick<Decision, 'kind' | 't' | 'question' | 'options' | 'facts' | 'spoken' | 'proposed'>
 
 const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone
 const letterOf = (option: number): string => String.fromCharCode(65 + option)
@@ -92,16 +92,20 @@ function told(d: Decision, zone: string): string {
   ].join('\n')
 }
 
-/** What the model is asked: the question, with [past] before it. */
-export function put(asked: Asked, past: readonly Decision[], zone = HERE): string {
+/** The first fact of all, where it is known: no other says as much of what they will choose. */
+const proposal = ({ proposed, options }: Asked): string[] => (proposed === undefined ? [] : [options[proposed] === undefined ? 'The agent itself proposes none of them' : `The agent itself proposes: ${clip(options[proposed], 200)}`])
+
+/** What the model is asked: the question, with [past] before it. [order]: the options as they are laid out, each by its place. */
+export function put(asked: Asked, past: readonly Decision[], zone = HERE, order: readonly number[] = asked.options.map((_, i) => i)): string {
+  const facts = [...proposal(asked), ...asked.facts.slice(0, 12).map((fact) => clip(fact, 300))]
   const question = [
     `Kind: ${clip(asked.kind, 40)}`,
     `When: ${day(asked.t, zone)}`,
     `Question: ${clip(asked.question, 600)}`,
-    ...(asked.facts.length ? ['Facts:', ...asked.facts.slice(0, 12).map((fact) => `- ${clip(fact, 300)}`)] : []),
+    ...(facts.length ? ['Facts:', ...facts.map((fact) => `- ${fact}`)] : []),
     ...(asked.spoken ? [`Chief says: ${clip(asked.spoken, 600)}`] : []),
     'Options:',
-    ...asked.options.map((option, i) => `${letterOf(i)}. ${clip(option, 200)}`),
+    ...order.map((option, place) => `${letterOf(place)}. ${clip(asked.options[option], 200)}`),
   ].join('\n')
   return past.length ? `What they chose before:\n\n${past.map((d) => told(d, zone)).join('\n')}\n\nWhat they are asked now:\n\n${question}` : question
 }

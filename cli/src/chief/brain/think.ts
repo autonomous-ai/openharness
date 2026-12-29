@@ -16,7 +16,7 @@ import { atomicWriteJson, jsonObject, readState } from '../../lib/secureState.js
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Decision, Log, Reader, Trace } from '../types.js'
 import { bring, join, openFor, settles, type Seen } from './bring.js'
-import { openBetter, type Recall } from './better.js'
+import { openBetter, type OwnAsk, type Proposes, type Recall } from './better.js'
 import { alike, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { describe, flat, has, LEFT_OUT, today, tokens } from './describe.js'
@@ -118,9 +118,12 @@ export interface ThinkOptions {
   /** What it asks the model itself. */
   ask: Asking
   log: Log
-  /** Chief's pick for a decision that is open, with the person's own past calls beside it (recall.ts). Without one the look's
-   *  pick stands. */
+  /** Chief's pick for a decision that is open, with the person's own past calls beside it (recall.ts), and that of the model of their own (own.ts).
+   *  Without them the look's pick stands. */
   recall?: Recall
+  own?: OwnAsk
+  /** What the agent itself proposes, which both of them are told (proposes.ts). */
+  proposes?: Proposes
   /** Every step, whole, for whoever watches. It takes no time of Chief's. */
   trace?: Trace
   now?: () => number
@@ -258,7 +261,7 @@ const rank = (a: ChiefAgent) => (a.state === 'asking' ? 0 : a.state === 'failed'
 /** At a start: those that ask, then those the person wrote to last, then what is newest. */
 const firstAtStart = (a: ChiefAgent, b: ChiefAgent) => Number(b.state === 'asking') - Number(a.state === 'asking') || (Date.parse(b.personAt) || 0) - (Date.parse(a.personAt) || 0) || Date.parse(b.at) - Date.parse(a.at)
 
-export function openThink({ folder, reader, decisions, notes, session, ask, recall, log, trace = () => '', now = Date.now, tongues, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached }: ThinkOptions): Think {
+export function openThink({ folder, reader, decisions, notes, session, ask, recall, own, proposes, log, trace = () => '', now = Date.now, tongues, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached }: ThinkOptions): Think {
   const file = path(folder, READ_FILE)
   const news = new Map<string, News>()
   const looks = new Map<string, Looked>()
@@ -311,7 +314,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     reader, decisions, ask, nameOf, trace, log, now, timed, signal: stop.signal,
     isLooking: (id, after, before) => looksAt(id).some((l) => !l.isDone && l.message > after && l.message < before),
   })
-  const better = openBetter({ reader, decisions, ask, recall, trace, log, signal: stop.signal })
+  const better = openBetter({ reader, decisions, ask, recall, own, proposes, trace, log, signal: stop.signal })
 
   /** Whether it goes in circles in a way nobody was told yet. A word to it starts the count again. */
   const circling = (id: string, messages: ChiefMessage[]): boolean => {

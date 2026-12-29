@@ -87,12 +87,40 @@ describe('with a key file', () => {
   it('goes straight to the relay it names, and asks the Harness server for nothing', async () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: `${relay.url}/root/` }))
     const access = (await modelAccess(log))!
-    expect(access).toEqual({ baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function) })
+    expect(access).toEqual({ baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function), own: expect.any(Function) })
     expect(await access.key()).toBe('Pump_abc')
     expect(await printed()).toEqual({ code: 0, out: 'Pump_abc\n', err: '' })
     expect(await voiceAccess(log, async () => { throw new Error('never asked') })).not.toBeNull()
     expect(backend.asked).toEqual([])
     expect(lines).toEqual([])
+  })
+
+  it('says where the model of the person\'s own is, as the file has it just then, with a key of its own', async () => {
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
+    const access = (await modelAccess(log))!
+    expect(access.own!()).toBeUndefined()
+    // Trained last night, and there from now on.
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: { url: 'https://own.example/kim/', key: 'Kim_1' } }))
+    expect(access.own!()).toEqual({ url: 'https://own.example/kim', key: 'Kim_1' })
+    rmSync(KEY_FILE)
+    expect(access.own!()).toBeUndefined()
+    expect(lines).toEqual([])
+  })
+
+  it.each([['in the clear', { url: 'http://own.example', key: 'Kim_1' }], ['with no key', { url: 'https://own.example' }], ['with one that is no header', { url: 'https://own.example', key: 'Kim 1' }], ['that is no address', 'https://own.example'], ['that is nothing', null]])('does without one %s, says so once, and has all the rest', async (_what, own) => {
+    const right = { url: 'https://own.example', key: 'Kim_1' }
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: right }))
+    const access = (await modelAccess(log))!
+    expect(access.own!()).toEqual(right)
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own }))
+    expect([access.own!(), access.own!(), await access.key()]).toEqual([undefined, undefined, 'Pump_abc'])
+    expect(lines).toEqual(['[chief] no model of their own: "own" in ~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}'])
+    // Put right, and wrong again: that is new.
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: right }))
+    expect(access.own!()).toEqual(right)
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own }))
+    access.own!()
+    expect(lines).toHaveLength(2)
   })
 
   it('takes one that a program on Windows wrote, with a mark of its encoding before it', async () => {

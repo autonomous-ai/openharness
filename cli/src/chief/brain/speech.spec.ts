@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aloud, type Behind, behindSaid, countSaid, isAnswerAlone, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, withoutAnswer, withoutClaims } from './speech.js'
+import { aloud, type Behind, behindSaid, countSaid, isAnswerAlone, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, withoutClaims } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -127,4 +127,14 @@ describe('what another Chief in the room would take for an answer is not said in
   })
   // What is nothing else is another sentence altogether, and no part of one is taken for it.
   it.each(['Okay.', 'Yes.', 'Not yet.', 'Later, then.', 'Được, vậy nhé.', 'Ừ.', 'Yes?', 'No problem.', 'Sure thing, Site has it.', 'Nobody needs you.', 'Notes are in.', 'Okay then', 'Not yet live, and Site knows.', 'Later today Site goes on.', 'No. 5 is ready.', 'Có hai việc.', 'Không có gì cần tới.', 'Rồi nhé.', 'Đúng giờ thì nó chạy.', 'It said yes, and then no.', 'Shall I tell Site: yes, open it?', ''])('"%s" stays as it is', (said) => { expect(withoutAnswer(said)).toBe(said) })
+})
+
+it('its own view with no reason is said without one, and asked why it says what it goes by', () => {
+  const d = { options: ['Yes, open it tonight', 'No, wait'], pick: 0, why: '', facts: ['Thirty-one checks passed.'], spoken: 'The beta is ready. Open it tonight?', because: 'Only you may open it.' }
+  expect(viewSaid(d, 'en')).toBe("[calm] I'd open it tonight.")
+  expect(viewSaid({ ...d, options: ['Có, mở tối nay', 'Không, chờ đã'] }, 'vi')).toBe('[calm] Nên mở tối nay.')
+  expect(whySaid(d, true, 'en')).toBe('[calm] It goes by what you chose before, with ones like it.')
+  expect(whySaid({ ...d, spoken: 'Mở tối nay nhé?' }, true, 'vi')).toBe('[calm] Dựa theo những lần trước, với việc giống vậy.')
+  // Why it is theirs to decide is another question.
+  expect(whySaid(d, false, 'en')).toMatch(/^\[calm\] Only you may open it\./)
 })

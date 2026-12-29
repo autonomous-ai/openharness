@@ -364,13 +364,16 @@ const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|c
 export function viewSaid(d: { options: string[]; pick: number; why: string }, tongue: Tongue): string | undefined {
   // An option may be in their own voice: "I'll add the key tonight".
   const option = bareOption(d.options[d.pick]!).replace(/^(?:(?:I|we)(?:['’]ll| will|['’]d| would| can)|let me|let['’]s|(?:tôi|anh|em|chị|mình) sẽ|để (?:tôi|anh|em|chị|mình))\s+(?=\S)/iu, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase()), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
-  if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || tongueOf(why) !== tongue) return undefined
+  if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || (why && tongueOf(why) !== tongue)) return undefined
   const said = option.replace(INSIDE, (first) => first.toLowerCase())
-  return tongue === 'vi' ? `[calm] Nên ${said}. ${why}` : `[calm] I'd ${VERB.test(option) ? '' : 'go with '}${said}. ${why}`
+  return `[calm] ${tongue === 'vi' ? 'Nên ' : `I'd ${VERB.test(option) ? '' : 'go with '}`}${said}.${why && ` ${why}`}`
 }
+/** Why Chief would do it, where only the model of their own picked that (own.ts): it gives no reason, and none is made up. */
+export const BY_THEIRS: Record<Tongue, string> = { en: '[calm] It goes by what you chose before, with ones like it.', vi: '[calm] Dựa theo những lần trước, với việc giống vậy.' }
 /** Why they are asked, by code, from what was written as it was opened: why it is theirs, or [ofView] why Chief would pick what it
  *  just said, with a fact, and then the question again. Undefined when nothing of that is in their language. */
 export function whySaid(d: { because?: string; why: string; facts: string[]; spoken: string }, ofView: boolean, tongue: Tongue): string | undefined {
+  if (ofView && !d.why) return BY_THEIRS[tongue]
   const fits = (one: string | undefined): string[] => (one && one.length <= 100 && tongueOf(one, tongue) === tongue ? [one.trim().replace(/([^.!?…])$/, '$1.')] : [])
   const first = fits(ofView ? d.why : d.because)[0], fact = d.facts.flatMap(fits).find((one) => plain(one) !== plain(first ?? '') && !plain(d.spoken).includes(plain(one)))
   if (!first && !fact) return undefined

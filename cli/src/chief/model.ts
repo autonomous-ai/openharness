@@ -18,7 +18,7 @@ import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { baseNode } from '../harnessd/baseNode.js'
 import { errorKind } from '../lib/log.js'
 import { readPrivateStateFile } from '../lib/secureState.js'
-import type { Log, ModelAccess, VoiceAccess } from './types.js'
+import type { Log, ModelAccess, OwnAccess, VoiceAccess } from './types.js'
 
 /** `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` of Chief's sessions: well inside the 30 minutes a token lives. */
 export const KEY_HELPER_TTL_MS = 20 * 60_000
@@ -59,7 +59,7 @@ export async function modelAccess(log: Log): Promise<ModelAccess | null> {
       let held = file.key
       // Refused, it is looked for again: its tester may have put another in the file.
       const key = async (refused?: string) => { if (refused === held) held = keyFile()?.key ?? held; return held }
-      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key }
+      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key, own: () => ownModel(log) }
     }
     const accessToken = ownSignIn()
     const first = await chiefToken(accessToken)
@@ -148,9 +148,28 @@ function whyMissing(error: unknown, asked = 'the Harness server'): string {
   return `${asked} cannot be reached (${errorKind(error)})`
 }
 
+const OWN_WRONG = '"own" in ~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}'
+/** The model that learned from this person's calls, as the file has it now. One that is not right is said once, and not asked: Chief has its own. */
+function ownModel(log: Log): OwnAccess | undefined {
+  let own: unknown
+  try { own = keyFile()?.own } catch { return undefined }
+  const found = own === undefined ? undefined : opens(own as { key: unknown; url: unknown })
+  if (own === undefined || found) said.delete('own')
+  else if (said.get('own') !== OWN_WRONG) { log(`[chief] no model of their own: ${OWN_WRONG}`); said.set('own', OWN_WRONG) }
+  return found
+}
+
+/** A key and an address as they may be used, or undefined. A test's server is on this computer. */
+function opens(given: { key: unknown; url: unknown } | null): OwnAccess | undefined {
+  try {
+    const { key, url } = given ?? {}, { protocol, hostname } = new URL(url as string)
+    return typeof key === 'string' && /^[\x21-\x7e]+$/.test(key) && (protocol === 'https:' || (protocol === 'http:' && hostname === '127.0.0.1')) ? { key, url: (url as string).replace(/\/+$/, '') } : undefined
+  } catch { return undefined }
+}
+
 /** The tester's key and the relay's root, null when there is no such file. One that is there and is not right is not passed
  *  over: the tester would be using their sign-in without knowing. */
-function keyFile(): { key: string; url: string } | null {
+function keyFile(): OwnAccess & { own?: unknown } | null {
   let text: string
   try {
     text = readPrivateStateFile(join(accountHome(), '.config', 'harness', 'pro-relay.key'), 4_096)
@@ -160,12 +179,8 @@ function keyFile(): { key: string; url: string } | null {
   }
   try {
     // Windows PowerShell begins a UTF-8 file with a mark that no JSON has.
-    const { key, url } = JSON.parse(text.replace(/^\ufeff/, '')) as { key: unknown; url: unknown }
-    const { protocol, hostname } = new URL(url as string)
-    // A test's relay is on this computer.
-    if (typeof key === 'string' && /^[\x21-\x7e]+$/.test(key) && (protocol === 'https:' || (protocol === 'http:' && hostname === '127.0.0.1'))) {
-      return { key, url: (url as string).replace(/\/+$/, '') }
-    }
+    const { own, ...its } = JSON.parse(text.replace(/^\ufeff/, '')) as { key: unknown; url: unknown; own?: unknown }, found = opens(its)
+    if (found) return { ...found, ...(own !== undefined && { own }) }
   } catch { /* said below */ }
   throw new NoKey(KEY_FILE_WRONG)
 }

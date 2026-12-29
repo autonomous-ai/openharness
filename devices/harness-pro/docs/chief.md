@@ -336,8 +336,9 @@ Chief to devices:
   list: urgent (an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago), then what an
   agent stands still on, then what its agent works on beside; of each the older first. What was asked half an hour or more before
   a Chief was there to open it comes after the rest of each, the newest of it first, and its row says when it was asked.
-- **Chief's own pick** is made once more when a decision is open, with the person's past calls beside the question
-  ([Learning](#learning)), and written down before they answer. No look ever sees a past call.
+- **Chief's own pick** is made once more when a decision is open, with the person's past calls beside the question and by the
+  model of their own where there is one ([Learning](#learning)), and written down before they answer. No look ever sees a past
+  call.
 - **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or was answered
   in the last ten minutes, or a message elsewhere settles it. One that they are being asked, or answer now, is waited for.
   What they have just answered for one agent goes to no other by itself: it is asked in one breath, "Shop asks the same: green
@@ -864,7 +865,7 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
   "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?", "tone": "cheerful",
   "topic": "Beta launch", "due": "…", "because": "Only you can say who sees it first.",
   "about": "It's the first version of your app that others can use. It waits only for your word.",
-  "pick": 0, "yes": 0, "no": 1, "why": "…", "by": "<model>", "brought": "…", "beside": 16, "still": "…",
+  "proposed": 0, "pick": 0, "yes": 0, "no": 1, "why": "…", "by": "<model>", "brought": "…", "beside": 16, "still": "…",
   "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
 ```
@@ -878,6 +879,9 @@ unless they said when. `also` names the other agents that wait on the same answe
 person is asked once, and the answer goes to each. `screen` is the question open on the agent's screen it is about, and
 once that is gone the decision is too. `yes` and `no`: the option a bare yes or no to `spoken` takes, left out when that names
 two ways. `still`: nothing said until then answers it. `brought`: which text of the looks opened it, or `think` where none did.
+`proposed`: the option that the agent itself proposes, -1 where it proposes none of them, left out where nobody asked that. `by`
+is `own` where the model of their own picked: then `sure` is its share of all the options, 0 to 1, and `recalled` what recalling
+picked beside it, in place of `beside`.
 Kinds: `ship`, `design`, `scope`, `order`, `access`, `spend`, `delete`, `fix`, `other`.
 
 ## Learning
@@ -887,6 +891,9 @@ the same kind first and then by the words they share, each with its options, wha
 (`brain/recall.ts`, about 2,500 tokens). Fewer than 16: all there are. On real calls that was what the person then chose 35
 times of 51, and the look's pick 24: 14 calls that only it had right, against 3 (p 0.01).
 
+- What the agent itself proposes is its first fact, before all others: it says more than any other (who goes by it alone has
+  513 of 678 calls of one person right, recalling 521). It is asked by itself (`brain/proposes.ts`): one word of the model, from the
+  end of the agent's message, the question and the options, and one thought where that word is less than 60% sure.
 - It is a call of its own, once the decision is open: `pick` is the look's until it comes, and it is written only while there
   is no answer. `beside` says how many past calls it saw.
 - The looks, which say whether to bring something, never see a past call.
@@ -919,6 +926,17 @@ an agent ended its turn on something to settle and the person's own next words s
 - By the Chief that thinks. Where another computer's has done it, it is done.
 - When a pass went wrong, `PASS` in `brain/past.ts` is raised: at its next start Chief takes back all that the older one
   brought in, for every computer, and does it anew. What was brought in by hand stays.
+
+**A model of their own**, where there is one, picks before all others. On 678 calls of one person that nothing had been chosen by
+it was right 543 times, and recalling 521 (44 to 22, p 0.009).
+
+- Chief asks it (`brain/own.ts`) in the very words it was trained on: recalling's, with no past call. One letter back, once for
+  each order of the options, all at once; the mean of the logs is the pick. It has five seconds, and nobody waits for it. Not
+  there, not trained yet (409), busy (503), slow or with no letter: recalling, as without one.
+- Its pick is `pick` as soon as it is there, and recalling's is kept beside it, so that each morning tells which of the two is
+  right more often. It gives no reason: `why` is recalling's or the look's where that picked the same, and empty where neither
+  did. Asked why, Chief says that it goes by what they chose before.
+- It decides nothing: Chief only proposes.
 
 **Each night**, by hand for now, a model of their own learns to give their call: a LoRA adapter per person, never mixed
 ([how](../training/README.md)). It learns from the older three fifths of their calls and is held against recalling on the
@@ -955,4 +973,6 @@ A test computer needs its own Pro, Claude Code, and its own relay key in `~/.con
 (`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs` and the model under
 `/qwen`; no code holds it, as this repository is public. With no such file Chief asks through the sign-in, which needs a
 server that has Chief. Without either, Chief says nothing and the log says why once. A test's relay may be `http` on
-127.0.0.1 alone. Never commit a key or use another tester's.
+127.0.0.1 alone. A model of the tester's own is in the same file, `"own": {"key":"…","url":"https://…"}`, with a key of its own
+that opens this person's and no other; it is read each time it is asked, so one that is there from today on needs no new start.
+Never commit a key or use another tester's.

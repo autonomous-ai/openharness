@@ -12,6 +12,7 @@ import { shown } from './describe.js'
 import { ABOUT_PROMPT, SAY_PROMPT, type Asking } from './look.js'
 import { stamp } from './page.js'
 import { failureOf } from './reason.js'
+import type { OwnPick } from './own.js'
 import type { Better } from './recall.js'
 import { tongueOf } from './heard.js'
 import { readSaid, reasonOf, sayText, stiff, type Heard } from './sound.js'
@@ -23,16 +24,24 @@ const SAID_CHARS = 2_500
 
 /** Chief's pick for a decision that is open, with the person's own past calls beside it. */
 export type Recall = (d: Decision, all: Decision[], signal: AbortSignal) => Promise<Better | undefined>
+/** The pick of the model of their own (own.ts): undefined at once where there is none, and later where it gives none. */
+export type OwnAsk = (d: Decision, signal: AbortSignal) => Promise<OwnPick | undefined> | undefined
+/** Which option the agent itself proposes (proposes.ts). */
+export type Proposes = (asked: { said: string; question: string; options: string[] }, signal: AbortSignal) => Promise<number | undefined>
+/** `by` of what the model of their own picked. */
+const OWN = 'own'
 
 /** What is known of its words: `isSaid`, they say how it differs from one that was settled, and stay; `first`, what code says before them. */
 export type AsHeard = Pick<Heard, 'theirs' | 'tongue'> & { isSaid?: boolean; first?: string }
 
-export function openBetter({ reader, decisions, ask, recall, trace, log, signal }: {
+export function openBetter({ reader, decisions, ask, recall, own, proposes, trace, log, signal }: {
   reader: Reader
   decisions: Decisions
   ask: Asking
-  /** Without it the look's pick stands. */
+  /** Without these the look's pick stands. */
   recall?: Recall
+  own?: OwnAsk
+  proposes?: Proposes
   trace: Trace
   log: Log
   signal: AbortSignal
@@ -100,27 +109,58 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
     end(`What ${d.id} is about is said by the model, should they ask`)
   }
 
-  /** Chief's own pick, made with what they chose before beside the question and written down before they answer. The looks
-   *  never see a past call: what someone tends to choose is no reason to ask them less. */
+  /** What the agent itself proposes, from the message that [d] came from. Undefined where that is not here, or nobody could say. */
+  const itsProposal = async (d: Decision, until: AbortSignal): Promise<number | undefined> => {
+    const at = proposes && (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).at(-1)
+    return at && at.n === d.message && at.from === 'agent' ? await proposes({ said: at.text, question: d.question, options: d.options }, until) : undefined
+  }
+
+  /** Chief's own pick, written down before they answer: by the model of their own where there is one, and made with what they chose before beside the
+   *  question. The looks never see a past call: what someone tends to choose is no reason to ask them less. */
   const pickBetter = async (d: Decision, cause?: string): Promise<void> => {
-    if (!recall) return
+    if (!recall && !own) return
     // Once they have answered, nobody asks what Chief would have picked.
-    const over = new AbortController()
+    const over = new AbortController(), until = AbortSignal.any([signal, over.signal])
     const unfollow = decisions.follow(() => { const now = decisions.get(d.id); if (!now || !isOpen(now)) over.abort() })
-    const found = await recall(d, decisions.all(), AbortSignal.any([signal, over.signal])).finally(unfollow)
-    if (!found || signal.aborted) return
-    const before = d.pick
-    const calls = found.beside === 1 ? 'one of their own past calls' : `${found.beside} of their own past calls`
-    const why = reasonOf([found.why, ...(found.pick === before ? [d.why] : [])], 'pick', tongueOf(d.spoken))
-    const kept = decisions.better(d.id, { pick: found.pick, why, beside: found.beside })
-    trace({
-      kind: 'decision', title: `Chief would choose "${d.options[found.pick]}" for ${d.id}`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }),
-      code: [
-        `It thought about it with ${calls} beside the question. They hear it only when they ask.`,
-        found.pick === before ? 'The look would have picked the same.' : `The look would have picked "${d.options[before]}".`,
-        kept ? `Why: ${why}` : 'They had answered it by then, so the look\'s pick stays on record.',
-      ],
-    })
+    const ofLooks = { pick: d.pick, why: d.why }, named = (option: number): string => `"${d.options[option]}"`, tongue = tongueOf(d.spoken)
+    const beside = ({ beside: n }: Better): string => (n === 1 ? 'one of their own past calls' : `${n} of their own past calls`)
+    const ofLook = (pick: number): string => (pick === ofLooks.pick ? 'The look would have picked the same.' : `The look would have picked ${named(ofLooks.pick)}.`)
+    let step: string | undefined
+    const show = (pick: number, code: string[]): void => {
+      step = trace({ ...(step && { id: step }), kind: 'decision', title: `Chief would choose ${named(pick)} for ${d.id}`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), code })
+    }
+    try {
+      const proposed = await itsProposal(d, until), asked = proposed === undefined ? d : { ...d, proposed }
+      if (proposed !== undefined) decisions.better(d.id, { proposed })
+      const first = proposed === undefined ? [] : [proposed < 0 ? 'The agent itself proposes none of them.' : `The agent itself proposes ${named(proposed)}.`]
+      const recalling = recall?.(asked, decisions.all(), until) ?? Promise.resolve(undefined)
+      // It fails below, where it is waited for.
+      recalling.catch(() => {})
+      const asking = own?.(asked, until), theirs = await asking
+      if (theirs && !signal.aborted) {
+        // The why is that of whoever picks the same: a model of theirs gives none.
+        const whyOf = (found?: Better): string => found?.pick === theirs.pick ? reasonOf([found.why, ...(theirs.pick === ofLooks.pick ? [ofLooks.why] : [])], 'pick', tongue) : theirs.pick === ofLooks.pick ? ofLooks.why : ''
+        const sure = Math.round(theirs.sure * 100) / 100
+        const lines = (found?: Better): string[] => [
+          ...first, `Their own model would take ${named(theirs.pick)}, ${Math.round(sure * 100)}% sure.`,
+          ...(found ? [`With ${beside(found)} beside the question Chief's model would take ${found.pick === theirs.pick ? 'the same' : named(found.pick)}.`] : []), ofLook(theirs.pick),
+          `${whyOf(found) ? `Why: ${whyOf(found)}` : 'There is no why: a model of theirs gives none.'} They hear it only when they ask.`,
+        ]
+        // At once: who answers within seconds is told by it too, which of the two was right.
+        if (!decisions.better(d.id, { pick: theirs.pick, by: OWN, sure, why: whyOf() })) return
+        show(theirs.pick, lines())
+        const found = await recalling
+        if (found && !signal.aborted && decisions.better(d.id, { recalled: found.pick, why: whyOf(found) })) show(theirs.pick, lines(found))
+        return
+      }
+      const found = await recalling
+      if (!found || signal.aborted) return
+      const why = reasonOf([found.why, ...(found.pick === ofLooks.pick ? [ofLooks.why] : [])], 'pick', tongue), kept = decisions.better(d.id, { pick: found.pick, why, beside: found.beside })
+      show(found.pick, [
+        ...first, ...(asking ? ['Their own model gave none.'] : []), `It thought about it with ${beside(found)} beside the question. They hear it only when they ask.`,
+        ofLook(found.pick), kept ? `Why: ${why}` : 'They had answered it by then, so the look\'s pick stays on record.',
+      ])
+    } finally { unfollow() }
   }
 
   return {

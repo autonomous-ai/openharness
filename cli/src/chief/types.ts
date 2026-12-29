@@ -298,15 +298,22 @@ export interface Decision {
   about?: string
   /** The time today by which it has to be settled, ISO, where a message says one. Urgent only while its agent stands still. */
   due?: string
+  /** Which of [options] the agent itself proposes, -1 where it proposes none of them (brain/proposes.ts). Left out where nobody asked that. */
+  proposed?: number
   /** Chief's own choice, written before the person answers: an index of [options]. */
   pick: number
   /** Which of [options] a bare yes, or a bare no, to the question in [spoken] takes. Left out when that names two ways. */
   yes?: number
   no?: number
-  /** Why it would pick that, said when they ask what it would do: one sentence to them ("you"), 90 letters at most (brain/sound.ts). */
+  /** Why it would pick that, said when they ask what it would do: one sentence to them ("you"), 90 letters at most (brain/sound.ts). Empty where only
+   *  their own model picked it: that gives no reason. */
   why: string
-  /** Which model picked. */
+  /** Which model picked: Chief's, or `own`, the one that learned from this person's calls (brain/own.ts). */
   by: string
+  /** How sure their own model was of [pick], 0 to 1: only where that one picked. */
+  sure?: number
+  /** What recalling picked, where their own model's pick took its place: which of the two is right more often is told by it (training/score.py). */
+  recalled?: number
   /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start. 'think' for what Think opened itself, 'again' and
    *  'circle' for what a second look or one at circles brought, 'them' for what they put off and want asked again: those are not read anew.
    *  'back': read anew it was not theirs, and it was taken back; another look may bring it again. */
@@ -350,7 +357,12 @@ export interface ModelAccess {
    * again when there is a newer. Rejects with `NoKey`, whose words are safe to log.
    */
   key(refused?: string): Promise<string>
+  /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
+  own?(): OwnAccess | undefined
 }
+
+/** The model of the person's own (brain/own.ts): its address, and a key of its own that opens this person's and no other. */
+export interface OwnAccess { url: string; key: string }
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */
 export interface VoiceAccess {

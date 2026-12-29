@@ -6,7 +6,8 @@
  * Where an agent had ended its turn on something to settle and the person's own next words settled it, two calls to the model
  * make a decision of it. The first is shown what stood there before they answered, and writes the question. The second is
  * shown the answer too, and says which option that was. So no question here was written by one who knew the answer: the pick
- * would learn from it what it can never know in time.
+ * would learn from it what it can never know in time. Of what is kept, one word more says which option the agent itself had
+ * proposed (proposes.ts), from what stood there before as well.
  *
  * It is kept as a decision that was `imported`, for the pick alone (`Decisions.past`). It never waits for anyone, and is in no
  * list, light or count.
@@ -24,6 +25,7 @@ import { DECISION_KINDS, type Decision, type Log, type PastAnswer, type Reader, 
 import type { Decisions } from './decisions.js'
 import { quoted } from './describe.js'
 import { prompt } from './prompts.js'
+import { proposes } from './proposes.js'
 import { jsonIn, type LookAccess, LookFailed, reason } from './reason.js'
 import { known } from './recall.js'
 import { asks } from './still.js'
@@ -98,12 +100,12 @@ export async function decided(answer: PastAnswer, access: LookAccess, signal: Ab
   const which = await ask(WHICH_PROMPT, `${before(answer)}\n\nThe question: ${question}\nOptions:\n${options.map((option, i) => `${i}. ${option}`).join('\n')}\n\nThe owner answered:\n${quoted(answer.words)}`)
   const call = which?.call
   if (typeof call !== 'number' || !Number.isInteger(call) || options[call] === undefined) return null
-  const why = theirReason(text(which?.reason), answer.words)
+  const why = theirReason(text(which?.reason), answer.words), proposed = await proposes({ said: answer.said, question, options }, access, signal)
   return {
     id: pastId(answer), t: answer.at, kind: DECISION_KINDS.find((kind) => kind === asked?.kind) ?? 'other', agent: answer.agent, machine: answer.machine, message: 0,
     question, options, facts: texts(asked?.facts, FACTS), spoken: text(asked?.spoken) || question,
-    // No pick was made before they answered, so there is none.
-    pick: -1, why: '', by: access.model, call, words: answer.words, ...(why && { reason: why }), how: 'typed', called: answer.at, imported: true,
+    // No pick was made before they answered, so there is none. What the agent proposed stood there, and the pick learns from it.
+    ...(proposed !== undefined && { proposed }), pick: -1, why: '', by: access.model, call, words: answer.words, ...(why && { reason: why }), how: 'typed', called: answer.at, imported: true,
   }
 }
 

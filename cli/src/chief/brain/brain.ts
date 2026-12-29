@@ -15,6 +15,8 @@ import { openPast, type Past } from './past.js'
 import { openReach } from './reach.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from './recall.js'
+import { ownPick } from './own.js'
+import { proposes } from './proposes.js'
 import { holdLooks, LookFailed, reason, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { bareOption } from './speech.js'
@@ -102,6 +104,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(model), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], model, { signal }),
+          own: (d, signal) => { const theirs = model.own?.(); return theirs && ownPick(d, theirs, { signal }) },
+          proposes: (asked, signal) => proposes(asked, model, signal),
           tongues: () => talk?.tongues() ?? [],
           reached(until) {
             to = until

@@ -32,6 +32,8 @@ let server: Server
 let access: LookAccess
 /** What the model was asked, in order, and those that wait for its answer. */
 let asked: Array<{ system: string; text: string }>
+/** And for one word. */
+let words: Array<{ system: string; text: string }>, noWord: boolean
 let waiting: Array<{ text: string; answer(): void; response: ServerResponse }>
 let most: number
 /** Whether each answer is held until it is let go. */
@@ -65,6 +67,8 @@ beforeEach(async () => {
   other.watches = false
   reader = decisions = past = undefined
   asked = []
+  words = []
+  noWord = false
   waiting = []
   steps = []
   logs = []
@@ -77,6 +81,13 @@ beforeEach(async () => {
     let body = ''
     request.on('data', (part) => { body += part }).on('end', () => {
       const { system, messages, thinking } = JSON.parse(body) as { system: string; messages: Array<{ content: string }>; thinking: { budget_tokens: number } }
+      // One word: what the agent itself proposes. Of every third part it proposes the second way.
+      if (request.url!.endsWith('/chat/completions')) {
+        const [{ content: prompted }, { content: put }] = messages as [{ content: string }, { content: string }]
+        words.push({ system: prompted, text: put })
+        const letter = Number(/part (\d+)/i.exec(put)?.[1]) % 3 ? '0' : 'B'
+        return response.writeHead(noWord ? 500 : 200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: letter, logprob: -0.01 }] }] } }] }))
+      }
       expect(thinking.budget_tokens).toBeGreaterThanOrEqual(1_024)
       const text = messages[0]!.content
       asked.push({ system, text })
@@ -200,6 +211,30 @@ describe('Chief\'s first day', () => {
     expect(firsts().sort()).toEqual(told)
     expect(decisions!.past().map(({ id, question, options, facts, spoken, kind }) => ({ id, question, options, facts, spoken, kind })).sort((a, b) => a.id.localeCompare(b.id))).toEqual(kept.sort((a, b) => a.id.localeCompare(b.id)))
     expect(decisions!.past().find((d) => partOf(d) === 7)!.call).toBe(1)
+  })
+
+  it('has what the agent itself proposed, asked of those that are kept, by who was not shown the answer', async () => {
+    const shop = here.agent('Shop')
+    for (const part of [1, 2, 3]) ends(here, shop, 10 - part, part, part === 2 ? 'what is the difference?' : 'way one, because the canary sings')
+    await start()
+    await isOver()
+    const kept = decisions!.past()
+    expect(kept.map((d) => [partOf(d), d.proposed]).sort()).toEqual([[1, -1], [3, 1]])
+    expect(words).toHaveLength(2)
+    for (const { system, text } of words) {
+      expect(system).toBe(prompt('think-proposes'))
+      expect(text).toMatch(/Way one or way two for it\?/)
+      expect(text).not.toMatch(/canary/)
+    }
+  })
+  it('and is kept without it where the model gives no word', async () => {
+    noWord = true
+    says = (system, text) => (system === prompt('think-proposes') ? 500 : reads(system, text))
+    ends(here, here.agent('Shop'), 5, 3, 'way one')
+    await start()
+    await isOver()
+    expect(decisions!.past()).toHaveLength(1)
+    expect(decisions!.past()[0]).not.toHaveProperty('proposed')
   })
 
   it('is once: a second start asks nothing', async () => {
