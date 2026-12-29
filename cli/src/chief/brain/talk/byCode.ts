@@ -431,6 +431,9 @@ export function openByCode(talk: Talking): ByCode {
       return did('they want it said again', () => talk.speak({ ...talk.before, text: said_, answers: turn.id, from: [turn.step] }))
     }
     if (short === 'nothing') {
+      // "Thôi." to what was just asked is a no. It may be to all of it, so that no is said back.
+      const never = asked && isAt(turn, asked) === 'said' && /^(?:thôi|bỏ đi|cancel(?: that)?)$/u.test(plain(heard)) ? understood(asked, 'no', turn.put, turn.before, turn.isBack) : undefined
+      if (asked && typeof never === 'object') return did('that is a no to what was just asked, or to all of it: the no is said back', () => talk.sayBack(turn, asked, { ...never, sure: false }))
       turn.spoken = true
       return did('they want nothing: nothing is said', () => talk.devices.end(true))
     }

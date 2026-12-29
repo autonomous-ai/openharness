@@ -45,7 +45,7 @@ export const isHum = (text: string): boolean => IS_HUM.test(plain(text)) || HUM_
 /** One with no word in it at all, which may be anybody's in the room: "Mhmm.", "uh-huh", "uh-uh". "Ừ" and "dạ" are words. */
 export const isBareHum = (text: string): boolean => isHum(text) && !/^(?:ừ+|ừa|dạ)$/u.test(plain(text))
 /** A sound, not a turn: nobody expects an answer to it. */
-export const isNoise = (text: string): boolean => !isHum(text) && plain(text).split(' ').every((word) => !word || SOUNDS.has(word))
+export const isNoise = (text: string): boolean => !isHum(text) && !ONE_SOUND.test(text) && plain(text).split(' ').every((word) => !word || SOUNDS.has(word))
 
 const COMMON = set('to of in on at for from by with and or but is are was were be been being am i me my we us our you your they them their he she his her it its what which who whom when '
   + 'how why can could will would should may might must now then there here not all any some so if as about up out let get got have has had do does did want need think guess know '
@@ -672,7 +672,9 @@ const LET_BE = /(?:^| )(?:(?:let s |let us |can we |we can |could we |just |i d 
 /** They want what is before them left as it is, whatever they say before that: "Hm, hard to say. Skip that one for now." */
 export const letsItBe = (words: string): boolean => !isQuestion(words) && LET_BE.test(plain(words)) && !/^(?:please |chief )?(?:tell|ask|have|get|make|bảo|nhắn)(?= )/u.test(plain(words))
 /** They want the last thing said again, in as many ways as they ask for it: "Come again? What was that?" */
-export const asksAgain = (words: string): boolean => { const all = parted(words); return all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one))) }
+export const asksAgain = (words: string): boolean => { const all = parted(words); return ONE_SOUND.test(words) || (all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one)))) }
+/** "Huh?" was a sound to code, and got nothing for good. */
+const ONE_SOUND = /^\W*(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
 const AGAIN = /^(?:(?:sorry|excuse me|wait|oh|chief|and|but) )*(?:what (?:was|did) (?:said|that|it|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|before))*|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$/u
 
 /** Said to Chief alone, and answered with no model: the whole of what they said is one of these. */

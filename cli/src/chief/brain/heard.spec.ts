@@ -213,6 +213,9 @@ it('they want what is before them left, or the last thing said again', () => {
   for (const words of ["Hm, hard to say. Skip that one for now.", 'skip this one', "let's leave it for now", 'just leave that', 'not this one now', 'bỏ qua cái này đi']) expect(letsItBe(words), words).toBe(true)
   for (const words of ['should I skip this?', 'leave the video in', 'skip the primer', 'tell Docs to leave it', 'open it']) expect(letsItBe(words), words).toBe(false)
   for (const words of ['Come again? What was that?', 'say that again', 'sorry, what was that?', "I didn't hear you", 'nói gì vậy']) expect(asksAgain(words), words).toBe(true)
+  // With one sound, where it asks. "Huh" and "Hm" alone are a sound.
+  for (const words of ['Huh?', 'Hm?', 'What?', 'Sorry?', 'Eh?', 'Hả?', 'Gì?']) expect([asksAgain(words), isNoise(words)], words).toEqual([true, false])
+  for (const words of ['Huh.', 'Hm', 'eh']) expect([asksAgain(words), isNoise(words)], words).toEqual([false, true])
   for (const words of ['what did Site say', 'what', 'sorry', 'say it to Docs again', 'try again', 'what was said about the beta']) expect(asksAgain(words), words).toBe(false)
   expect([asksAPerson('did you see the match last night?'), asksAPerson('did you send it'), asksAPerson('did the bank call back?')]).toEqual([true, false, false])
 })

@@ -64,6 +64,19 @@ const there = async (...topics: string[]): Promise<Decision[]> => {
   return all
 }
 
+it.each(['Huh?', 'Hm?', 'What?', 'Sorry?', 'Hả?', 'Hở?', 'Gì?'])('"%s" right after Chief\'s question asks for it once more, and it is said again with no model', async (words) => {
+  const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+  const from = asked.length, was = last()
+  expect(await say(words)).toContain(was.split('. ').at(-1)!)
+  expect(asked).toHaveLength(from)
+})
+
+it('"Thôi." to a question is a no, and is said back; with nothing asked they want nothing', async () => {
+  const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+  expect(await say('Thôi.')).toMatch(/\?$/)
+  expect(devices.sends).toEqual([])
+})
+
 describe('they begin', () => {
   it('with a tap: Chief says nothing, and brings the first that waits when they say nothing', async () => {
     const [first] = await there('Phone prices', 'Button edges')
