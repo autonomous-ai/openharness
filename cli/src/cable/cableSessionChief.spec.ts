@@ -11,7 +11,7 @@ import { PITCHES, spoken, TAPS, unspoken, type Tap } from './__fixtures__/voiceC
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { CableSession, type CableHost, type CablePort } from './cableSession.js'
 import { ChiefDesk } from './chiefPro.js'
-import { loud } from './chiefSpeech.js'
+import { loud } from './chiefLoud.js'
 import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'

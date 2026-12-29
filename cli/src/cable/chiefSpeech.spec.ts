@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { VoiceAccess } from '../chief/types.js'
-import { CLIP_MAX_BYTES, loud, speech } from './chiefSpeech.js'
+import { CLIP_MAX_BYTES, speech } from './chiefSpeech.js'
 
 /** A voice that says [perSecond] letters a second, each letter its own sound, in pieces that split a sample. */
 function voiceOf({ perSecond = 15, piece = 4_097 } = {}) {
@@ -101,50 +101,5 @@ describe('speech', () => {
     const stopped: VoiceAccess = { async *speak(_text, signal) { heard(signal); yield Buffer.alloc(4); stop.abort(new Error('cut')) } }
     await expect(speech(stopped, 'Hello.', stop.signal)).rejects.toThrow('cut')
     expect(heard).toHaveBeenCalledWith(stop.signal)
-  })
-})
-
-describe('loud', () => {
-  /** A voice as it comes: vowels at [level] of full, peaks well above them, and pauses with a little noise. */
-  const voice = (level: number, seconds = 2) => {
-    const pcm = Buffer.alloc(seconds * 32_000)
-    for (let i = 0; i < pcm.length / 2; i++) {
-      const at = i % 16_000
-      const speaking = at < 11_000
-      const peak = at > 5_000 && at < 5_040 ? 4 : 1
-      pcm.writeInt16LE(Math.round(32_767 * Math.min(0.99, (speaking ? level * peak : 0.001)) * Math.sin(i / 9)), i * 2)
-    }
-    return pcm
-  }
-  const samples = (pcm: Buffer) => Array.from({ length: pcm.length / 2 }, (_, i) => pcm.readInt16LE(i * 2) / 32_768)
-  const rms = (values: number[]) => Math.sqrt(values.reduce((sum, v) => sum + v * v, 0) / values.length)
-
-  it('says a quiet voice four times as loud, and never past full', () => {
-    const quiet = voice(0.09)
-    const said = samples(loud(quiet))
-    expect(rms(said.slice(500, 4_500)) / rms(samples(quiet).slice(500, 4_500))).toBeGreaterThan(3.5)
-    expect(Math.max(...said.map(Math.abs))).toBeLessThanOrEqual(0.981)
-  })
-
-  it('turns down around a peak alone, and with no step that clicks', () => {
-    const quiet = voice(0.09)
-    const [before, after] = [samples(quiet), samples(loud(quiet))]
-    const gains = after.map((v, i) => (Math.abs(before[i]!) > 0.03 ? v / before[i]! : 0)).filter(Boolean)
-    const steps = gains.slice(1).map((g, i) => Math.abs(g - gains[i]!))
-    expect(Math.min(...gains)).toBeGreaterThan(2)
-    expect(Math.max(...steps)).toBeLessThan(0.25)
-  })
-
-  it('leaves a loud voice, and silence, as they are', () => {
-    const full = voice(0.4)
-    expect(rms(samples(loud(full)))).toBeLessThan(rms(samples(full)) * 1.05)
-    expect(loud(Buffer.alloc(32_000))).toEqual(Buffer.alloc(32_000))
-  })
-
-  it('takes a few hundredths of a second for the longest clip', () => {
-    const long = voice(0.09, 16)
-    const at = performance.now()
-    expect(loud(long)).toHaveLength(long.length)
-    expect(performance.now() - at).toBeLessThan(500)
   })
 })

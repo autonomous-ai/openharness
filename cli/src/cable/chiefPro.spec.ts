@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChiefClip, ChiefLine, VoiceAccess } from '../chief/types.js'
 import { ChiefDesk, type ChiefDeskDeps, type ChiefPort } from './chiefPro.js'
-import { loud } from './chiefSpeech.js'
+import { loud } from './chiefLoud.js'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
