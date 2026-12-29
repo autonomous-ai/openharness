@@ -723,8 +723,6 @@ void main() {
       /// The page of the key on the list, opened, and [meanwhile] done while it is up.
       Future<void> removeListed(
         WidgetTester tester, {
-        required List<String> asks,
-        bool closes = true,
         Future<void> Function()? meanwhile,
       }) async {
         final row = (await tester.runAsync(app.deviceListing))!.members
@@ -750,25 +748,18 @@ void main() {
         final yes = find.widgetWithText(FilledButton, 'Remove');
         await until(tester, () => yes.evaluate().isNotEmpty);
         await tester.pumpAndSettle();
-        for (final line in asks) {
+        for (final line in [
+          'Remove this key?',
+          'Only this key goes. If Studio still uses it, Studio is signed out.',
+        ]) {
           expect(find.text(line), findsOneWidget);
         }
         await tester.tap(yes);
         await tester.pump();
-        // Removed, the page closes; else it stays and says why.
         await until(tester, () => find.text('Removing…').evaluate().isEmpty);
         await tester.pumpAndSettle();
-        expect(
-          find.byType(DeviceDetailPage),
-          closes ? findsNothing : findsOneWidget,
-        );
+        expect(find.byType(DeviceDetailPage), findsNothing);
       }
-
-      const alone = [
-        'Remove this key?',
-        'Only this key goes. If Studio still uses it, Studio is signed out.',
-      ];
-      const whole = ['Remove Studio?'];
 
       Future<void> open(WidgetTester tester) => tester.runAsync(() async {
         again = await E2eeIdentity.fromSeed(List.filled(32, 4));
@@ -776,99 +767,67 @@ void main() {
         app = await launch();
       });
 
-      testWidgets('linked here with its new key: the earlier key goes alone', (
-        tester,
-      ) async {
-        await open(tester);
-        await tester.runAsync(() => app.viewer.keys.pin(_mid, again.pub));
-        app.connectionStatusForTest(_mid, ConnectionStatus.connected);
+      for (final (how, linked) in [
+        ('linked here with its new key', true),
+        ('linked here with the one on the list', false),
+      ]) {
+        testWidgets('$how: that key goes alone, and its new one comes in', (
+          tester,
+        ) async {
+          await open(tester);
+          if (linked) {
+            await tester.runAsync(() => app.viewer.keys.pin(_mid, again.pub));
+          }
+          app.connectionStatusForTest(_mid, ConnectionStatus.connected);
 
-        await removeListed(tester, asks: alone);
+          await removeListed(tester);
 
-        expect(backend.events, ['remove $boxPub']);
-        expect(app.stateOf(_mid), isNotNull);
-        expect(app.stateOf(_mid)!.needsLink, isFalse);
-        expect(app.machineRemovalAsked(_mid), isFalse);
+          expect(backend.events, ['remove $boxPub']);
+          expect(app.stateOf(_mid), isNotNull);
+          expect(app.machineRemovalAsked(_mid), isFalse);
 
-        // Its place is free: its own key comes on the list, and it stays open.
-        await tester.runAsync(
-          () => backend.add(again, 'machine', _mid, 'Studio'),
-        );
-        DeviceLogRow? now;
-        unawaited(
-          app.deviceLog!
-              .refresh()
-              .then((_) => app.deviceListing())
-              .then(
-                (listing) => now = listing.members.singleWhere(
-                  (r) => r.member.machineId == _mid,
+          // Its place is free: its own key comes on the list, with no link asked for.
+          await tester.runAsync(
+            () => backend.add(again, 'machine', _mid, 'Studio'),
+          );
+          DeviceLogRow? now;
+          unawaited(
+            app.deviceLog!
+                .refresh()
+                .then((_) => app.deviceListing())
+                .then(
+                  (listing) => now = listing.members.singleWhere(
+                    (r) => r.member.machineId == _mid,
+                  ),
                 ),
-              ),
-        );
-        await until(tester, () => now != null);
-        expect(now!.member.pub, b64e(again.pub));
-        expect(now!.waits, isFalse);
-        expect(app.stateOf(_mid)!.needsLink, isFalse);
-        app.handleAppPaused();
-      });
+          );
+          await until(tester, () => now != null);
+          expect(now!.member.pub, b64e(again.pub));
+          expect(now!.waits, isFalse);
+          final peer = await tester.runAsync(() => app.viewer.keys.peer(_mid));
+          expect(peer!.pub, again.pub);
+          if (linked) expect(app.stateOf(_mid)!.needsLink, isFalse);
+          app.handleAppPaused();
+        });
+      }
 
       testWidgets(
-        'its earlier key replaced on the list while the page was up: nothing goes',
+        'replaced on the list while the page was up: nothing more goes',
         (tester) async {
           await open(tester);
           await removeListed(
             tester,
-            asks: whole,
-            closes: false,
             meanwhile: () async {
               await backend.add(ipad, 'viewer', '', 'iPad');
               await backend.removeBy(boxPub, ipad);
               await backend.add(again, 'machine', _mid, 'Studio');
               backend.events.clear();
+              await app.deviceLog!.refresh();
             },
           );
-
           expect(backend.events, isEmpty);
           expect(app.stateOf(_mid), isNotNull);
-          expect(
-            find.text('Studio has another key now. Nothing was removed.'),
-            findsOneWidget,
-          );
-          // This key is gone, and the computer's is another row's.
-          expect(find.byKey(const Key('device-detail-remove')), findsNothing);
-          app.handleAppPaused();
-        },
-      );
-
-      testWidgets(
-        'linked here with another key while the page was up: nothing goes',
-        (tester) async {
-          await open(tester);
-          await removeListed(
-            tester,
-            asks: whole,
-            closes: false,
-            meanwhile: () => app.viewer.keys.pin(_mid, again.pub),
-          );
-          expect(backend.events, isEmpty);
-          expect(app.stateOf(_mid), isNotNull);
-          // The next press asks what is so now.
-          await tester.tap(find.byKey(const Key('device-detail-remove')));
-          await tester.pumpAndSettle();
-          for (final line in alone) {
-            expect(find.text(line), findsOneWidget);
-          }
-          app.handleAppPaused();
-        },
-      );
-
-      testWidgets(
-        'the key it has: key and record, as at its every other Remove',
-        (tester) async {
-          await open(tester);
-          await removeListed(tester, asks: whole);
-          expect(backend.events, ['remove $boxPub', 'delete $_mid']);
-          expect(app.stateOf(_mid), isNull);
+          expect(backend.state.active, contains(b64e(again.pub)));
           app.handleAppPaused();
         },
       );

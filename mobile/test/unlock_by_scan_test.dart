@@ -41,7 +41,7 @@ class _App extends AppNotifier {
   Completer<void>? retryGate;
 
   @override
-  Future<String?> deleteMachine(String machineId, {String? key}) async {
+  Future<String?> deleteMachine(String machineId) async {
     deleted.add(machineId);
     await removeGate?.future;
     return removeError;

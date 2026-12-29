@@ -343,90 +343,56 @@ void main() {
     expect(find.byType(DeviceDetailPage), findsOneWidget);
   });
 
-  testWidgets(
-    'a computer: Remove asks as everywhere for a computer, and takes its record too',
-    (tester) async {
-      final notifier = DevicesApp();
-      addTearDown(notifier.dispose);
-      final r = computer();
-      await pump(tester, notifier, r);
-      Future<void> remove() async {
-        await tester.tap(find.byKey(const Key('device-detail-remove')));
-        await tester.pumpAndSettle();
-        expect(find.text('Remove mbp?'), findsOneWidget);
+  for (final otherKey in [false, true]) {
+    testWidgets(
+      'a computer${otherKey ? ' linked with another key' : ''}: Remove asks for the key, takes it alone, and says so when it can’t',
+      (tester) async {
+        final notifier = DevicesApp();
+        addTearDown(notifier.dispose);
+        final was = computer();
+        final r = DeviceLogRow(
+          was.member,
+          fingerprint: was.fingerprint,
+          self: false,
+          waits: otherKey,
+          otherKey: otherKey,
+        );
+        notifier.rows = [r];
+        await pump(tester, notifier, r);
+        Future<void> remove() async {
+          await tester.tap(find.byKey(const Key('device-detail-remove')));
+          await tester.pumpAndSettle();
+          expect(find.text('Remove this key?'), findsOneWidget);
+          expect(
+            find.text(
+              'Only this key goes. If mbp still uses it, mbp is signed out.',
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+          await tester.pumpAndSettle();
+        }
+
+        notifier.removeError = 'UNAVAILABLE';
+        await remove();
         expect(
-          find.text(
-            'It leaves your tabs and shares. To use it again, sign in to Harness on mbp itself. '
-            'When it’s back, compare its code.',
-          ),
+          find.text('Couldn’t remove this key. Try again.'),
           findsOneWidget,
         );
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        expect(find.text('Remove mbp?'), findsOneWidget);
-        await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
-        await tester.pumpAndSettle();
-      }
-
-      notifier.deleteError = 'Couldn’t read your devices. Nothing was removed.';
-      await remove();
-      expect(find.text(notifier.deleteError!), findsOneWidget);
-      expect(find.byType(DeviceDetailPage), findsOneWidget);
-
-      notifier.deleteError = null;
-      await remove();
-      expect(notifier.deleted, [r.member.machineId, r.member.machineId]);
-      // The key goes with it, in the one act: never alone from here.
-      expect(notifier.removed, isEmpty);
-      expect(find.byType(DeviceDetailPage), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'a computer linked with another key: Remove asks for the key, takes it alone, and says so when it can’t',
-    (tester) async {
-      final notifier = DevicesApp();
-      addTearDown(notifier.dispose);
-      final was = computer();
-      final r = DeviceLogRow(
-        was.member,
-        fingerprint: was.fingerprint,
-        self: false,
-        waits: true,
-        otherKey: true,
-      );
-      notifier.rows = [r];
-      await pump(tester, notifier, r);
-      Future<void> remove() async {
-        await tester.tap(find.byKey(const Key('device-detail-remove')));
-        await tester.pumpAndSettle();
-        expect(find.text('Remove this key?'), findsOneWidget);
+        notifier.removeError = 'UNCONFIRMED';
+        await remove();
         expect(
-          find.text(
-            'Only this key goes. If mbp still uses it, mbp is signed out.',
-          ),
+          find.text('Asked to remove this key. Not confirmed yet.'),
           findsOneWidget,
         );
-        await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
-        await tester.pumpAndSettle();
-      }
-
-      notifier.removeError = 'UNAVAILABLE';
-      await remove();
-      expect(find.text('Couldn’t remove this key. Try again.'), findsOneWidget);
-      notifier.removeError = 'UNCONFIRMED';
-      await remove();
-      expect(
-        find.text('Asked to remove this key. Not confirmed yet.'),
-        findsOneWidget,
-      );
-      notifier.removeError = null;
-      await remove();
-      expect(notifier.removed, [r.member.pub, r.member.pub, r.member.pub]);
-      expect(notifier.deleted, isEmpty);
-      expect(find.byType(DeviceDetailPage), findsNothing);
-    },
-  );
+        notifier.removeError = null;
+        await remove();
+        expect(notifier.removed, [r.member.pub, r.member.pub, r.member.pub]);
+        expect(notifier.deleted, isEmpty);
+        expect(find.byType(DeviceDetailPage), findsNothing);
+      },
+    );
+  }
 
   testWidgets('confirming Remove removes that device and closes', (
     tester,

@@ -130,7 +130,7 @@ class DevicesApp extends AppNotifier {
   String? deleteError;
 
   @override
-  Future<String?> deleteMachine(String machineId, {String? key}) async {
+  Future<String?> deleteMachine(String machineId) async {
     deleted.add(machineId);
     if (deleteError == null) {
       rows = [
