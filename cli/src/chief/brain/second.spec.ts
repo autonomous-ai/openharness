@@ -16,15 +16,15 @@ describe('what was found', () => {
     expect(readSecond(wrote('adds', 'Nhà cung cấp còn kiểm tra đến thứ Năm.'), { ...from, tongue: 'vi' })).toEqual({ say: 'Thêm một điều: Nhà cung cấp còn kiểm tra đến thứ Năm.' })
   })
   it('is nothing most of the time, and never what cannot be said', () => {
-    expect(readSecond(wrote('nothing'), from)).toEqual({ not: 'nothing' })
-    for (const text of ['no idea', '{"verdict": 3}', '']) expect(readSecond(text, from)).toEqual({ not: 'unreadable' })
-    for (const say of ['', 'Shall I ask them?', "I've told Shop to wait.", 'It costs 900 a month.', 'Nhà cung cấp còn kiểm tra đến thứ Năm.', 'word '.repeat(80)]) expect(readSecond(wrote('adds', say), from), say).toEqual({ not: 'unsayable' })
-    expect(readSecond(wrote('adds', 'Shop has stopped, as its key is missing.'), from)).toEqual({ not: 'said already' })
+    expect(readSecond(wrote('nothing'), from)).toMatchObject({ not: 'nothing' })
+    for (const text of ['no idea', '{"verdict": 3}', '']) expect(readSecond(text, from)).toMatchObject({ not: 'unreadable' })
+    for (const say of ['', 'Shall I ask them?', "I've told Shop to wait.", 'It costs 900 a month.', 'Nhà cung cấp còn kiểm tra đến thứ Năm.', 'word '.repeat(80)]) expect(readSecond(wrote('adds', say), from), say).toMatchObject({ not: 'unsayable', why: expect.any(String) })
+    expect(readSecond(wrote('adds', 'Shop has stopped, as its key is missing.'), from)).toMatchObject({ not: 'said already' })
   })
 })
 
 describe('what it reads', () => {
-  const answered = (more: Partial<Answered> = {}): Answered => ({ heard: 'why is the shop stuck', answer: 'Its key is missing.', clip: 1, listen: false, tongue: 'en', view: false, ...more })
+  const answered = (more: Partial<Answered> = {}): Answered => ({ heard: 'why is the shop stuck', answer: 'Its key is missing.', clip: 1, listen: false, tongue: 'en', view: false, step: '', ...more })
   const asked = async (reader: FakeReader, one: Answered): Promise<string> => {
     let text = ''
     const notes = await openNotes({ folder: folder(), log: () => {} })
@@ -65,7 +65,7 @@ it('gives up after its time, and says in the log why there was none', async () =
     let stop: AbortSignal | undefined
     let fail: (error: Error) => void = () => {}
     const second = openSecond({ reader, notes: await openNotes({ folder: folder(), log: () => {} }), say: async () => true, log: (line) => { logged.push(line) }, reason: ({ signal }) => { stop = signal; return new Promise((_, failed) => { fail = failed }) } })
-    const one: Answered = { heard: 'why', answer: 'x', clip: 1, listen: false, tongue: 'en', view: false }
+    const one: Answered = { heard: 'why', answer: 'x', clip: 1, listen: false, tongue: 'en', view: false, step: '' }
     second.after(one)
     while (!stop) await Promise.resolve()
     vi.advanceTimersByTime(SECOND_MS)

@@ -75,11 +75,11 @@ const ACTED = [
  * [text] without the sentences that say something was sent or done for them, and whether there were any. `acting`: they gave an
  * order or an answer in this turn. `sentBefore`: they ask, and something was sent of late, so "I told Site at ten" may be so.
  */
-export function withoutClaims(text: string, { acting = false, sentBefore = false }: { acting?: boolean; sentBefore?: boolean } = {}): { text: string; claimed: boolean } {
+export function withoutClaims(text: string, { acting = false, sentBefore = false }: { acting?: boolean; sentBefore?: boolean } = {}): { text: string; claimed: boolean; out: string[] } {
   const no = [...WILL, ...(sentBefore ? [] : DID), ...(acting ? ACTED : [])]
   const all = sentences(text)
-  const kept = all.filter((one) => one.endsWith('?') || !no.some((claimed) => claimed.test(one)))
-  return { text: kept.join(' '), claimed: kept.length < all.length }
+  const out = all.filter((one) => !one.endsWith('?') && no.some((claimed) => claimed.test(one)))
+  return { text: all.filter((one) => !out.includes(one)).join(' '), claimed: out.length > 0, out }
 }
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')

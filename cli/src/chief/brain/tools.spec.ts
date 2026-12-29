@@ -26,7 +26,7 @@ const use = async (session: 'think' | 'talk', name: string, args: unknown): Prom
   const { body } = await post(session, 'tools/call', { name, arguments: args })
   return { text: body.result.content[0].text, refused: body.result.isError === true }
 }
-const saying = (heard: string, more: Partial<Turn> = {}): Turn => turn = { heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), ...more }
+const saying = (heard: string, more: Partial<Turn> = {}): Turn => turn = { heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', ...more }
 const beta = { agent: 'Site', kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], facts: ['All 31 checks pass'], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 1, why: 'Euros are untested.' }
 
 beforeEach(async () => {

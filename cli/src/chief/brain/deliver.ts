@@ -3,12 +3,13 @@
  * nothing goes to an agent but what the person said in the turn of talk that is open, and what is told about it is what the
  * delivery answered. What an agent is sent is put together here from the choice and the person's own words.
  */
-import type { ChiefAgent, Decision, Devices, Reader } from '../types.js'
+import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { against, choiceOf, chooses, isBare, isRetry, isYesOrNo, optionOf, plain, saysWhat, shares, theirWords, within } from './heard.js'
 import { findAgent, handles, mentioned } from './names.js'
 import { whichSaid } from './speech.js'
+import { untraced } from './steps.js'
 
 export interface Sent {
   agent: string
@@ -35,6 +36,8 @@ export interface Turn {
   sent: Sent[]
   /** The same thing asked for twice in a turn is done once (a session that died and was asked again). */
   done: Map<string, Promise<Delivered>>
+  /** The step this turn is at: what is sent or kept in it came from that. */
+  step: string
   /** Something was done for them that is not a delivery: put off, a rule kept. */
   did?: boolean
   /** Told as a delivery is over, with the words of theirs it was for. */
@@ -66,14 +69,20 @@ export function answerText(d: Pick<Decision, 'spoken'>, first: string, heard: st
   return `${first}\n\nThat is my answer to "${d.spoken}"${plain(first) === plain(heard) ? '' : ` What I said aloud to Chief: "${heard}"`}`
 }
 
-export function openDelivery({ reader, decisions, devices }: { reader: Reader; decisions: Decisions; devices: Devices }): Delivery {
-  const send = async (turn: Turn, agent: string, text: string, name?: true): Promise<Sent> => {
+export function openDelivery({ reader, decisions, devices, trace = untraced }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace }): Delivery {
+  const send = async (turn: Turn, agent: string, text: string, { name, decision }: { name?: true; decision?: string } = {}): Promise<Sent> => {
+    const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
+    const step = trace({ kind: 'sent', title: `Sending to ${who}`, from: [turn.step], agent, ...(decision && { decision }), in: text })
     // Listen will read these words as the person's own; they are, but not typed.
     decisions.sending(agent, text)
     const machine = reader.agent(agent)?.machine
     const answer = await devices.send({ agentId: agent, text, ...(machine && { machine }) }).catch(() => ({ ok: false, reason: undefined, held: undefined }))
     const sent: Sent = { agent, ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(!answer.ok && answer.reason && { reason: answer.reason }), ...(name && { name }) }
     turn.sent.push(sent)
+    trace({
+      id: step, ms: Date.now() - since, title: sent.held ? `${who} is busy, and gets it when its turn ends` : sent.ok ? `${who} took it` : `${who} did not take it`,
+      code: [sent.ok && !sent.held ? 'the agent took it, so "sent" may be said and the light turns green' : sent.held ? 'it is held, so "sent" is not said yet' : `so "sent" is not said${sent.reason ? `: ${sent.reason}` : ''}`],
+    })
     return sent
   }
   /** Why nothing may be sent now, or the person's own words for it. */
@@ -140,7 +149,7 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
         try {
           const all = first === option && (isYesOrNo(heard) || within(heard, `${option} ${d.spoken}`))
           const text = (agent: string): string => (onScreen(agent) && all ? first : answerText(d, first, heard))
-          const sent = await Promise.all([d.agent, ...d.also?.map((side) => side.agent) ?? []].map((agent) => send(said.turn, agent, text(agent), asked ? undefined : true)))
+          const sent = await Promise.all([d.agent, ...d.also?.map((side) => side.agent) ?? []].map((agent) => send(said.turn, agent, text(agent), { decision: d.id, ...(!asked && { name: true as const }) })))
           const reason = input.reason ? theirWords(said.turn.heard, input.reason) : undefined
           decisions.called(d.id, { call: picked, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, ...one }) => one) })
           said.turn.onSent?.(words)
@@ -175,7 +184,7 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
       const faithful = message !== '' && message.length <= 2_000 && within(message, `${said.turn.heard} ${said.turn.before} ${asked?.spoken ?? ''} ${to.map((agent) => `${agent.name} ${nameOf(agent)}`).join(' ')}`)
       if (!faithful && !saysWhat(words)) return no(`message says what they did not, and "${words}" alone would tell the agent nothing. Nothing was sent. Say it back in their words, or ask what they want sent.`)
       const text = plain(faithful ? message : words) === heard ? said.turn.heard : `${faithful ? message : words}\n\nWhat I said aloud to Chief: "${said.turn.heard}"`
-      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, text, true)] }))))
+      const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, text, { name: true })] }))))
       said.turn.onSent?.(words)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }
     },

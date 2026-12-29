@@ -9,7 +9,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { errorKind } from '../../lib/log.js'
-import type { ChiefAgent, ChiefMessage, Log, Reader } from '../types.js'
+import type { ChiefAgent, ChiefMessage, Log, Reader, Trace } from '../types.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
@@ -17,6 +17,7 @@ import { theirWords } from './heard.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp, writeSection } from './page.js'
+import { untraced } from './steps.js'
 
 export interface ToolAccess { url: string; token: string }
 
@@ -66,7 +67,7 @@ function around(words: string, found: string): string {
   return `${at > 0 ? '…' : ''}${flat.slice(at, at + 320)}${flat.length > at + 320 ? '…' : ''}`
 }
 
-export async function openTools({ reader, decisions, notes, talk, log, now = Date.now }: {
+export async function openTools({ reader, decisions, notes, talk, log, now = Date.now, trace = untraced }: {
   reader: Reader
   decisions: Decisions
   notes: Notes
@@ -74,6 +75,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   talk?: { delivery: Delivery; turn: () => Turn | undefined }
   log: Log
   now?: () => number
+  trace?: Trace
 }): Promise<ToolServer> {
   const agentOf = (said: unknown): ChiefAgent => {
     const found = findAgent(reader.agents(), said)
@@ -282,6 +284,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const kept = words !== undefined && !(drop && /\b(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)\b/iu.test(words)) ? notes.addRule(words) : false
         if (!drop && !kept) throw new Refused('That rule is there already, or the rules are full: then one has to be dropped first.')
         turn.did = true
+        if (gone !== undefined) trace({ kind: 'rule', title: `Dropped the rule "${gone}"`, from: [turn.step], code: [kept ? 'their new words take its place' : 'they took it back'] })
+        if (kept) trace({ kind: 'rule', title: `Keeps the rule "${notes.rules().at(-1)}"`, from: [turn.step], code: ['in their own words, for every turn of Think and Talk from now on'] })
         return kept ? 'Kept. Say so in a few words.' : 'Dropped. Say so in a few words.'
       },
     },

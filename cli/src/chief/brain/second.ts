@@ -6,7 +6,7 @@
  * It is apart from the answer: it begins once that is said, works on its own, and ends at the person's next word or touch.
  */
 import { errorKind } from '../../lib/log.js'
-import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
+import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../types.js'
 import { alike } from './check.js'
 import { content, within, wrongTongue, type Tongue } from './heard.js'
 import { handles, mentioned } from './names.js'
@@ -15,6 +15,7 @@ import { freshPage, stamp } from './page.js'
 import { prompt } from './prompts.js'
 import { LookFailed, type Reasoning } from './reason.js'
 import { sayable, withoutClaims } from './speech.js'
+import { untraced } from './steps.js'
 
 /** From the quick answer on: later than this they are at something else. */
 export const SECOND_MS = 20_000
@@ -41,6 +42,8 @@ export interface Answered {
   asked?: Decision
   /** They asked what Chief would do. */
   view: boolean
+  /** The step it was given in. */
+  step: string
 }
 
 export interface Second {
@@ -53,16 +56,22 @@ export interface Second {
 
 const PREFIX = { adds: { en: 'One more thing:', vi: 'Thêm một điều:' }, changes: { en: 'I was wrong:', vi: 'Nói lại cho đúng:' } } as const
 
-/** What the model found, as it can be said, or why it is not said. */
-export function readSecond(written: string, { answer, tongue, source }: { answer: string; tongue: Tongue; source: string }): { say: string } | { not: 'nothing' | 'unreadable' | 'unsayable' | 'said already' } {
+/** What the model found, as it can be said, or why it is not said: [why] is for whoever watches. */
+export function readSecond(written: string, { answer, tongue, source }: { answer: string; tongue: Tongue; source: string }): { say: string } | { not: 'nothing' | 'unreadable' | 'unsayable' | 'said already'; why: string } {
+  const not = (what: 'nothing' | 'unreadable' | 'unsayable' | 'said already', why: string): { not: typeof what; why: string } => ({ not: what, why })
   let found: { verdict?: unknown; say?: unknown }
-  try { found = JSON.parse(written.slice(written.indexOf('{'), written.lastIndexOf('}') + 1)) as typeof found } catch { return { not: 'unreadable' } }
-  if (found?.verdict !== 'adds' && found?.verdict !== 'changes') return { not: found?.verdict === 'nothing' ? 'nothing' : 'unreadable' }
+  try { found = JSON.parse(written.slice(written.indexOf('{'), written.lastIndexOf('}') + 1)) as typeof found } catch { return not('unreadable', 'what it wrote is not in the form it was asked for') }
+  if (found?.verdict === 'nothing') return not('nothing', 'it found nothing that changes the answer')
+  if (found?.verdict !== 'adds' && found?.verdict !== 'changes') return not('unreadable', 'it did not say whether it adds or changes anything')
   const say = typeof found.say === 'string' ? sayable(found.say, SAY_LETTERS).replace(/^(?:one more thing|also|actually|correction|thêm một điều|à)[:,]?\s+/iu, '') : ''
   // One sentence of what was found: no question, no claim that something was done, no number that nobody wrote.
-  if (!say || say.endsWith('…') || say.includes('?') || withoutClaims(say, { acting: true }).claimed || wrongTongue(say, tongue)) return { not: 'unsayable' }
-  if (!(say.match(/\d+(?:[.,:]\d+)*/g) ?? []).every((n) => source.includes(n))) return { not: 'unsayable' }
-  if (found.verdict === 'adds' && (alike(say, answer) >= SAME || within(say, answer))) return { not: 'said already' }
+  if (!say || say.endsWith('…')) return not('unsayable', say ? 'held back: too long to say in one breath' : 'it gave no sentence to say')
+  if (say.includes('?')) return not('unsayable', 'held back: it asks instead of telling')
+  if (withoutClaims(say, { acting: true }).claimed) return not('unsayable', 'held back: it says that something was sent or done, and nothing was')
+  if (wrongTongue(say, tongue)) return not('unsayable', 'held back: it is in the other language')
+  const invented = (say.match(/\d+(?:[.,:]\d+)*/g) ?? []).find((n) => !source.includes(n))
+  if (invented) return not('unsayable', `held back: it says ${invented}, which is in no message`)
+  if (found.verdict === 'adds' && (alike(say, answer) >= SAME || within(say, answer))) return not('said already', 'held back: it is what they had just heard')
   return { say: `${PREFIX[found.verdict][tongue]} ${say}` }
 }
 
@@ -71,14 +80,15 @@ export type Reason = (options: { system: string; text: string; signal: AbortSign
 /** What it may think and write: half of its time, at the speed our server writes. */
 export const SECOND_TOKENS = { thinking: 1_500, maxTokens: 2_200 }
 
-export function openSecond({ reader, notes, reason, say, log, now = Date.now }: {
+export function openSecond({ reader, notes, reason, say, log, now = Date.now, trace = untraced }: {
   reader: Reader
   notes: Notes
   reason: Reason
-  /** Says it, if the Pro takes it. */
-  say: (text: string, listen: boolean) => Promise<boolean>
+  /** Says it, if the Pro takes it. [from]: the step it came of. */
+  say: (text: string, listen: boolean, from: string) => Promise<boolean>
   log: Log
   now?: () => number
+  trace?: Trace
 }): Second {
   let current: { stop: AbortController; clip: number; over: (whole: boolean) => void } | undefined
   /** The last clip that ended: a short one may before this has begun. */
@@ -135,14 +145,32 @@ export function openSecond({ reader, notes, reason, say, log, now = Date.now }: 
   const think = async (answered: Answered, stop: AbortController, whole: Promise<boolean>): Promise<void> => {
     const since = now()
     const text = await compose(answered)
-    const thought = await reason({ system: prompt('second'), text, signal: stop.signal })
-    const read = readSecond(thought.text, { ...answered, source: `${text} ${answered.heard}` })
+    const step = trace({ kind: 'talk', title: `Thinking on behind the answer: ${answered.heard}`, from: [answered.step], prompt: 'second', in: text, ...(answered.asked && { decision: answered.asked.id }) })
+    const over = (title: string, code: string, runs?: Array<{ thought?: string; out: string; ms: number; tokens?: number; failed?: string }>): void => { trace({ id: step, title, ms: now() - since, code: [code], ...(runs && { runs }) }) }
+    let written: Reasoning
+    try {
+      written = await reason({ system: prompt('second'), text, signal: stop.signal })
+    } catch (error) {
+      const failed = error instanceof LookFailed ? error.kind : errorKind(error)
+      over('No second thought', stop.signal.aborted ? 'they had gone on, or 20 seconds were over' : `the model gave none: ${failed}`, [{ out: '', ms: now() - since, failed }])
+      throw error
+    }
+    const { text: out, thought, ms, tokens } = written
+    const runs = [{ ...(thought && { thought }), out, ms, ...(tokens && { tokens }) }]
+    const read = readSecond(out, { ...answered, source: `${text} ${answered.heard}` })
     const took = now() - since
-    if ('not' in read) return log(`second: ${read.not}, in ${took} ms`)
+    if ('not' in read) {
+      over('Thought on, and says nothing more', read.why, runs)
+      return log(`second: ${read.not}, in ${took} ms`)
+    }
     // Never over the answer it follows, and not at all when they cut that off.
-    if (!await whole || stop.signal.aborted) return log(`second: found something in ${took} ms, and they had gone on`)
-    stop.signal.throwIfAborted()
-    log(await say(read.say, answered.listen) ? `second: said, in ${took} ms` : `second: found something in ${took} ms, and the Pro did not take it`)
+    const heard = await whole
+    if (!heard || stop.signal.aborted) {
+      over(`Thought on, too late: ${read.say}`, 'held back: they had gone on, or cut the answer off', runs)
+      return log(`second: found something in ${took} ms, and they had gone on`)
+    }
+    over(`Thought on: ${read.say}`, 'it changes or adds to the answer, and they are still there: said once', runs)
+    log(await say(read.say, answered.listen, step) ? `second: said, in ${took} ms` : `second: found something in ${took} ms, and the Pro did not take it`)
   }
 
   const drop = (): void => {

@@ -1,0 +1,199 @@
+/**
+ * What the model is told before what the person said: the page, their rules, what waits for them, what they decided and what
+ * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
+ * second: each 1,000 tokens are a tenth of a second the person waits.
+ */
+import { errorKind } from '../../lib/log.js'
+import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
+import type { Decisions } from './decisions.js'
+import type { Turn } from './deliver.js'
+import { asksDecided, asksPicture, asksStuck, asksView, type Tongue } from './heard.js'
+import { letters, mentioned, namesOf } from './names.js'
+import type { Notes } from './notes.js'
+import { freshPage, stamp } from './page.js'
+
+/** How many exchanges a new session is told. */
+export const EXCHANGES = 6
+/** What each part may take, in letters: about 5,000 tokens for all of them. What does not fit is counted, and found by the tools. */
+const ROOM = { page: 6_000, waiting: 4_000, agents: 6_000 }
+/** Beside the first ones, a decision that waits is told without its facts. */
+const FACTS_SHOWN = 2
+const LAST_WORDS = 140
+/** More agents than have room for a line. */
+const READ_AT_START = 60
+/** What they lately decided or ordered, and what came of it. */
+const DONE_SHOWN = 6
+export const LATELY_MS = 24 * 60 * 60_000
+/** A pause this long and they are talking again, not still. */
+const PAUSE_MS = 10 * 60_000
+const NEWS = 8
+
+/** [sent]: what the delivery to each agent answered. [view]: they had heard what Chief would do. */
+export interface Exchange { t: string; heard: string; said: string; table?: string; sent?: Array<{ agent: string; ok: boolean; held?: boolean }>; ms?: number; view?: true }
+/** The agents that took their words. */
+export const took = (one: Exchange): string[] => [...new Set(one.sent?.filter((to) => to.ok).map((to) => to.agent))]
+
+/** Where the talk stands. */
+export interface Talked {
+  /** What they were just asked. */
+  asked?: Decision
+  past: Exchange[]
+  /** Those the session has not been told of. */
+  unheard: Exchange[]
+  tongue: Tongue
+}
+
+export interface Brief {
+  /** What the model reads this turn, and whether its own view is in it. */
+  compose(turn: Turn, talked: Talked): { text: string; view: boolean }
+  /** The session is a new one, or did not get the last: all of it is told again. */
+  fresh(): void
+  close(): void
+}
+
+/** Parts of what the model is told, each by its name: only what is new since the last turn goes in. */
+class Told {
+  private readonly parts = new Map<string, Map<string, string>>()
+  clear(): void { this.parts.clear() }
+  /** `<name>` with the entries that are new or not as they were, or nothing. */
+  part(name: string, entries: Array<[key: string, text: string]>, none: string): string {
+    const before = this.parts.get(name)
+    const now = new Map(entries)
+    this.parts.set(name, now)
+    const changed = entries.filter(([key, text]) => before?.get(key) !== text).map(([, text]) => text)
+    const gone = before ? [...before.keys()].filter((key) => !now.has(key)) : []
+    if (before && !changed.length && !gone.length) return ''
+    const lines = now.size ? [...changed, ...(gone.length ? [`Gone: ${gone.join(', ')}.`] : [])] : [none]
+    return `<${name}>\n${lines.join('\n')}\n</${name}>\n\n`
+  }
+}
+
+/** As many entries as there is room for, in their order, and how many are left. The first is always there. */
+function within(room: number, entries: Array<[string, string]>, more: (left: number) => string): Array<[string, string]> {
+  let left = room
+  const fits = entries.findIndex(([, text], index) => (left -= text.length + 1) < 0 && index > 0)
+  return fits < 0 ? entries : [...entries.slice(0, fits), ['the rest', more(entries.length - fits)]]
+}
+
+export const oneLine = (text: string, most: number): string => {
+  const flat = text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/\s+/g, ' ').trim()
+  return flat.length > most ? `${flat.slice(0, most).replace(/\s+\S*$/, '')}…` : flat
+}
+
+export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
+  const told = new Told()
+  /** The newest thing each agent said, in a line, and when. */
+  const lastWords = new Map<string, { text: string; at: string }>()
+  const keepWords = (agent: string, messages: Array<{ from: string; text: string; at: string }>): void => {
+    const last = messages.findLast((message) => message.from === 'agent' && message.text.trim())
+    // What was written before Chief ran comes in behind what is new.
+    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: oneLine(last.text, LAST_WORDS), at: last.at })
+  }
+  const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
+  const unfollow = reader.follow(({ agent, messages }) => keepWords(agent.id, messages))
+  void (async () => {
+    for (const agent of listed().slice(0, READ_AT_START)) if (!lastWords.has(agent.id)) keepWords(agent.id, await reader.read(agent.id, { limit: 8 }))
+  })().catch((error) => log(`talk: the agents' last words were not all read: ${errorKind(error)}`))
+
+  /** When they last talked, before this conversation. */
+  const lastTalked = (past: Exchange[]): number => {
+    let from = now()
+    for (const one of past.toReversed()) {
+      const at = Date.parse(one.t)
+      if (from - at > PAUSE_MS) return at
+      from = at
+    }
+    return now() - LATELY_MS
+  }
+
+  return {
+    compose(turn, { asked, past, unheard, tongue }) {
+      const at = now()
+      const all = reader.agents()
+      const names = namesOf(all)
+      const nameOf = (id: string): string => names.get(id)?.say ?? 'an agent that is gone'
+      const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
+      const who = (d: Decision): string => sides(d).map(nameOf).join(' and ')
+      const agents = listed()
+      const waiting = decisions.open()
+
+      const waits = (d: Decision): string => [
+        `${d.id} · ${who(d)}: ${d.question} Options: ${d.options.map((option) => `"${option}"`).join(' or ')}.`,
+        d.facts.length ? `Facts: ${d.facts.slice(0, FACTS_SHOWN).join('; ')}.` : '',
+        d.sent ? `They answered "${oneLine(d.words ?? '', 80)}", and it did not reach the agent.` : '',
+        `To put it to them, say: "${d.spoken}"`,
+      ].filter(Boolean).join(' ')
+
+      /** An agent that was told something has done nothing until it says so. */
+      const since = (ids: string[], from: string): string => ids.map((id) => {
+        const words = lastWords.get(id)
+        return words && words.at > from ? `Since then ${nameOf(id)} said: "${words.text}"` : `${nameOf(id)} has it and has said nothing since.`
+      }).join(' ')
+      const became = (d: Decision): string => {
+        if (d.how === 'later') return `Put off until ${stamp(d.until ?? at)}.`
+        const call = `they ${d.how === 'said' ? 'told you' : 'typed'} ${typeof d.call === 'number' ? `"${d.options[d.call]}"` : `"${oneLine(d.words ?? '', 120)}"`} at ${stamp(d.called!)}.`
+        return `${call} ${d.outcome ? `What came of it: ${oneLine(d.outcome, 160)}` : d.sent?.some((one) => one.held) ? 'It gets this when its turn ends.' : since(sides(d), d.called!)}`
+      }
+      const lately = (t: string): boolean => at - Date.parse(t) < LATELY_MS
+      const done: Array<[at: string, key: string, text: string]> = [
+        ...decisions.all().filter((d) => d.called !== undefined && d.how !== undefined && d.how !== 'moved_on' && lately(d.called)).map((d): [string, string, string] => [d.called!, d.id, `${d.id} · ${who(d)}: ${d.question} ${became(d)}`]),
+        ...past.filter((one) => took(one).length && !one.table && lately(one.t))
+          .map((one): [string, string, string] => [one.t, `the order of ${stamp(one.t)}`, `${stamp(one.t)} · they told ${took(one).map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(took(one), one.t)}`]),
+      ].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-DONE_SHOWN)
+
+      const agentLine = (agent: ChiefAgent): string => {
+        const words = lastWords.get(agent.id)
+        const { say, full } = names.get(agent.id)!
+        return [
+          `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, `${agent.engine} on ${agent.machineName}`, `${agent.state} since ${stamp(agent.at)}`,
+          ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
+          ...(agent.state === 'asking' && agent.question ? [`asks: "${oneLine(agent.question.text, 200)}"`] : words ? [`said: "${words.text}"`] : []),
+        ].join(' · ')
+      }
+      const brought = new Set(waiting.flatMap(sides))
+      const unbrought = (state: ChiefAgent['state']): ChiefAgent[] => agents.filter((agent) => agent.state === state && !brought.has(agent.id)).slice(0, NEWS)
+      const stuck: Array<[string, string]> = [
+        ...(waiting.length ? [['those that wait for them', `Wait for the person: ${waiting.slice(0, NEWS).map((d) => `${who(d)} (${d.id})`).join(', ')}.`] as [string, string]] : []),
+        ...unbrought('asking').map((agent): [string, string] => [`${nameOf(agent.id)}'s question`, `${nameOf(agent.id)} waits with a question on its screen: "${oneLine(agent.question?.text ?? '', 160)}"`]),
+        ...unbrought('failed').map((agent): [string, string] => [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}: "${lastWords.get(agent.id)?.text ?? 'it did not say why'}"`]),
+      ]
+
+      let text = `It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.\n\n`
+      const projects = freshPage(notes.page(), at).split(/^(?=## )/m).filter((part) => part.trim())
+      text += told.part('page', within(ROOM.page, projects.map((part) => [/^## (.*)/.exec(part)?.[1] ?? '', part.trim()]), (n) => `And ${n} projects that moved longer ago.`), 'Nothing yet.')
+      text += told.part('rules', notes.rules().map((rule, index) => [`rule ${index + 1}`, `${index + 1}. ${rule}`]), 'None yet.')
+      text += told.part('waiting', within(ROOM.waiting, waiting.map((d) => [d.id, waits(d)]), (n) => `And ${n} more after these.`), 'Nothing waits for them.')
+      text += told.part('done', done.map(([, key, words]) => [key, words]), 'Nothing yet.')
+      text += told.part('stuck', stuck, 'No agent is stuck.')
+      text += told.part('agents', [
+        ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
+        ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
+      ], 'No agent is running.')
+      if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
+
+      // What this turn needs stands right before what they said, where a small model heeds it.
+      if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      // Its own pick is in nothing the model reads until they ask for it.
+      const viewed = asksView(turn.heard) ? (asked ? [asked] : waiting.slice(0, 3)) : []
+      if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}": ${d.why}`).join(' ')}\n`
+      if (asksPicture(turn.heard)) {
+        const from = lastTalked(past)
+        const order: Partial<Record<ChiefAgent['state'], [rank: number, did: string]>> = { failed: [0, 'failed'], asking: [1, 'asks'], idle: [2, 'finished'] }
+        const news = agents.filter((agent) => Date.parse(agent.at) > from && order[agent.state]).sort((a, b) => order[a.state]![0] - order[b.state]![0]).slice(0, NEWS)
+        text += 'They ask for the whole picture, not about one agent. They are told by someone else how many decisions wait, so do not count them. '
+          + `In one sentence, say the one thing that matters most of what is new since you last talked, ${stamp(from)}:\n`
+          + `${news.map((agent) => `- ${nameOf(agent.id)} ${order[agent.state]![1]} at ${stamp(agent.at)}: "${lastWords.get(agent.id)?.text ?? ''}"`).join('\n') || '- No agent has finished or failed since.'}\n`
+      } else if (asksDecided(turn.heard)) {
+        text += `They ask what they decided or ordered themselves: it is in <done>. The last: ${done.at(-1)?.[2] ?? 'nothing in the last day'}\n`
+      } else if (asksStuck(turn.heard)) {
+        text += 'They ask which agents cannot go on: only those in <stuck>, each by name, and on what. Work that is slow, or a test or a pull request that fails, is not an agent that is stuck.\n'
+      }
+      // A transcriber knows no names: "chip cable" is what it made of "chief cable".
+      const wrong = mentioned(all, turn.heard).filter(({ agent, heard }) => ![names.get(agent.id)!.full, names.get(agent.id)!.say].some((name) => letters(name).includes(letters(heard))))
+      if (wrong.length) text += `${wrong.map((one) => `"${one.heard}" is how ${nameOf(one.agent.id)} was heard.`).join(' ')}\n`
+      return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`, view: viewed.length > 0 }
+    },
+    fresh() { told.clear() },
+    close: unfollow,
+  }
+}

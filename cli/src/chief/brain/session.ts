@@ -18,7 +18,7 @@ import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
 import { spawnTied } from '../../lib/tied.js'
 import { windowsProgram, type Program } from '../../lib/windows/program.js'
 import { KEY_HELPER_TTL_MS } from '../model.js'
-import type { Log, ModelAccess } from '../types.js'
+import type { Log, ModelAccess, Step, Trace } from '../types.js'
 import type { ToolAccess } from './tools.js'
 
 export interface SessionOptions {
@@ -38,6 +38,7 @@ export interface SessionOptions {
   holds?: number
   /** How many tokens it may think before it answers; it does not when left out. */
   thinks?: number
+  trace?: Trace
 }
 
 export interface AskOptions {
@@ -49,10 +50,14 @@ export interface AskOptions {
   onText?: (soFar: string) => void
 }
 
+/** A turn as the person may watch it (Step): all the model thought, called and wrote, not its last words alone. */
+export type Run = NonNullable<Step['runs']>[number]
+
 export interface Reply {
   text: string
   /** What the conversation now holds. */
   tokens: number
+  run?: Run
 }
 
 /**
@@ -62,8 +67,8 @@ export interface Reply {
 export type SessionFailure = 'cancelled' | 'timeout' | 'model' | 'crashed' | 'missing' | 'closed'
 
 export class SessionFailed extends Error {
-  /** [given]: the conversation holds the question, though it has no answer. */
-  constructor(readonly kind: SessionFailure, readonly given = false) { super(`the session gave no reply: ${kind}`) }
+  /** [given]: the conversation holds the question, though it has no answer. [run]: what there was of one. */
+  constructor(readonly kind: SessionFailure, readonly given = false, readonly run?: Run) { super(`the session gave no reply: ${kind}`) }
 }
 
 export interface Session {
@@ -167,7 +172,11 @@ interface Turn {
   since: number
   first?: number
   said: string
-  tools: number
+  thought: string[]
+  wrote: string[]
+  tools: NonNullable<Run['tools']>
+  /** Tools called and not answered yet, by the call's id. */
+  calls: Map<string, { name: string; in: string; at: number }>
 }
 
 interface Claude { child: ChildProcess; tokens: number; letters: number }
@@ -219,7 +228,8 @@ export function openSession(options: SessionOptions): Session {
       log(`${name}: Claude Code ended by itself (${why}), ${deaths.length} in 5 minutes${deaths.length >= DEATHS ? ': not started again for now' : ''}`)
       const lost = turn
       turn = null
-      start()
+      const again = start()
+      options.trace?.({ kind: 'fault', title: `${name === 'talk' ? 'Talk' : 'Think'}: Claude Code ended by itself`, code: [`it ended with ${why}`, again ? 'started again, and told everything anew' : 'not started again for a few minutes: it ends each time'] })
       onFresh?.()
       lost?.settle('crashed')
       next()
@@ -254,8 +264,6 @@ export function openSession(options: SessionOptions): Session {
         if (turn) turn.said = ''
       } else if (event?.type === 'message_delta') {
         from.tokens += event.usage?.output_tokens ?? 0
-      } else if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
-        if (turn) turn.tools++
       } else if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta' && turn && !turn.settled) {
         turn.first ??= Date.now()
         turn.said += event.delta.text
@@ -263,10 +271,28 @@ export function openSession(options: SessionOptions): Session {
       }
     } else if (message.type === 'assistant' || message.type === 'user') {
       from.letters += JSON.stringify(message.message?.content ?? '').length
+      if (turn && Array.isArray(message.message?.content)) for (const block of message.message.content) keepBlock(turn, block)
     } else if (message.type === 'result') {
       over(from, message)
     }
   }
+
+  /** A whole block of a turn, for its Run. */
+  const keepBlock = (of: Turn, block: any): void => {
+    if (block?.type === 'thinking' && block.thinking) of.thought.push(block.thinking)
+    else if (block?.type === 'text' && block.text) of.wrote.push(block.text)
+    else if (block?.type === 'tool_use') of.calls.set(block.id, { name: String(block.name).replace(/^mcp__chief__/, ''), in: JSON.stringify(block.input ?? {}), at: Date.now() })
+    else if (block?.type === 'tool_result') {
+      const call = of.calls.get(block.tool_use_id)
+      if (!call) return
+      of.calls.delete(block.tool_use_id)
+      const out = typeof block.content === 'string' ? block.content : (block.content ?? []).map((part: any) => part?.text ?? '').join('\n')
+      of.tools.push({ name: call.name, in: call.in, out, ms: Date.now() - call.at })
+    }
+  }
+  const runOf = (of: Turn, more: Partial<Run> = {}): Run => ({
+    ...(of.thought.length && { thought: of.thought.join('\n') }), tools: of.tools, out: of.wrote.join('\n') || of.said, ms: of.since ? Date.now() - of.since : 0, ...more,
+  })
 
   /** Claude Code said the turn is over, answered or not. */
   const over = (from: Claude, result: any): void => {
@@ -281,8 +307,8 @@ export function openSession(options: SessionOptions): Session {
       const failed = result.is_error === true || typeof result.result !== 'string'
       failures = failed ? failures + 1 : 0
       log(failed ? `${name}: the model failed after ${took} ms (${String(result.terminal_reason ?? result.subtype).slice(0, 40)})`
-        : `${name}: answered in ${took} ms, first word ${done.first ? done.first - done.since : took} ms, ${done.tools} tools, ${tokens} tokens held`)
-      done.settle(failed ? 'model' : { text: result.result, tokens })
+        : `${name}: answered in ${took} ms, first word ${done.first ? done.first - done.since : took} ms, ${done.tools.length} tools, ${tokens} tokens held`)
+      done.settle(failed ? 'model' : { text: result.result, tokens, run: runOf(done, { tokens }) })
     }
     if (tokens > holds || failures >= FAILURES || result.terminal_reason === 'prompt_too_long') {
       failures = 0
@@ -327,13 +353,13 @@ export function openSession(options: SessionOptions): Session {
     ask(text, { timeoutMs = ASK_MS, signal, onText } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {
-          text, onText, settled: false, since: 0, said: '', tools: 0,
+          text, onText, settled: false, since: 0, said: '', thought: [], wrote: [], tools: [], calls: new Map(),
           settle(outcome) {
             if (asked.settled) return
             asked.settled = true
             clearTimeout(timer)
             signal?.removeEventListener('abort', cancel)
-            if (typeof outcome === 'string') reject(new SessionFailed(outcome, asked.since > 0))
+            if (typeof outcome === 'string') reject(new SessionFailed(outcome, asked.since > 0, asked.since > 0 ? runOf(asked, { failed: outcome }) : undefined))
             else resolve(outcome)
           },
         }

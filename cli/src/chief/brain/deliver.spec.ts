@@ -7,7 +7,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery
 let site: ChiefAgent, docs: ChiefAgent, beta: Decision
 
-const turn = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), ...more })
+const turn = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', ...more })
 const open = (agent: ChiefAgent, question: string, options = ['Yes', 'Keep it closed'], also?: Decision['also']): Decision => {
   const { n } = reader.write(agent, 'agent', question)
   return decisions.add({ kind: 'ship', agent: agent.id, message: n, also, question, options, facts: [], spoken: question, pick: 1, why: 'Untested.' })

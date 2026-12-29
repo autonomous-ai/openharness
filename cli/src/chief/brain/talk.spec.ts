@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { ChiefAgent, ChiefClip, Decision } from '../types.js'
+import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
@@ -21,14 +21,24 @@ const session: Session = {
     asked.push(text)
     const { signal } = options
     const cut = new Promise<never>((_, reject) => { signal?.addEventListener('abort', () => reject(new SessionFailed('cancelled', true)), { once: true }) })
-    return { text: await Promise.race([Promise.resolve(mind(text, options)), cut]), tokens: 1 }
+    cut.catch(() => { /* heard below, unless the mind failed first */ })
+    const out = await Promise.race([Promise.resolve(mind(text, options)), cut])
+    return { text: out, tokens: 1, run: { out, tools: [], ms: 1, tokens: 1 } }
   },
   close: async () => {},
 }
 /** The second thought: what the call with room to think is given, and what comes of it. */
 let thoughts: Array<{ system: string; text: string; signal: AbortSignal; found: (written: string) => void; failed: (error: Error) => void }>
+/** What whoever watches is shown, each step as it stands at the end. */
+let steps: Map<string, Step>
+const trace: Trace = (step) => {
+  const id = step.id ?? `s${steps.size + 1}`
+  steps.set(id, { ...steps.get(id), ...step, id } as Step)
+  return id
+}
+const story = (): string[] => [...steps.values()].map((step) => `${step.id} ${step.kind}${step.from?.length ? ` from ${step.from.join(' ')}` : ''}: ${step.title}`)
 const start = (): Talk => talk = openTalk({
-  folder: dir, reader, decisions, notes, delivery, devices, session, log: () => {},
+  folder: dir, reader, decisions, notes, delivery, devices, session, log: () => {}, trace,
   reason: (given) => new Promise((found, failed) => { thoughts.push({ ...given, found: (text) => found({ text, ms: 1 }), failed }) }),
 })
 const hear = (text: string): string => {
@@ -58,7 +68,8 @@ beforeEach(async () => {
   docs = reader.add('Docs')
   decisions = await openDecisions({ folder: dir, reader, model: 'm', log: () => {} })
   notes = await openNotes({ folder: dir, log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  steps = new Map()
+  delivery = openDelivery({ reader, decisions, devices, trace })
   asked = []
   thoughts = []
   mind = () => { throw new Error('no model was needed') }
@@ -549,6 +560,56 @@ describe('a second thought behind the answer', () => {
     await settle()
     expect(await say('yes')).toMatchObject({ text: 'Sent.' })
     expect(decisions.get(beta.id)!.how).toBe('said')
+  })
+})
+
+describe('for whoever watches', () => {
+  const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
+
+  it('a decision can be followed from the tap to the agent that took it', async () => {
+    open(site, 'Open the beta to everyone tonight?')
+    const told = await tap()
+    talk.line({ said: { id: told.id, ok: true } })
+    await say('yes')
+    await settle()
+    expect(story()).toEqual([
+      's1 touch: Tapped the light', 's2 said from s1: Said: The work is ready. Open the beta to everyone tonight?', 's3 heard from s2: They said: yes',
+      's4 sent from s3: Site took it', 's5 said from s3: Said: Sent.',
+    ])
+    expect(steps.get('s2')!.code).toEqual(['its own words, written when it was opened', 'the microphone opens after it', 'they heard it to its end'])
+    expect(steps.get('s3')!.code).toEqual(['that is the option "Yes" of what they were just asked', 'sent at once', 'no model was asked'])
+    expect(steps.get('s4')).toMatchObject({ decision: 'd1', agent: site.id, in: devices.sends[0].text })
+  })
+
+  it('an answer of the model is shown whole, with what code did to it', async () => {
+    reader.write(site, 'agent', 'The sign-in page is done.')
+    const said = ["I've told Site to go on. ", 'Which one, Site or Docs?']
+    mind = () => said.shift()!
+    await say('tell them to go on')
+    await settle()
+    const step = [...steps.values()].find((one) => one.kind === 'talk')!
+    expect(step).toMatchObject({ title: 'Answered: Which one, Site or Docs?', prompt: 'talk', in: asked[0], from: ['s1'] })
+    expect(step.runs!.map((run) => run.out)).toEqual(["I've told Site to go on. ", 'Which one, Site or Docs?'])
+    expect(step.code).toEqual(['they gave an answer or an order: only a tool can carry it out', 'took out "I\'ve told Site to go on.": nothing was sent or done', 'it called no tool, so nothing was done, and it is asked once more'])
+  })
+
+  it('what was held back, cut off or went wrong is shown too', async () => {
+    mind = () => { throw new SessionFailed('timeout', true) }
+    await say('why is it slow')
+    mind = () => 'It waits for a key.'
+    const quick = await say('why is it slow')
+    while (!thoughts.length) await settle()
+    talk.line({ said: { id: quick.id, ok: false } })
+    thoughts[0].found('{"verdict":"adds","say":"The key comes on Thursday."}')
+    await settle()
+    hear('uh')
+    talk.line({ touch: 'stop' })
+    talk.line({ pro: true, quiet: true })
+    const titles = story().join('\n')
+    expect(titles).toMatch(/fault from s2: The model did not answer in time/)
+    expect(titles).toMatch(/talk from s\d+: Thought on, too late: One more thing: The key comes on Thursday\./)
+    expect(titles).toMatch(/heard.*They said: uh\n.*touch.*Touched to stop\n.*touch: A Pro is there/)
+    expect([...steps.values()].find((one) => one.title === 'Said: It waits for a key.')!.code).toEqual(['it did not come to its end: they cut it off, or the voice failed'])
   })
 })
 

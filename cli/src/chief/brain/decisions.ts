@@ -28,8 +28,8 @@ export interface Decisions {
   sending(agent: string, text: string): void
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on it. */
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
-  /** It no longer waits. `call`: which option it was, when that is known; also for one closed as typed before it was. */
-  close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until'>): Decision | undefined
+  /** It no longer waits. [why], for whoever watches. `call`: which option it was, when that is known; also for one closed as typed before it was. */
+  close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until'>, why?: string): Decision | undefined
   /** One more agent waits on the same answer: the same decision, with new words that say so, and nothing is announced again.
    *  Undefined when it is not open, they are answering it now, or it has that agent already. */
   join(id: string, side: { agent: string; message: number }, spoken: string): Decision | undefined
@@ -80,7 +80,15 @@ const clean = (d: Decision): Decision => ({
 })
 
 /** `model` is written on each pick (`by`); `now` is the replay's, which runs at the time of its events. */
-export async function openDecisions({ folder, reader, model, log, now = Date.now }: { folder: string; reader: Reader; model: string; log: Log; now?: () => number }): Promise<Decisions> {
+export async function openDecisions({ folder, reader, model, log, now = Date.now, changed }: {
+  folder: string
+  reader: Reader
+  model: string
+  log: Log
+  now?: () => number
+  /** Told of each line as it is written: how the decision was before, and why, when it was the store's own doing. */
+  changed?: (now: Decision, before: Decision | undefined, why?: string) => void
+}): Promise<Decisions> {
   const file = join(folder, 'decisions.jsonl')
   const read = readState(file, 'trust', (text) => ({ ...lines(text), cut: text !== '' && !text.endsWith('\n') }))
   if (read.state === 'unreadable') throw new Error('decisions.jsonl cannot be read')
@@ -99,10 +107,12 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
   let stopped = false
   let back: NodeJS.Timeout | undefined
 
-  const save = (d: Decision): Decision => {
+  const save = (d: Decision, why?: string): Decision => {
     const kept = clean(d)
+    const before = decisions.get(kept.id)
     appendFileSync(file, `${JSON.stringify(kept)}\n`, { mode: 0o600 })
     decisions.set(kept.id, kept)
+    changed?.(kept, before, why)
     return kept
   }
 
@@ -147,19 +157,19 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
     tell()
   }
 
-  const close: Decisions['close'] = (id, how, settled = {}) => {
+  const close: Decisions['close'] = (id, how, settled = {}, why) => {
     const d = decisions.get(id)
     if (!d) return undefined
     if (!isOpen(d)) return d.how === 'typed' && d.call === undefined && settled.call !== undefined ? save({ ...d, call: settled.call }) : undefined
     const { until: _, ...rest } = d
     const until = how === 'later' ? { until: settled.until ?? new Date(now() + LATER_MS).toISOString() } : {}
-    const closed = save({ ...rest, ...settled, how, called: new Date(now()).toISOString(), ...until })
+    const closed = save({ ...rest, ...settled, how, called: new Date(now()).toISOString(), ...until }, why)
     if (how === 'later') bringBack()
     tell()
     return closed
   }
 
-  const add: Decisions['add'] = (decision) => {
+  const add = (decision: NewDecision, why?: string): Decision => {
     const agent = reader.agent(decision.agent)
     const d = save({
       id: `d${++last}`, t: new Date(now()).toISOString(), kind: decision.kind, agent: decision.agent, machine: agent?.machine ?? '',
@@ -167,7 +177,7 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
       ...(agent?.state === 'asking' && agent.question && { screen: agent.question.id }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
       pick: decision.pick, why: decision.why, by: model,
-    })
+    }, why)
     tell()
     return d
   }
@@ -186,7 +196,7 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
     const now_ = standing(agent, d.message, d.screen)
     if (now_ === 'waits' || now_ === 'away') {
       const since = Date.parse(agent?.at ?? d.t)
-      if (now_ === 'away' && now() - since > AWAY_MS) return void close(id, 'moved_on')
+      if (now_ === 'away' && now() - since > AWAY_MS) return void close(id, 'moved_on', {}, 'its agent has not run for a day')
       if (still && still.length < d.also!.length) {
         const { also: _, ...rest } = d
         save(still.length ? { ...rest, also: still } : rest)
@@ -200,11 +210,14 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
     if (words !== undefined && !sentByUs(d.agent, words)) {
       const call = optionOf(d.options, words)
       close(id, 'typed', { words, ...(call !== undefined && { call }) })
-    } else close(id, 'moved_on')
+    } else {
+      close(id, 'moved_on', {}, agent?.state === 'gone' ? 'its agent is gone' : words !== undefined ? 'they gave the agent another order through Chief, and it went on with that'
+        : now_ === 'left' ? 'its question went from the screen, with no answer that anyone wrote' : 'another agent answered it')
+    }
     // One agent has its answer; the others that asked the same still wait for theirs.
     if (still?.length) {
       const { agent: next, message } = still[0]
-      add({ kind: d.kind, agent: next, message, also: still.slice(1), question: d.question, options: d.options, facts: d.facts, spoken: d.spoken, pick: d.pick, why: d.why })
+      add({ kind: d.kind, agent: next, message, also: still.slice(1), question: d.question, options: d.options, facts: d.facts, spoken: d.spoken, pick: d.pick, why: d.why }, 'the other agent that asked the same has its answer; this one still waits')
     }
   }
 
@@ -225,7 +238,7 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
     open,
     all: () => [...decisions.values()],
     get: (id) => decisions.get(id),
-    add,
+    add: (decision) => add(decision),
     answering(id) {
       answering.add(id)
       return () => {

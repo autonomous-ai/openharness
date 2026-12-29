@@ -11,13 +11,13 @@ describe('what an agent took is said by code alone', () => {
   const clean = { text: 'The site is live.', claimed: true }
 
   it.each([...always, ...unlessSent])('takes out "%s"', (claim) => {
-    expect(withoutClaims(`${claim} The site is live.`)).toEqual(clean)
+    expect(withoutClaims(`${claim} The site is live.`)).toMatchObject(clean)
   })
   it.each([...always, ...unlessSent, ...acting])('takes out "%s" after an order or an answer', (claim) => {
-    expect(withoutClaims(`${claim} The site is live.`, { acting: true })).toEqual(clean)
+    expect(withoutClaims(`${claim} The site is live.`, { acting: true })).toMatchObject(clean)
   })
   it('leaves what was sent before when that is what they ask, and never what is to come', () => {
-    expect(withoutClaims('I told Site at ten. It has said nothing since.', { sentBefore: true })).toEqual({ text: 'I told Site at ten. It has said nothing since.', claimed: false })
+    expect(withoutClaims('I told Site at ten. It has said nothing since.', { sentBefore: true })).toMatchObject({ text: 'I told Site at ten. It has said nothing since.', claimed: false })
     for (const claim of always) expect(withoutClaims(claim, { sentBefore: true }).text, claim).toBe('')
   })
 
@@ -26,7 +26,7 @@ describe('what an agent took is said by code alone', () => {
     'Nobody has said yet.', 'Two things need you.', 'Site is done with the sign-in.', 'The deploy is not done yet.', 'Do you want it sent to Site?', 'Opening it tonight is a risk: euros are untested.', 'I would keep it closed.',
     'Bản beta xong rồi, đang chờ quyết định.', 'Xong rồi, bản beta đã lên.', 'Site báo là test đã qua.', 'Chưa ai nói gì.', 'Đang sửa trang giá.', 'Got it, nothing on Fridays.', 'Site has your logo on the new page.', 'I have two things for you.',
   ])('leaves "%s"', (fact) => {
-    expect(withoutClaims(fact)).toEqual({ text: fact, claimed: false })
+    expect(withoutClaims(fact)).toMatchObject({ text: fact, claimed: false })
   })
 
   it('says sent of what an agent took, and of nothing else', () => {

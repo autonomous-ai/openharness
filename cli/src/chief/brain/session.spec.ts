@@ -39,6 +39,17 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(fresh).toBe(0)
   })
 
+  it('gives the whole of a turn to whoever watches: its thoughts, its tools, and all it wrote', async () => {
+    open()
+    const { text, run } = await session.ask('use Thursday')
+    expect(text).toBe('It is Thursday.')
+    expect(run).toEqual({ thought: 'I should look it up.', tools: [{ name: 'search', in: '{"words":"Thursday"}', out: 'found Thursday', ms: expect.any(Number) }], out: 'Looking.\nIt is Thursday.', ms: expect.any(Number), tokens: expect.any(Number) })
+    // The next turn begins with nothing of it, and one that failed says what there was.
+    expect((await session.ask('say hi')).run).toMatchObject({ out: 'hi', tools: [] })
+    const cut = new AbortController()
+    expect((await failure(session.ask('slow', { signal: cut.signal, onText: () => cut.abort() }))).run).toMatchObject({ out: 'one', failed: 'cancelled' })
+  })
+
   it('has nothing of the person\'s own Claude Code', async () => {
     for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CONFIG_DIR', 'NODE_OPTIONS']) vi.stubEnv(name, name === 'NODE_OPTIONS' ? '--no-warnings' : 'theirs')
     vi.stubEnv('HARNESS_SOMETHING', 'ours')

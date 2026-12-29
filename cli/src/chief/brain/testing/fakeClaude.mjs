@@ -3,7 +3,7 @@
  * Claude Code's side of `--input-format stream-json --output-format stream-json`, as 2.1.358 writes it, with no model: the
  * question says what happens. `say X` answers X, `slow` begins and waits to be interrupted, `deaf` hears no interrupt,
  * `die` ends the process, `fail` is a model's error, `long` a conversation past its room, `holds N` counts N tokens,
- * `env NAME` and `args` show how it was started.
+ * `env NAME` and `args` show how it was started, `use X` thinks, uses a tool that answers X, and says so.
  */
 import { createInterface } from 'node:readline'
 
@@ -38,7 +38,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (word === 'holds') answer('ok', Number(text))
   else if (word === 'env') answer(process.env[text] ?? '(none)')
   else if (word === 'args') answer(JSON.stringify(process.argv.slice(2)))
-  else if (word === 'die') process.exitCode = 3, process.stdin.destroy()
+  else if (word === 'use') {
+    out({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'I should look it up.' }] } })
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'Looking.' }] } })
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'mcp__chief__search', input: { words: text } }] } })
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: `found ${text}` }] }] } })
+    answer(`It is ${text}.`)
+  } else if (word === 'die') process.exitCode = 3, process.stdin.destroy()
   else if (word === 'fail') result({ is_error: true, result: 'API Error: 529 Overloaded', terminal_reason: 'api_error' })
   else if (word === 'long') result({ is_error: true, result: 'Prompt is too long', terminal_reason: 'prompt_too_long' })
   else {
