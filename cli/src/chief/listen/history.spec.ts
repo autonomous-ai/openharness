@@ -127,6 +127,11 @@ it('has what the person did to a call: refused it, with words or without, or sto
   expect(said(push, result('t1', `grep: ${REFUSED}`, true))).toEqual(['tool: Bash git push'])
 })
 
+it('has what was said until the person stopped it, and that they did', () => {
+  expect(said(line('user', 'fix it'), line('assistant', [{ type: 'text', text: 'I will first' }]), line('user', [{ type: 'text', text: '[Request interrupted by user]' }]), line('user', 'no, the other one')))
+    .toEqual(['person: fix it', 'agent: I will first', 'harness: [Request interrupted by user]', 'person: no, the other one'])
+})
+
 it('stands at the call that has no result', () => {
   expect(saidIn(messagesToEvents([call('t1', 'Read', { file_path: 'a' }), result('t1', 'x'), call('t2', 'Bash', { command: 'git push' })]), NOW).standing).toEqual({ id: 't2', call: 'Bash git push' })
 })
