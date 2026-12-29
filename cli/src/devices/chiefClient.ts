@@ -32,6 +32,9 @@ export interface ChiefClient {
   chiefEnd(missed?: boolean): ReturnType<Devices['end']>
   /** Live's order: the agents the person wrote to, the last first. The first KEYS_MAX, said again as the light is. */
   chiefKeys(ids: readonly string[]): Promise<void>
+  /** How loud Chief speaks on the Pro the person spoke to, from 1 to 10. With [level] it is that from the next clip on, over
+   *  restarts too. Undefined: no Pro. */
+  chiefVolume(level?: number): Promise<number | undefined>
   /** What really happened, a refusal in plain words. An agent with a question of its own open on its screen is answered:
    *  with one of its choices when [text] is just that, else with all of [text]. A permission never is. [machine]: the
    *  computer that agent is on, where it is known. */
@@ -152,6 +155,10 @@ export function createChiefClient(dataDir: string, deps: {
     async chiefEnd(missed) {
       await tell(dataDir, { type: 'chiefEnd', ...(missed && { missed }) })
     },
+    async chiefVolume(level) {
+      const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })
+      return object(answer) && typeof answer.level === 'number' ? answer.level : undefined
+    },
     async chiefSend({ agentId, text, machine }) {
       let why: string | undefined
       const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
@@ -171,4 +178,5 @@ export const chiefLight: ChiefClient['chiefLight'] = (waiting) => client().chief
 export const chiefSay: ChiefClient['chiefSay'] = (clip) => client().chiefSay(clip)
 export const chiefEnd: ChiefClient['chiefEnd'] = (missed) => client().chiefEnd(missed)
 export const chiefKeys: ChiefClient['chiefKeys'] = (ids) => client().chiefKeys(ids)
+export const chiefVolume: ChiefClient['chiefVolume'] = (level) => client().chiefVolume(level)
 export const chiefSend: ChiefClient['chiefSend'] = (to) => client().chiefSend(to)

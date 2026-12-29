@@ -136,6 +136,7 @@ function acts() {
   const did = {
     light: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
+    volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
   }
   return { did, handlers: chiefHandlers(did) }
@@ -194,6 +195,14 @@ describe('Chief\'s messages', () => {
     }
     expect(did.keys).toHaveBeenCalledTimes(3)
     expect(Buffer.byteLength(JSON.stringify({ type: 'chiefKeys', ids }))).toBeLessThanOrEqual(CHIEF_KEYS_MAX_BYTES)
+  })
+
+  it('how loud it speaks is told, and set within what there is', () => {
+    const { did, handlers } = acts()
+    expect(handle(handlers.chiefVolume, { type: 'chiefVolume' })).toEqual({ level: 8 })
+    expect(handle(handlers.chiefVolume, { type: 'chiefVolume', level: 10 })).toEqual({ level: 10 })
+    for (const level of [0, 11, 7.5, '7', null]) expect(handle(handlers.chiefVolume, { type: 'chiefVolume', level })).toBe(REFUSED)
+    expect(did.volume.mock.calls).toEqual([[undefined], [10]])
   })
 
   it('words for an agent are handed on, and answered with what came of them', async () => {

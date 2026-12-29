@@ -59,7 +59,7 @@ Computer to Pro:
 | `chief.end {missed}` | Nothing to say: stop thinking. `missed`: nothing was made out of what was just said, so a microphone Chief's words had opened opens again for the rest of its 20 s. |
 | `chief.sent {}` | An agent took the person's words: the green light. |
 | `chief.keys {ids}` | Live's order, the agent talked to last first. |
-| `chief.control {op:"volume", volume}` | How loud Chief's words play from the next clip on, 0 to 100, kept until the next one; 60 until the first. The computer says it before each `chief.ready`. The Pro takes over 75 as 75: at 90 a Pro lost all power as it began to speak (2026-12-29), and what the board stands in between is not measured. A clip under which the supply falls is turned down to 60 by the Pro itself, and so are those after it, until the next one. The chime keeps its own. |
+| `chief.control {op:"volume", volume}` | How loud Chief's words play from the next clip on, 0 to 100, kept until the next one; 60 until the first. The computer says it before each `chief.ready` and as the person asks for another (`chiefVolume`), never over 60 so far. The Pro takes over 75 as 75: at 90 a Pro lost all power as it began to speak (2026-12-29), and what the board stands in between is not measured. A clip under which the supply falls is turned down to 60 by the Pro itself, and so are those after it, until the next one. The chime keeps its own. |
 
 Pro to computer:
 
@@ -100,6 +100,7 @@ Chief to devices:
 | `{"type":"chiefWrote","to":"<ISO>"}` | Chief wrote in its files, and has thought about everything until then. |
 | `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it may go. `{"ok":false}`: they answered it on another computer. |
 | `{"type":"chiefForget"}` | From `harness chief forget`, not from Chief: `{"ok":true,"later":["MacBook"]}` once it is so ([Forgetting](#forgetting)), `{"ok":false}` when it could not be done here. |
+| `{"type":"chiefVolume","level":8}` | `{"level":8}`: how loud Chief speaks on the Pro the person spoke to, 1 to 10, after `level` when there is one; from the next clip on, and kept for that Pro on this computer. 10, the loudest its power takes, until the person asks for less. `{}`: no Pro. |
 | `{"type":"chiefSend","agentId":"…","text":"…","machine":"…"}` | `{"ok":true,"held":false}` once the agent took it (the green light follows), `held` when it waits for the agent's turn to end; `{"ok":false,"reason":"…"}`, a sentence Chief can say. On any of the person's computers; `machine`, which one, may be left out. An agent with a question of its own on its screen is answered: `text` that is just one of its choices picks it, any other is typed whole as its answer, 1,200 bytes at most, where it takes one (Codex's does not). Never answered: a permission, several questions at once, one that takes several choices, and what its engine asks for itself. |
 
 ## Chief's process

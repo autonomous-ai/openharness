@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import type { ChiefClip, ChiefLine, VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { speech } from './chiefSpeech.js'
+import { percentOf } from './chiefVolume.js'
 
 /** Whom a Pro names when the person talks to Chief: no agent has this id. */
 export const CHIEF = '@chief'
@@ -30,9 +31,6 @@ const THINK_MS = 60_000
 const LISTEN_MS = 20_000
 /** A voice that has not said it all by now is given up: it takes a second or two. */
 const VOICE_MS = 20_000
-/** Of 100, for the words. The speaker's draw grows with it: at 90 a Pro lost all power 200 ms into its first words, and its
- *  firmware starts at 90. This is 15 dB below. */
-const VOLUME = 60
 /** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
 const QUIET_SAID_MS = 2_000
 /** The most small lights and waiting decisions a Pro draws. */
@@ -46,6 +44,8 @@ type Frame = { t: string; [key: string]: unknown }
 
 /** What its session gives Chief of a Pro's cable. */
 export interface ChiefPort {
+  /** The Pro's own address, from its hello. */
+  mac: string
   /** One frame, as the session sends any: false when it did not go. */
   send(frame: Frame): Promise<boolean>
   /** One frame of sound. Rejects when it did not go. */
@@ -60,6 +60,8 @@ export interface ChiefPort {
 export interface ChiefDeskDeps {
   /** The line to Chief's process (services/devicesListener.ts `chiefStream`): open for as long as it is there. */
   lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean }): void; tell(line: ChiefLine): boolean }
+  /** How loud Chief speaks on each Pro (chiefVolume.ts), by its mac. */
+  volumes: { of(mac: string): number; set(mac: string, level: number): void }
   /** Chief's voice, null when this computer has none: it has said why. */
   voice(): Promise<VoiceAccess | null>
   /** The person begins to talk to Chief, or asks what waits: words for an agent may follow in some seconds. */
@@ -144,6 +146,14 @@ export class ChiefDesk {
     return [...this.pros].sort((a, b) => Number(b.thinks) - Number(a.thinks)).some((pro) => pro.say(clip))
   }
 
+  /** How loud Chief speaks on the Pro the person spoke to, or on each when they spoke to none. [level]: from the next clip
+   *  on, and kept. None with no Pro. */
+  volume(level?: number): number | undefined {
+    const asked = [...this.pros].filter((pro) => pro.thinks), to = asked.length > 0 ? asked : [...this.pros]
+    if (level !== undefined) for (const pro of to) pro.setVolume(level)
+    return to[0]?.volume
+  }
+
   /** Nothing to say to what was just said or touched. [missed]: it was a sound and no words. */
   end(missed = false): void {
     for (const pro of this.pros) pro.end(missed)
@@ -176,6 +186,8 @@ export class ChiefDesk {
     const awake = [...this.pros].filter((pro) => !pro.asleep)
     this.deps.lines.pro({ pro: awake.length > 0, quiet: awake.length > 0 && awake.every((pro) => pro.quiet) })
   }
+
+  get volumes(): ChiefDeskDeps['volumes'] { return this.deps.volumes }
 
   voice(): Promise<VoiceAccess | null> {
     return this.deps.voice()
@@ -227,7 +239,7 @@ export class ChiefPro {
     clearTimeout(this.quietSaid)
     this.quietSaid = setTimeout(() => this.setQuiet(false), QUIET_SAID_MS).unref()
     // First, so that nothing is said before it.
-    await this.port.send({ t: 'chief.control', op: 'volume', volume: VOLUME })
+    await this.tellVolume()
     await this.port.send({ t: 'chief.ready' })
     await this.light()
     await this.keys()
@@ -238,6 +250,19 @@ export class ChiefPro {
     this.cut()
     this.settle()
     void this.port.send({ t: 'chief.gone' })
+  }
+
+  get volume(): number { return this.desk.volumes.of(this.port.mac) }
+
+  setVolume(level: number): void {
+    this.desk.volumes.set(this.port.mac, level)
+    void this.tellVolume()
+  }
+
+  /** Before each `chief.ready`, as a Pro forgets it when it starts again, and never before a clip: one that turned itself down
+   *  as its supply fell stays so until it is told again. */
+  private tellVolume(): Promise<boolean> {
+    return this.port.send({ t: 'chief.control', op: 'volume', volume: percentOf(this.volume) })
   }
 
   light(): Promise<boolean> {

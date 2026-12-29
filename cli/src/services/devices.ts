@@ -33,6 +33,7 @@ import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/
 import { ChiefDesk } from '../cable/chiefPro.js'
 import { createChiefLine, type ChiefLineDeps } from '../cable/chiefLine.js'
 import { OpenQuestions } from '../cable/chiefQuestion.js'
+import { CHIEF_VOLUME_FILE, ChiefVolume } from '../cable/chiefVolume.js'
 import { createChiefSend } from '../cable/chiefSend.js'
 import { createChiefSharing } from './devicesChief.js'
 import { openDaemon, whereFor } from '../agentClient/daemon.js'
@@ -1859,6 +1860,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     connected: () => part.call('chief', () => chiefSharing.proCame()),
     wakeDisplay: createDisplayWake(log),
     soon: () => chiefLine.warm(),
+    volumes: new ChiefVolume(join(core.dataDir, CHIEF_VOLUME_FILE), log),
   })
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({
@@ -5425,6 +5427,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       },
       end: (missed) => part.call('chief', () => chief.end(missed)),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
+      volume: (level) => {
+        let now: number | undefined
+        part.call('chief', () => { now = chief.volume(level) })
+        return now
+      },
       send: chiefSend,
       forget: () => chiefSharing.forget(),
     }),

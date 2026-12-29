@@ -243,6 +243,16 @@ describe('what Chief sends', () => {
     expect(await sent({ ok: false, reason: 'It has a question open.' }).result).toEqual({ ok: false, reason: 'It has a question open.' })
   })
 
+  it('how loud Chief speaks is what the devices say, and none with no Pro or no word of theirs', async () => {
+    const asked: unknown[] = []
+    const volume = (answer: Awaited<ReturnType<typeof askDevices>>, level?: number) =>
+      createChiefClient('/none', { ask: async (_dir, message) => { asked.push(message); return answer } }).chiefVolume(level)
+    expect(await volume({ level: 8 })).toBe(8)
+    expect(await volume({ level: 10 }, 10)).toBe(10)
+    expect(asked).toEqual([{ type: 'chiefVolume' }, { type: 'chiefVolume', level: 10 }])
+    for (const answer of [{}, null, 404]) expect(await volume(answer)).toBeUndefined()
+  })
+
   it('never says sent without their word, and says why in plain words', async () => {
     const failed = 'Harness could not send it from this computer.'
     expect(await sent(429).result).toEqual({ ok: false, reason: 'Too many messages at once. Try again in a moment.' })

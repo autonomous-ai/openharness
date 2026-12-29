@@ -63,11 +63,12 @@ function deskOf() {
   const voice: VoiceAccess = { async *speak() { yield sound } }
   const start = vi.fn(() => ({ stop: () => {} }))
   const soon = vi.fn()
+  const volumes = { of: vi.fn((_mac: string) => 10), set: vi.fn() }
   const desk = new ChiefDesk({
     lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
-    voice: async () => voice, start, connected: vi.fn(), wakeDisplay: vi.fn(), soon,
+    voice: async () => voice, start, connected: vi.fn(), wakeDisplay: vi.fn(), soon, volumes,
   })
-  return { desk, lines, states, sound, start, soon, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
+  return { desk, lines, states, sound, start, soon, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
 }
 
 async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof deskOf> | null = deskOf()) {
@@ -105,11 +106,12 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((res
 
 describe('which boards are told of Chief', () => {
   it('a Pro that says v3 is, right after its welcome, and Chief\'s process starts', async () => {
-    const { port, greet, start, states, logged } = await plugged()
+    const { port, greet, start, states, logged, volumes } = await plugged()
     await greet()
     const kinds = port.sent.map(({ t }) => t)
     expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
     expect(port.of('chief.')).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 0 }, { t: 'chief.keys', ids: [] }])
+    expect(volumes.of).toHaveBeenCalledWith(PRO.mac)
     expect(start).toHaveBeenCalledOnce()
     expect(states.at(-1)).toEqual({ pro: true, quiet: false })
     expect(logged).toContainEqual(expect.stringMatching(/ caps .*\bchief$/))

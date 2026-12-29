@@ -2999,6 +2999,7 @@ export class CableSession {
     if (!desk || !keepalive) this.endChief()
     if (!desk) return
     this.chief ??= desk.connect({
+      mac: String(msg.mac ?? ''),
       send: (frame) => this.send(frame),
       sound: async (packet) => {
         if (!this.link?.isOpen || this.transfer) throw new Error(this.transfer ? 'an update has the cable' : 'the port is closed')

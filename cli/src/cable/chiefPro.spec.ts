@@ -45,6 +45,7 @@ class FakePro {
   pro!: ReturnType<ChiefDesk['connect']>
 
   readonly port: ChiefPort = {
+    mac: 'pro-1',
     asleep: false,
     talking: () => this.talks,
     log: (line) => { this.logged.push(line) },
@@ -105,6 +106,7 @@ function deskOf(over: Partial<ChiefDeskDeps> = {}) {
   const states: Array<{ pro: boolean; quiet: boolean }> = []
   const heard = { open: true }
   const stopped = vi.fn()
+  const levels = new Map<string, number>()
   const deps = {
     lines: { isOpen: () => heard.open, pro: (state: { pro: boolean; quiet: boolean }) => { states.push(state) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
@@ -112,6 +114,7 @@ function deskOf(over: Partial<ChiefDeskDeps> = {}) {
     connected: vi.fn(),
     wakeDisplay: vi.fn(),
     soon: vi.fn(),
+    volumes: { of: (mac: string) => levels.get(mac) ?? 10, set: (mac: string, level: number) => { levels.set(mac, level) } },
     ...over,
   }
   const desk = new ChiefDesk(deps)
@@ -125,15 +128,17 @@ function deskOf(over: Partial<ChiefDeskDeps> = {}) {
 }
 const clip = (over: Partial<ChiefClip> = {}): ChiefClip => ({ id: 7, text: 'The beta is ready.', listen: false, ...over })
 const said = (lines: ChiefLine[]) => lines.filter((line) => 'said' in line)
+/** The loudest a Pro's power is known to take, until the person asks for less. */
+const VOLUME = { t: 'chief.control', op: 'volume', volume: 60 }
 
 describe('a Pro that says hello', () => {
-  it('is told this computer has Chief, then what waits and Live\'s order, after every welcome', async () => {
+  it('is told this computer has Chief, then how loud it speaks, what waits and Live\'s order, after every welcome', async () => {
     const { desk, plug } = deskOf()
     desk.light(2)
     desk.keys(['a2', 'a1'])
     const pro = plug()
     await pro.pro.ready()
-    const told = [{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 2 }, { t: 'chief.keys', ids: ['a2', 'a1'] }]
+    const told = [VOLUME, { t: 'chief.ready' }, { t: 'chief.light', waiting: 2 }, { t: 'chief.keys', ids: ['a2', 'a1'] }]
     expect(pro.frames).toEqual(told)
     await pro.pro.ready()
     expect(pro.frames).toEqual([...told, ...told])
@@ -151,7 +156,7 @@ describe('a Pro that says hello', () => {
     heard.open = true
     desk.came()
     await settled()
-    expect(pro.frames.splice(0)).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 3 }, { t: 'chief.keys', ids: ['a1'] }])
+    expect(pro.frames.splice(0)).toEqual([VOLUME, { t: 'chief.ready' }, { t: 'chief.light', waiting: 3 }, { t: 'chief.keys', ids: ['a1'] }])
     heard.open = false
     desk.went()
     await pro.pro.ready()
@@ -161,7 +166,7 @@ describe('a Pro that says hello', () => {
     heard.open = true
     desk.came()
     await settled()
-    expect(pro.frames).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 5 }, { t: 'chief.keys', ids: ['a2', 'a1'] }])
+    expect(pro.frames).toEqual([VOLUME, { t: 'chief.ready' }, { t: 'chief.light', waiting: 5 }, { t: 'chief.keys', ids: ['a2', 'a1'] }])
   })
 
   it('Chief going ends what it was saying and what it was asked', async () => {
@@ -275,6 +280,34 @@ describe('what Chief shows', () => {
     desk.talked('a3')
     desk.talked('new')
     expect(pro.sentOf('chief.keys').map(({ ids }) => ids)).toEqual([['a1', 'a2', 'a3'], ['a3', 'a1', 'a2'], ['new', 'a3', 'a1', 'a2']])
+  })
+
+  it('how loud it speaks is the Pro\'s they spoke to, and is told again as it starts again', async () => {
+    const { desk, plug } = deskOf()
+    expect(desk.volume()).toBeUndefined()
+    expect(desk.volume(9)).toBeUndefined()
+    const one = plug(), two = plug()
+    two.port.mac = 'pro-2'
+    expect(desk.volume()).toBe(10)
+    expect([one.frames, two.frames]).toEqual([[], []])
+    two.note('Not so loud.')
+    expect(desk.volume(8)).toBe(8)
+    expect([one.sentOf('chief.control'), two.sentOf('chief.control')]).toEqual([[], [{ ...VOLUME, volume: 54 }]])
+    await two.pro.ready()
+    await one.pro.ready()
+    expect([one, two].map((pro) => pro.sentOf('chief.control').at(-1))).toEqual([VOLUME, { ...VOLUME, volume: 54 }])
+    // Asked for by nobody's voice, it is each one's.
+    desk.end()
+    expect(desk.volume(1)).toBe(1)
+    expect([one, two].map((pro) => pro.sentOf('chief.control').at(-1))).toEqual([{ ...VOLUME, volume: 33 }, { ...VOLUME, volume: 33 }])
+  })
+
+  it('is not told it again before a clip: a Pro that turned itself down to keep its power stays so', async () => {
+    const { desk, plug } = deskOf()
+    const pro = plug()
+    expect(desk.say(clip())).toBe(true)
+    await settled()
+    expect(pro.frames).toEqual([{ t: 'chief.say', id: 7, answer: false, listen: false }])
   })
 
   it('the green light is its bare frame', () => {

@@ -12,7 +12,7 @@
  * the file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the
  * Eye's module (cable/eye/eye.ts); the Desktop that the computer unlocked (`unlock`), which wakes a Pro's glass, or
  * locked (`lock`), which turns it off; Chief's process what a Harness Pro shows, says and sends for it (`chiefLight`,
- * `chiefSay`, `chiefEnd`, `chiefKeys`, `chiefSend`), and holds the stream it hears the person on (`chief`); and `harness
+ * `chiefSay`, `chiefEnd`, `chiefKeys`, `chiefVolume`, `chiefSend`), and holds the stream it hears the person on (`chief`); and `harness
  * chief forget` that all Chief keeps is to be deleted (`chiefForget`), answered once it is;
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
@@ -61,6 +61,7 @@ import {
 import type { ReminderCard } from '../lib/dialReminder.js'
 import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
+import { isLevel } from '../cable/chiefVolume.js'
 import type { ChiefClip, ChiefLine } from '../chief/types.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
@@ -1193,6 +1194,8 @@ export interface ChiefActs {
   /** [missed]: what was heard was a sound, no words. */
   end(missed: boolean): void
   keys(ids: string[]): void
+  /** How loud Chief speaks, after [level] when there is one. Undefined: no Pro. */
+  volume(level?: number): number | undefined
   /** [machine]: the computer that agent is on, where Chief knows it. */
   send(words: { agentId: string; text: string; machine?: string }): Promise<{ ok: true; held: boolean } | { ok: false; reason: string }>
   forget(): Promise<{ ok: true; later: string[] } | { ok: false }>
@@ -1204,7 +1207,7 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefSend' | 'chiefForget', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefForget', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
   return {
     chiefLight: {
@@ -1240,6 +1243,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay
         chief.keys([...new Set(ids)])
       },
     },
+    chiefVolume: { maxBytes: 64, perSecond, handle: ({ level }) => level === undefined || isLevel(level) ? { level: chief.volume(level) } : REFUSED },
     chiefSend: {
       maxBytes: CHIEF_TEXT_MAX_BYTES,
       perSecond,
