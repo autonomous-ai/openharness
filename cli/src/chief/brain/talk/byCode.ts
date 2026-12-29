@@ -29,6 +29,9 @@ import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.
 
 /** Six words at most, and none that gives an order: "make it five minutes" is about when. */
 const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
+/** Where an order begins after an answer, and an answer after an order. */
+const ORDER_NEXT = /(?:[,.;!]+\s*|\s+)(?:(?:and|then|also|but|please|và|rồi|còn|nhưng)\s+)*(?=(?:tell|ask|have|bảo|nhắn|nói với|kêu|dặn)\s)/iu
+const ANSWER_LAST = /(?:[,.;!]+\s*(?:(?:and|but|và)\s+)?|\s+(?:and|và)\s+)(yes|yeah|yep|no|nope|okay|ok|sure|ừ|có|không|được)\s*[.!]*\s*$/iu
 /** Whom, or what, instead of what was said back. A reason is none: "no, it is fine as it is". */
 const INSTEAD = /^(?:(?:it s|that s|this is) )?(?:to|for|with) (?!me(?= |$)|us(?= |$)|now(?= |$)|today)\S|^(?:the other|i (?:mean|meant|said)|not (?:that|this) one)(?= )|^(?:cho|với|bên|ý (?:anh|em|tôi|mình) là) \S/u
 const AFTER_NO = /^\s*(?:no|nope|nah|không|thôi)\s*[,.!–-]\s*(?=\S)/iu
@@ -105,13 +108,22 @@ export function openByCode(talk: Talking): ByCode {
     return await byCode(turn)
   }
 
-  /** What [d] asks is what the talk is at: 'said', Chief said it last; 'near', they asked something, and nothing else came in between. */
+  /** Their answer to [d], and an order for another agent in the same breath: "Yes, and tell Shelf to wait". */
+  const bothIn = (heard: string, d: Decision): { answer: string; order: string; agents: string[]; message: string } | undefined => {
+    const last = ANSWER_LAST.exec(heard), at = last ?? ORDER_NEXT.exec(heard)
+    if (!at || isQuestion(heard)) return undefined
+    const [answer, rest] = last ? [last[1]!, heard.slice(0, last.index)] : [heard.slice(0, at.index), heard.slice(at.index + at[0].length)]
+    const its = order(rest, talk.reader.agents()), choice = plain(answer) === '' ? undefined : understood(d, answer)
+    return its?.agents && !its.besides && !its.agents.includes(d.agent) && typeof choice === 'object' && choice.sure ? { answer, order: rest, agents: its.agents, message: its.message } : undefined
+  }
+  /** What [d] asks is what the talk is at: 'said', Chief said it last; 'near', they asked something, and nothing else came in between: an
+   *  order to its very agent is about itself too ("Sent." "Correct." deleted the banner). */
   const isAt = (turn: Answering, d: Decision): 'said' | 'near' | undefined => {
     const { before, stands } = turn
     if (!before || turn.put || turn.isBack || stands.offer || stands.crowd || stands.again || stands.leaves || stands.later || stands.opens || (before.endsWith('?') && plain(before).includes(plain(questionsIn(d.spoken) || d.spoken)))) return 'said'
     const last = talk.past.findLast((one) => one.heard !== '')
     if (!last) return 'said'
-    const topic = wantsTopic(talk.waits(), last.heard), isElse = last.sent?.some((to) => to.agent !== d.agent) || (topic !== undefined && topic !== d.id) || asksPicture(last.heard) || asksElse(last.heard)
+    const topic = wantsTopic(talk.waits(), last.heard), isElse = last.sent?.some((to) => to.decision !== d.id) || (topic !== undefined && topic !== d.id) || asksPicture(last.heard) || asksElse(last.heard)
       || [last.heard, before].some((said) => mentioned(talk.reader.agents(), said).some((one) => one.score >= NAMED && one.agent.id !== d.agent))
     return isElse ? undefined : before.endsWith('?') ? 'said' : 'near'
   }
@@ -164,6 +176,13 @@ export function openByCode(talk: Talking): ByCode {
     }
     // "Uh-huh" is a yes right after a question of Chief's, the first time and the second. After anything else nobody has spoken.
     if (isBareHum(heard) && !turn.stands.opens && !questionsIn(turn.before)) { turn.spoken = true; return did('a hum, and nothing was asked: as if nobody had spoken', () => talk.devices.end(true)) }
+    // To each its own: that agent had "Yes, tell the other to wait" as its answer.
+    const both = asked && !turn.question && isAt(turn, asked) === 'said' && !turn.stands.offer && !turn.put ? bothIn(heard, asked) : undefined
+    if (both && !isShaky(heard, turn.unsure)) {
+      const given = await talk.delivery.tell(turn, { agents: both.agents, message: both.message, words: both.order })
+      if (given.ok) return sentThen(turn, 'an answer, and an order for another agent beside it: each gets its own', both.answer, did)
+      turn.isRefused = false
+    }
     // They let go of what they were asked. It is no order, no end of a project, and nothing to be asked about.
     if (turn.stands.leaves && agrees_(heard)) return did('it is not needed any more: it closes, and its agent is told so', () => letGo(turn, turn.stands.leaves!))
     if (turn.stands.leaves && isNo(heard) && asked) {

@@ -116,3 +116,22 @@ it('says that it cannot be said aloud where that is so, and takes no answer to i
   await say('yes')
   expect(devices.sends).toEqual([])
 })
+
+/** "Sent" stands between a question and "Correct.", also where the order went to the very agent that had asked: it had "Yes, delete it". */
+it.each(['Correct.', 'No.', 'Yes.', 'Do it.', 'Okay.', 'Good.', 'ừ'])('an order to the agent that asks is about itself, and "%s" after it answers nothing', async (words) => {
+  await ask(ASKS.give)
+  await say('Tell Van to use the green paper.')
+  expect(devices.sends).toHaveLength(1)
+  await say(words)
+  expect(devices.sends).toHaveLength(1)
+  expect(decisions.open()).toHaveLength(1)
+})
+it.each(['Yes, and tell Shelf to use the short title.', 'Yes. Tell Shelf to use the short title.', 'yes and tell Shelf to use the short title', 'Tell Shelf to use the short title, and yes.'])('a yes with an order for another agent beside it: each gets its own, "%s"', async (words) => {
+  await ask(ASKS.give)
+  // Whatever the model would do with it.
+  mind = async () => { await delivery.decide(talk.turn(), { decision: decisions.open()[0]?.id, option: 'Yes, give it to them', words, clear: true }); return '<say></say>' }
+  await say(words)
+  const to = (agent: string) => devices.sends.filter(({ agentId }) => agentId.startsWith(agent)).map(({ text }) => text.split('\n')[0])
+  expect(to('shelf')).toEqual(['Use the short title.'])
+  expect(to('van')).toEqual(['Yes, give it to them'])
+})
