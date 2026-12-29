@@ -1,0 +1,204 @@
+/**
+ * What opens Chief's model and voice (devices/harness-pro/docs/chief.md, "Behind the sign-in"): a tester's own key file,
+ * straight to the relay, when there is one; else the person's Harness sign-in, through the backend's routes for Chief
+ * (backend/src/routes/chief.ts), which hold the relay's address and key. No code here knows either.
+ *
+ * Behind the sign-in the model takes a token of Chief's own that lives 30 minutes, because Claude Code holds it, for days,
+ * beside other agents' words. Claude Code asks for each one itself: its `apiKeyHelper` is `harness __chief-key`, run again
+ * every KEY_HELPER_TTL_MS and whenever the model refuses the key, with no restart of its session. The helper keeps
+ * nothing: a token that is refused is never the one it prints next. A key file goes through the same helper, so a tester's
+ * sessions run as everyone's will.
+ */
+import { join } from 'node:path'
+import { accountHome } from '../lib/accountHome.js'
+import { AuthSessionManager } from '../lib/authRefresh.js'
+import { AuthSessionError, type TokenOptions } from '../lib/authSession.js'
+import { backendHttpBase } from '../lib/backendHttpBase.js'
+import { baseNode } from '../harnessd/baseNode.js'
+import { errorKind } from '../lib/log.js'
+import { readPrivateStateFile } from '../lib/secureState.js'
+import type { Log, ModelAccess, VoiceAccess } from './types.js'
+
+/** `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` of Chief's sessions: well inside the 30 minutes a token lives. */
+export const KEY_HELPER_TTL_MS = 20 * 60_000
+/** The helper's command, which every entry of the CLI runs (entry.ts, leanEntry.ts, cli.ts). */
+export const KEY_COMMAND = '__chief-key'
+
+/** The relay's names for what the backend names behind the sign-in (backend/src/lib/chiefRelay.ts). */
+const MODEL = 'qwen/qwen4-35b-a3b'
+const VOICE = { path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', speed: 1.04 }
+
+/** Claude Code says so after 10 s of its helper. */
+const TOKEN_WAIT_MS = 10_000
+/** Past the backend's own 30 s, so its answer is the one heard. */
+const SPEECH_WAIT_MS = 35_000
+
+/** How a process has the sign-in's token: `core.account.accessToken` in the devices process, which holds no credential. */
+export type AccessToken = (options?: TokenOptions) => Promise<string>
+
+/** Why there is no model or no voice, in fixed words: no server's, no file's and no token's. */
+class Missing extends Error {}
+/** Why words were not said, as safe to log as `Missing`. */
+export class VoiceFailed extends Error {}
+
+const SIGNED_OUT = 'sign in to Harness on this computer (harness login)'
+const KEY_FILE_WRONG = '~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}, yours alone (chmod 600)'
+
+/** Where Chief's model is and how its sessions get a key for it, or null after one line that says what is missing. */
+export async function modelAccess(log: Log): Promise<ModelAccess | null> {
+  return found('model', log, async () => {
+    const file = keyFile()
+    if (file) return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper() }
+    const { model } = await chiefToken(ownSignIn())
+    return { baseUrl: `${backendHttpBase()}/api/chief`, model, keyHelper: keyHelper() }
+  })
+}
+
+/** Chief's voice, or null after one line that says what is missing. */
+export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<VoiceAccess | null> {
+  return found('voice', log, async () => {
+    const file = keyFile()
+    if (file) {
+      return { speak: (text, signal) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}`, {
+        method: 'POST', redirect: 'error', signal: over, headers: { 'content-type': 'application/json', 'xi-api-key': file.key },
+        body: JSON.stringify({ text, model_id: VOICE.model, voice_settings: { speed: VOICE.speed } }),
+      })) }
+    }
+    // Asked for what it says, not for the token: a server that has no Chief is known now and not at the first word.
+    await chiefToken(accessToken)
+    return { speak: (text, signal) => spoken(signal, (over) => signedIn(accessToken, '/api/chief/speech', { text }, over)) }
+  })
+}
+
+/** `harness __chief-key`: the key for Chief's model on stdout, and nothing else there; or why there is none, on stderr. The
+ *  exit code. */
+export async function printModelKey(): Promise<number> {
+  try {
+    const key = keyFile()?.key ?? (await chiefToken(ownSignIn())).token
+    process.stdout.write(`${key}\n`)
+    return 0
+  } catch (error) {
+    process.stderr.write(`No key for Chief's model: ${whyMissing(error)}\n`)
+    return 1
+  }
+}
+
+/** The command that prints the key, as `/bin/sh` or Windows' `cmd` reads it: this process's own Node, flags and script. */
+export function keyHelper(platform = process.platform, argv: readonly string[] = [baseNode(process.execPath), ...process.execArgv, process.argv[1]!]): string {
+  const quoted = platform === 'win32' ? (word: string) => `"${word}"` : (word: string) => `'${word.replace(/'/g, `'"'"'`)}'`
+  return [...argv.map(quoted), KEY_COMMAND].join(' ')
+}
+
+/** What was last said to be missing: what stays missing is asked for again and again, and said once. */
+const said = new Map<string, string>()
+
+async function found<T>(what: 'model' | 'voice', log: Log, look: () => Promise<T>): Promise<T | null> {
+  try {
+    const access = await look()
+    said.delete(what)
+    return access
+  } catch (error) {
+    const why = whyMissing(error)
+    if (said.get(what) !== why) log(`[chief] no ${what}: ${why}`)
+    said.set(what, why)
+    return null
+  }
+}
+
+/** Fixed words, with an error's kind at most: they go to the log (`SAFE_HELPERS`, architecture.failureLogs.spec.ts). */
+function whyMissing(error: unknown, asked = 'the Harness server'): string {
+  if (error instanceof Missing) return error.message
+  if (error instanceof AuthSessionError) return error.code === 'UNAVAILABLE' ? 'this computer\'s sign-in could not be renewed just now' : SIGNED_OUT
+  return `${asked} cannot be reached (${errorKind(error)})`
+}
+
+/** The tester's key and the relay's root, null when there is no such file. One that is there and is not right is not passed
+ *  over: the tester would be using their sign-in without knowing. */
+function keyFile(): { key: string; url: string } | null {
+  let text: string
+  try {
+    text = readPrivateStateFile(join(accountHome(), '.config', 'harness', 'pro-relay.key'), 4_096)
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return null
+    throw new Missing(KEY_FILE_WRONG)
+  }
+  try {
+    const { key, url } = JSON.parse(text) as { key: unknown; url: unknown }
+    const { protocol, hostname } = new URL(url as string)
+    // A test's relay is on this computer.
+    if (typeof key === 'string' && /^[\x21-\x7e]+$/.test(key) && (protocol === 'https:' || (protocol === 'http:' && hostname === '127.0.0.1'))) {
+      return { key, url: (url as string).replace(/\/+$/, '') }
+    }
+  } catch { /* said below */ }
+  throw new Missing(KEY_FILE_WRONG)
+}
+
+/** This process's own hold on the sign-in, as a `harness` command has it: read from disk, renewed under its lock. */
+function ownSignIn(): AccessToken {
+  const session = new AuthSessionManager(backendHttpBase())
+  return (options) => session.accessToken(options)
+}
+
+/** A token for the model, and the model's name. */
+async function chiefToken(accessToken: AccessToken): Promise<{ token: string; model: string }> {
+  const answer = await signedIn(accessToken, '/api/chief/token', {}, AbortSignal.timeout(TOKEN_WAIT_MS))
+  if (!answer.ok) throw new Missing(await refusal(answer))
+  const { data } = await answer.json() as { data?: { token?: unknown; model?: unknown } }
+  if (typeof data?.token !== 'string' || typeof data.model !== 'string') throw new Missing('the Harness server gave no key')
+  return { token: data.token, model: data.model }
+}
+
+/**
+ * A request to one of Chief's routes with the person's sign-in, renewed once when the server does not take it: one that ran
+ * out, or one of the account service's, which its renewal makes a Harness session, the only kind Chief's token can end with.
+ */
+async function signedIn(accessToken: AccessToken, path: string, body: unknown, signal: AbortSignal): Promise<Response> {
+  const send = (token: string) => fetch(`${backendHttpBase()}${path}`, {
+    method: 'POST', redirect: 'error', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+  })
+  const token = await accessToken()
+  const answer = await send(token)
+  if (answer.status !== 401 && answer.status !== 403) return answer
+  await answer.body?.cancel()
+  return send(await accessToken({ force: true, failedToken: token }))
+}
+
+/** The codes of the backend's that say more than its status, each in our words: its own never reach a log. */
+const REFUSALS: Readonly<Record<string, string>> = {
+  CHIEF_NOT_CONFIGURED: 'Chief is not set up on this Harness server',
+  COMPUTER_SESSION_REQUIRED: SIGNED_OUT,
+  DAILY_SPEECH_LIMIT: 'the day\'s speech is used up, until midnight UTC',
+  SPEECH_BUSY: 'it is speaking on the person\'s other computers',
+}
+
+/** Why the backend or the relay said no. */
+async function refusal(answer: Response): Promise<string> {
+  const body = await answer.json().catch(() => null) as { error?: { code?: unknown } } | null
+  const code = body?.error?.code
+  if (typeof code === 'string' && Object.hasOwn(REFUSALS, code)) return REFUSALS[code]!
+  if (answer.status === 401 || answer.status === 403) return SIGNED_OUT
+  // The CLI updates by itself and can be the first to have Chief.
+  if (answer.status === 404) return 'this Harness server has no Chief yet'
+  return `the server answered HTTP_${answer.status}`
+}
+
+/** The sound of what [ask] asked for, as it comes. */
+async function* spoken(signal: AbortSignal, ask: (signal: AbortSignal) => Promise<Response>): AsyncGenerator<Buffer> {
+  const over = AbortSignal.any([signal, AbortSignal.timeout(SPEECH_WAIT_MS)])
+  let speaking = false
+  try {
+    const answer = await ask(over)
+    if (!answer.ok) throw new VoiceFailed(await refusal(answer))
+    // A page of a proxy's, played, is a loud noise.
+    if (!answer.headers.get('content-type')?.startsWith('audio/pcm')) {
+      await answer.body?.cancel()
+      throw new VoiceFailed('the server answered something that is no sound')
+    }
+    speaking = true
+    for await (const piece of answer.body ?? []) yield Buffer.from(piece)
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof VoiceFailed) throw error
+    throw new VoiceFailed(over.aborted ? 'the voice took too long' : speaking ? 'the voice stopped before the end' : whyMissing(error, 'the voice'))
+  }
+}

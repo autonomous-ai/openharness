@@ -64,6 +64,7 @@ import { flashCommand } from './lib/flash.js'
 import { awaitLoginCallback, extractCallbackParams, LOGIN_LINES, LoginLine, ssoRefusal, type LoginCallbackParams } from './lib/loginCallback.js'
 import { ancestorsOnce, removeSignIn, SIGN_OUT_BUTTON_FLAG, signOutAsked, type Asker, type SignOutAsked } from './lib/signOut.js'
 import { AUTH_DIR, AuthSessionError, knownSsoClientId, recordMachineId, newSignInEpoch, readAuthSession, readSignedOut, ssoClientIdFor, updateAuthSession, writeSignIn, type AuthSession } from './lib/authSession.js'
+import { printModelKey } from './chief/model.js'
 import { AuthSessionManager, harnessSessionRequest } from './lib/authRefresh.js'
 import { computerName } from './lib/computerName.js'
 import { handOffToGrid } from './lib/gridHandoff.js'
@@ -3123,6 +3124,9 @@ switch (cmd) {
     break
   case '__service': // internal: a service harnessd's master runs in its own process (serviceProcess.ts)
     void startServiceProcess(rest[0])
+    break
+  case '__chief-key': // internal: Chief's Claude Code sessions run it for their model's key (chief/model.ts)
+    void printModelKey().then((code) => { process.exitCode = code })
     break
   case '__run': // internal: the detached daemon child reads the durable SSO session — or runs without one
     // From the sources: cli.js and the lean bundle start it in coreProcess.ts without loading this file.

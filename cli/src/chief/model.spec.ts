@@ -1,0 +1,250 @@
+// What opens Chief's model and voice, over real connections: a Harness server and a relay on 127.0.0.1, a sign-in and a key
+// file in this test's own home, and Claude Code's helper run as it runs it, by /bin/sh.
+import { execFile } from 'node:child_process'
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
+import { accountHome } from '../lib/accountHome.js'
+import { clearAuthSession, readAuthSession, writeAuthSession } from '../lib/authSession.js'
+import { keyHelper, modelAccess, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
+
+interface Asked { path: string; headers: IncomingMessage['headers']; body: any }
+type Reply = (res: ServerResponse, asked: Asked) => unknown
+
+/** A server on 127.0.0.1 that keeps what it was asked and answers as the test says. */
+class Fake {
+  readonly asked: Asked[] = []
+  reply: Reply = (res) => { res.writeHead(500).end() }
+  private constructor(private readonly server: Server, readonly url: string) {}
+  static async start(): Promise<Fake> {
+    let fake: Fake
+    const server = createServer((req, res) => {
+      const pieces: Buffer[] = []
+      req.on('data', (piece: Buffer) => pieces.push(piece)).on('end', () => {
+        const asked = { path: req.url!, headers: req.headers, body: JSON.parse(Buffer.concat(pieces).toString('utf8') || 'null') }
+        fake.asked.push(asked)
+        fake.reply(res, asked)
+      })
+    })
+    await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
+    fake = new Fake(server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`)
+    return fake
+  }
+  async stop(): Promise<void> { this.server.closeAllConnections(); await new Promise<void>((closed) => this.server.close(() => closed())) }
+}
+const json = (res: ServerResponse, status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body)) }
+const refused = (status: number, code: string): Reply => (res) => json(res, status, { success: false, error: { code, message: 'WORDS OF THE SERVER' } })
+
+const KEY_FILE = join(accountHome(), '.config', 'harness', 'pro-relay.key')
+const keyFile = (text: string, mode = 0o600) => { mkdirSync(dirname(KEY_FILE), { recursive: true }); writeFileSync(KEY_FILE, text, { mode }); chmodSync(KEY_FILE, mode) }
+const signIn = (accessToken = 'access-1') => writeAuthSession({ version: 1, accessToken, refreshToken: 'hnr_refresh', expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId: 'c', updatedAt: 0 })
+const SIGN_IN = 'sign in to Harness on this computer (harness login)'
+
+let backend: Fake, relay: Fake, lines: string[], tokens: number
+/** An address nothing listens at any more. */
+let gone: string
+const log = (line: string) => { lines.push(line) }
+/** The Harness server as it is with Chief: each call of the token's route gives a new one. */
+const withChief: Reply = (res, asked) => asked.path === '/api/chief/token'
+  ? json(res, 200, { success: true, data: { token: `hnc_${++tokens}`, expiresIn: 1_800, model: 'the-model' } }) : json(res, 404, {})
+/** What Claude Code gets from its helper, run in this process. */
+async function printed(): Promise<{ code: number; out: string; err: string }> {
+  let out = '', err = ''
+  const spies = [vi.spyOn(process.stdout, 'write').mockImplementation((text) => { out += String(text); return true }),
+    vi.spyOn(process.stderr, 'write').mockImplementation((text) => { err += String(text); return true })]
+  try { return { code: await printModelKey(), out, err } } finally { for (const spy of spies) spy.mockRestore() }
+}
+
+beforeAll(async () => {
+  const [one, two, closed] = await Promise.all([Fake.start(), Fake.start(), Fake.start()])
+  ;[backend, relay, gone] = [one, two, closed.url]
+  await closed.stop()
+})
+afterAll(async () => { await backend.stop(); await relay.stop() })
+beforeEach(async () => {
+  lines = []; tokens = 0
+  backend.asked.length = 0; relay.asked.length = 0
+  backend.reply = withChief
+  ;(env as { BACKEND_WS_URL: string }).BACKEND_WS_URL = backend.url.replace('http', 'ws')
+  // What was said to be missing in the last test is forgotten as it is in the product: by finding it.
+  signIn()
+  await modelAccess(log)
+  await voiceAccess(log, async () => 'access-1')
+  backend.asked.length = 0; tokens = 0
+})
+afterEach(() => { rmSync(KEY_FILE, { force: true, recursive: true }); clearAuthSession(); expect(lines.join()).not.toContain('WORDS OF THE SERVER') })
+
+describe('with a key file', () => {
+  it('goes straight to the relay it names, and asks the Harness server for nothing', async () => {
+    keyFile(JSON.stringify({ key: 'Lamp_abc', url: `${relay.url}/root/` }))
+    expect(await modelAccess(log)).toEqual({ baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper() })
+    expect(await printed()).toEqual({ code: 0, out: 'Lamp_abc\n', err: '' })
+    expect(await voiceAccess(log, async () => { throw new Error('never asked') })).not.toBeNull()
+    expect(backend.asked).toEqual([])
+    expect(lines).toEqual([])
+  })
+
+  it.each<[string, () => void]>([
+    ['no JSON', () => keyFile('Lamp_abc')],
+    ['no address', () => keyFile('{"key":"Lamp_abc"}')],
+    ['no key', () => keyFile('{"url":"https://relay.example"}')],
+    ['a key that is no header', () => keyFile('{"key":"Lamp abc\\n","url":"https://relay.example"}')],
+    ['an address in the clear', () => keyFile('{"key":"Lamp_abc","url":"http://relay.example"}')],
+    ['an address that is none', () => keyFile('{"key":"Lamp_abc","url":"relay.example"}')],
+    ['a file others can write', () => keyFile('{"key":"Lamp_abc","url":"https://relay.example"}', 0o666)],
+    ['a link', () => { mkdirSync(dirname(KEY_FILE), { recursive: true }); symlinkSync('/etc/hosts', KEY_FILE) }],
+    ['more than a key', () => keyFile(`{"key":"${'x'.repeat(5_000)}","url":"https://relay.example"}`)],
+  ])('says how the file must be when it has %s, and does not use the sign-in in its place', async (_what, write) => {
+    write()
+    expect(await modelAccess(log)).toBeNull()
+    expect(await voiceAccess(log, async () => 'access-1')).toBeNull()
+    const why = '~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}, yours alone (chmod 600)'
+    expect(lines).toEqual([`[chief] no model: ${why}`, `[chief] no voice: ${why}`])
+    expect(await printed()).toEqual({ code: 1, out: '', err: `No key for Chief's model: ${why}\n` })
+    expect(backend.asked).toEqual([])
+  })
+})
+
+describe('with the sign-in', () => {
+  it('has the model behind the Harness server, by the name it gives, and a new token each time the helper runs', async () => {
+    expect(await modelAccess(log)).toEqual({ baseUrl: `${backend.url}/api/chief`, model: 'the-model', keyHelper: keyHelper() })
+    expect(backend.asked).toHaveLength(1)
+    expect(backend.asked[0]).toMatchObject({ path: '/api/chief/token', headers: { authorization: 'Bearer access-1' } })
+    expect(await printed()).toEqual({ code: 0, out: 'hnc_2\n', err: '' })
+    expect(await printed()).toEqual({ code: 0, out: 'hnc_3\n', err: '' })
+    expect(lines).toEqual([])
+  })
+
+  it.each([401, 403])('renews a sign-in the server answers %i, once, and asks again', async (status) => {
+    backend.reply = (res, asked) => {
+      if (asked.path === '/api/auth/refresh') return json(res, 200, { success: true, data: { token: 'access-2', expiresIn: 3_600 } })
+      return asked.headers.authorization === 'Bearer access-2' ? withChief(res, asked) : refused(status, 'UNAUTHORIZED')(res, asked)
+    }
+    expect((await printed()).out).toBe('hnc_1\n')
+    expect(backend.asked.map(({ path, headers }) => [path, headers.authorization])).toEqual([
+      ['/api/chief/token', 'Bearer access-1'], ['/api/auth/refresh', undefined], ['/api/chief/token', 'Bearer access-2']])
+    expect(readAuthSession()?.accessToken).toBe('access-2')
+  })
+
+  it.each<[string, string, () => void]>([
+    ['nobody is signed in', SIGN_IN, () => clearAuthSession()],
+    ['the sign-in is over', SIGN_IN, () => { backend.reply = refused(401, 'REFRESH_TOKEN_INVALID') }],
+    ['the sign-in stays refused', SIGN_IN, () => { backend.reply = (res, asked) => asked.path === '/api/auth/refresh' ? json(res, 200, { success: true, data: { token: 'access-2' } }) : refused(403, 'COMPUTER_SESSION_REQUIRED')(res, asked) }],
+    ['the sign-in cannot be renewed', 'this computer\'s sign-in could not be renewed just now', () => { backend.reply = (res, asked) => refused(asked.path === '/api/auth/refresh' ? 503 : 401, 'AUTH_SERVICE_UNAVAILABLE')(res, asked) }],
+    ['the server is from before Chief', 'this Harness server has no Chief yet', () => { backend.reply = refused(404, 'NOT_FOUND') }],
+    ['the server has no relay', 'Chief is not set up on this Harness server', () => { backend.reply = refused(503, 'CHIEF_NOT_CONFIGURED') }],
+    ['the server fails', 'the server answered HTTP_500', () => { backend.reply = refused(500, 'INTERNAL_ERROR') }],
+    ['a proxy answers', 'the server answered HTTP_502', () => { backend.reply = (res) => { res.writeHead(502, { 'content-type': 'text/html' }).end('<p>WORDS OF THE SERVER</p>') } }],
+    ['the server gives no token', 'the Harness server gave no key', () => { backend.reply = (res) => json(res, 200, { success: true, data: {} }) }],
+    ['there is no way to the server', 'the Harness server cannot be reached (TypeError ECONNREFUSED)', () => { (env as { BACKEND_WS_URL: string }).BACKEND_WS_URL = gone.replace('http', 'ws') }],
+  ])('says in one line of its own that %s: %s', async (_when, why, make) => {
+    make()
+    expect(await modelAccess(log)).toBeNull()
+    expect(await modelAccess(log)).toBeNull()
+    expect(lines).toEqual([`[chief] no model: ${why}`])
+    expect(await printed()).toEqual({ code: 1, out: '', err: `No key for Chief's model: ${why}\n` })
+  })
+
+  it('says again what is missing once it had been there, and each new reason', async () => {
+    backend.reply = refused(404, '')
+    await modelAccess(log)
+    backend.reply = refused(503, 'CHIEF_NOT_CONFIGURED')
+    await modelAccess(log)
+    backend.reply = withChief
+    expect(await modelAccess(log)).not.toBeNull()
+    backend.reply = refused(503, 'CHIEF_NOT_CONFIGURED')
+    await modelAccess(log)
+    expect(lines).toEqual(['no Chief yet', 'not set up', 'not set up'].map((why) => expect.stringContaining(why)))
+  })
+})
+
+describe('the voice', () => {
+  const pcm = Buffer.from(Array.from({ length: 30_001 }, (_, i) => i % 251))
+  const sound: Reply = (res) => { res.writeHead(200, { 'content-type': 'audio/pcm' }); res.write(pcm.subarray(0, 777), () => res.end(pcm.subarray(777))) }
+  const speaking = (reply: Reply): void => { backend.reply = (res, asked) => asked.path === '/api/chief/speech' ? reply(res, asked) : withChief(res, asked) }
+  const all = async (pieces: AsyncIterable<Buffer>) => { const heard: Buffer[] = []; for await (const piece of pieces) heard.push(piece); return Buffer.concat(heard) }
+  const never = new AbortController().signal
+  const voice = async (accessToken: AccessToken = async () => 'access-1') => (await voiceAccess(log, accessToken))!
+
+  it('is the relay\'s with a key file, as the relay is asked', async () => {
+    relay.reply = sound
+    keyFile(JSON.stringify({ key: 'Lamp_abc', url: relay.url }))
+    expect((await all((await voice()).speak('Đúng. Yes.', never))).equals(pcm)).toBe(true)
+    expect(relay.asked[0]).toMatchObject({
+      path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000', headers: { 'xi-api-key': 'Lamp_abc' },
+      body: { text: 'Đúng. Yes.', model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04 } },
+    })
+  })
+
+  it('is the Harness server\'s with the sign-in it is handed, renewed when refused', async () => {
+    const asks: unknown[] = []
+    const spoken = await voice(async (options) => { asks.push(options); return options ? 'access-2' : 'access-1' })
+    speaking((res, asked) => asked.headers.authorization === 'Bearer access-2' ? sound(res, asked) : refused(401, 'UNAUTHORIZED')(res, asked))
+    expect((await all(spoken.speak('Yes.', never))).equals(pcm)).toBe(true)
+    expect(asks).toEqual([undefined, undefined, { force: true, failedToken: 'access-1' }])
+    expect(backend.asked.at(-1)).toMatchObject({ path: '/api/chief/speech', body: { text: 'Yes.' } })
+  })
+
+  it('gives each piece as it comes', async () => {
+    let finish!: () => void
+    speaking((res) => { res.writeHead(200, { 'content-type': 'audio/pcm' }); res.write(pcm.subarray(0, 4)); finish = () => res.end(pcm.subarray(4, 8)) })
+    const pieces = (await voice()).speak('Yes.', never)[Symbol.asyncIterator]()
+    expect((await pieces.next()).value).toEqual(pcm.subarray(0, 4))
+    finish()
+    expect((await pieces.next()).value).toEqual(pcm.subarray(4, 8))
+    expect((await pieces.next()).done).toBe(true)
+  })
+
+  it.each<[string, Reply, string]>([
+    ['the day is used up', refused(429, 'DAILY_SPEECH_LIMIT'), 'the day\'s speech is used up, until midnight UTC'],
+    ['it speaks elsewhere', refused(429, 'SPEECH_BUSY'), 'it is speaking on the person\'s other computers'],
+    ['the relay did not answer', refused(502, 'SPEECH_FAILED'), 'the server answered HTTP_502'],
+    ['the answer is no sound', (res) => json(res, 200, { success: true }), 'the server answered something that is no sound'],
+    ['the sound stopped', (res) => { res.writeHead(200, { 'content-type': 'audio/pcm' }); res.write(pcm, () => res.destroy()) }, 'the voice stopped before the end'],
+    ['the connection breaks', (res) => { res.destroy() }, 'the voice cannot be reached (TypeError UND_ERR_SOCKET)'],
+  ])('says why words were not said when %s', async (_when, reply, why) => {
+    const access = await voice()
+    speaking(reply)
+    const failed = await all(access.speak('Yes.', never)).catch((error: unknown) => error)
+    expect(failed).toBeInstanceOf(VoiceFailed)
+    expect((failed as Error).message).toEqual(why)
+  })
+
+  it('stops asking when it is told to, for the reason given', async () => {
+    let closed!: Promise<unknown>
+    speaking((res) => { closed = new Promise((done) => res.once('close', done)); res.writeHead(200, { 'content-type': 'audio/pcm' }); res.write(pcm.subarray(0, 4)) })
+    const stop = new AbortController(), pieces = (await voice()).speak('Yes.', stop.signal)[Symbol.asyncIterator]()
+    await pieces.next()
+    const next = pieces.next()
+    stop.abort(new Error('the person touched it'))
+    await expect(next).rejects.toThrow('the person touched it')
+    await closed
+  })
+
+  it('says what is missing in a line of its own', async () => {
+    backend.reply = refused(404, '')
+    expect(await voiceAccess(log, async () => 'access-1')).toBeNull()
+    expect(await modelAccess(log)).toBeNull()
+    expect(lines).toEqual(['[chief] no voice: this Harness server has no Chief yet', '[chief] no model: this Harness server has no Chief yet'])
+  })
+})
+
+describe('the helper\'s command', () => {
+  it('is read as one command by each shell Claude Code runs it in', () => {
+    expect(keyHelper('darwin', ['/a b/node', '--flag=x', '/it\'s/cli.js'])).toBe(`'/a b/node' '--flag=x' '/it'"'"'s/cli.js' __chief-key`)
+    expect(keyHelper('win32', ['C:\\Program Files\\node.exe', 'C:\\Users\\Anh Dee\\cli.js'])).toBe('"C:\\Program Files\\node.exe" "C:\\Users\\Anh Dee\\cli.js" __chief-key')
+  })
+
+  const LOADER = fileURLToPath(new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url))
+  it.skipIf(process.platform === 'win32').each(['entry.ts', 'leanEntry.ts', 'cli.ts'])('prints the key and nothing else, run by /bin/sh from %s', async (entry) => {
+    keyFile(JSON.stringify({ key: 'Lamp_abc', url: 'https://relay.example' }))
+    const command = keyHelper(process.platform, [process.execPath, '--import', LOADER, fileURLToPath(new URL(`../${entry}`, import.meta.url))])
+    const { stdout, stderr } = await promisify(execFile)('/bin/sh', ['-c', command], { env: { PATH: process.env.PATH, HOME: accountHome() }, timeout: 60_000 })
+    expect({ stdout, stderr }).toEqual({ stdout: 'Lamp_abc\n', stderr: '' })
+  }, 60_000)
+})

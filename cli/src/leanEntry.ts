@@ -44,6 +44,9 @@ if (command === '__harnessd') {
   process.exitCode = (await import('./masterProcess.js')).probeThisMaster()
 } else if (command === '__service') {
   await (await import('./serviceProcess.js')).startServiceProcess(name)
+} else if (command === '__chief-key') {
+  // Chief runs from this file, and its Claude Code sessions ask for their key from the file it runs from (chief/model.ts).
+  process.exitCode = await (await import('./chief/model.js')).printModelKey()
 } else {
   console.error(`[harnessd] the lean bundle runs harnessd's master and its services; ${command ?? 'nothing'} is the CLI's (cli.js)`)
   process.exitCode = 2

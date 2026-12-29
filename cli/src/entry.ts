@@ -54,6 +54,8 @@ if (command === '__swarm-shell-guard') {
   process.exitCode = (await import('./masterProcess.js')).probeThisMaster()
 } else if (command === '__service') {
   await (await import('./serviceProcess.js')).startServiceProcess(name)
+} else if (command === '__chief-key') {
+  process.exitCode = await (await import('./chief/model.js')).printModelKey()
 } else if (command === '__run') {
   // The core: started the one way it is started from the lean bundle too (coreProcess.ts), on cli.js.
   (await import('./coreProcess.js')).startCoreProcess(fileURLToPath(import.meta.url))
