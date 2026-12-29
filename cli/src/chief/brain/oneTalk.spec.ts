@@ -1107,10 +1107,10 @@ describe('the talk', () => {
     expect(await hears('no', 'bảo Docs', 'đợi đến mai')).toMatch(/Docs: đợi đến mai/)
     await say('thôi')
     devices.sends.length = 1
-    // Nothing is done on the half of it, and with nothing after it nothing is said; the "thôi" had begun their time anew already, and no half sentence begins it again.
+    // Nothing is done on the half of it, and with nothing after it nothing is said; the first of them begins their time anew, and no other does.
     const [ends, missed, clips] = [devices.ends, devices.missed, devices.clips.length]
     for (const words of ['how about the', 'I want', 'can you ask', 'hỏi thằng', 'cái vụ']) { expect(await say(words), words).toBe(''); await pass(13_000) }
-    expect([devices.ends - ends, devices.missed - missed, devices.clips.length - clips]).toEqual([5, 5, 0])
+    expect([devices.ends - ends, devices.missed - missed, devices.clips.length - clips]).toEqual([5, 4, 0])
     expect(devices.sends).toHaveLength(1)
     // What takes it back is that, and not its end.
     expect(await hears('tell Docs to', 'never mind')).toBe('')
@@ -1375,6 +1375,137 @@ describe('what only holds back, right after "Sent!" and the next question in one
   it('and with nothing asked since, "not yet" is for what was just sent', async () => {
     await there('Doors'); talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await pass(50); await say('Yes.')
     expect(await say('Not yet.')).toBe('Shall I tell Site to wait with it?')
+  })
+})
+
+// "Tell them the date?" Something nobody could follow. "Say that once more?" "Never mind.": that was taken for the question, and its agent was told
+// that it is not needed any more. "Don't." "Okay." "Yes.": and the painters were told the date (chiefWalk.e2e.ts, seed 214, 2026-12-29).
+describe('what Chief asked last is what they turn down, and the question before it hears nothing', () => {
+  const asks = async (): Promise<Decision> => { const [d] = await there('Doors'); talk.line({ touch: 'next', decision: d!.id }); await pass(50); return d! }
+  const AGAIN = /The doors are ready\. Shall we take them\?$|Shall we take them\?$/
+  const NOES = ['No.', "Don't.", 'Nope.', 'Never mind.', 'No, never mind.', 'Oh, never mind.', 'Forget it.', "Doesn't matter.", 'It was nothing.', 'Không.', 'Bỏ đi.', 'Leave that.', "Don't bother.", 'Skip it.']
+  describe('"Say it once more?"', () => {
+    const unclear = async (): Promise<Decision> => {
+      const d = await asks()
+      mind = () => "<say>[calm] I've told them.</say>"
+      expect(await say('yes for the US first')).toBe('That is not sent yet. Say it once more?')
+      return d
+    }
+    it.each(NOES)('"%s": nothing is sent for it, and nothing is over', async (no) => {
+      const d = await unclear()
+      expect(await say(no)).toMatch(/^(?:Okay|Rồi nhé)\.?$/)
+      expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+    })
+    it.each(['No.', "Don't.", 'Never mind.', 'Leave that.'].flatMap((no) => ['Yes.', 'Do it.', 'Go ahead.', 'Yes, do it.'].map((yes) => [no, yes])))('"%s", and then "%s" has the question put to them again; to that a yes is one', async (no, yes) => {
+      const d = await unclear()
+      await say(no)
+      expect(await say(yes)).toMatch(AGAIN)
+      expect(devices.sends).toEqual([])
+      await say('Yes.')
+      expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Yes, do it'])
+      expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+    })
+    it.each(['Okay.', 'Sure.', 'Thanks.', 'Good.', 'Why not.', 'Alright then.'])('"No.", and then "%s" sends nothing', async (words) => {
+      const d = await unclear()
+      await say('No.'); await say(words)
+      expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+    })
+    it.each(['No, leave it.', "It's not needed any more."])('and what is said once more, whole, is its answer: "%s"', async (words) => {
+      const d = await unclear()
+      await say(words)
+      expect([decisions.get(d.id)!.how, devices.sends.length]).toEqual([expect.anything(), 1])
+    })
+  })
+  describe('an offer to tell another', () => {
+    const offered = async (order: string, asked_: RegExp): Promise<Decision> => { const d = await asks(); expect(await say(order)).toMatch(asked_); return d }
+    const OFFERS: Array<[string, RegExp]> = [['Mail could use the short title', /^Shall I tell Mail: use the short title\?$/], ['tell Mail to scrap the whole project', /Mail.*\?$/]]
+    it.each(OFFERS.flatMap(([order, back]) => [...NOES, 'No, leave it.', "It's not needed any more.", 'Cancel that.'].map((no) => [order, no, back] as const)))('%s: "%s" is to that, and what they were asked before it comes again', async (order, no, back) => {
+      const d = await offered(order, back)
+      expect(await say(no)).toMatch(AGAIN)
+      expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+      // To that they may answer.
+      await say('Yes.')
+      expect(devices.sends.map((one) => [reader.agent(one.agentId)!.name, one.text.split('\n')[0]])).toEqual([['Site', 'Yes, do it']])
+    })
+    it.each(['Why not.', 'Yes, but not in Europe.', 'Only for the US.', 'Only the front.', 'After lunch.', 'Wait with that.', 'Wait until Monday.', 'Not before nine.', 'Yes, but make it short.', 'Hold it.', 'Okay, but quick.'])('and "%s" is no answer to the question before it', async (words) => {
+      const d = await offered(...OFFERS[0]!)
+      await say(words)
+      expect(devices.sends.filter((one) => one.agentId === agents[0]!.id)).toEqual([])
+      expect(decisions.get(d.id)!.how).toBeUndefined()
+      // Nor does a yes to what Chief said then go there, but where it had asked that very question.
+      if (!AGAIN.test(last()) && !/Site/.test(last())) { await say('Yes.'); expect(devices.sends.filter((one) => one.agentId === agents[0]!.id)).toEqual([]) }
+    })
+    it('but what names that question answers it', async () => {
+      const d = await offered(...OFFERS[0]!)
+      await say('take the doors')
+      if (last().endsWith('?')) await say('Yes.')
+      expect(devices.sends.map((one) => reader.agent(one.agentId)!.name)).toEqual(['Site'])
+      expect(decisions.get(d.id)!.how).toBe('said')
+    })
+    it('and a yes still sends what was offered', async () => {
+      await offered(...OFFERS[0]!)
+      await say('Yes.')
+      expect(devices.sends.map((one) => [reader.agent(one.agentId)!.name, one.text.split('\n')[0]])).toEqual([['Mail', 'use the short title']])
+    })
+  })
+  it.each(['Never mind.', 'Forget it.', 'Bỏ đi.'])('what was said back of its own answer: "%s" sends nothing, and it stays', async (no) => {
+    const d = await asks()
+    expect(await say('Thôi.')).toMatch(/\?$/)
+    await say(no)
+    expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+  })
+  // "Okay, that is not sent." "Yes.": and it went.
+  it.each(['Take them, wait, no.', "Don't tell anybody."])('"%s", and once Chief has said that nothing is sent, a yes has the question put to them again', async (words) => {
+    const d = await asks()
+    expect(await say(words)).toBe('Okay, that is not sent.')
+    expect(await say('Yes.')).toMatch(AGAIN)
+    expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  it('and who names it then has answered it', async () => {
+    const d = await asks()
+    await say('Take them, wait, no.')
+    await say('no, leave the doors')
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said' })
+    expect(devices.sends.map((one) => reader.agent(one.agentId)!.name)).toEqual(['Site'])
+  })
+  // "Say it once more?" "None of them." "It is fine." "Yes.": three words ago that was the question.
+  it.each(['None of them.', 'I am eating.', 'The other brush.', 'What time is it?'])('nor is it before them once Chief had asked something else, and answered what they said to that: "%s"', async (words) => {
+    const d = await asks()
+    expect(await say('tell everybody to stop for today')).toMatch(/once more\?$/)
+    await say(words)
+    await say('Yes.')
+    expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+  })
+  // "Delete the whole project?" "Yes.": that could not go out, and the yes went to the question before it.
+  it.each(['Can you delete the entire project', 'maybe kill the project', 'không làm nữa'])('a yes to "%s", said back, sends that or nothing, and is no yes to the question before it', async (words) => {
+    await asks()
+    expect(await say(words)).toMatch(/\?$/)
+    await say('Yes.')
+    expect(devices.sends.filter((one) => one.text.startsWith('Yes, do it'))).toEqual([])
+  })
+  it.each(['next', 'the next one please'])('nor is it before them once they went on from it: "%s", "That was all.", "Yes."', async (words) => {
+    const d = await asks()
+    expect(await say(words)).toBe('That was all.')
+    expect(await say('Yes.')).toMatch(AGAIN)
+    expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+  })
+  it('"why not" to "Say it once more?" does nothing yet', async () => {
+    const d = await asks()
+    expect(await say('tell everybody to stop for today')).toMatch(/once more\?$/)
+    await say('Why not.')
+    expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+  })
+  it('but what they ask about it, and hear, leaves it before them', async () => {
+    const d = await asks()
+    await say('What time is it?'); await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  it('and to the question itself it lets go of that, as before', async () => {
+    const d = await asks()
+    await say('Never mind.')
+    expect(decisions.get(d.id)!.how).toBeDefined()
   })
 })
 

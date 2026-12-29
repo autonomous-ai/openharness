@@ -77,6 +77,14 @@ it('says what it knows of the agent they ask about, that it has seen nothing of 
   // With a question before them an "Okay." could be taken for its answer.
   expect(await say('I had such a long day')).toBe('Say that once more?')
 })
+it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Say that once more?" is no answer to the question before that, and nor is the yes after it', async (no) => {
+  mind = async () => '<say></say>'
+  await puts()
+  expect(await say('I had such a long day')).toBe('Say that once more?')
+  expect(await say(no)).toBe('Okay.')
+  expect(await say('Yes.')).toMatch(/\?$/)
+  expect([devices.sends.length, decisions.open().length]).toEqual([0, 1])
+})
 it('asks the model once more first: that is an answer of its own', async () => {
   let times = 0
   mind = async () => (times++ ? '<say>[cheerful] Seven minutes, for a hard one.</say>' : '<say></say>')

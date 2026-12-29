@@ -214,6 +214,8 @@ export function openSays(talk: Talking): Says {
     at(talk.limits.answer, () => (turn.underway ? outlast(turn) : turn.over.abort()))
   }
 
+  /** What is before them, or what they went on from just now. */
+  const wasAt = (): string | undefined => talk.onTable()?.id ?? talk.recent()?.left
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
   const bring = async (all: Decision[], none: string, { answers, from, first, heard = '', began }: { answers?: string; from: string; first?: string; heard?: string; began?: string[] }): Promise<void> => {
     let d: Decision | undefined
@@ -223,14 +225,17 @@ export function openSays(talk: Talking): Says {
     if (untold) d = await inItsWords(untold)
     if (d) talk.lay(d)
     const text = talk.feelings.words([first, d ? words(d) : untold ? hardToSay(talk.nameOf(untold.agent), talk.tongue) : none].filter(Boolean).join(' '))
-    const its: Stands = standsOf(heardOf({ asks: d?.id, ...(talk.queue.length && { queue: talk.queue }) }))
+    // "That was all.": they went on from what was before them, and a yes is not to that any more.
+    const left = d ? undefined : wasAt()
+    if (left) talk.table = undefined
+    const its: Stands = standsOf(heardOf({ asks: d?.id, ...(left && { left }), ...(talk.queue.length && { queue: talk.queue }) }))
     talk.keep({ t: talk.iso(talk.now()), heard, said: text, ...(d && !isUntold(d) && { table: d.id }), ...(began && { began }), stands: its }, false)
     const opened = d && talk.about(d.id)
     await speak({ text, answers, ...its, from: opened ? [from, opened] : [from], decision: d?.id, code: d ? ['its own words, written when it was opened'] : [] })
   }
   /** What waits after the one before them: first what they picked. */
   const next = async (turn: Answering): Promise<void> => {
-    const open = talk.decisions.open(), at = open.findIndex((d) => d.id === talk.onTable()?.id), left = talk.behind()
+    const open = talk.decisions.open(), at = open.findIndex((d) => d.id === wasAt()), left = talk.behind()
     const mine = talk.queue.flatMap((id) => open.filter((d) => d.id === id))
     await bring([...mine, ...open.slice(at + 1).filter((d) => !mine.includes(d))], at >= 0 ? [SAID.noMore[talk.tongue], behindSaid(left, talk.tongue)].filter(Boolean).join(' ') : nothingSaid(left, talk.tongue), { answers: turn.id, from: turn.step })
   }

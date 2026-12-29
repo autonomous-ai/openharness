@@ -23,6 +23,16 @@ export type Kind = keyof typeof KINDS
 export const led = (kinds: Kind[], more?: string): string => `(?:(?:${[...kinds.map((kind) => KINDS[kind]), ...(more ? [more] : [])].join('|')}) )*`
 
 const IT = '(?:it|that|this|them|those|these|that one|this one)', DAY = '(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|later|next (?:week|month)'
+/** They turn down what was just said, and name nothing: "never mind", "no, leave it", "don't bother". "It's not needed any more" is none of these:
+ *  that tells something of a thing. "Stop it" may be the very order that was said back to them. */
+const DROPS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'], 'you know what|it s fine|that s fine|let s|let us|we can|i d')}(?:${[
+  `never ?mind`, `forget (?:about )?${IT}`, '(?:(?:it|that) )?(?:doesn t|does not|didn t) matter', 'no matter', '(?:(?:it|that) (?:s|is|was) )?(?:nothing|not (?:that )?important)', 'no need',
+  `(?:leave|skip|drop|scrap|scratch|cancel|undo) ${IT}`, `let ${IT} be`, 'cancel', 'don t bother(?: (?:him|her|them))?', `don t(?: (?:do|send|tell|ask|say)(?: (?:${IT}|him|her))?)?`,
+  'bỏ(?: qua)?', 'quên', 'khỏi', 'thôi(?: (?:khỏi|bỏ))?', 'để đó', 'huỷ', 'hủy', 'không cần', 'không có gì', 'không quan trọng',
+].join('|')})(?: (?:it|that|then|please|now|for now|for later|for today|alone|as it is|there|really|anyway|any more|chief|thanks|đi|đâu|đã|nữa|nhé|nha|ạ))*$`, 'u')
+/** [said] as plain() has it (heard.ts). */
+export const drops = (said: string): boolean => DROPS.test(said)
+
 /** They only hold it back, and name nothing: "not yet", "wait with that", "I'd wait until Monday", "don't do it yet", "khoan đã". "Wait" alone is none:
  *  it may be only for Chief. Nor is what they take back with it ("wait, no", "actually, hold that"). */
 const HOLDS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'thinks'], 'wait|sorry|khoan')}(?:${[

@@ -81,6 +81,8 @@ export interface Stands {
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */
   leaves?: string
+  /** It asked for their words once more, and they would not: what they had been asked before that is not before them any more, and a yes has it put again. */
+  left?: string
   /** It asked for a minute, for these. */
   opens?: string[]
   /** It told what came of an order of theirs, and asked nothing. */
