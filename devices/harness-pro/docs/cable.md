@@ -336,10 +336,11 @@ name, id or text. A link loss keeps the clock; a reboot clears it.
 
 **`wake: "v1"` and `glass: "v1"`: the computer unlocked and locked** (#5553). The daemon sends `{t:"wake"}` and
 `{t:"sleep"}` only to a device whose hello says both `wake: "v1"` and `glass: "v1"`: `wake` when the person is back at
-the computer, `sleep` when it locks; a repeat of the last of the two within 5 s is dropped. At each session start (a
-greeting, or a session started again with its port open) the daemon sends that device the computer's last word, `sleep`
-or `wake`; the 5 s repeat filter does not apply to that replay. In a session only: before the welcome either is counted
-as an unknown frame. Neither beeps.
+the computer, `sleep` when it locks; a repeat of the last of the two within 5 s is dropped. A development build
+(`x.y.z-dev`) sends no `sleep`: it is tried on a Pro all day, also with nobody there (anh Dee, 2026-12-29). At each
+session start (a greeting, or a session started again with its port open) the daemon sends that device the computer's
+last word, `sleep` or `wake`; the 5 s repeat filter does not apply to that replay. In a session only: before the welcome
+either is counted as an unknown frame. Neither beeps.
 
 - `wake`: a dark glass lights, to the Needs you card that is up, else the first that waits, else the rest screen; a lit
   glass stays as it is, with no count.

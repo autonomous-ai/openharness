@@ -142,6 +142,13 @@ const seen = vi.hoisted(() => ({
   voice: { sessions: vi.fn(), connected: vi.fn(), shutdown: vi.fn() },
 }))
 
+// The version its test runs as; the package's own where the test names none.
+const build = vi.hoisted(() => ({ version: null as string | null }))
+vi.mock('../version.js', async (real) => {
+  const own = await real<typeof import('../version.js')>()
+  return { ...own, get VERSION() { return build.version ?? own.VERSION } }
+})
+
 // When subagents last wrote, given by its test: the read is runningSubagents.spec.ts's.
 vi.mock('../engines/kit/runningSubagents.js', async (real: () => Promise<typeof import('../engines/kit/runningSubagents.js')>) =>
   ({ ...await real(), newestWrite: vi.fn() }))
@@ -1425,6 +1432,19 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     expect(lock.handle({ type: 'lock' }, never)).toBeUndefined()
     expect(calls('sleep')).toEqual([[]])
     expect(calls('wake')).toEqual([])
+  })
+
+  it('a development build leaves the dials lit as the computer locks', () => {
+    build.version = '0.8.5-dev.88d338b35a'
+    try {
+      const listener = fakeListener()
+      start({ listen: listener.listen })
+      const [{ handlers }] = listener.given
+      expect((handlers.lock as ListenerHandler).handle({ type: 'lock' }, never)).toBeUndefined()
+      expect((handlers.unlock as ListenerHandler).handle({ type: 'unlock' }, never)).toBeUndefined()
+      expect(calls('sleep')).toEqual([])
+      expect(calls('wake')).toEqual([[]])
+    } finally { build.version = null }
   })
 
   it('the listener is closed when the devices stop, before the cable is', async () => {

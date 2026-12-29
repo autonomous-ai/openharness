@@ -180,6 +180,7 @@ import { storePackageFolder, storePackageLook } from '../lib/windows/storePackag
 import { createTally, createTierDecider, type Tier, type TierDecision, type TierInput } from '../lib/notifyTier.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { tmuxFinder } from '../lib/binaryFinder.js'
+import { isLocalDevBuild } from '../lib/selfUpdate.js'
 import { VERSION } from '../version.js'
 import { createPartGuard } from './devicesGuard.js'
 import { DeviceLimits, type DeviceLimitsDeps } from './devicesLimits.js'
@@ -5419,7 +5420,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     limits: limitsHandler(() => { void limits.read() }),
     quota: quotaHandler((who, stop) => part.call('notices', () => quotaReported(who, stop))),
     unlock: unlockHandler(() => part.call('dial', () => cable.wake())),
-    lock: lockHandler(() => part.call('dial', () => cable.sleep())),
+    // A development build is installed and tried on a Pro all day, also with nobody at the computer: its lock leaves it lit.
+    lock: lockHandler(() => { if (!isLocalDevBuild(VERSION)) part.call('dial', () => cable.sleep()) }),
     chief: chiefLines.handler,
     ...chiefHandlers({
       light: (waiting) => part.call('chief', () => chief.light(waiting)),
