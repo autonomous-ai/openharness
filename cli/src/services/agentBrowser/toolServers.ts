@@ -77,6 +77,8 @@ interface Child {
   probed: boolean
   /** It exited, or was ended or killed here: what it says or does after that is nobody's. */
   gone: boolean
+  /** The id of the last text written to it. */
+  text?: number
   /** The lines written and not answered yet, by id. Each hears its reply, or null when the child goes first. */
   pending: Map<number, (reply: Rpc | null) => void>
 }
@@ -191,7 +193,7 @@ export class ToolServers {
       }
       const timer = setTimeout(giveUp, TEXT_MS)
       given?.addEventListener('abort', giveUp, { once: true })
-      const id = this.write(child, 'text', { text, ...at }, (reply) => {
+      const id = child.text = this.write(child, 'text', { text, ...at }, (reply) => {
         clearTimeout(timer)
         if (reply?.result === 'typed' || reply?.result === 'refused') done(reply.result)
         else done((reply?.error as { code?: unknown } | undefined)?.code === METHOD_NOT_FOUND ? 'refused' : 'unknown')
@@ -216,6 +218,7 @@ export class ToolServers {
       call.done({ error: why })
     }
     if (child) {
+      this.cancelText(child)
       // Its input closed, the tool server exits without closing the person's Chrome (browser-tools.mjs).
       child.process.stdin.end()
       this.forget(server, child)
@@ -304,9 +307,16 @@ export class ToolServers {
 
   /** Hung on Chrome: its input closed and the exec killed, so the next call or text starts a fresh tool server. */
   private kill(server: Server, child: Child): void {
+    this.cancelText(child)
     child.process.stdin.end()
     child.process.kill()
     this.forget(server, child)
+  }
+
+  /** Ended here with a text still unanswered and not cancelled, the tool server reads its cancel before its input
+   *  ends: one still at it inserts nothing (browser-tools-lib.mjs typeWithin). */
+  private cancelText(child: Child): void {
+    if (child.text !== undefined && child.pending.has(child.text)) this.write(child, 'cancel', { id: child.text }, () => {})
   }
 
   private write(child: Child, method: string, params: Record<string, unknown>, heard: (reply: Rpc | null) => void): number {

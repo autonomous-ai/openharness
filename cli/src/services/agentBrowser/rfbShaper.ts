@@ -51,8 +51,8 @@ const AS_KEYS = new Set([...Array.from({ length: 0x5f }, (_, n) => String.fromCh
 const TEXT_MAX = 4096
 /** How long a text waits for the service's word, and what may wait behind it meanwhile. Past any of them the text is
  *  given up: the service is told to drop it, and what waits goes with its answer, after which no insert of the text
- *  can start (toolServers.ts); the text does not go as keys. Past a bound again before that answer, the stream closes.
- *  The wait runs past the service's own, so its word, a refusal at its edge included, always arrives inside this one. */
+ *  can start (toolServers.ts); the text does not go as keys. Past a bound again before that answer, the stream
+ *  closes. The wait runs past the service's own, so its word, a refusal at its edge included, arrives inside it. */
 const TEXT_WAIT_MS = TEXT_MS + 500
 const HELD_MESSAGES_MAX = 256
 const HELD_BYTES_MAX = 64 * 1024
@@ -453,11 +453,13 @@ export class RfbShaper {
     })
   }
 
-  /** The stream ended: nothing it holds is sent, a text waiting is dropped, and an answer after this does nothing. */
+  /** The stream ended: nothing it holds is sent, a text waiting is given up and dropped, and an answer after this
+   *  does nothing. */
   dispose(): void {
     this.closed = true
     this.heldRequest = undefined
     this.encodings = undefined
+    this.waiting?.given.abort()
     this.waiting = undefined
     this.pending = new Uint8Array(0)
   }
