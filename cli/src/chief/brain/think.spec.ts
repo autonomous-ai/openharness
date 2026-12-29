@@ -220,7 +220,7 @@ describe('a look', () => {
   })
 
   it('is taken again when the question on its screen is another, and not when Listen tells the same one twice', async () => {
-    const at = clock(kept({ a: [[0, 'agent', 'Which one?']] }), START)
+    const at = clock(kept({ ada: [[0, 'agent', 'Which one?']] }), START)
     let tell: (change: ChiefChange) => void = () => {}
     const asking = (id: string): ChiefChange => ({ agent: { ...at.reader.agents()[0]!, state: 'asking', question: { id, text: 'Which one?', options: ['A', 'B'] } }, messages: [], ended: true })
     let now = asking('q1')
@@ -972,7 +972,7 @@ describe('what the session is told', () => {
   })
 
   it('names the page and the rules once, and the rules again when they change', async () => {
-    const { turn, rules, notes } = open(kept({ a: [[0, 'agent', 'One.'], [1, 'person', 'Go on'], [2, 'agent', 'Two.'], [3, 'person', 'Go on'], [4, 'agent', 'Three.'], [5, 'person', 'Go on'], [6, 'agent', 'Four.']] }))
+    const { turn, rules, notes } = open(kept({ ada: [[0, 'agent', 'One.'], [1, 'person', 'Go on'], [2, 'agent', 'Two.'], [3, 'person', 'Go on'], [4, 'agent', 'Three.'], [5, 'person', 'Go on'], [6, 'agent', 'Four.']] }))
     rules.push('Never ask me about branches')
     notes.writePage('## Shop\n- It sells (29 Dec 13:00)\n')
     expect((await turn(0))!.batch).toMatch(/- Never ask me about branches[^]*The page as it stands:\n## Shop\n- It sells/)
@@ -1010,12 +1010,12 @@ describe('what the session is told', () => {
   })
 
   it('keeps what came while it was told for the next turn', async () => {
-    const all = open(kept({ a: [[0, 'agent', 'One.'], [1, 'person', 'And?'], [2, 'agent', 'Two.']] }), { answer: () => { all.go(2); return 'ok' } })
+    const all = open(kept({ ada: [[0, 'agent', 'One.'], [1, 'person', 'And?'], [2, 'agent', 'Two.']] }), { answer: () => { all.go(2); return 'ok' } })
     expect((await all.turn(0))!.batch).toMatch(/\| One\.[^]*THE PERSON:\n\| And\?[^]*\| Two\./)
   })
 
   it('keeps what came while it was put together for the next turn', async () => {
-    const at = clock(kept({ a: [[0, 'agent', 'One.'], [1, 'person', 'And?'], [2, 'agent', 'Two.']] }), START - MINUTE)
+    const at = clock(kept({ ada: [[0, 'agent', 'One.'], [1, 'person', 'And?'], [2, 'agent', 'Two.']] }), START - MINUTE)
     let reads = 0
     // The look reads once, and what the session is told is read after it.
     const all = open(kept({}), { now: at.now, reader: { ...at.reader, read: (...args) => { if (++reads === 2) at.go(START + 2 * MINUTE); return at.reader.read(...args) } } })
@@ -1030,7 +1030,7 @@ describe('what the session is told', () => {
   })
 
   it('has nothing of one that is gone', async () => {
-    expect(await open(kept({ a: [[-1, 'agent', 'Bye.']] }, { a: { state: 'gone' } })).turn(0)).toBeUndefined()
+    expect(await open(kept({ ada: [[-1, 'agent', 'Bye.']] }, { ada: { state: 'gone' } })).turn(0)).toBeUndefined()
   })
 })
 
@@ -1219,7 +1219,7 @@ describe('by itself', () => {
   it('says how many it has not looked at yet, whether it has just started, and since when no look gets an answer', async () => {
     vi.useFakeTimers({ now: START })
     let isUp = false
-    const of = kept({ a: [[-5, 'agent', 'Which one?']], b: [[-4, 'agent', 'Done.']], c: [[1, 'agent', 'Done.']], busy: [[-3, 'tool', 'Bash: ls']] })
+    const of = kept({ ada: [[-5, 'agent', 'Which one?']], b: [[-4, 'agent', 'Done.']], c: [[1, 'agent', 'Done.']], busy: [[-3, 'tool', 'Bash: ls']] })
     const at = clock(of, START)
     const reader = { ...at.reader, machines: () => [{ id: 'm', name: 'Mac', reachable: true }, { id: 'n', name: 'Mac 2', reachable: true }] }
     open(of, { ...live, reader, looks: () => (isUp ? three(0) : { answers: [], failed: ['refused', 'refused', 'refused'] }) })
@@ -1253,13 +1253,13 @@ describe('by itself', () => {
   it('gives way to a talk: its turn is stopped, and is told the same again once the talk is over', async () => {
     vi.useFakeTimers({ now: START })
     const turns: string[] = []
-    const { go, asked, logged, steps } = open(kept({ a: [[0, 'agent', 'Done.']], b: [[2, 'agent', 'Built.']] }), { ...live, answer: (batch) => { turns.push(batch); return turns.length === 1 ? new Promise(() => {}) : 'ok' } })
+    const { go, asked, logged, steps } = open(kept({ ada: [[0, 'agent', 'Done.']], b: [[2, 'agent', 'Built.']] }), { ...live, answer: (batch) => { turns.push(batch); return turns.length === 1 ? new Promise(() => {}) : 'ok' } })
     go(0)
     await vi.advanceTimersByTimeAsync(NEWS_MS)
     expect(turns).toHaveLength(1)
     const release = holdLooks()
     await vi.advanceTimersByTimeAsync(10)
-    expect(steps.find((one) => one.kind === 'think')).toMatchObject({ title: 'Stopped thinking about a', code: expect.arrayContaining(['They talk with Chief, and the model is theirs for as long. It is told all of this again after that.']) })
+    expect(steps.find((one) => one.kind === 'think')).toMatchObject({ title: 'Stopped thinking about ada', code: expect.arrayContaining(['They talk with Chief, and the model is theirs for as long. It is told all of this again after that.']) })
     // Nothing is told while they talk, however long, and that is no failure.
     vi.setSystemTime(START + 2 * MINUTE)
     go(2)
@@ -1270,14 +1270,14 @@ describe('by itself', () => {
     await vi.advanceTimersByTimeAsync(NEWS_MS)
     expect(asked).toHaveLength(2)
     expect(asked[1]).toContain('The last message was cut off. This one takes its place.')
-    expect(agents(asked[1])).toEqual(['b', 'a'])
+    expect(agents(asked[1])).toEqual(['b', 'ada'])
     // It was the first of its conversation, so the page goes with it again.
     expect(asked[1]).toContain('The page as it stands')
     await think!.close()
 
     // Chief can stop while they talk.
     const held = holdLooks()
-    const closing = open(kept({ a: [[0, 'agent', 'Done.']] }), live)
+    const closing = open(kept({ ada: [[0, 'agent', 'Done.']] }), live)
     closing.go(0)
     await vi.advanceTimersByTimeAsync(NEWS_MS)
     await think!.close()
@@ -1289,7 +1289,7 @@ describe('by itself', () => {
     vi.useFakeTimers({ now: START })
     let done: (said: string) => void = () => {}, begun = 0
     const behind = (): void => { reason({ system: '', text: '', access: { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => { begun++; throw new Error('it began') } }, thinking: 1, maxTokens: 2, timeoutMs: 1_000, behind: 1 }).catch(() => {}) }
-    const { go, asked } = open(kept({ a: [[0, 'agent', 'Done.']], b: [[0.1, 'agent', 'Built.']], c: [[2, 'agent', 'Sent.']] }), { ...live, answer: () => new Promise((next) => { done = next }) })
+    const { go, asked } = open(kept({ ada: [[0, 'agent', 'Done.']], b: [[0.1, 'agent', 'Built.']], c: [[2, 'agent', 'Sent.']] }), { ...live, answer: () => new Promise((next) => { done = next }) })
     go(0)
     await vi.advanceTimersByTimeAsync(10)
     behind()
@@ -1334,7 +1334,7 @@ describe('by itself', () => {
 
   it('waits longer after each failure of the session', async () => {
     vi.useFakeTimers({ now: START })
-    const { go, asked, logged } = open(kept({ a: [[0, 'agent', 'Done.']] }), { ...live, answer: () => { throw new SessionFailed('timeout') } })
+    const { go, asked, logged } = open(kept({ ada: [[0, 'agent', 'Done.']] }), { ...live, answer: () => { throw new SessionFailed('timeout') } })
     go(0)
     await vi.advanceTimersByTimeAsync(10 * MINUTE)
     // At 0, 1, 3 and 7 minutes, then every 5.
@@ -1515,7 +1515,7 @@ describe('by itself', () => {
 
   it('goes on after a restart where it stopped, and brings nothing twice', async () => {
     vi.useFakeTimers({ now: START + 3 * MINUTE })
-    const of = kept({ a: [[-30, 'person', 'Go'], [0, 'agent', 'One.'], [2, 'person', 'And?'], [10, 'agent', 'Two.']], b: [[-3000, 'agent', 'Long ago.']], c: [[1, 'agent', 'Yes.']] })
+    const of = kept({ ada: [[-30, 'person', 'Go'], [0, 'agent', 'One.'], [2, 'person', 'And?'], [10, 'agent', 'Two.']], b: [[-3000, 'agent', 'Long ago.']], c: [[1, 'agent', 'Yes.']] })
     const first = open(of, { ...live, folder })
     first.go(3)
     await vi.advanceTimersByTimeAsync(MINUTE)
@@ -1527,8 +1527,8 @@ describe('by itself', () => {
     vi.setSystemTime(START + 20 * MINUTE)
     const second = open(of, { ...live, folder, reader: clock(of, Date.now()).reader })
     await vi.advanceTimersByTimeAsync(MINUTE)
-    expect(second.looked.flatMap(agents)).toEqual(['a'])
+    expect(second.looked.flatMap(agents)).toEqual(['ada'])
     expect(second.asked).toHaveLength(1)
-    expect(second.asked[0]).toMatch(/=== a[^]*\| Two\./)
+    expect(second.asked[0]).toMatch(/=== ada[^]*\| Two\./)
   })
 })

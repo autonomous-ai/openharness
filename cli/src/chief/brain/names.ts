@@ -278,8 +278,8 @@ const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from re
 const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa thằng tất cả mọi người ai mình đúng vâng'.split(' '))
 const isWhomever = (word: string): boolean => NOBODY.has(word) || FUNCTION.has(word)
 const isNobody = (words: string[]): boolean => words.every(isWhomever)
-/** It is called as a word is that they say all day, as "everybody" is, by one letter, or as Chief. */
-function isAWord(name: string): boolean { return isEveryday(name) || isWhomever(name) || name === 'chief' || /^\p{L}$/u.test(name) }
+/** It is called as a word is that they say all day, as "everybody" is, or as Chief. */
+function isAWord(name: string): boolean { return isEveryday(name) || isWhomever(name) || name === 'chief' }
 /** Beside a name, and no part of it unless it is written so. Taken in with it they make another's name by chance: "Ben to" sounds
  *  like Painter, "time doing" like Tasting. */
 const BESIDE = new Set('to do does did doing done is are was were has have had can could will would should must the a an this that what how when who why and or not now please it them him her about with for from of on at by if then so là có không đang đã sẽ đi nhé thì với cho bảo hỏi nhắn'.split(' '))

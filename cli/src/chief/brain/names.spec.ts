@@ -158,11 +158,11 @@ describe('an agent that is called as a word is that they say all day', () => {
     'yes', 'Yes, open it', 'yes, but only for the US', 'later', 'not now, later', 'leave that for later', 'stop', 'make it stop', 'one minute', 'the first one', 'that one', 'this one', 'the next one', 'number two', 'what is next', 'next', 'fix it', 'fix it, or leave it', 'test it first',
     'two of them', 'at two', 'what does the letter say', 'is one enough', 'is later okay', 'what about later', 'and the other one', 'I want to stop this for now', 'open it later today', 'how is the next one',
   ])('and is not in "%s"', (words) => { expect(whom(words)).toEqual([]) })
-  it('and one that is called as anybody is, or by a letter, only where it is said to be an agent', () => {
+  it('and one that is called as anybody is, or "A", only where it is said to be an agent', () => {
     const odd = ['me', 'all', 'A', 'x', 'Chief', 'everyone'].map((name) => agent(name, { folder: `/w/${name}` })), of = handles(odd), meant = (words: string): string[] => mentioned(odd, words).filter((one) => one.score >= NAMED).map((one) => of.get(one.agent.id)!)
-    expect([...of.values()]).toEqual(['agent me', 'agent all', 'agent A', 'agent x', 'agent Chief', 'agent everyone'])
+    expect([...of.values()]).toEqual(['agent me', 'agent all', 'agent A', 'x', 'agent Chief', 'agent everyone'])
     for (const words of ['tell me about the shop', 'tell all of them to stop', 'ask everyone to stop', 'that is a bug', 'a blue one', 'Chief, how is it going', 'is all of it done', 'how is everyone', 'what is a beta']) expect(meant(words), words).toEqual([])
-    expect(['tell agent me to stop', 'the A agent is stuck', 'tell x to stop', 'how is agent all doing', 'tell Chief to stop'].map(meant)).toEqual([['agent me'], ['agent A'], ['agent x'], ['agent all'], ['agent Chief']])
+    expect(['tell agent me to stop', 'the A agent is stuck', 'tell x to stop', 'how is agent all doing', 'tell Chief to stop'].map(meant)).toEqual([['agent me'], ['agent A'], ['x'], ['agent all'], ['agent Chief']])
   })
   it('nor does it take an order from the one that is named', () => {
     expect(whom('tell Docs to stop')).toEqual(['Docs'])
