@@ -238,9 +238,8 @@ void pro_voice_close(void) {
 void pro_voice_link_lost(void) { CHECK(LOCK_DEPTH == 0); V.lost++; V.open = V.pending = V.waiting = false; }
 void pro_voice_tick(uint32_t t) { (void)t; }
 bool pro_rec_speaking(void) { return false; }
+bool pro_rec_voice(void) { return false; }
 void pro_rec_word(void) {}
-bool pro_rec_heard(void) { return false; }
-unsigned pro_rec_level(void) { return 0; }
 unsigned pro_rec_loudness(void) { return 0; }
 
 static pro_touch_t TCH;

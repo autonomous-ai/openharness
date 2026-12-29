@@ -34,12 +34,11 @@ static const char *TAG = "pro_rec";
 static TaskHandle_t s_capture_task, s_sender_task;
 static uint8_t *s_storage;
 static voice_buffer_t s_buffer;
-static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_done, s_mic_tried, s_heard;
-static atomic_uint s_level;
+static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_done, s_mic_tried, s_heard, s_voice;
 static atomic_bool s_speaking, s_word;
 static atomic_bool s_settled;   // the microphone's own start is over: what is in the ring may go
 static atomic_uint s_loudness;
-static atomic_uint s_envelope;   // the meter's, beside its 0..4 level: one read, both published
+static atomic_uint s_envelope;   // the meter's
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_agent[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];   // s_reply: a Needs you row's id
 // Where s_upload stands with the daemon, under s_mux, so a cancel and the sender's end-or-abort decision cannot both
@@ -96,7 +95,6 @@ static void capture(void *unused)
                     s_start.forgot = start.seen;
                     s_produced = 0;
                     atomic_store(&s_speaking, false);
-                    atomic_store_explicit(&s_level, 0, memory_order_relaxed);
                     atomic_store_explicit(&s_envelope, 0, memory_order_relaxed);
                     if (start.over) atomic_store(&s_settled, true);
                     continue;
@@ -105,9 +103,10 @@ static void capture(void *unused)
                 voice_gate_feed(&gate, pcm, (size_t)n / 2, AUDIO_SAMPLE_RATE);
                 if (atomic_exchange(&s_word, false)) voice_activity_word(&s_activity);
                 atomic_store(&s_speaking, voice_activity_feed(&s_activity, pcm, (size_t)n / 2));
-                atomic_store_explicit(&s_level, voice_level_feed(&meter, pcm, (size_t)n / 2), memory_order_relaxed);
+                (void)voice_level_feed(&meter, pcm, (size_t)n / 2);
                 atomic_store_explicit(&s_envelope, meter.envelope, memory_order_relaxed);
-                atomic_store(&s_heard, gate.heard || s_activity.heard);
+                atomic_store(&s_heard, gate.heard);
+                atomic_store(&s_voice, s_activity.heard);
                 atomic_store_explicit(&s_loudness, s_activity.loudness, memory_order_relaxed);
                 if (!voice_buffer_write(&s_buffer, (uint8_t *)pcm, (size_t)n)) {
                     ESP_LOGE(TAG, "cable stalled beyond the PCM buffer; discarding utterance");
@@ -123,7 +122,6 @@ static void capture(void *unused)
             audio_capture_stop();
         }
         atomic_store(&s_speaking, false);
-        atomic_store_explicit(&s_level, 0, memory_order_relaxed);
         atomic_store_explicit(&s_loudness, 0, memory_order_relaxed);
         atomic_store_explicit(&s_envelope, 0, memory_order_relaxed);
         atomic_store(&s_recording, false);
@@ -189,7 +187,7 @@ static void sender(void *unused)
         portEXIT_CRITICAL(&s_mux);
         // A voice.end the cable did not take (the port held past its wait, #5475) is tried once more; taken by neither,
         // the clip ends as a refused frame ends it, with voice.abort, which a cancel meanwhile needs no second of.
-        const bool heard = atomic_load(&s_heard);
+        const bool heard = atomic_load(&s_voice);
         if (!aborted && !pro_cable_voice_end(upload, heard) && !pro_cable_voice_end(upload, heard)) {
             portENTER_CRITICAL(&s_mux);
             s_phase = UPLOAD_CLOSED;
@@ -202,11 +200,11 @@ static void sender(void *unused)
         if (aborted && !atomic_load(&s_quiet)) (void)pro_cable_voice_abort(upload, "capture or cable interrupted");
         ESP_LOGI(TAG,
                  "voice_ms=%lu produced=%lu delivered=%lu ring_peak=%lu read_max_us=%lu send_max_us=%lu "
-                 "rx_overruns=%lu aborted=%d heard=%d hum_ms=%u room=%u bang_ms=%d-%d forgot_ms=%u clipped=%u stack_rx=%u stack_tx=%u",
+                 "rx_overruns=%lu aborted=%d heard=%d loud=%d hum_ms=%u room=%u bang_ms=%d-%d forgot_ms=%u clipped=%u stack_rx=%u stack_tx=%u",
                  (unsigned long)((esp_timer_get_time() - began) / 1000), (unsigned long)s_produced,
                  (unsigned long)delivered, (unsigned long)s_high_water, (unsigned long)s_read_max_us,
                  (unsigned long)send_max_us, (unsigned long)audio_capture_overruns(), aborted,
-                 atomic_load(&s_heard), s_activity.longest / 16, s_activity.room / 16, s_start.bang_first / 16, s_start.bang_last / 16, s_start.forgot / 16,
+                 heard, atomic_load(&s_heard), s_activity.longest / 16, s_activity.room / 16, s_start.bang_first / 16, s_start.bang_last / 16, s_start.forgot / 16,
                  s_start.clipped, (unsigned)uxTaskGetStackHighWaterMark(s_capture_task),
                  (unsigned)uxTaskGetStackHighWaterMark(NULL));
         // The next utterance cannot reuse the metadata or the ring until capture and finalisation finished.
@@ -258,10 +256,10 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
     s_produced = s_high_water = s_read_max_us = 0;
     voice_buffer_init(&s_buffer, s_storage, BUFFER_BYTES);
     atomic_store(&s_heard, false);
+    atomic_store(&s_voice, false);
     atomic_store(&s_speaking, false);
     atomic_store(&s_word, false);
     atomic_store(&s_settled, false);
-    atomic_store(&s_level, 0);
     atomic_store(&s_loudness, 0);
     atomic_store(&s_envelope, 0);
     atomic_store(&s_stop, false);
@@ -311,8 +309,8 @@ bool pro_rec_active(void) { return atomic_load_explicit(&s_active, memory_order_
 bool pro_rec_recording(void) { return atomic_load(&s_recording); }
 bool pro_rec_mic_tried(void) { return atomic_load(&s_mic_tried); }
 bool pro_rec_heard(void) { return atomic_load(&s_heard); }
+bool pro_rec_voice(void) { return atomic_load(&s_voice); }
 bool pro_rec_speaking(void) { return atomic_load(&s_speaking); }
 void pro_rec_word(void) { atomic_store(&s_word, true); }
 unsigned pro_rec_loudness(void) { return atomic_load_explicit(&s_loudness, memory_order_relaxed); }
-unsigned pro_rec_level(void) { return atomic_load_explicit(&s_level, memory_order_relaxed); }
 uint32_t pro_rec_envelope(void) { return atomic_load_explicit(&s_envelope, memory_order_relaxed); }

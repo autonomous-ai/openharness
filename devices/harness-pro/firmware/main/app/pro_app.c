@@ -1599,11 +1599,11 @@ void pro_app_tick(void)
     if (atomic_load(&s_clip_at) == CLIP_COMING && s_clip.held && now - s_clip.came_ms >= SPEECH_DRY_MS) clip_end(false);
     const char *tell = NULL;   // after the lock
     const bool open = chief->recording && !chief->sending && voice_open && !voice_waiting && !begin_pending() && !s_result_arriving;
-    if (open && pro_rec_heard()) {
+    if (open && pro_rec_voice()) {
         if (!chief->heard_at) chief->heard_at = now ? now : 1;
         chief->led = false;
     }
-    // The meter's long fade is only visual. A fresh word starts the pause timer.
+    // A fresh word starts the pause timer.
     if (open && pro_rec_speaking()) {
         if (!chief->first_sound) chief->first_sound = now;
         chief->last_sound = now;

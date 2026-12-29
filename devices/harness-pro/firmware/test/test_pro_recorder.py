@@ -117,9 +117,9 @@ static void heap_caps_free(void *p) { free(p); }
 
 // The microphone: HEALTHY stops by itself after stop_at reads (65: 20 whole frames and 320 B); HELD records until the
 // test stops or discards it. DESK: a talk on a real desk (2026-12-29), all of it in one recording: the codec's bang at the start,
-// twenty seconds of knocks, keys and far voices, then a low "Hi." and a second of the room.
+// twenty seconds of knocks, keys and far voices, 0.8 s of a loud roar in them, then a low "Hi." and a second of the room.
 enum { HEALTHY, HELD, DESK };
-enum { BANG_AT = 240, BANG = 1232, HI_AT = 2050, HI = 25, DESK_READS = HI_AT + HI + 110 };
+enum { BANG_AT = 240, BANG = 1232, ROAR_AT = 1000, HI_AT = 2050, HI = 25, DESK_READS = HI_AT + HI + 110 };
 static unsigned last_heard_speaking;   // the last block of the desk with somebody speaking
 static unsigned mode, reads, begins, ends, aborts, stop_at = 65;
 static atomic_bool start_gate, first_read;
@@ -147,7 +147,7 @@ static size_t pcm_bytes;
 // How many of the next voice.end / voice.abort "discarded" sends the cable cannot take (#5475): each try is counted.
 static unsigned end_fails, cancel_fails;
 static bool pro_cable_voice_end(const char *upload, bool heard) {
-    assert(!strcmp(upload, expected) && heard == pro_rec_heard()); ends++;
+    assert(!strcmp(upload, expected) && heard == pro_rec_voice()); ends++;
     if (end_fails) { end_fails--; return false; }
     return true;
 }
@@ -184,12 +184,14 @@ static int audio_capture_read(uint8_t *out, int capacity) {
     if (mode == DESK) {
         const int at = (int)reads, ms = (at - 100) / 100 % 3;   // a second of knocks, one of keys, one of somebody far away
         assert(pro_rec_recording() && !ends);
-        assert(at < HI_AT ? !pro_rec_heard() : at < HI_AT + HI + 1 || pro_rec_heard());   // each block after what was made of the last
+        assert(at < HI_AT ? !pro_rec_voice() : at < HI_AT + HI + 1 || pro_rec_voice());   // each block after what was made of the last
+        assert(at < ROAR_AT ? !pro_rec_heard() : at < ROAR_AT + 40 || pro_rec_heard());   // loud for 320 ms, and nobody's voice
         if (pro_rec_speaking()) last_heard_speaking = reads - 1;
         for (int i = 0; i < BLOCK; i++) {
             const int t = at * BLOCK + i;
             double x = desk_room(t) * 300;
             if (at >= 100 && at < HI_AT - 50) x += ms == 0 ? desk_knock(t % (FS / 2), 60) * 9000 : ms == 1 ? desk_keys(t) * 7000 : desk_voice(t) * 150;
+            if (at >= ROAR_AT && at < ROAR_AT + 80) x += desk_noise() * 2500;
             if (at >= HI_AT && at < HI_AT + HI) x += desk_voice(t - HI_AT * BLOCK) * 600;
             int16_t v = desk_sample(x);
             if (t >= BANG_AT && t < BANG_AT + BANG) v = t / 40 % 2 ? 32767 : -32768;

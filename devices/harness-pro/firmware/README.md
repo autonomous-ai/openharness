@@ -74,5 +74,8 @@ pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_
   vbus_mv=<mV> vbus_min_mv=<mV> ... mic_before=<n> mic=<n>` as it ends: samples played of those that came, how long it waited for
   more, the supply at its start and at its lowest, and the mean amplitude at the microphone just before it and during it: a clip
   that sounded is several times the room. `chief supply ...` and `chief turned down to 45` when the supply fell under it.
-- `voice_ms=<ms> ... room=<n>` after each recording: `room` is how loud it is with nobody speaking, in units of mean amplitude,
-  as the threshold for a voice follows it (`main/audio/voice_buffer.c`).
+- `voice_ms=<ms> ... heard=<0|1> loud=<0|1> hum_ms=<ms> room=<n> bang_ms=<ms>-<ms> forgot_ms=<ms> clipped=<n> ...` after each
+  recording (`main/audio/voice_buffer.c`). `heard`: a voice was in it, by its hum, of which `hum_ms` is the longest. `loud`: it
+  was loud for 320 ms, as an office is too. `room` is how loud it is with nobody speaking, in units of mean amplitude, as the
+  threshold for a voice follows it. `bang_ms` is when the codec's own start was at full scale, `forgot_ms` what of the
+  recording went with it, and `clipped` how many samples were at full scale after that.

@@ -194,10 +194,9 @@ void pro_rec_cancel(const char *upload) {
 bool pro_rec_active(void) { return REC.active; }
 bool pro_rec_recording(void) { return REC.recording; }
 bool pro_rec_mic_tried(void) { return REC.mic_tried; }
-bool pro_rec_heard(void) { return REC.speaking; }
+bool pro_rec_voice(void) { return REC.speaking; }
 bool pro_rec_speaking(void) { return REC.speaking; }
 void pro_rec_word(void) {}
-unsigned pro_rec_level(void) { return 0; }
 unsigned pro_rec_loudness(void) { return 0; }
 // The capture task opened the mic, and (later) the sender finished with the clip.
 static void mic_opens(void) { REC.mic_tried = true; }
