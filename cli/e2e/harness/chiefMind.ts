@@ -41,12 +41,15 @@ export const said = (look: Look): string => [...look.asked.matchAll(/^They said:
 export const lastWords = (look: Look, agent: string): string =>
   [...look.text.matchAll(new RegExp(`^${agent} · .* · said: "(.*)"$`, 'gm'))].at(-1)?.[1] ?? 'Nobody has said.'
 
+/** Talk's words are heard only between <say> and </say>, so that is how it writes them; one that has the marks already is as it is. */
+const aloud = (answer: Answer): Answer => Array.isArray(answer) ? answer.map((block) => typeof block === 'string' && block !== '-' && !block.includes('<say>') ? `<say>${block}</say>` : block) : answer
+
 export class StoryMind {
   /** Decisions already opened, by `when`: the model brings one thing once. */
   private readonly brought = new Set<string>()
   constructor(readonly brings: Brings[] = [], readonly hears: Hears[] = [], readonly settles: Settles[] = []) {}
 
-  readonly mind: Mind = (look) => look.session === 'think' ? this.think(look) : look.session === 'talk' ? this.talk(look) : look.session === 'look' ? this.look(look) : undefined
+  readonly mind: Mind = (look) => look.session === 'think' ? this.think(look) : look.session === 'talk' ? aloud(this.talk(look)) : look.session === 'look' ? this.look(look) : undefined
 
   /** One agent on its own: whether what it said last, or asks on its screen, is the person's. */
   private look(look: Look): Answer {

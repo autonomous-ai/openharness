@@ -2,7 +2,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, Devices, Reader } from '../../types.js'
+import type { ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, Devices, Reader } from '../../types.js'
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
 export const folder = (letters = 'aaaaaaaa'): string => {
@@ -47,6 +47,8 @@ export class FakeReader implements Reader {
     for (const follower of this.followers) follower({ agent: next, messages, ended: next.state !== 'working' })
   }
 
+  used: ChiefAccount[] = []
+  accounts(): ChiefAccount[] { return this.used }
   agents(): ChiefAgent[] { return [...this.list.values()] }
   agent(id: string): ChiefAgent | undefined { return this.list.get(id) }
   async read(id: string, { before = Infinity, after = 0, limit = 50 }: { before?: number; after?: number; limit?: number } = {}): Promise<ChiefMessage[]> {

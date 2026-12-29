@@ -47,6 +47,7 @@ function world(now: number): World {
   return {
     reader: {
       agents: () => [...agents.values()],
+      accounts: () => [],
       agent: (id) => agents.get(id),
       read: async (id, { before = Infinity, after = 0, limit = 50 } = {}) => {
         const found = (said.get(id) ?? []).filter((message) => message.n < before && message.n > after)

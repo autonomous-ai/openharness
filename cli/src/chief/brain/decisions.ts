@@ -268,7 +268,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const words = since.find((m) => m.from === 'person')
     if (!words || sentByUs(agent, words.text)) return undefined
     const choice = understood(d, words.text)
-    const call = choice && choice !== 'neither' && choice.sure ? choice.option : undefined
+    const call = typeof choice === 'object' && choice.sure ? choice.option : undefined
     if (!wasOnScreen && (call === undefined || since.some((m) => m.n < words.n && m.from === 'agent' && asks(m.text)))) return undefined
     return { words: words.text, ...(call !== undefined && { call }) }
   }

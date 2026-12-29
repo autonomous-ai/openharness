@@ -43,6 +43,21 @@ export function sayable(text: string, most = MOST_LETTERS): string {
   return kept || `${bare.slice(0, most - 1).replace(/\s+\S*$/, '')}…`
 }
 
+const SAY = /<\s*say\s*>([^]*?)(?:<\s*\/\s*say\s*>|$)/giu
+const TAG = /<\s*\/?\s*say\s*\/?\s*>/giu
+/** A sentence that tells what to do, or what they may have meant: the model talks to itself. */
+const TO_ITSELF = /^(?:(?:ok(?:ay)?|so|hmm|well|wait|now)[,.]? )?(?:(?:i|we) (?:need|have|want|ought) to (?:ask|clarify|check|call|find|look|respond|answer|confirm|say|decide|determine|use)|(?:i|we) (?:should|must|could|can|will|['’]ll) (?:ask|clarify|call|respond|answer|use|probably|just|not)|let me (?:ask|check|look|think|see|clarify|call|search|find|confirm|try)|the (?:user|person|human)\b)|\bthe (?:user|person) (?:is|said|says|asked|asks|wants?|means?|might|may|could|seems)\b|\b(?:could|might|may) (?:just )?mean\b|\bclarifying question\b|\b(?:call|calling|use|using) (?:the )?(?:tool|decide|tell|search|read_agent|later|remember)\b|người dùng|(?:mình|tôi|em) (?:cần|phải|nên) (?:hỏi|kiểm tra|xem|gọi|trả lời)|^để (?:tôi|mình|em) (?:hỏi|kiểm tra|xem|tìm|nghĩ)/iu
+/**
+ * What of the model's words is meant to be heard: only what stands between <say> and </say>. Undefined when it marked nothing.
+ * [aside]: all the rest, its own thinking, for whoever watches. It once read twelve seconds of that aloud (2026-12-29).
+ */
+export function aloud(text: string): { said?: string; aside: string } {
+  const marked = [...text.matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim())
+  const all = sentences(marked.join(' '))
+  const itself = all.filter((one) => TO_ITSELF.test(one) && !one.endsWith('?'))
+  return { ...(marked.length > 0 && { said: itself.length ? all.filter((one) => !itself.includes(one)).join(' ') : marked.join(' ').trim() }), aside: [text.replace(SAY, '\n').replace(TAG, ' ').trim(), ...itself].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n') }
+}
+
 const TELLS = '(?:sen[dt]|told|tell|pass(?:ed)?|let|relay(?:ed)?|forward(?:ed)?|notif(?:y|ied)|inform(?:ed)?|deliver(?:ed)?|messaged?|instruct(?:ed)?|record(?:ed)?|answer(?:ed)?|repl(?:y|ied)|asked|g[ai]ven?|approved?|put)'
 const TELLING = '(?:sending|telling|passing|letting|relaying|forwarding|notifying|informing|delivering|messaging|instructing|recording|answering|replying|asking|giving|approving)'
 const DONE = '(?:sent|told|passed (?:on|along)|delivered|relayed|forwarded|notified|informed|on (?:its|the|their) way|recorded|noted|taken care of|handled|approved|confirmed)'
@@ -158,6 +173,19 @@ export function firstSaid(n: number, b: Behind, tongue: Tongue): string {
 export const bareOption = (option: string): string => option.replace(/^(?:yes|no|có|không)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
 /** One option said back, as a question that a yes answers. */
 export const backSaid = (option: string, tongue: Tongue): string => `${bareOption(option)}, ${tongue === 'vi' ? 'đúng không' : 'yes'}?`
+/** What they most likely said, asked back. */
+export const heardSaid = (option: string): string => `${bareOption(option)}?`
+const BOTH_WORDS = 10
+/** Two options asked back in at most ten words, or nothing when they are longer than that. */
+export function bothSaid(options: string[], tongue: Tongue): string | undefined {
+  const inside = (option: string): string => option.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
+  const each = options.map(bareOption)
+  const short = each.map((option) => option.split(/\s*[:;,(–—]\s*| (?:and|but|with|then|và|rồi|nhưng) /)[0])
+  const say = ([one, other]: string[]): string => `${one}, ${tongue === 'vi' ? 'hay' : 'or'} ${inside(other)}?`
+  return [each, short].filter(([one, other]) => one !== other).map(say).find((question) => question.split(' ').length <= BOTH_WORDS)
+}
+/** [question] puts more than one thing to them. */
+export const asksEither = (question: string): boolean => /[^\p{L}](?:or|hay|hoặc)[^\p{L}]/iu.test(question)
 /** All of them, for when they ask what they can choose from. */
 export const optionsSaid = (options: string[], tongue: Tongue): string => {
   const each = options.map(bareOption)

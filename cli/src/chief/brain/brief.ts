@@ -235,7 +235,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...either.map((group) => `"${group[0].heard}" could be ${group.map(({ agent }) => nameOf(agent.id)).join(' or ')}: ask which, with both names.`),
       ]
       if (meant.length) text += `${meant.join(' ')}\n`
-      return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`, view: viewed.length > 0 }
+      return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, between <say> and </say>.`, view: viewed.length > 0 }
     },
     fresh() { told.clear() },
     close: unfollow,

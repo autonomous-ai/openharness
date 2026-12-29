@@ -5,7 +5,7 @@ import { TALK_CASES } from './talkCases.js'
 import { converse, faults } from './talkScore.js'
 
 const model: ModelAccess = { baseUrl: 'http://127.0.0.1:1', model: 'm', keyHelper: 'none', key: async () => 'k' }
-const scripted = (say: string) => (): Session => ({ ask: async () => ({ text: say, tokens: 1, run: { out: say, ms: 1 } }), close: async () => {} })
+const scripted = (say: string) => (): Session => ({ ask: async () => ({ text: `<say>${say}</say>`, tokens: 1, run: { out: `<say>${say}</say>`, ms: 1 } }), close: async () => {} })
 const named = (name: string) => TALK_CASES.find((one) => one.name === name)!
 
 it('has every conversation run with the product\'s own Talk, and says what went wrong in it', async () => {

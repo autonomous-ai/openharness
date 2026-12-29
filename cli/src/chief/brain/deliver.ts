@@ -6,7 +6,7 @@
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { against, chooses, isBare, isRetry, isYesOrNo, optionOf, plain, saysWhat, shares, theirWords, understood, within, type Put } from './heard.js'
+import { against, chooses, isBare, isRetry, isYesOrNo, misheard, nearest, optionOf, plain, readsAsAnswer, saysWhat, shares, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, SURE } from './names.js'
 import { untraced } from './steps.js'
 
@@ -31,6 +31,8 @@ export interface Turn {
   table?: string
   /** The option of it that Chief put forward last. */
   put?: Put
+  /** Chief has just asked its two options back. */
+  isBack?: boolean
   /** A question of Chief's own that came after it ("For the US only?"): a bare yes or no is to this, and not to the decision. */
   question?: string
   /** Aborted by a cut-in: nothing more is sent. */
@@ -48,6 +50,8 @@ export interface Turn {
   isLate?: boolean
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string) => void
+  /** Told when their words were no answer that anyone can follow, with the option they may have been. */
+  onUnclear?: (decision: Decision, option?: number) => void
 }
 
 /** `why` goes back to the model. [elsewhere]: they have answered it at another computer of theirs. */
@@ -57,7 +61,7 @@ export interface Delivery {
   /** What code understood them to choose of what they were just asked: the agent gets that option in full. */
   choose(turn: Turn, option: number): Promise<Delivered>
   /** What the model says they chose, held to what they said. */
-  decide(turn: Turn | undefined, input: { decision: string; option?: string | number; words: string; reason?: string }): Promise<Delivered>
+  decide(turn: Turn | undefined, input: { decision: string; option?: string | number; words: string; reason?: string; /** The model's own doubt that it heard them right. */ clear?: boolean }): Promise<Delivered>
   tell(turn: Turn | undefined, input: { agents: string[]; message: string; words: string }): Promise<Delivered>
 }
 
@@ -156,13 +160,23 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // "Yes" to a question of Chief's own is that, whatever option the model takes it for: the agent gets both.
       if (asked && said.turn.question && isYesOrNo(words)) return give(said.turn, d, null, { first: `"${said.turn.question}" ${words}`, heard: said.turn.heard, words, why: input.reason })
       // Their very words for one of the options stand over what the model made of them.
-      const choice = asked ? understood(d, words, said.turn.put, said.turn.before) : undefined
+      const choice = asked ? understood(d, words, said.turn.put, said.turn.before, said.turn.isBack) : undefined
       const exact = typeof choice === 'object' && choice.sure ? choice.option : optionOf(d.options, words)
       const given = input.option
       const picked = exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
       const back = 'In their language, say back the one they most likely mean as one short yes-or-no question.'
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
+      if (exact === undefined && !isYesOrNo(words)) {
+        // The owner said "Drop the music", it was heard as "Trouble music on block", and that went to the agent (2026-12-29).
+        const other = misheard(d.options, words)
+        const near = async (): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
+        if (other !== undefined || input.clear === false || !(readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) || shares(words, await near()))) {
+          const option = other ?? nearest(d.options, words)
+          said.turn.onUnclear?.(d, option)
+          return no(`"${words}" is no answer that anyone can follow: it may have been heard wrong. Nothing was sent. ${option === undefined ? 'Ask them which they want.' : `Ask whether they mean "${d.options[option]}", as one short yes-or-no question in their language.`}`)
+        }
+      }
       if (exact === undefined) {
         // A yes to "this, or that?" could be to either. Which one the model thinks it was is a guess.
         if (isYesOrNo(words)) return no(`"${words}" does not say which, so nothing was sent. ${back}`)

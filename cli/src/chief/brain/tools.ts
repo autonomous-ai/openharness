@@ -33,6 +33,8 @@ interface Tool {
   description: string
   properties: Record<string, Property>
   required: string[]
+  /** The model is told to give these too, and what it leaves out is done without. */
+  wanted?: string[]
   run(input: Input): Promise<string>
   /** What it looks at, the same for the same look: for the tools that only read. */
   looksAt?(input: Input): string
@@ -225,7 +227,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   const delivered = async (doing: ReturnType<Delivery['decide']> | undefined): Promise<string> => {
     const answer = await (doing ?? Promise.resolve({ ok: false as const, why: 'Nobody is talking to you now, so nothing was sent.' }))
     if (!answer.ok) throw new Refused(answer.why)
-    return 'Done. They hear what became of it without you: say nothing about sending. Answer what else they asked, or write only a dash.'
+    return 'Done. They hear what became of it without you: say nothing about sending. Answer what else they asked, or write <say></say>.'
   }
   const talking: Tool[] = [
     {
@@ -235,10 +237,12 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         decision: { type: 'string', description: 'Its id, such as d12.' },
         option: { type: 'string', description: 'The option they chose, word for word. Leave it out when they want something that is none of them.' },
         words: { type: 'string', description: 'Their own words that decide it, copied from what they just said.' },
+        clear: { type: 'boolean', description: 'true when their words plainly answer the question. false when they may have been heard wrong: then nothing is sent, and they are asked.' },
         reason: { type: 'string', description: 'Why, when they said why, copied from what they just said.' },
       },
       required: ['decision', 'words'],
-      run: (input) => delivered(talk?.delivery.decide(talk.turn(), { decision: text(input.decision), option: input.option as string | number | undefined, words: text(input.words), reason: text(input.reason) })),
+      wanted: ['clear'],
+      run: (input) => delivered(talk?.delivery.decide(talk.turn(), { clear: input.clear !== false && input.clear !== 'false', decision: text(input.decision), option: input.option as string | number | undefined, words: text(input.words), reason: text(input.reason) })),
     },
     {
       name: 'tell',
@@ -351,7 +355,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     if (message.method === 'initialize') return { result: { protocolVersion: text(params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'chief', version: '1' } } }
     if (message.method === 'ping') return { result: {} }
     if (message.method === 'tools/list') {
-      return { result: { tools: sets[session].map(({ name, description, properties, required }) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } })) } }
+      return { result: { tools: sets[session].map(({ name, description, properties, required, wanted = [] }) => ({ name, description, inputSchema: { type: 'object', properties, required: [...required, ...wanted], additionalProperties: false } })) } }
     }
     if (message.method === 'tools/call') return { result: await call(session, params) }
     // Claude Code first asks a server what it is with a method of its own (`server/discover`), and waits 5 s for a word.

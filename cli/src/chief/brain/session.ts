@@ -85,6 +85,8 @@ const ASK_MS = 60_000
 /** An interrupted turn ends in milliseconds. One that has not by then is stuck, and so is its process. */
 const STOP_MS = 3_000
 const CLOSE_MS = 2_000
+/** Less is no wait, but a computer that is busy. */
+const WAITED_MS = 10
 /** This many deaths in this long, and it is not started again until one of them is that old. */
 const DEATHS = 5
 const DEATHS_MS = 5 * 60_000
@@ -296,7 +298,7 @@ export function openSession(options: SessionOptions): Session {
   }
   const runOf = (of: Turn, more: Partial<Run> = {}): Run => ({
     ...(of.thought.length && { thought: of.thought.join('\n') }), tools: of.tools, out: of.wrote.join('\n') || of.said, ms: of.since ? Date.now() - of.since : 0,
-    ...(of.since > of.at && { waited: of.since - of.at }), ...(of.first && { first: of.first - of.since }), ...more,
+    ...(of.since - of.at > WAITED_MS && { waited: of.since - of.at }), ...(of.first && { first: of.first - of.since }), ...more,
   })
 
   /** Claude Code said the turn is over, answered or not. */

@@ -156,6 +156,13 @@ function sameWord(a: string, b: string): boolean {
   if (Math.min(a.length, b.length) < 4) return false
   return like(a, b) >= 0.8 || (sound(a) === sound(b) && sound(a).length >= 2 && Math.abs(a.length - b.length) <= 2)
 }
+/** One may be heard as the other: "drop" as "trouble". */
+export function soundsLike(a: string, b: string): boolean {
+  const one = sound(a), other = sound(b)
+  return sameWord(a, b) || (one.length >= 2 && other.length >= 2 && one[0] === other[0] && like(one, other) >= 0.65)
+}
+/** How much two phrases sound alike with their words run together, 0 to 1. */
+export const soundsNear = (a: string, b: string): number => alikeWhole(joined(a), joined(b))
 /** How alike two names are when their words run together or split: "Lambo SPM" and "lampOS PM" (measured, 2026-12-29). */
 const alikeWhole = (a: string, b: string): number => Math.max(like(a, b), sound(a).length >= 3 && sound(b).length >= 3 ? like(sound(a), sound(b)) * 0.97 : 0)
 
