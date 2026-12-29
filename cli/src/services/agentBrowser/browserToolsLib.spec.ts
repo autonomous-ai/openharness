@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 // @ts-expect-error — the tool server's helpers are plain ESM, run by Node inside the browser's container.
 import { answer, connectWithRetry, keptSessions, texts, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
 import type { TextAt } from './rfbShaper.js'
@@ -443,10 +443,11 @@ describe('typeWithin', () => {
 
   /** A tab as keptSessions sees it, and sessions it can open: each says which it is through what it was sent. */
   function keeping() {
-    const page = Object.assign(new EventEmitter(), { isClosed: () => false })
-    const made: { send: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn> }[] = []
-    const make = () => {
-      const session = { send: vi.fn(async (_method: string) => made.indexOf(session)), detach: vi.fn(async () => {}) }
+    const page = Object.assign(new EventEmitter(), { isClosed: (): boolean => false })
+    type Session = { send: Mock<(method: string) => Promise<number>>; detach: Mock<() => Promise<void>> }
+    const made: Session[] = []
+    const make = (): Session => {
+      const session: Session = { send: vi.fn(async (_method: string) => made.indexOf(session)), detach: vi.fn(async () => {}) }
       made.push(session)
       return session
     }
