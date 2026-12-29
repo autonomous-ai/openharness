@@ -3,7 +3,7 @@
  * to think, whether this is the person's to decide. How many of the three would bring it tells how sure it is
  * (measured on 99 real moments, 2026-12-29: one quick call without thinking caught 33 of 44, three with it 43).
  */
-import { DECISION_KINDS, type DecisionKind } from '../types.js'
+import { DECISION_KINDS, type DecisionKind, type Step } from '../types.js'
 import { prompt } from './prompts.js'
 import { LookFailed, reason, type LookAccess } from './reason.js'
 
@@ -26,7 +26,12 @@ export interface Answer {
   facts: string[]
 }
 
+/** All that the model made of it once, for whoever watches. */
+export type Run = NonNullable<Step['runs']>[number]
+
 export const LOOKS = 3
+/** Its standing prompt, `prompts/think-look.md`. */
+export const LOOK_PROMPT = 'think-look'
 const LOOK_MS = 60_000
 const THINKING = 2_500
 const MAX_TOKENS = 3_500
@@ -48,21 +53,24 @@ export function readAnswer(text: string): Answer | undefined {
   }
 }
 
-/** One look: one call, one answer. */
-async function once(text: string, access: LookAccess, first: boolean, signal?: AbortSignal): Promise<Answer> {
-  const answer = readAnswer((await reason({ system: prompt('think-look'), text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: LOOK_MS, signal, first })).text)
-  if (!answer) throw new LookFailed('unreadable')
-  return answer
+/** One look: one call, one answer, and all that the model made of it, also when that is no answer. */
+async function once(text: string, access: LookAccess, first: boolean, signal?: AbortSignal): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
+  const from = Date.now()
+  try {
+    const { text: out, ...run } = await reason({ system: prompt(LOOK_PROMPT), text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: LOOK_MS, signal, first })
+    const answer = readAnswer(out)
+    return answer ? { answer, run: { ...run, out } } : { run: { ...run, out, failed: 'unreadable' }, failed: 'unreadable' }
+  } catch (error) {
+    const failed = error instanceof LookFailed ? error.kind : 'model'
+    return { run: { out: '', ms: Date.now() - from, failed }, failed }
+  }
 }
 
-/**
- * Three looks at one agent, [text] being all they are told: the answers that came, 0 to 3 of them, and why the others
- * did not. [first]: before the looks at others that wait.
- */
-export async function lookAt(text: string, access: LookAccess, { first = false, signal }: { first?: boolean; signal?: AbortSignal } = {}): Promise<{ answers: Answer[]; failed: LookFailed['kind'][] }> {
-  const looks = await Promise.allSettled(Array.from({ length: LOOKS }, () => once(text, access, first, signal)))
-  return {
-    answers: looks.flatMap((l) => (l.status === 'fulfilled' ? [l.value] : [])),
-    failed: looks.flatMap((l) => (l.status === 'rejected' ? [l.reason instanceof LookFailed ? l.reason.kind : 'model' as const] : [])),
-  }
+/** [answers] are those that came, 0 to 3, in the order of [runs], and [failed] why the others did not. */
+export interface Looks { answers: Answer[]; failed: LookFailed['kind'][]; runs: Run[] }
+
+/** Three looks at one agent, [text] being all they are told. [first]: before the looks at others that wait. */
+export async function lookAt(text: string, access: LookAccess, { first = false, signal }: { first?: boolean; signal?: AbortSignal } = {}): Promise<Looks> {
+  const looks = await Promise.all(Array.from({ length: LOOKS }, () => once(text, access, first, signal)))
+  return { answers: looks.flatMap((l) => l.answer ?? []), failed: looks.flatMap((l) => l.failed ?? []), runs: looks.map((l) => l.run) }
 }

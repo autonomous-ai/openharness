@@ -2,12 +2,12 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChiefAgent, ChiefChange, ChiefMessage, Decision } from '../types.js'
+import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Step, Trace } from '../types.js'
 import type { Decisions, NewDecision } from './decisions.js'
 import { tokens } from './describe.js'
 import { clock, type Kept } from './kept.js'
 import type { Notes } from './notes.js'
-import type { Answer, lookAt } from './look.js'
+import type { Answer, Looks as Taken, Run } from './look.js'
 import { SessionFailed, type Session } from './session.js'
 import { BATCH_TOKENS, CHECK_MS, CIRCLE, NEWS_MS, openThink, type ThinkOptions } from './think.js'
 
@@ -39,7 +39,7 @@ const yes: Answer = {
   kind: 'ship', spoken: 'The checkout is ready. Put it live tonight?', facts: ['Is it tested? Yes, every test passes.'],
 }
 const three = (n: number) => [...Array<Answer>(n).fill(yes), ...Array<Answer>(3 - n).fill(no)]
-type Looks = Awaited<ReturnType<typeof lookAt>>
+type Looks = Omit<Taken, 'runs'>
 
 let folder: string
 let think: ReturnType<typeof openThink> | undefined
@@ -57,6 +57,14 @@ function open(of: Kept, { looks = () => three(0), answer, ...more }: Partial<Thi
   const made: Decision[] = []
   const rules: string[] = []
   const logged: string[] = []
+  /** The steps as the store has them: what is added to one is laid over it. */
+  const steps: Step[] = []
+  const trace: Trace = ({ id, ...more }) => {
+    const step = steps.find((one) => one.id === id)
+    if (step) return Object.assign(step, more).id
+    steps.push({ ...more as Omit<Step, 'id' | 'at'>, id: `s${steps.length + 1}`, at: '' })
+    return steps.at(-1)!.id
+  }
   let page = ''
   const session: Session = {
     ask: async (text, { onText, signal } = {}) => {
@@ -76,11 +84,17 @@ function open(of: Kept, { looks = () => three(0), answer, ...more }: Partial<Thi
   const notes = { page: () => page, writePage: (text: string) => { page = text }, rules: () => rules } as unknown as Notes
   think = openThink({
     folder: mkdtempSync(join(folder, 'one-')), reader: at.reader, decisions, notes, session, log: (line) => logged.push(line), now: at.now, timed: false,
-    look: async (text, options) => { looked.push(text); const said = await looks(text, options?.signal); return Array.isArray(said) ? { answers: said, failed: [] } : said }, ...more,
+    look: async (text, options) => {
+      looked.push(text)
+      const said = await looks(text, options?.signal)
+      const { answers, failed } = Array.isArray(said) ? { answers: said, failed: [] } : said
+      return { answers, failed, runs: [...failed.map((one): Run => ({ out: '', ms: 1, failed: one })), ...answers.map((a): Run => ({ thought: `I think: ${a.why}`, out: JSON.stringify(a), ms: 1 }))] }
+    },
+    trace, ...more,
   })
   const go = (minute: number) => at.go(START + minute * MINUTE)
   const turn = async (minute: number) => { go(minute); return think!.turn() }
-  return { ...at, go, turn, asked, looked, made, rules, notes, logged }
+  return { ...at, go, turn, asked, looked, made, rules, notes, logged, steps }
 }
 const agents = (text = '') => [...text.matchAll(/^=== (\w+)/gm)].map((m) => m[1])
 
@@ -361,6 +375,90 @@ describe('what the session is told', () => {
 
   it('has nothing of one that is gone', async () => {
     expect(await open(kept({ a: [[-1, 'agent', 'Bye.']] }, { a: { state: 'gone' } })).turn(0)).toBeUndefined()
+  })
+})
+
+describe('for whoever watches', () => {
+  const shop: Said[] = [[-9, 'person', 'Build it'], [0, 'agent', 'It is **ready**. Every test passes. Live tonight, or after the sale? Tell me.']]
+  /** The steps a step came from, back to the first. */
+  const story = (steps: Step[], id: string): string[] => { const step = steps.find((one) => one.id === id)!; return [...(step.from ?? []).flatMap((one) => story(steps, one)), step.title] }
+
+  it('each step is there, whole, and a decision goes back to the message it came from', async () => {
+    const run: Run = { thought: 'Nothing else is open.', tools: [{ name: 'mcp__chief__write_page', in: '{"project":"Shop","lines":["It is ready (29 Dec 14:00)"]}', out: 'Written.', ms: 2 }], out: 'shop: bring', ms: 5, tokens: 9 }
+    const { turn, steps, made, looked, asked } = open(kept({ shop }), { looks: () => [yes, no, yes], answer: () => 'shop: bring' })
+    await turn(0)
+    expect(made).toHaveLength(1)
+    const [message, look, think, decision] = steps
+    expect(message).toMatchObject({ kind: 'message', title: 'shop stopped and asks: Live tonight, or after the sale?', agent: 'shop', in: expect.stringContaining('#2 agent: It is **ready**.'), code: ['It is looked at on its own now, three times side by side.'] })
+    expect(look).toMatchObject({ kind: 'look', title: 'Looked at shop: 2 of 3 would bring it', agent: 'shop', from: [message!.id], in: looked[0], prompt: 'think-look', code: ['2 of 3 would bring it, and 2 are enough: it opens, unless Think knows something no look could see.'] })
+    expect(look!.runs).toHaveLength(3)
+    expect(look!.runs![1]).toMatchObject({ thought: 'I think: a report', out: expect.stringContaining('"bring":false') })
+    expect(think).toMatchObject({ kind: 'think', title: 'Thought about shop', from: [look!.id], in: asked[0], prompt: 'think', runs: [{ out: 'shop: bring' }], code: ['Its session is new, so it was told the page and the rules again.'] })
+    expect(decision).toMatchObject({ kind: 'decision', title: 'Opened d1 for shop: Put it live tonight?', agent: 'shop', decision: 'd1', from: [look!.id, think!.id] })
+    expect(decision!.code).toEqual([
+      '2 of 3 looks would bring it, so it is theirs to decide.', 'Think knows nothing against it.', expect.stringMatching(/^It is said in the words of look [13]/),
+      'They hear: "The checkout is ready. Put it live tonight?"', 'They can answer: Yes, tonight / No, after the sale', 'Chief would choose "No, after the sale": the sale matters more',
+    ])
+    expect(story(steps, decision!.id)).toEqual(expect.arrayContaining([message!.title, look!.title]))
+    await think_page(run)
+  })
+
+  /** What the session's tools did is told once it says so. */
+  async function think_page(run: Run) {
+    await think!.close()
+    const at = clock(kept({ shop }), START - 60 * MINUTE)
+    const steps: Array<Parameters<Trace>[0]> = []
+    think = openThink({
+      folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
+      decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
+      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, look: async () => ({ answers: [no, no, no], failed: [], runs: [] }),
+    })
+    at.go(START)
+    await think.turn()
+    expect(steps).toContainEqual(expect.objectContaining({ runs: [run] }))
+    expect(steps.at(-1)).toEqual({ kind: 'page', title: 'Wrote the page: Shop', from: ['s4'], in: 'It is ready (29 Dec 14:00)' })
+  }
+
+  it('says why one is not opened, held back or put with another', async () => {
+    const lead: Said[] = [[-40, 'person', 'The shop goes live after the sale, tell everyone'], [-1, 'agent', 'I will.']]
+    for (const [line, title, rule] of [
+      ['shop: settled by lead #1', 'Held back for shop: it is settled already', 'Held back: the person settled it, in lead #1: "The shop goes live after the sale, tell everyone"'],
+      ['shop: settled by lead #7', 'Opened d1 for shop: Put it live tonight?', 'Think says lead #7 settles it, but there is no such message, so it opens.'],
+      ['shop: same as d9', 'Opened d1 for shop: Put it live tonight?', 'Think says it is the same as d9, but no decision of that is open, so it opens by itself.'],
+      ['', 'Opened d1 for shop: Put it live tonight?', 'Think said nothing against it.'],
+    ] as const) {
+      const { turn, steps } = open(kept({ shop, lead }), { looks: (text) => three(text.includes('=== shop') ? 3 : 0), answer: () => line })
+      await turn(0)
+      const step = steps.find((one) => one.kind === 'decision')!
+      expect([line, step.title]).toEqual([line, title])
+      expect(step.code).toContain(rule)
+      await think!.close()
+    }
+  })
+
+  it('says what became of a look nobody could take, and of one that news overtook', async () => {
+    const none = open(kept({ shop }), { looks: () => ({ answers: [], failed: ['refused', 'refused', 'timeout'] }) })
+    await none.turn(0)
+    const looks = none.steps.filter((one) => one.kind === 'look')
+    expect(looks.map((one) => one.title)).toEqual(['Looked at shop: no answer', 'Looked at shop: no answer'])
+    expect(looks[0]!.code).toEqual(['One look was refused: the key is not good.', 'One look was refused: the key is not good.', 'One look took longer than a minute.', 'No look gave an answer: it is looked at again in 5 seconds.'])
+    expect(looks[1]!.from).toEqual(['s1', looks[0]!.id])
+    await think!.close()
+
+    const news = open(kept({ shop: [...shop, [1, 'person', 'Tonight']] }), { looks: (_, signal) => new Promise((done) => signal!.addEventListener('abort', () => done([]))) })
+    news.go(0)
+    await vi.waitFor(() => expect(news.steps).toHaveLength(2))
+    expect(news.steps[1]!.title).toBe('Looking at shop')
+    news.go(1)
+    await vi.waitFor(() => expect(news.steps[1]!.title).toBe('Stopped looking at shop'))
+    expect(news.steps[1]!.code).toEqual(['The agent wrote or was spoken to in the meantime: it is looked at anew when it stops again.'])
+  })
+
+  it('says when the session gave no answer, and that it opens all the same', async () => {
+    const { turn, steps } = open(kept({ shop }), { looks: () => three(3), answer: () => { throw new SessionFailed('timeout') } })
+    await turn(0).catch(() => {})
+    expect(steps.find((one) => one.kind === 'think')).toMatchObject({ title: 'Think gave no answer about shop', runs: [{ failed: 'timeout' }], code: expect.arrayContaining(['It is told all of this again later, and less at once.']) })
+    expect(steps.find((one) => one.kind === 'decision')!.code).toContain('Think gave no answer (timeout), so it opens without.')
   })
 })
 

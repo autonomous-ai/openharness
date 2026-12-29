@@ -206,8 +206,12 @@ export interface Step {
   code?: string[]
 }
 
-/** Writes a step down and gives its id, for the steps that come from it. Never throws and never waits. */
-export type Trace = (step: Omit<Step, 'id' | 'at'> & { at?: string }) => string
+/**
+ * Writes a step down and gives its id, for the steps that come from it. Never throws and never waits. With the [id] of an
+ * earlier step it adds to that one, what is new in place of what was: a look is there from its start, and has its runs when
+ * they land.
+ */
+export type Trace = (step: (Omit<Step, 'id' | 'at'> & { at?: string; id?: undefined }) | ({ id: string } & Partial<Omit<Step, 'id' | 'at'>>)) => string
 
 /** What the person said of a step, a line of `marks.jsonl`: Chief is tested and trained on it. */
 export interface Mark { t: string; step: string; right: boolean; note?: string }

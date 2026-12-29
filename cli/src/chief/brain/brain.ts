@@ -12,7 +12,7 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { openThink, THINKS, type Think } from './think.js'
 import { openTools } from './tools.js'
 
-export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log }) => {
+export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log, trace }) => {
   const [decisions, notes] = await Promise.all([openDecisions({ folder, reader, model: model.model, log }), openNotes({ folder, log })])
   const delivery = openDelivery({ reader, decisions, devices })
   let talk: Talk | undefined
@@ -26,7 +26,7 @@ export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log
     folder, reader, decisions, notes, delivery, devices, session: sessions.talk, log,
     reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, first: true }),
   })
-  think = openThink({ folder, reader, decisions, notes, session: sessions.think, look: (text, options) => lookAt(text, model, options), log })
+  think = openThink({ folder, reader, decisions, notes, session: sessions.think, look: (text, options) => lookAt(text, model, options), log, trace })
   const light = (): void => { void devices.light(decisions.open().length) }
   const unfollow = decisions.follow(light)
   light()

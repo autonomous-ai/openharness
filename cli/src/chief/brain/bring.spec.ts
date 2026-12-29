@@ -44,6 +44,10 @@ describe('the words for a decision', () => {
     expect(wordings({ name: 'fix/shop_v2', answers: [bad] })[0]!.spoken).toBe('One of your agents waits for a decision only you can make. Do you want to hear it?')
   })
 
+  it('say whose they are, by the look\'s place among the three', () => {
+    expect(wordings({ name: 'shop', answers: [yes], numbers: [3] })[0]!.by).toBe('It is said in the words of look 3.')
+  })
+
   it('are cut to the question and what fits before it', () => {
     expect(shorter(`${'It took a long time to get there. '.repeat(5)}The sale starts Friday. Live **tonight**, or after it?`)).toMatch(/^It took a long.*The sale starts Friday\. Live tonight, or after it\?$/)
     expect(shorter(`${'It took a long time to get there. '.repeat(5)}The sale starts Friday. Live tonight, or after it?`).length).toBeLessThanOrEqual(180)
@@ -72,7 +76,9 @@ describe('a question open on a screen', () => {
     const at = desk({ shop: 'Allow the deploy?\n- Yes\n- No, and tell me why' })
     const agent = { ...at.reader.agent('shop')!, state: 'asking' as const, question: { id: 'q', text: 'Allow the deploy?', options: ['Yes', 'No, and tell me why'] } }
     const look = { ...yes, question: 'Allow the deploy or not?', options: ['Yes, allow it', 'No, stop'], spoken: 'The shop wants to go live. Allow it, or not?', facts: [], pick: 1 }
-    expect(await bring({ agent, name: 'shop', message: 1, answers: [look] }, at)).toMatchObject({ options: ['Yes', 'No, and tell me why'], pick: 1 })
+    expect(await bring({ agent, name: 'shop', message: 1, answers: [look] }, at)).toMatchObject({
+      decision: { options: ['Yes', 'No, and tell me why'], pick: 1 }, code: [expect.any(String), 'Its options are those open on the screen, word for word: no other can be chosen there.'],
+    })
   })
 })
 
@@ -82,7 +88,10 @@ describe('bringing it', () => {
   it('goes on to the next words when a number in the first is in no message', async () => {
     const at = desk({ shop: ready })
     const wrong = { ...yes, spoken: 'All 340 tests pass. Live tonight, or after the sale?' }
-    expect(await bring(seen(at, 'shop', [wrong, wrong, yes]), at)).toMatchObject({ spoken: yes.spoken, facts: ['Is it tested? Yes, 212 tests pass.'] })
+    const { decision, code } = await bring(seen(at, 'shop', [wrong, { ...wrong }, yes]), at)
+    expect(decision).toMatchObject({ spoken: yes.spoken, facts: ['Is it tested? Yes, 212 tests pass.'] })
+    expect(code[0]).toMatch(/^Not in these words: "All 340 tests pass\. .*" spoken says 340, which is in none of shop's messages\./)
+    expect(code.at(-1)).toMatch(/^It is said in the words of look 3/)
   })
 
   it('is not opened when the answer came while it was checked', async () => {
@@ -90,33 +99,36 @@ describe('bringing it', () => {
     const at = desk({ shop: ready })
     const live = clock({ machines: [], agents: at.reader.agents(), messages: new Map([['shop', [said(1, 0, 'agent', ready), said(2, 1, 'person', 'Tonight')]]]) }, NOW)
     const reader = { ...live.reader, read: async (...args: Parameters<typeof live.reader.read>) => { const read = await live.reader.read(...args); live.go(NOW + 60_000); return read } }
-    expect(await bring(seen(at, 'shop', [yes]), { ...at, reader })).toBeUndefined()
+    expect(await bring(seen(at, 'shop', [yes]), { ...at, reader })).toEqual({ code: ['Not opened: shop had its answer in the meantime.'] })
     expect(at.made).toHaveLength(0)
   })
 
   it('stands beside one that only looks alike, and is one with it when Think says so', async () => {
     const at = desk({ shop: ready, site: 'The page is done. Live tonight or after the sale?', repo: 'Which name for the repository?' })
-    const d = await bring(seen(at, 'shop', [yes, yes]), at)
-    expect(await bring(seen(at, 'site', [yes, yes]), at)).toMatchObject({ id: 'd2', agent: 'site' })
+    const { decision: d } = await bring(seen(at, 'shop', [yes, yes]), at)
+    expect(await bring(seen(at, 'site', [yes, yes]), at)).toMatchObject({ decision: { id: 'd2', agent: 'site' }, code: ['It looks like d1, but Think did not say that they are one choice, so both stand.', expect.any(String), 'Left out, as no message says it: "Is it tested? Yes, 212 tests pass."'] })
     at.made.pop()
     // The same decision, so nothing is told to the person twice.
-    expect(await join(seen(at, 'site', [yes, yes]), d!, at)).toMatchObject({ id: 'd1', agent: 'shop', also: [{ agent: 'site', message: 1 }], spoken: `Two agents wait on this. ${yes.spoken}` })
+    expect(await join(seen(at, 'site', [yes, yes]), d!, at)).toMatchObject({
+      decision: { id: 'd1', agent: 'shop', also: [{ agent: 'site', message: 1 }], spoken: `Two agents wait on this. ${yes.spoken}` },
+      code: ['Think says it is the same choice as d1, and the two questions are alike: the person is asked once, and site gets that answer too.'],
+    })
     expect(at.made).toHaveLength(1)
   })
 
   it('is not put together with a choice that has nothing in common, whatever Think says', async () => {
     const at = desk({ shop: ready, repo: 'Which name for the repository, atlas or compass?' })
-    const d = await bring(seen(at, 'shop', [yes]), at)
+    const { decision: d } = await bring(seen(at, 'shop', [yes]), at)
     const name = { ...yes, question: 'Which name for the repository?', options: ['Atlas', 'Compass'], spoken: 'The new repository needs a name. Atlas, or Compass?' }
-    expect(await join(seen(at, 'repo', [name]), d!, at)).toBeUndefined()
+    expect(await join(seen(at, 'repo', [name]), d!, at)).toEqual({ code: ['Think says it is the same choice as d1, but the two have nothing in common, so it stands by itself.'] })
     expect(at.made).toHaveLength(1)
   })
 
   it('is put together with the other side of a conflict over the same thing', async () => {
     const at = desk({ clean: 'Removed `/v1/profile` again. Restore it or keep it removed?', phone: 'The old app calls `/v1/profile`; it was deleted twice.' })
-    const d = await bring(seen(at, 'clean', [{ ...yes, question: 'Restore it?', options: ['Restore it', 'Keep it removed'], spoken: 'An old address was removed. Restore it, or keep it removed?', facts: [] }]), at)
+    const { decision: d } = await bring(seen(at, 'clean', [{ ...yes, question: 'Restore it?', options: ['Restore it', 'Keep it removed'], spoken: 'An old address was removed. Restore it, or keep it removed?', facts: [] }]), at)
     const other = { ...yes, question: 'Stop the other agent?', options: ['Yes, stop it', 'No'], spoken: 'Old phones are logged out again. Stop the other agent?', facts: [] }
-    expect(await join(seen(at, 'phone', [other]), d!, at)).toMatchObject({ agent: 'clean', also: [{ agent: 'phone' }] })
+    expect(await join(seen(at, 'phone', [other]), d!, at)).toMatchObject({ decision: { agent: 'clean', also: [{ agent: 'phone' }] }, code: [expect.stringContaining('both write of /v1/profile')] })
   })
 })
 

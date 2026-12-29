@@ -50,9 +50,13 @@ describe('a look', () => {
 
   it('gives the answers that came, and why the others did not', async () => {
     const { access } = await model((_, n) => (n === 1 ? 'I would bring it.' : n === 2 ? 500 : `Here it is:\n\`\`\`json\n${JSON.stringify(yes)}\n\`\`\``))
-    const { answers, failed } = await lookAt('x', access)
+    const { answers, failed, runs } = await lookAt('x', access)
     expect(answers).toEqual([yes])
-    expect(failed.sort()).toEqual(['model', 'unreadable'])
+    expect([...failed].sort()).toEqual(['model', 'unreadable'])
+    // All that came is there to be read, also what could not be used, with what it thought.
+    expect(runs.find((r) => r.failed === 'unreadable')).toEqual({ out: 'I would bring it.', thought: '{"bring": false}', ms: expect.any(Number), failed: 'unreadable' })
+    expect(runs.find((r) => r.failed === 'model')).toEqual({ out: '', ms: expect.any(Number), failed: 'model' })
+    expect(runs.filter((r) => !r.failed)).toMatchObject([{ thought: '{"bring": false}' }])
   })
 
   it('gets a new key once when the one it had is refused', async () => {
@@ -80,7 +84,7 @@ describe('a look', () => {
     const stop = new AbortController()
     const looking = lookAt('x', access, { signal: stop.signal })
     setImmediate(() => stop.abort())
-    expect(await looking).toEqual({ answers: [], failed: ['cancelled', 'cancelled', 'cancelled'] })
+    expect(await looking).toMatchObject({ answers: [], failed: ['cancelled', 'cancelled', 'cancelled'] })
     expect((await lookAt('x', { ...access, baseUrl: 'http://127.0.0.1:1' })).failed).toEqual(['unreachable', 'unreachable', 'unreachable'])
   })
 

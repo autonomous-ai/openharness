@@ -4,16 +4,26 @@
  */
 import type { ChiefAgent, Decision, Reader } from '../types.js'
 import { alike, checkOpen, isOpen, SPOKEN_CHARS, unspeakable, type OpenInput } from './check.js'
-import { findAgent } from './names.js'
 import type { Decisions } from './decisions.js'
+import { flat } from './describe.js'
 import type { Answer } from './look.js'
+import { findAgent, handles } from './names.js'
 
 /** The same choice in other words. */
 const SAME = 0.6
 
 export interface Desk { reader: Reader; decisions: Decisions; now(): number }
+/** What came of it, and the rules that led there, for whoever watches. */
+export interface Brought { decision?: Decision; code: string[] }
 /** The agent's own message that needs the person, and what the looks at it said. */
-export interface Seen { agent: ChiefAgent; name: string; message: number; answers: Answer[] }
+export interface Seen {
+  agent: ChiefAgent
+  name: string
+  message: number
+  answers: Answer[]
+  /** Which of the three looks each answer is, from 1: one that failed is counted too. */
+  numbers?: number[]
+}
 
 const choice = (d: { question: string; options: string[] }) => `${d.question} ${d.options.join(' ')}`
 
@@ -59,56 +69,73 @@ export function onScreen(screen: string[], looked: string[], pick: number): { op
 }
 
 /** The looks' words for it, the best first: what can be said as it is, what the others would say too, what is short. */
-export function wordings({ name, answers: looks, screen = [] }: Pick<Seen, 'name' | 'answers'> & { screen?: string[] }): Array<Omit<OpenInput, 'agent' | 'message'>> {
+export function wordings({ name, answers: looks, numbers, screen = [] }: Pick<Seen, 'name' | 'answers' | 'numbers'> & { screen?: string[] }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
   const would = looks.filter((a) => a.bring)
   const near = new Map(would.map((a) => [a, would.reduce((sum, b) => sum + (a === b ? 0 : alike(choice(a), choice(b))), 0)]))
   const best = would.toSorted((a, b) => Number(!!unspeakable(a.spoken)) - Number(!!unspeakable(b.spoken)) || near.get(b)! - near.get(a)! || a.spoken.length - b.spoken.length)
   const waits = `${name} waits for a decision only you can make. Do you want to hear it?`
+  const look = (a: Answer) => `look ${numbers?.[looks.indexOf(a)] ?? looks.indexOf(a) + 1}`
   const say = [
-    ...best.map((a) => [a, a.spoken] as const),
-    ...best.map((a) => [a, shorter(a.spoken)] as const),
-    ...best.map((a) => [a, a.question] as const),
+    ...best.map((a) => [a, a.spoken, `It is said in the words of ${look(a)}${would.length > 1 ? ', the ones that can be said aloud and that the others are most like' : ''}.`] as const),
+    ...best.map((a) => [a, shorter(a.spoken), `It is said in the words of ${look(a)}, cut to what can be said in 12 seconds.`] as const),
+    ...best.map((a) => [a, a.question, `No look had words that can be said aloud, so the question of ${look(a)} is said.`] as const),
     // A decision is never lost for want of words.
-    ...best.slice(0, 1).map((a) => [a, unspeakable(waits) ? 'One of your agents waits for a decision only you can make. Do you want to hear it?' : waits] as const),
+    ...best.slice(0, 1).map((a) => [a, unspeakable(waits) ? 'One of your agents waits for a decision only you can make. Do you want to hear it?' : waits, 'No look had words that can be said aloud, so it is only said that it waits.'] as const),
   ]
-  return say.filter(([, spoken]) => !unspeakable(spoken)).map(([a, spoken]) => {
+  return say.filter(([, spoken]) => !unspeakable(spoken)).map(([a, spoken, by]) => {
     const said = answers(a.options, spoken)
     const { options, pick } = screen.length > 1 ? onScreen(screen, a.options, a.pick) : { options: said, pick: a.pick >= 0 && a.pick < said.length ? a.pick : 0 }
     return {
-      kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick,
-       why: a.pick_why || a.why || 'It is what the agent needs to go on.',
+      by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick,
+      why: a.pick_why || a.why || 'It is what the agent needs to go on.',
       facts: [a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts),
     }
   })
 }
 
-/** Opens it. Undefined when nobody waits for it any more, or it waits for the person already. */
-export async function bring(seen: Seen, desk: Desk): Promise<Decision | undefined> {
+/** Opens it. No decision when nobody waits for it any more, or it waits for the person already. */
+export async function bring(seen: Seen, desk: Desk): Promise<Brought> {
   const { reader, decisions, now } = desk
-  const { agent, message } = seen
+  const { agent, name, message } = seen
+  const code: string[] = []
   const despite = new Set<string>()
   const screen = agent.state === 'asking' ? agent.question?.options : undefined
-  for (const words of wordings({ ...seen, screen })) {
+  for (const [i, a] of seen.answers.entries()) {
+    const why = a.bring && unspeakable(a.spoken)
+    if (why) code.push(`The words of look ${seen.numbers?.[i] ?? i + 1} cannot be said aloud: ${why}`)
+  }
+  for (const { by, ...words } of wordings({ ...seen, screen })) {
     for (;;) {
       const checked = await checkOpen({ agent: agent.id, message, ...words, despite: [...despite] }, { reader, decisions: decisions.all(), now: now() })
       if (checked.ok) {
         // The answer may have come while the messages were read.
-        if ((reader.agent(agent.id)?.answered ?? Infinity) > message) return undefined
-        for (const id of checked.replaces) decisions.close(id, 'moved_on')
-        return decisions.add(checked.decision)
+        if ((reader.agent(agent.id)?.answered ?? Infinity) > message) return { code: [...code, `Not opened: ${name} had its answer in the meantime.`] }
+        code.push(by)
+        if (screen && screen.length > 1) code.push('Its options are those open on the screen, word for word: no other can be chosen there.')
+        const kept = checked.decision.facts
+        for (const fact of words.facts) if (!kept.some((f) => f === fact || alike(f, fact) >= SAME)) code.push(`Left out, as no message says it: "${fact}"`)
+        for (const id of checked.replaces) {
+          decisions.close(id, 'moved_on')
+          code.push(`It takes the place of ${id}, which ${name} asked before.`)
+        }
+        return { decision: decisions.add(checked.decision), code }
       }
       const [id] = checked.ids ?? []
       if (checked.because === 'own') {
         const d = decisions.get(id!)
         // The agent asks the same thing again: the person has it already.
-        if (!d || d.message === message || alike(choice(d), choice(words)) >= SAME) return undefined
+        if (!d || d.message === message || alike(choice(d), choice(words)) >= SAME) return { decision: undefined, code: [...code, `Not opened: the person already has this question of ${name}, as ${id}.`] }
       }
-      if (checked.because === 'words' || checked.because === undefined) break
-      if (!id || despite.has(id)) return undefined
+      if (checked.because === 'words' || checked.because === undefined) {
+        code.push(`Not in these words: "${words.spoken}" ${checked.why}`)
+        break
+      }
+      if (!id || despite.has(id)) return { code: [...code, `Not opened: ${checked.why}`] }
+      if (checked.because === 'alike') code.push(`It looks like ${id}, but Think did not say that they are one choice, so both stand.`)
       despite.add(id)
     }
   }
-  return undefined
+  return { code: [...code, 'Not opened: none of the looks\' words passed the checks.'] }
 }
 
 /** Names that mean one thing in the code: a path, a setting, a version. */
@@ -118,19 +145,24 @@ const terms = (text: string) => new Set((text.match(/[\w./@-]*[/_.@][\w./@-]*\w/
  * Whether [seen] can be the same choice as [d]: its question is like it, or both agents write of the same thing in the
  * code, as two do that undo each other's work. Wrongly put together, one of them would never be asked about.
  */
-async function isLike(seen: Seen, d: Decision, { reader }: Desk): Promise<boolean> {
-  if (seen.answers.some((a) => a.bring && Math.max(alike(choice(a), choice(d)), alike(a.spoken, d.spoken)) >= 0.4)) return true
+async function isLike(seen: Seen, d: Decision, { reader }: Desk): Promise<string | undefined> {
+  if (seen.answers.some((a) => a.bring && Math.max(alike(choice(a), choice(d)), alike(a.spoken, d.spoken)) >= 0.4)) return 'the two questions are alike'
   const last = async (agent: string, n: number) => (await reader.read(agent, { before: n + 1, limit: 1 })).at(-1)?.text ?? ''
   const [mine, theirs] = [terms(await last(seen.agent.id, seen.message)), terms(await last(d.agent, d.message))]
-  return [...mine].some((t) => theirs.has(t))
+  const shared = [...mine].find((t) => theirs.has(t))
+  return shared && `both write of ${shared}`
 }
 
 /** Puts it with [d], open for another agent and the same choice: the person is asked once, and both get the answer. */
-export async function join(seen: Seen, d: Decision, desk: Desk): Promise<Decision | undefined> {
+export async function join(seen: Seen, d: Decision, desk: Desk): Promise<Brought> {
   const { reader, decisions } = desk
-  if (!await isLike(seen, d, desk) || (reader.agent(seen.agent.id)?.answered ?? Infinity) > seen.message) return undefined
+  const why = await isLike(seen, d, desk)
+  if (!why) return { code: [`Think says it is the same choice as ${d.id}, but the two have nothing in common, so it stands by itself.`] }
+  if ((reader.agent(seen.agent.id)?.answered ?? Infinity) > seen.message) return { code: [] }
   const both = `Two agents wait on this. ${d.spoken}`
-  return decisions.join(d.id, { agent: seen.agent.id, message: seen.message }, /^(?:two|both|three)\b/i.test(d.spoken) || unspeakable(both) ? d.spoken : both)
+  const joined = decisions.join(d.id, { agent: seen.agent.id, message: seen.message }, /^(?:two|both|three)\b/i.test(d.spoken) || unspeakable(both) ? d.spoken : both)
+  return joined ? { decision: joined, code: [`Think says it is the same choice as ${d.id}, and ${why}: the person is asked once, and ${seen.name} gets that answer too.`] }
+    : { code: [`Think says it is the same choice as ${d.id}, but the person is being asked that now, so it stands by itself.`] }
 }
 
 /** What Think says of one the looks would bring. [as]: a decision that is open, or an agent that waits on the same choice. */
@@ -162,13 +194,17 @@ export function wordOn(name: string, text: string, writing = false): Word | unde
  * shown. What they were shown they have judged, and a second judge of the same words only loses decisions (measured on
  * 99 real moments, 2026-12-29: 7 of 43).
  */
-export async function settles(word: { agent: string; message: number }, seen: Seen, shown: Set<number>, { reader }: Desk): Promise<boolean> {
-  const found = findAgent(reader.agents(), word.agent)
-  if (!found.ok) return false
+export async function settles(word: { agent: string; message: number }, seen: Seen, shown: Set<number>, { reader }: Desk): Promise<{ ok: boolean; code: string }> {
+  const agents = reader.agents()
+  const found = findAgent(agents, word.agent)
+  const no = (why: string) => ({ ok: false, code: `Think says ${flat(word.agent, 60)} #${word.message} settles it, but ${why}, so it opens.` })
+  if (!found.ok) return no('no agent is called that')
   const own = found.agent.id === seen.agent.id
-  if (own && shown.has(word.message)) return false
+  if (own && shown.has(word.message)) return no('the looks had read that, and judged it')
   const message = (await reader.read(found.agent.id, { before: word.message + 1, limit: 1 })).find((m) => m.n === word.message)
-  return message?.from === 'person' || (message?.from === 'agent' && !own)
+  if (!message) return no('there is no such message')
+  if (message.from !== 'person' && !(message.from === 'agent' && !own)) return no(own ? `that is ${seen.name}'s own word` : 'neither the person nor that agent wrote it')
+  return { ok: true, code: `Held back: ${message.from === 'person' ? 'the person' : handles(agents).get(found.agent.id)} settled it, in ${handles(agents).get(found.agent.id)} #${message.n}: "${flat(message.text, 400)}"` }
 }
 
 /** One that [d] stands for already. */

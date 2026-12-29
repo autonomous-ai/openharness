@@ -150,7 +150,8 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
 
 - **Steps** (`Step` in `cli/src/chief/types.ts`) are written by the part that takes them, through `Trace`: Think its
   messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
-  of Chief's slower, and a disk that is full stops nothing.
+  of Chief's slower, and a disk that is full stops nothing. A step that takes time is there from its start, with what went
+  in, and what comes of it is added under the same id: a look is watched while it is taken.
 - **The page** is served by the command itself on 127.0.0.1, at an address only it knows, until it ends. Chief's process
   has no port for it and does not know whether anyone watches.
 - **From another computer** of the person's the same command asks the one Chief runs on, over the way their computers
