@@ -2,42 +2,76 @@
  * They let go of what they were asked: "ignore it", "no need", "it is fixed already". It is the plainest answer there is: the
  * question closes, and its agent has one line that it is not needed. Said four times it had not closed one, and the opposite went
  * (2026-12-29). What only sounds solved ("it is back to normal") is asked about once, and closes at the second time.
+ *
+ * It closes for good, so what they name has to be the trouble that is over, or what was to be done. "No need to wait", "I don't need to
+ * see the letter" and "the letter is fine now" mean to go on, and "the page order, forget it" is about something else.
  */
 import type { Decision } from '../types.js'
-import { isQuestion, isYes, plain, saysNot, shares, understood } from './heard.js'
+import { content, isForChief, isNo, isOrder, isQuestion, isYes, plain, saysNot, shares, understood } from './heard.js'
 
 type Asked = Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'yes' | 'no'>
-/** 'now': by itself. 'soon': it sounds solved. */
+/** 'now': by itself. 'soon': it sounds solved, or may be about one of two things to do. */
 export type LetGo = 'now' | 'soon'
 
 const LED = '(?:(?:so|then|and|but|well|ok|okay|oh|ah|no|yes|yeah|just|please|actually|anyway|i think|i guess|i said|i told you|like i said|as i said|you can|you may|we can|let s|that|whoever asked(?: that| this| it)?|thì|thôi|vậy|ừ|cứ|mà|à|nên|rồi) )*'
-const END = '(?: (?:any ?more|any longer|now|then|please|already|again|really|for good|thanks|thank you|at all|today|nữa|đâu|đi|nhé|nha|rồi|luôn))*'
-const IT = '(?:it|this|that|these|those|them|everything|nó|cái đó|cái này|việc đó|việc này|vụ đó|vụ này)', THE = `(?:(?:the|a|any|that|this|your|my|our) )?(\\S+(?: \\S+){0,3}?)`
-const BE = '(?:is|s|are|re|was|were|has been|have been|got|has|have|seems|looks)'
+const END = '(?: (?:any ?more|any longer|now|then|please|already|again|really|for good|thanks|thank you|at all|nữa|đâu|đi|nhé|nha|rồi|luôn))*'
+const IT = '(?:it|this|that|these|those|them|everything|nó|cái đó|cái này|việc đó|việc này|vụ đó|vụ này)', WHO = '(?:i|we|you|they|he|she)'
+/** What stands where a name may. `thing`: what is not wanted. `trouble`: what is over. `works`: what does again. `act`: what is not to be done. */
+const a = (name: 'thing' | 'trouble' | 'works'): string => `(?:(?:the|a|any|that|this|your|my|our) )?(?<${name}>\\S+(?: \\S+){0,2}?)`
+const ACT = '(?:(?:the|a|any|that|this|your|my|our) )?(?<act>.+)', BE = '(?:is|s|are|re|was|were|has been|have been|got|has|have|seems|looks)(?: (?:just|all|now|already))*', NOT = '(?:do not|don t|does not|doesn t|no longer)', NEEDED = '(?:needed|necessary|required)'
+const OVER = '(?:fixed|solved|resolved|sorted(?: out)?|settled|handled|taken care of|over)', RUNS = '(?:works?|runs?|opens?|closes?|loads?|starts?|goes)(?: (?:fine|well))?'
 const whole = (pattern: string): RegExp => new RegExp(`^${LED}(?:${pattern})${END}$`, 'u')
-/** By themselves. What stands where a name may is of the question, or it is about something else. */
-const NOW = [
-  `(?:ignore|forget|disregard|skip)(?: about)? ${IT}`, `(?:ignore|forget|disregard)(?: about)? ${THE}`, 'never ?mind(?: (?:it|that|this|about it|about that))?', 'no need(?: (?:for|to) .+)?', `no ${THE} (?:is )?(?:needed|necessary|required)`, '(?:not|no longer) (?:needed|necessary|required)',
-  `(?:${IT}|${THE}) (?:is|s|are|re) (?:not|no longer) (?:needed|necessary|required|relevant|an issue|a problem)`, `(?:i|we|you|they|he|she) (?:do not|don t|does not|doesn t|no longer) need (?:${IT}|to|${THE})`, 'don t (?:bother|worry)(?: (?:about|with) (?:it|that|this))?',
-  `(?:${IT}|${THE}) ${BE}(?: (?:just|all|now|already))* (?:fixed|solved|resolved|sorted(?: out)?|settled|handled|taken care of|over)`, `${IT} ${BE}(?: (?:just|all|now))* (?:already )?(?:done|gone) already`, `(?:i|we|he|she|they|somebody|someone)(?: (?:ve|have|has|just|already))* (?:fixed|solved|handled|sorted|did|sent|told|answered|took care of) (?:${IT}|him|her)`,
-  '(?:khỏi|không|chẳng|đâu)(?: có)? cần(?: (?:nó|cái đó|việc đó|gửi|làm))?', '(?:bỏ qua|kệ|mặc kệ|quên)(?: (?:nó|chuyện đó|vụ đó))?', 'khỏi', '(?:\\S+ ){0,3}(?:sửa|xong|giải quyết|xử lý)(?: xong)? rồi',
-].map(whole)
-const SOON = [
-  `(?:${IT}|${THE}) ${BE}(?: (?:just|all|now))* (?:back|normal)(?: (?:to normal|up|online|again|now|already))*`, `(?:${IT}|${THE}) ${BE}(?: (?:just|all))* (?:fine|ok|okay|good|working|running|up) (?:again|now)`, `(?:${IT}|${THE}) (?:works?|runs?|opens?|closes?|loads?|starts?|goes)(?: (?:fine|well))? (?:again|now)`,
-  '(?:\\S+ ){0,3}(?:ổn|bình thường|chạy|hết lỗi|được)(?: (?:lại|trở lại))* rồi',
-].map(whole)
+const NOTHING_MORE = new RegExp(`^${LED}$`, 'u')
+const WAYS: Array<[kind: 'lets' | 'need' | 'done' | 'sounds', ways: RegExp[]]> = [
+  ['lets', [`(?:ignore|forget|disregard|skip)(?: about)? ${IT}`, `(?:ignore|forget|disregard)(?: about)? ${a('thing')}`, 'never ?mind(?: (?:it|that|this|about it|about that))?', 'don t bother(?: (?:about|with) (?:it|that|this))?', '(?:bỏ qua|kệ|mặc kệ|quên)(?: (?:nó|chuyện đó|vụ đó))?'].map(whole)],
+  ['need', [`no need(?: for ${IT}| to(?: do (?:${IT}|anything))?)?`, `no need (?:for|to) ${ACT}`, `no ${a('thing')} (?:is )?${NEEDED}`, `(?:not|no longer) ${NEEDED}`, `(?:${IT}|${a('thing')}) (?:is|s|are|re) (?:not|no longer) (?:${NEEDED}|relevant|an issue|a problem)`,
+    `${WHO} ${NOT} need (?:${IT}|to)`, `${WHO} ${NOT} need to ${ACT}`, `${WHO} ${NOT} need ${a('thing')}`, '(?:khỏi|không|chẳng|đâu)(?: có)? cần(?: (?:nó|cái đó|việc đó|làm))?', `(?:khỏi|không|chẳng|đâu)(?: có)? cần ${ACT}`, 'khỏi'].map(whole)],
+  ['done', [`(?:${IT}|${a('trouble')}) ${BE} ${OVER}`, `${IT} ${BE} (?:done|gone) already`, `${IT} ${BE.replace('|already', '')} already (?:done|gone)`, `\\S+(?: (?:ve|have|has|just|already))* (?:fixed|solved|handled|sorted|did|sent|told|answered|took care of) (?:${IT}|him|her)`,
+    `(?:(?:${IT}|${a('trouble')}) )?(?:sửa|giải quyết|xử lý)(?: xong)? rồi`, '(?:nó |việc đó )?xong rồi'].map(whole)],
+  ['sounds', [`(?:${IT}|${a('works')}) ${BE} (?:back|normal)(?: (?:to normal|up|online|again|now|already))*`, `(?:${IT}|${a('works')}) ${BE} (?:fine|ok|okay|good|working|running|up) again`, `${IT} ${BE} (?:working|running|up) now`, `${a('trouble')} ${BE} (?:fine|ok|okay|good|working|running|up) now`,
+    `(?:${IT}|${a('works')}) ${RUNS} again`, `(?:${IT}|${a('trouble')}) ${RUNS} now`, '(?:nó )?(?:ổn|bình thường|hết lỗi|chạy(?: được)?) rồi', '(?:\\S+ ){0,3}(?:ổn|bình thường|chạy|hết lỗi|được)(?: (?:lại|trở lại))+ rồi'].map(whole)],
+]
 
-const aboutOf = (d: Asked): string => `${d.spoken} ${d.question} ${d.options.join(' ')} ${d.topic ?? ''}`
 /** "Skip it", to "Fix it, or skip it?", is the option and no letting go. */
 const isOption = (one: string, options: string[]): boolean => /(?:^| )(?:skip|leave|forget|ignore|bỏ qua|quên)(?= |$)/u.test(plain(one)) && options.some((option) => ['skip', 'leave', 'forget', 'ignore', 'bỏ qua', 'quên'].some((word) => ` ${plain(option)} `.includes(` ${word} `) && ` ${plain(one)} `.includes(` ${word} `)))
-const fits = (one: string, patterns: RegExp[], about: string): boolean => patterns.some((pattern) => { const found = pattern.exec(plain(one)); return found !== null && (found.slice(1).every((name) => name === undefined || shares(name, about))) })
-/** Whether [words] let go of [d]. Not where another part of them wants it done: "it is fine, but put it up". */
-export function letsGo(words: string, d: Asked): LetGo | undefined {
-  const all = words.split(/(?<=[.;!?…])\s+|\s*[,–—]\s+|\s+(?:but|so|and|nhưng|nên|và)\s+/iu).filter((one) => plain(one) !== '' && !isQuestion(one)), about = aboutOf(d), off = leaving(d)
-  const how = all.some((one) => fits(one, NOW, about)) ? 'now' : all.some((one) => fits(one, SOON, about)) ? 'soon' : undefined
-  if (!how || all.some((one) => isOption(one, d.options))) return undefined
-  const isWanted = all.some((one) => { const choice = understood(d, one); return !fits(one, [...NOW, ...SOON], about) && ((typeof choice === 'object' && choice.sure && choice.option !== off) || (!saysNot(one) && d.options.some((option, index) => index !== off && shares(one, option)))) })
-  return isWanted ? 'soon' : how
+/** Whether something is so, and not whether to do something: "it is done already" is its answer. */
+const asksFact = (question: string): boolean => /^(?:is|are|was|were|has|have|had|did|does)\b|\bchưa\s*\?*$/iu.test(question.trim())
+
+/**
+ * Whether [words] let go of [d]. Not where another part of them wants it done, orders or asks something: those are the model's.
+ * [isAgreed]: Chief had just asked whether to leave it, and a yes before it is to that.
+ */
+export function letsGo(words: string, d: Asked, isAgreed = false): LetGo | undefined {
+  const parts = words.split(/(?<=[.;!?…])\s+|\s*[,–—]\s+|\s+(?:but|so|and|nhưng|nên|và)\s+/iu).filter((one) => plain(one) !== ''), off = leaving(d)
+  if (parts.some((one) => isQuestion(one) || isOption(one, d.options))) return undefined
+  const all = new Set(content(`${d.spoken} ${d.question} ${d.options.join(' ')} ${d.topic ?? ''}`)), asked = new Set(content(`${d.question} ${d.options.join(' ')} ${d.topic ?? ''}`)), options = d.options.map((option) => new Set(content(option)))
+  /** Made of words of the question alone: "if the letter", "to see the letter" and "my approval" are none of it. */
+  const isName = (name: string): boolean => name.split(' ').every((word) => { const own = content(word); return own.length > 0 && own.every((it) => all.has(it)) })
+  /** Not of one thing to do that is then done all the more: of two, or of what the question's no would do. */
+  const isWhole = (name: string): boolean => { const of = options.flatMap((option, index) => content(name).some((word) => option.has(word)) ? [index] : []); return of.length === 0 || of.length === options.length || (off !== undefined && !of.includes(off)) }
+  const kindOf = (one: string): LetGo | 'yes' | 'says' | 'other' => {
+    const said = plain(one)
+    let isSaid = isNo(one) || NOTHING_MORE.test(`${said} `)
+    for (const [kind, ways] of WAYS) for (const way of ways) {
+      const found = way.exec(said)
+      if (!found) continue
+      isSaid = true
+      const { thing, trouble, works, act } = found.groups ?? {}, own = trouble === undefined ? [] : content(trouble)
+      if (thing !== undefined && !(isName(thing) && isWhole(thing))) continue
+      if (works !== undefined && !isName(works)) continue
+      // The trouble is what was told before the question. What is asked for may be fixed too, and is wanted then: "the letter is fixed".
+      if (trouble !== undefined && !(isName(trouble) && (!own.some((word) => asked.has(word)) || content(said).some((word) => !own.includes(word) && asked.has(word))))) continue
+      if (act !== undefined && !(content(act.split(' ')[0]!).length > 0 && content(act).every((word) => all.has(word)) && isWhole(act))) continue
+      if (kind === 'done' && asksFact(d.question)) continue
+      return kind === 'sounds' || (kind === 'need' && off === undefined) ? 'soon' : 'now'
+    }
+    return isYes(one) ? 'yes' : isSaid ? 'says' : 'other'
+  }
+  const kinds = parts.map(kindOf), at = kinds.findIndex((kind) => kind === 'now' || kind === 'soon')
+  if (at < 0 || kinds.slice(0, at).includes('other')) return undefined
+  const isMore = (one: string): boolean => { const choice = understood(d, one); return isOrder(one) || isForChief(one) || (typeof choice === 'object' && choice.sure && choice.option !== off) || (!saysNot(one) && d.options.some((option, index) => index !== off && shares(one, option))) }
+  if (parts.some((one, index) => kinds[index] === 'other' && isMore(one))) return undefined
+  return kinds.includes('now') && (isAgreed || !kinds.includes('yes')) ? 'now' : 'soon'
 }
 /** The one of two options that leaves it: the question's no, or the one that says not. */
 export function leaving(d: Pick<Decision, 'options' | 'no'>): number | undefined {

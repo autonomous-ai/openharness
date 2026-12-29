@@ -200,11 +200,14 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
   /** Gives the answer to every agent that waits on it, once: [first] is the choice, in full or in their words; [words] the part of
    *  what they said that made it. */
   const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[] }): Promise<Delivered> => once(turn, `decide ${d.id}`, async () => {
-    const release = decisions.answering(d.id)
+    let isSending = false
+    // Until it is sent they may call it off: "yes", "no wait, keep it closed" had been met with "It is on its way", and nothing went.
+    const release = decisions.answering(d.id, () => !isSending && turn.signal.aborted)
     try {
       if (!await devices.take(d.id)) return { ok: false, elsewhere: true, why: `They have answered ${d.id} at another computer of theirs. Nothing was sent. Tell them so.` }
       // Asking the other computers takes most of a second: "yes, no wait" is said in less.
       if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
+      isSending = true
       // A question on a screen is answered by one of its options, word for word. When they said more than that, all of it goes
       // into its free answer.
       const alone = picked !== null && first === d.options[picked] && (isYesOrNo(heard) || within(heard, `${first} ${d.spoken}`))

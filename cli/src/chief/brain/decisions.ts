@@ -33,7 +33,7 @@ export interface Decisions {
   get(id: string): Decision | undefined
   add(decision: NewDecision): Decision
   /** The person has answered it, and it is on its way: until `called` it stays as it is, whatever Listen sees. Then call what this returns. */
-  answering(id: string): () => void
+  answering(id: string, isOff?: () => boolean): () => void
   /** Its answer is on its way to the agent. */
   isAnswering(id: string): boolean
   /** Words Chief is about to send [agent] for the person: when Listen reads them there, the person did not type them. */
@@ -130,7 +130,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   let last = 0
 
   const followers = new Set<(open: Decision[]) => void>()
-  const answering = new Set<string>()
+  const answering = new Map<string, () => boolean>()
   let put: { id: string; at: number } | undefined
   const ours: Array<{ agent: string; text: string; at: number }> = []
   const timers = new Set<NodeJS.Timeout>()
@@ -440,11 +440,13 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     },
     get: (id) => decisions.get(id),
     add: (decision) => add(decision),
-    isAnswering: (id) => answering.has(id),
-    answering(id) {
-      answering.add(id)
+    isAnswering: (id) => answering.get(id)?.() === false,
+    answering(id, isOff = () => false) {
+      answering.set(id, isOff)
       return () => {
-        if (!answering.delete(id)) return
+        // Called off, and what they said then is being given now: that one is under way still.
+        if (answering.get(id) !== isOff) return
+        answering.delete(id)
         tell()
         void queue(id)
       }
