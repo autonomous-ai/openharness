@@ -1028,6 +1028,41 @@ describe('what is heard right', () => {
   })
 })
 
+describe('a word made out while they speak', () => {
+  it('is told to the Pro once in each recording, at its first: its own ear misses some short ones', async () => {
+    const { plug } = deskOf()
+    const pro = plug()
+    pro.pro.begun()
+    pro.pro.listened()
+    pro.words = { text: '', behindMs: 100, isFinal: true, unsure: [] }
+    pro.pro.listened()
+    expect(pro.sentOf('chief.heard')).toEqual([])
+    pro.words = { text: 'Stop', behindMs: 100, isFinal: false, unsure: [] }
+    pro.pro.listened()
+    pro.pro.listened()
+    expect(pro.sentOf('chief.heard')).toEqual([{ t: 'chief.heard' }])
+    pro.words = undefined
+    pro.pro.heard('Stop.', 300)
+    pro.pro.begun()
+    pro.words = { text: 'Bye', behindMs: 100, isFinal: false, unsure: [] }
+    pro.pro.listened()
+    expect(pro.sentOf('chief.heard')).toHaveLength(2)
+  })
+
+  // A tap on the microphone ends a recording that had only a sound in it, and the talk with it.
+  it('or none: a talk that the Pro ends by that tap is over once, after the answer to it', async () => {
+    const { lines, plug } = deskOf()
+    const pro = plug()
+    pro.control('talk')
+    pro.pro.begun()
+    pro.pro.heard('', 300)
+    expect(pro.sentOf('chief.end')).toEqual([{ t: 'chief.end' }])
+    pro.control('over', { by: 'tap' })
+    pro.control('over', { by: 'tap' })
+    expect(lines.filter((line) => 'over' in line)).toEqual([{ over: 'tap' }])
+  })
+})
+
 describe('a pause in what they say to Chief', () => {
   const perhaps = (lines: ChiefLine[]) => lines.flatMap((line) => ('perhaps' in line ? [line.perhaps] : []))
   const heard = (lines: ChiefLine[]) => lines.flatMap((line) => ('heard' in line ? [line.heard] : []))
@@ -1055,7 +1090,7 @@ describe('a pause in what they say to Chief', () => {
     expect(desk.say(clip({ answers: id }))).toBe(true)
     await pass(500)
     // Made, and not said over them.
-    expect(pro.frames).toEqual([])
+    expect(pro.sentOf('chief.say')).toEqual([])
     ends(pro)
     await settled()
     expect([heard(lines), pro.frames]).toEqual([[], []])
@@ -1097,7 +1132,7 @@ describe('a pause in what they say to Chief', () => {
     ends(more.pro, 'Yes, but not Europe yet.')
     // Another word at the very end: nothing that was begun stands.
     expect(heard(more.lines)[0]!.id).not.toBe(perhaps(more.lines)[1]!.id)
-    expect(more.pro.frames).toEqual([])
+    expect(more.pro.sentOf('chief.say')).toEqual([])
     // A pause of which nothing was told is resumed in silence.
     const early = paused('', {})
     early.lines.length = 0
@@ -1136,7 +1171,7 @@ describe('a pause in what they say to Chief', () => {
       over(pro)
       await settled()
       expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
-      expect(pro.frames).toEqual([])
+      expect(pro.sentOf('chief.say')).toEqual([])
     }
   })
 })
