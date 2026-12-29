@@ -495,14 +495,6 @@ static void write_spec(const char *path, const char *screen)
 // What the glue adds after pod_render, once the entry is still unread: the toast over a room (not Home or Notices) of another agent.
 static const char *const s_toast_agent = "be";   // the entry the toast shows
 
-static void overlay(bool banner, bool toast, uint32_t now)
-{
-    const pod_unread_t *bn = pod_model_unread_find(&M, s_toast_agent);
-    if (!bn) return;
-    const pod_frame_t *top = N.depth ? &N.stack[N.depth - 1] : NULL;
-    const bool room = top && (top->view == POD_V_AGENT || top->view == POD_V_RECAP) && strcmp(top->agent, s_toast_agent);
-    if ((banner || toast) && room) ph_toast(&F, &M, bn, T0, now);
-}
 
 
 static bool write_ppm(const char *path, const uint16_t *px)
@@ -646,6 +638,19 @@ int main(int argc, char **argv)
             notice_bad = !strcmp(suffix, "failed");
             notice_text = notice_bad ? "Update failed \xc2\xb7 trying again later" : "Updated to 0.1.3";
         }
+    } else if (!strncmp(screen, "chief", 5) || !strncmp(screen, "live", 4)) {
+        // chief[:needs|:needs3][:listen|:think|:speak|:quiet|:sent] is the light; live[:note] the board, with a voice note open.
+        M.chief.enabled = true;
+        M.chief.team = screen[0] == 'l';
+        M.chief.waiting = strstr(screen, ":needs3") ? 3 : strstr(screen, ":needs") ? 1 : 0;
+        M.chief.recording = strstr(screen, ":listen") || strstr(screen, ":note");
+        M.chief.thinking = strstr(screen, ":think") != NULL;
+        M.chief.speaking = strstr(screen, ":speak") != NULL;
+        M.chief.quiet = strstr(screen, ":quiet") != NULL;
+        if (strstr(screen, ":sent")) M.chief.sent_at = T0;
+        if (strstr(screen, ":note")) snprintf(M.chief.direct, sizeof M.chief.direct, "%s", "fw");
+        pod_nav_act(&N, &M, POD_A_SCROLL, POD_HOME_WORKING, T0);
+        F.speech_level = 60;
     } else if (!strncmp(screen, "rest:need", 9)) {
         if (!rest_need_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strcmp(screen, "rest") || !strncmp(screen, "rest:", 5)) {
@@ -671,14 +676,11 @@ int main(int argc, char **argv)
     F.banner = banner;
     F.mic_level = strstr(screen, "quiet") ? 0 : 3;
     F.asks = asks;
-    if (rest) {
-        ph_view_rest(&F, &M, now);
-    } else if (ota_pct != -1) {
+    if (ota_pct != -1) {
         ph_view_ota(&F, "0.1.1", "0.1.2", ota_pct < 0 ? 100 : ota_pct, ota_pct == -2);
     } else {
         pod_render(&F, &N, &M, now);
     }
-    overlay(banner, toast, now);   // the glue draws it after pod_render, and only while the entry is unread (pod_glue.c)
     if (notice) {   // the glue's pill (pod_glue.c pod_ui_render), repeated here: this tool does not link the glue
         const char *text = notice_text;
         const ht_pro_font_t *font = &ht_pro_24;
@@ -700,7 +702,6 @@ int main(int argc, char **argv)
             clock_gettime(CLOCK_MONOTONIC, &a);
             ht_scene_clear(&S, ht_rgb(0xffffffu));
             pod_render(&F, &N, &M, now);
-            overlay(banner, toast, now);   // the glue draws it after pod_render: time it too
             clock_gettime(CLOCK_MONOTONIC, &b);
             build += (double)(b.tv_sec - a.tv_sec) * 1e6 + (double)(b.tv_nsec - a.tv_nsec) / 1e3;
             clock_gettime(CLOCK_MONOTONIC, &a);
@@ -721,6 +722,7 @@ int main(int argc, char **argv)
                raster / REPS, build / REPS, strips);
         return 0;
     }
+    ph_light_paint();
     ht_raster(&S, all, px);
     if (!write_ppm(argv[2], px)) return 1;
     if (strcmp(argv[2], "-")) printf("%s: %d runs, %d hits\n", screen, S.count, F.hit_count);

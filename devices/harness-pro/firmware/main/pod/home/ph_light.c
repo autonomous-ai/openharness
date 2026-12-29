@@ -6,11 +6,11 @@
 #include "pod/pod_mem.h"
 #include "pro_canvas.h"
 
-enum { LARGE=366, SMALL=216, TILE=156, MARK=84, NIGHT=0x03060B };
+enum { LARGE=366, SMALL=216, TILE=156, NIGHT=0x03060B };
 enum { BLUE, AMBER, SILVER, GREEN, THEMES };
 // A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores
 // an angle in its high byte and distance in its low byte.
-static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], inset[SMALL*SMALL], tile[TILE*TILE], mark[MARK*MARK], frame[LARGE*LARGE];
+static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], inset[SMALL*SMALL], tile[TILE*TILE], frame[LARGE*LARGE];
 static EXT_RAM_BSS_ATTR uint16_t strands[THEMES][256*256];
 static const float TAU = 6.283185307f;
 static struct {
@@ -21,8 +21,7 @@ static struct {
     int energy;
 } ring;
 
-// A scene has one light, or identical small copies of it next to each decision.
-// Rasterize once outside the model lock and share that frame across the list.
+// A scene has one light, rasterized once outside the model lock.
 static void light(ht_scene_t *s, int x, int y, int side, int theme, bool news, uint32_t now, ph_motion_t motion, int energy)
 {
     ring.pending=true;
@@ -49,9 +48,11 @@ void ph_note_light(ht_scene_t *s, int x, int y, int cols, uint32_t now, int ener
     light(s,x,y,cols==3 ? TILE : cols==2 ? SMALL : LARGE,GREEN,false,now,PH_LIGHT_LISTEN,energy);
 }
 
-void ph_decision_light(ht_scene_t *s, int x, int y, uint32_t now)
+// What the person decided is on its way: the light turns green and leaves by the top.
+void ph_sent_light(ht_scene_t *s, uint32_t now, uint32_t age)
 {
-    light(s,x,y,MARK,AMBER,true,now,PH_LIGHT_IDLE,0);
+    const float t=age<CHIEF_SENT_HOLD_MS ? 0 : (age-CHIEF_SENT_HOLD_MS)/(float)(CHIEF_SENT_MS-CHIEF_SENT_HOLD_MS);
+    light(s,360,356-(int)(560*t*t),LARGE,GREEN,false,now,PH_LIGHT_IDLE,0);
 }
 
 static void map_ring(uint16_t *map, int side)
@@ -156,7 +157,7 @@ void ph_light_paint(void)
     if (!ring.pending) return;
     ring.pending=false;
     const int theme=ring.theme, side=ring.side;
-    uint16_t *map=side==LARGE ? full : side==SMALL ? inset : side==TILE ? tile : mark;
+    uint16_t *map=side==LARGE ? full : side==SMALL ? inset : tile;
     map_ring(map,side);
     bake(theme);
     motion();

@@ -140,6 +140,8 @@ typedef struct {
     char familiar[POD_FAMILIAR_MAX][ID_MAX];
     struct pod_chief {
         bool enabled, team, quiet, recording, sending, thinking, speaking;
+        uint8_t waiting;                 // decisions open: the light is amber, with a small one for each after the first
+        uint32_t sent_at;                // when a decision reached its agent: the green light
         uint32_t audio, cue_focus, started, proposal, first_sound, last_sound;
         bool chat, resume_window, voiced, voice_reply;
         char direct[ID_MAX];
