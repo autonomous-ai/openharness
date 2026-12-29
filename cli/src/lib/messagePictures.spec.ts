@@ -441,6 +441,14 @@ describe('a message\'s pictures in its writer', () => {
     expect(p.steps).toEqual(['paste /review hi', ...pasted, 'Enter'])
   })
 
+  // Codex still redrawing at the look against its words: that look is tried again, never the box taken as not empty.
+  it('behind a command, its words read no box twice, then alone, takes each picture once', async () => {
+    const p = writing(files, '/review hi')
+    unread(p, 1, 2)
+    expect(await p.send()).toEqual(ok)
+    expect(p.steps).toEqual(['paste /review hi', ...pasted, 'Enter'])
+  })
+
   // One letter more is a person's: the pictures never go behind it.
   it('behind a command, a box unreadable at first, then its words and a letter, leaves its words alone', async () => {
     const p = writing(files, '/review hi', { onLook: (box, looks) => { if (looks === 2) box.text = 'x' } })
