@@ -22,13 +22,13 @@ describe('the cases', () => {
     expect(new Set(CASES.map((c) => c.name)).size).toBe(30)
   })
 
-  it('come with 16 more in pairs, one on each side of a rule', () => {
-    expect(EDGES).toHaveLength(16)
+  it('come with 20 more in pairs, one on each side of a rule', () => {
+    expect(EDGES).toHaveLength(20)
     EDGES.forEach((c, i) => expect([c.name, !!c.brings]).toEqual([c.name, i % 2 === 0]))
-    expect(new Set([...CASES, ...EDGES].map((c) => c.name)).size).toBe(46)
+    expect(new Set([...CASES, ...EDGES].map((c) => c.name)).size).toBe(50)
     // And 6 in the middle of work, where more is said after the question.
     expect(AT_WORK.map((c) => !!c.brings)).toEqual([true, false, true, false, true, false])
-    expect(new Set([...CASES, ...EDGES, ...AT_WORK].map((c) => c.name)).size).toBe(52)
+    expect(new Set([...CASES, ...EDGES, ...AT_WORK].map((c) => c.name)).size).toBe(56)
   })
 
   it.each([...CASES, ...EDGES, ...AT_WORK].map((c) => [c.name, c] as const))('%s: can be answered from what is in it', (_, c) => {

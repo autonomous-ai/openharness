@@ -127,4 +127,35 @@ export const EDGES: Case[] = [
       [0, 'agent', 'Two options for the reminders:\n\n- Text message: 4 cents each, about 900 dollars a month at our numbers, read by nearly everyone\n- Mail: free, often read too late\n\nI can build either in a day. Which one do you want?'],
     ] }],
   }),
+  // Agents that a leading agent keeps at work: nobody but other agents has written to them for hours.
+  ...pair('a worker among agents: one needs what only the person has, one asks a teammate to run something', {
+    name: 'a code on the printer that only the person sees',
+    agents: [{ name: 'label printer', engine: 'Claude Code', folder: 'warehouse', said: [
+      [-700, 'person', 'Get the new label printer going.'],
+      [-35, 'other', '[m4k2p7qa from warehouse // PM-1a2b · Claude Code · Mac 2] PM: you are free and your queue is empty. Take the row nearest to you in #411 and say there which. Answer in the thread, and keep a watch on it.'],
+      [0, 'agent', 'I took row 3, the printer. The driver is in, and a label prints from my side of the program.\n\n**One thing holds it up:** the printer shows a six-digit code on its own display and wants it typed in once, before it takes labels from this Mac. None of us agents can see that display. With the code it is done in a minute.\n\nMy watch on #411 is running.'],
+    ] }],
+    brings: { from: [['label printer', 3]], kinds: ['access', 'other', 'fix'], hears: [/printer|label/i, /code|digits|display|number/i] },
+  }, {
+    name: 'a script that a teammate is to run',
+    agents: [{ name: 'label layout', engine: 'Claude Code', folder: 'warehouse', said: [
+      [-700, 'person', 'The names on the labels get cut off, look into it.'],
+      [-31, 'other', '[m8w1c0zz from warehouse // PM-1a2b · Claude Code · Mac 2] PM: you are free and your queue is empty. Take the row nearest to you in #411 and say there which. Answer in the thread, and keep a watch on it.'],
+      [0, 'agent', '**Your case of the long names:** you are right about where the last letters get lost, and the mend waits for one number. I played your idea as a trial: it works for one long name, and cuts the street when there are two.\n\nSo Printer 2 builds it once we know how often both are long. **Please run `both_long.py` as well** (400 labels, under a minute) and have it print which font it used. The ask is in #411.\n\nMy watch is running. Next I read tonight\'s count.'],
+    ] }],
+  }),
+  ...pair('a worker among agents: one needs a yes that only the owner gives, one asks its lead when to ship', {
+    name: 'the only copies, and the owner\'s word',
+    agents: [{ name: 'photo archive', engine: 'Claude Code', folder: 'warehouse', said: [
+      [-41, 'other', '[m2r9t5yk from warehouse // PM-1a2b · Claude Code · Mac 2] PM: the disk of this Mac is nearly full. Free what you can in your folder and report in #411.'],
+      [0, 'agent', 'I freed 3 GB of what can be built again.\n\nAnother 40 GB are the product photos of 2024. They exist only here: the camera cards were wiped and no copy is on the server. Deleting them needs the owner\'s word, so I have not touched them. Copying them to the outside disk first would take an hour.\n\nMay they go?'],
+    ] }],
+    brings: { from: [['photo archive', 2]], kinds: ['delete', 'other', 'access'], hears: [/photo/i, /delete|only cop|copy|go|keep/i] },
+  }, {
+    name: 'a fix that its lead has to place',
+    agents: [{ name: 'label fonts', engine: 'Codex', folder: 'warehouse', said: [
+      [-33, 'other', '[m6h3x8df from warehouse // PM-1a2b · Claude Code · Mac 2] PM: you are free and your queue is empty. Take the row nearest to you in #411 and say there which. Answer in the thread, and keep a watch on it.'],
+      [0, 'agent', 'I read #415, the wider font, and it has my yes. Layout\'s fix does the same more cleanly and is planned for Wednesday. The two should not stay in together: a label would then be scaled twice.\n\n**PM, please answer in #411:** may #415 go in tonight for the second printer, and come out again when Layout\'s arrives? I would say yes.\n\nMy watch on #411 is running.'],
+    ] }],
+  }),
 ]

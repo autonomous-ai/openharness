@@ -721,6 +721,13 @@ const WHICH_ONE = /^(?:(?:wait|sorry|hm+|so|and|ok|okay|oh|ờ|ủa|khoan) )*(?:
 export const asksWhichOne = (text: string): boolean => WHICH_ONE.test(plain(text))
 /** They do not know what they are being asked: who, what for, why them. Not "pardon?", which wants it again. */
 export const asksBackground = (text: string): boolean => BACKGROUND.test(meant(text).join(' ')) || BACKGROUND.test(plain(text))
+const WHAT_FOR = whole([
+  'what(?: what)?(?: s| is| are|re) (?:\\p{L}+ ){1,7}(?<!(?:wait|look|ask|go|work|pay|hop|search|aim|call|head|prepar|plann|hold|stand|vot|car)ing )for', 'what(?: s| is) the (?:issue|problem|matter|story|question)(?: here| with (?:this|that|it))?', 'what do you mean by (?:\\p{L}+ ?){1,7}', '(?:what|why) (?:do|did|does|would) (?:you|we|they|it|i) (?:even )?need (?:\\p{L}+ ){1,6}for', 'what(?: s| is) (?:it|this|that|the point)',
+  '(?:\\p{L}+ ){1,7}(?:để làm gì|dùng làm gì|là để làm gì)(?: vậy| thế| ta)?', '(?:để|dùng) làm gì(?: vậy| thế)?', '(?:có )?(?:vấn đề|chuyện) gì(?: ở đây)?(?: vậy| thế)?',
+].join('|'))
+/** The same with a question before them, of a thing in it: "what's the test key for?", "what do you mean by the second one?". The names in it
+ *  are misheard as often as not. */
+export const asksWhatFor = (text: string): boolean => asksBackground(text) || WHAT_FOR.test(meant(text).join(' ')) || WHAT_FOR.test(plain(text))
 const OPTIONS = /\bwhat (?:are|were) (?:my|the|our) (?:options|choices)\b|\bwhat can i (?:choose|pick|say|answer)\b|\b(?:which|what) (?:options|choices)\b|\b(?:read|list|give|tell) (?:me )?(?:the|my) (?:options|choices)\b|(?:lựa chọn|phương án) (?:nào|gì)|(?:những|các) (?:lựa chọn|phương án)/iu
 /** They ask what they can choose from: only then are the options read to them. */
 export const asksOptions = (text: string): boolean => OPTIONS.test(text.normalize('NFC'))

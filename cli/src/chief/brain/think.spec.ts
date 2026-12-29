@@ -54,13 +54,15 @@ const uncut = <T>(said: T | Promise<T>, signal?: AbortSignal): Promise<T> => Pro
 
 /** Think over kept events. [looks]: what the looks make of an agent, by the text they were given. [check]: what the check
  *  of a choice writes. [answer]: what the session writes. */
-function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "settled": null, "why": "nothing"}', still = () => '{"is": "open"}', say = () => '', unlike = (text) => JSON.stringify({ new: 'something', spoken: /for it so far: "([^"]*)"/.exec(text)![1], topic: 'Another one' }), answer, by = 'the prompt', ...more }: Partial<ThinkOptions> & {
+function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "settled": null, "why": "nothing"}', still = () => '{"is": "open"}', say = () => '', about = () => '', unlike = (text) => JSON.stringify({ new: 'something', spoken: /for it so far: "([^"]*)"/.exec(text)![1], topic: 'Another one' }), answer, by = 'the prompt', ...more }: Partial<ThinkOptions> & {
   looks?: (text: string, signal?: AbortSignal, onAnswer?: LookOptions['onAnswer'], options?: LookOptions) => Answer[] | Looks | Promise<Answer[] | Looks>
   check?: (text: string) => string | Promise<string>
   /** What is said of a question after more was said. */
   still?: (text: string) => string | Promise<string>
   /** How a decision is said when no look said it as a person would. */
   say?: (text: string) => string | Promise<string>
+  /** What it is about, for when they ask. */
+  about?: (text: string, tries: number) => string | Promise<string>
   /** What is new in a choice that looks like one they settled. */
   unlike?: (text: string) => string | Promise<string>
   /** By which prompt it looks. */
@@ -73,6 +75,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   const checked: string[] = []
   const weighed: string[] = []
   const resaid: string[] = []
+  const told: string[] = []
   const compared: string[] = []
   /** Of each question whether one still waits: it runs beside a talk. */
   const beside: boolean[] = []
@@ -128,6 +131,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
       async check(text, signal) { checked.push(text); return { text: await uncut(check(text), signal), thought: 'Is it covered?', ms: 1 } },
       async still(text, signal, _, theirs) { beside.push(theirs === true); weighed.push(text); return { text: await uncut(still(text), signal), ms: 1 } },
       async say(text, signal) { resaid.push(text); return { text: await uncut(say(text), signal), ms: 1 } },
+      async about(text, signal) { told.push(text); return { text: await uncut(about(text, told.length), signal), ms: 1 } },
       async unlike(text, signal) { compared.push(text); return { text: await uncut(unlike(text), signal), ms: 1 } },
       passing: async () => ({ text: '', ms: 1 }),
     },
@@ -135,7 +139,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   })
   const go = (minute: number) => at.go(START + minute * MINUTE)
   const turn = async (minute: number) => { go(minute); return think!.turn() }
-  return { ...at, go, turn, asked, looked, checked, weighed, beside, resaid, compared, busy, made, decisions, rules, notes, logged, steps }
+  return { ...at, go, turn, asked, looked, checked, weighed, beside, resaid, told, compared, busy, made, decisions, rules, notes, logged, steps }
 }
 const agents = (text = '') => [...text.matchAll(/^=== (\w+)/gm)].map((m) => m[1])
 
@@ -579,6 +583,28 @@ describe('what two of three looks would bring', () => {
     const good = open(kept({ shop }), { looks: () => three(3) })
     await good.turn(0)
     expect(good.resaid).toEqual([])
+  })
+
+  it('has what it is about written down once it is open, from what they asked its agent for and what that wrote', async () => {
+    const good = '{"about": "It is the new checkout of your shop. People stop at the old one, so it waits for your word."}'
+    const it_ = open(kept({ shop }), { looks: () => three(3), about: () => good })
+    await it_.turn(0)
+    expect(it_.told).toHaveLength(1)
+    expect(it_.told[0]).toMatch(/^What the person asked that agent for[^]*THE PERSON[^]*What it wrote:\n#2 [^]*\| [^\n]*Live tonight, or after the sale\?[^]*The question: Put it live tonight\?[^]*What the person heard: "[^"]+"\n\nWrite it in English\.$/)
+    expect(it_.made[0]!.about).toBe("It's the new checkout of your shop. People stop at the old one, so it waits for your word.")
+    const step = it_.steps.find((one) => one.prompt === 'think-about')!
+    expect(step).toMatchObject({ kind: 'check', decision: 'd1', title: `What d1 is about: ${it_.made[0]!.about}`, code: ['It is for when they ask what that is, or what it is for.', `They hear: "${it_.made[0]!.about}"`] })
+    await think!.close()
+    // One that is no good is asked for once more, and then left to the talk.
+    const second = open(kept({ shop }), { looks: () => three(3), about: (_, tries) => (tries === 1 ? '{"about": "It brings 9000 dollars a day."}' : good) })
+    await second.turn(0)
+    expect([second.told.length, second.made[0]!.about]).toEqual([2, it_.made[0]!.about])
+    expect(second.steps.find((one) => one.prompt === 'think-about')!.code).toContain('Not kept: it says 9000, which nothing says.')
+    await think!.close()
+    const never = open(kept({ shop }), { looks: () => three(3), about: () => 'hm' })
+    await never.turn(0)
+    expect([never.told.length, never.made[0]!.about]).toEqual([2, undefined])
+    expect(never.steps.find((one) => one.prompt === 'think-about')!.title).toBe('What d1 is about is said by the model, should they ask')
   })
 
   it('is picked once more with their own past calls beside it, after it is open and before they answer', async () => {
@@ -1043,7 +1069,7 @@ describe('for whoever watches', () => {
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
       decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
-      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }) },
+      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
     await think.turn()
@@ -1313,6 +1339,54 @@ describe('by itself', () => {
     // At 0, 1, 3 and 7 minutes, then every 5.
     expect(asked).toHaveLength(4)
     expect(logged).toContain('[chief] think: no answer (timeout), told again later')
+  })
+
+  it('is told of one that works on for long ten minutes after it wrote something, with no look, and the look at its end reads all of it', async () => {
+    const it_ = open(kept({ lead: [
+      [-30, 'person', 'Get the new version ready'], [-14, 'agent', 'The first half is done. Unplug it whenever you like.'], [-13, 'tool', 'Bash: npm test'], [-3, 'tool', 'Bash: ls'],
+      [-2, 'agent', 'The second half is begun.'], [-1, 'tool', 'Bash: git status'], [6, 'tool', 'Bash: git diff'], [7, 'agent', 'All of it is done.'],
+    ] }))
+    await it_.turn(-13)
+    expect(it_.asked).toEqual([])
+    await it_.turn(-3)
+    expect(it_.asked).toHaveLength(1)
+    expect(it_.asked[0]).toMatch(/=== lead [^\n]*\nstill at work[^]*\| The first half is done\. Unplug it whenever you like\./)
+    expect(it_.steps.find((one) => one.kind === 'message')).toMatchObject({ title: 'lead works on: The first half is done.', code: ['It has worked for long without a stop: what it wrote meanwhile is news for the page.'] })
+    // What it wrote since is not ten minutes old.
+    await it_.turn(6)
+    expect([it_.asked.length, it_.looked.length]).toEqual([1, 0])
+    await it_.turn(7)
+    expect(it_.looked).toHaveLength(1)
+    for (const words of ['The first half is done.', 'The second half is begun.', 'All of it is done.']) expect(it_.looked[0]).toContain(words)
+    // The page has the first half already.
+    expect(it_.asked).toHaveLength(2)
+    expect(it_.asked[1]).toMatch(/The second half is begun\.[^]*All of it is done\./)
+    expect(it_.asked[1]).not.toContain('The first half is done.')
+  })
+
+  it('and is told of it again where the session gave no answer', async () => {
+    let fails = 1
+    const it_ = open(kept({ lead: [[-30, 'person', 'Get the new version ready'], [-14, 'agent', 'The first half is done.'], [-13, 'tool', 'Bash: npm test'], [-3, 'tool', 'Bash: ls'], [-1, 'tool', 'Bash: ls -la'], [4, 'tool', 'Bash: git diff']] }), { answer: async () => { if (fails-- > 0) throw new Error('no answer'); return 'x' } })
+    await it_.turn(-3).catch(() => {})
+    await it_.turn(-1).catch(() => {})
+    await it_.turn(4)
+    const with_ = it_.asked.filter((one) => one.includes('The first half is done.'))
+    expect(with_).toHaveLength(2)
+    expect(with_[1]!.match(/The first half is done\./g)).toHaveLength(1)
+  })
+
+  it('has what is open at a start, and nothing written down of what it is about, written down then', async () => {
+    vi.useFakeTimers({ now: START + MINUTE })
+    const of = kept({ shop: [[-30, 'person', 'Build it'], [0, 'agent', 'Live tonight?']] })
+    const first = open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks: () => three(3) })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(first.made).toMatchObject([{ agent: 'shop' }])
+    expect(first.made[0]!.about).toBeUndefined()
+    await think!.close()
+    const second = open(of, { ...live, folder, reader: clock(of, Date.now()).reader, decisions: first.decisions, about: () => '{"about": "It is the new shop. It waits for your word."}' })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(first.made[0]!.about).toBe("It's the new shop. It waits for your word.")
+    expect(second.told).toHaveLength(1)
   })
 
   it('takes no news from what comes in behind, from a day ago, or from what it told before a restart', async () => {

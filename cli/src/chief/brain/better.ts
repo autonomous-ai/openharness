@@ -1,13 +1,15 @@
 /**
  * What goes on behind a decision that is open already, so that its light waits for none of it: its words said better when no
- * look said them as a person would (sound.ts), and Chief's own pick, made with what the person chose before (recall.ts).
+ * look said them as a person would (sound.ts), what it is about, for when they ask (about.ts), and Chief's own pick, made with
+ * what the person chose before (recall.ts).
  */
 import { errorKind } from '../../lib/log.js'
-import type { Decision, Log, Reader, Trace } from '../types.js'
+import type { Decision, Log, Reader, Step, Trace } from '../types.js'
+import { aboutText, readAbout } from './about.js'
 import { invented, isOpen, unspeakable, yesAndNo } from './check.js'
 import type { Decisions } from './decisions.js'
 import { shown } from './describe.js'
-import { SAY_PROMPT, type Asking } from './look.js'
+import { ABOUT_PROMPT, SAY_PROMPT, type Asking } from './look.js'
 import { stamp } from './page.js'
 import { failureOf } from './reason.js'
 import type { Better } from './recall.js'
@@ -72,6 +74,32 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
     }
   }
 
+  /** What it is about is asked for twice at most; with neither good, the model says it when they ask. */
+  const tellAbout = async (d: Decision, cause: string | undefined, { tongue = tongueOf(d.spoken) }: AsHeard): Promise<void> => {
+    const near = (await reader.read(d.agent, { before: d.message + 1, limit: NEAR })).filter((m) => m.from !== 'tool')
+    const text = aboutText(d, near, tongue), known = [...near.map((m) => `${m.text} ${stamp(m.at)}`), d.question, ...d.options, ...d.facts, d.spoken]
+    const step = trace({ kind: 'check', title: `Writing down what ${d.id} is about`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), in: text, prompt: ABOUT_PROMPT, code: ['It is for when they ask what that is, or what it is for.'] })
+    const began = Date.now(), code: string[] = [], runs: NonNullable<Step['runs']> = []
+    const end = (title: string): void => { trace({ id: step, title, ms: Date.now() - began, runs, code: ['It is for when they ask what that is, or what it is for.', ...code] }) }
+    for (let tries = 1; tries <= 2; tries++) {
+      try {
+        const { text: out, ...run } = await ask.about(text, signal, trace.words?.(step))
+        const read = readAbout(out, known, d.spoken, tongue)
+        runs.push({ ...run, out, ...('bad' in read && { failed: 'unreadable' as const }) })
+        if ('about' in read) {
+          if (decisions.better(d.id, { about: read.about })) code.push(`They hear: "${read.about}"`)
+          else code.push('It is over by now.')
+          return end(`What ${d.id} is about: ${read.about}`)
+        }
+        code.push(`Not kept: ${read.bad}.`)
+      } catch (error) {
+        if (signal.aborted) return
+        runs.push({ out: '', ms: Date.now() - began, failed: failureOf(error) })
+      }
+    }
+    end(`What ${d.id} is about is said by the model, should they ask`)
+  }
+
   /** Chief's own pick, made with what they chose before beside the question and written down before they answer. The looks
    *  never see a past call: what someone tends to choose is no reason to ask them less. */
   const pickBetter = async (d: Decision, cause?: string): Promise<void> => {
@@ -99,7 +127,12 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
     /** [d] was just opened, in the step [cause]. [heard]: what the person wrote of it, and in which language. */
     begin(d: Decision, cause?: string, heard: AsHeard = {}): void {
       meanwhile(sayBetter(d, cause, heard))
+      meanwhile(tellAbout(d, cause, heard))
       meanwhile(pickBetter(d, cause))
+    },
+    /** What was open before Chief started, or before there was such a thing, has nothing written down of what it is about. */
+    fill(): void {
+      for (const d of decisions.all()) if (isOpen(d) && !d.about) meanwhile(tellAbout(d, undefined, {}))
     },
     /** Once all of it is over. */
     done: async (): Promise<void> => { await Promise.all(later) },

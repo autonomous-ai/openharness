@@ -54,6 +54,17 @@ export function since(at: string, now: number): string {
   return minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 60)} h`
 }
 
+/** The person last wrote to it this long ago: since then only other agents did, and those are whom it speaks to. */
+const LEFT_TO_OTHERS_MS = 2 * 60 * MINUTE
+/** Who wrote an agent's message (messages/model.ts `header`), also after the note of a tab's first one. */
+const SENDER = /^\[m[0-9a-z]{7} from (.{1,80}?) · /mu
+/** Said of one that has heard from nobody but other agents for hours: whom its "you" may be. */
+function heardFrom(all: ChiefMessage[], judge: number | undefined, personAt: string, now: number): string | undefined {
+  const other = all.findLast((m) => m.from === 'other' && (judge === undefined || m.n < judge) && SENDER.test(m.text))
+  if (!other || (personAt && Date.parse(other.at) - Date.parse(personAt) < LEFT_TO_OTHERS_MS)) return undefined
+  return `The person ${personAt ? `last wrote to it ${since(personAt, now)} ago` : 'never wrote to it'}. Since then it hears from other agents, last from ${flat(SENDER.exec(other.text)![1]!, 80)}.`
+}
+
 /**
  * One agent. [told]: what it was asked before [news] began, oldest first. [circle]: the call it makes again and again.
  * [waits]: the decisions already open for it. [judge]: the number of the message a look is about.
@@ -64,6 +75,8 @@ export function describe(agent: ChiefAgent, name: string, { news, told, circle, 
   const folder = agent.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? 'none'
   const head = [`=== ${name} · ${agent.engine} on ${agent.machineName}, folder ${folder}`, `${STATE[agent.state]}, ${since(agent.at, now)}`]
   if (agent.startedBy) head.push(`Started by the agent ${flat(agent.startedBy, 80)}, which reads its answers.`)
+  const others = heardFrom([...told, ...news], judge, agent.personAt, now)
+  if (others) head.push(others)
   for (const d of waits) head.push(`The person was already brought ${d.id} for it: ${d.question} If what is new settles that, ${d.id} is over.`)
   if (circle) head.push(`It made the same call ${circle.times} times of late: ${flat(circle.call, CALL_CHARS)}`)
   if (judge !== undefined) head.push(`The message to judge is #${judge}.`)

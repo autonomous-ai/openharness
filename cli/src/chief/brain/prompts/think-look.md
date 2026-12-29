@@ -21,7 +21,7 @@ Do not bring it when the message
 - asks what the agent itself has settled since, or asks itself while it thinks;
 - waits for something that comes by itself: a build, a review, a limit that ends;
 - passes on what a page, a vendor or a program claims or demands, while the agent's own work shows that it is not so or that nothing is needed: a claim it has shown to be wrong is no choice;
-- asks another agent, or answers the agent that started it. Only what is marked THE PERSON is the person's word.
+- asks another agent or its team, or answers the agent it works for. Only what is marked THE PERSON is the person's word. One that works for another agent writes to that one: "you" in its words is that agent or a teammate, and so is whoever it asks to run, read, check or decide something in their thread. What is open there is theirs to settle, and they come to the person where they must. Bring it only when nobody but the person can give it: money, a login, a code, a thing in their hands, a yes to delete what cannot be had again, or where it says itself that the person has to decide.
 
 Not sure? Ask what a wrong guess by the agent would cost. If it is cheap and easy to undo, do not bring it, unless it asks about what people see. If it would waste hours, show to others, or be hard to undo, bring it.
 

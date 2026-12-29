@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { echoes, passesOn, usualTongue, answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, onlyAnswers, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe } from './heard.js'
+import { echoes, passesOn, usualTongue, answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, onlyAnswers, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe, asksWhatFor } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -304,6 +304,10 @@ it('words of those who build it, but for those they say themselves', () => {
 it('they do not know what it is about', () => all(asksBackground,
   ['What are you talking about?', "what's this about", 'what is this for', 'sorry, what is this?', 'what do you mean', "who's asking?", 'why are you asking me', "I don't know what that is", "I'm lost", 'which project is this', 'give me some context', 'cái này là gì', 'đang nói về cái gì vậy', 'là sao', 'chuyện gì vậy', 'không hiểu', 'ai hỏi vậy'],
   ['what do you think', 'what are my options', 'yes', "what's going on", 'say that again', 'why is the shop stuck', 'what is Site doing', 'I do not want that', 'có gì mới không', 'what was that']))
+
+it('they do not know what a thing in it is, or is for', () => all(asksWhatFor,
+  ['What is the issue here?', "What's what's a Mazda ski for?", 'what is the test key for', 'what do you mean by the Mac desk?', 'what do you need the test key for', "what's this about", 'what is it', 'chìa khoá này để làm gì vậy', 'để làm gì', 'có chuyện gì vậy'],
+  ['what is Docs waiting for', 'what are you looking for', 'yes', 'what do you think', 'what is the weather', 'go for it', 'what is new', 'why do we need it', 'how is the shop']))
 
 it('they ask what they can choose from', () => all(asksOptions, ['what are my options', 'what can I choose?', 'read me the options', 'có những lựa chọn nào', 'phương án nào'], ['what do you think', 'which one', 'yes', 'what are you talking about', 'chọn cái đầu']))
 

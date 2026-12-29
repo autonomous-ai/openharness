@@ -137,6 +137,8 @@ export async function lookAt(text: string, access: LookAccess, { only = [...NUMB
 }
 
 const CHECK_THINKING = 1_000
+/** With 1,000 five of 26 real ones came to nothing: it was still thinking. */
+const ABOUT_THINKING = 1_500
 /** Its standing prompt, `prompts/think-check.md`. */
 export const CHECK_PROMPT = 'think-check'
 
@@ -144,6 +146,8 @@ export const CHECK_PROMPT = 'think-check'
 export const STILL_PROMPT = 'think-still'
 /** The words of a decision in five seconds, `prompts/think-say.md`. */
 export const SAY_PROMPT = 'think-say'
+/** What a decision is about, `prompts/think-about.md`. */
+export const ABOUT_PROMPT = 'think-about'
 /** For what looks like one they settled: `prompts/think-unlike.md`. */
 export const UNLIKE_PROMPT = 'think-unlike'
 
@@ -163,6 +167,8 @@ export interface Asking {
   still(text: string, signal: AbortSignal, onWords?: (soFar: string) => void, theirs?: boolean): Promise<Reasoning>
   /** What is said of a decision, shorter (sound.ts). It is open already, and they may ask for it at any moment. */
   say(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
+  /** What a decision is about (about.ts). It is open already, and they may ask that at any moment. */
+  about(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
   /** What tells a choice from one like it that they settled (unlike.ts). It opens only after that. */
   unlike(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
   /** What is said of a project in passing (passing.ts). Nobody waits for it, and one sentence needs no thinking. */
@@ -176,6 +182,7 @@ export const asking = (access: LookAccess): Asking => ({
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.
   still: (text, signal, onWords, theirs) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, theirs, onWords }),
   say: (text, signal, onWords) => reason({ system: prompt(SAY_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 300, timeoutMs: LOOK_MS, signal, first: true, onWords }),
+  about: (text, signal, onWords) => reason({ system: prompt(ABOUT_PROMPT), text, access, thinking: ABOUT_THINKING, maxTokens: ABOUT_THINKING + 400, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   unlike: (text, signal, onWords) => reason({ system: prompt(UNLIKE_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   passing: (text, signal, onWords) => reason({ system: prompt(PASSING_PROMPT), text, access, thinking: 0, maxTokens: 200, timeoutMs: LOOK_MS, signal, last: true, onWords }),
 })

@@ -255,7 +255,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`
       }
       // What this turn needs stands right before what they said, where a small model heeds it.
-      if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
       if (background) {
         text += `They do not know what this is about. ${background.order ? `What ${background.who} was asked: "${background.order}" ` : ''}${background.wrote ? `What it wrote that needs them: "${background.wrote}" ` : ''}\n`
           + 'Tell them in two short sentences who asks and what that is for, and why it came to them. Then put the question again in other, simpler words. At most 35 words in all. No tool.\n'

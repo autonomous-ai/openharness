@@ -54,7 +54,7 @@ export interface Decisions {
   join(id: string, side: Side, spoken: string): Decision | undefined
   /** It is said better, or picked better, a few seconds after it opened: never once it has an answer, and the words never while
    *  they have them in their ears. */
-  better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'pick' | 'why' | 'beside' | 'topic'>>): Decision | undefined
+  better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'pick' | 'why' | 'beside' | 'topic' | 'about'>>): Decision | undefined
   /** It was just put to the person: until they had time to answer, its words and its agents stay as they heard them. */
   put(id: string): void
   /** They hear it or answer it now: it is not to be changed or taken back under them. */
@@ -106,7 +106,7 @@ export function outweighs(b: Decision, a: Decision): boolean {
 /** No key or token is stored, whoever wrote the words it is in. */
 const clean = (d: Decision): Decision => ({
   ...d,
-  question: redact(d.question), ...(d.topic !== undefined && { topic: redact(d.topic) }), options: d.options.map(redact), facts: d.facts.map(redact), spoken: redact(d.spoken), why: redact(d.why), ...(d.because !== undefined && { because: redact(d.because) }),
+  question: redact(d.question), ...(d.topic !== undefined && { topic: redact(d.topic) }), options: d.options.map(redact), facts: d.facts.map(redact), spoken: redact(d.spoken), why: redact(d.why), ...(d.because !== undefined && { because: redact(d.because) }), ...(d.about !== undefined && { about: redact(d.about) }),
   ...(d.words !== undefined && { words: redact(d.words).slice(0, WORDS_CHARS) }),
   ...(d.reason !== undefined && { reason: redact(d.reason).slice(0, WORDS_CHARS) }),
   ...(d.outcome !== undefined && { outcome: redact(d.outcome).slice(0, WORDS_CHARS) }),
@@ -269,7 +269,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       message: decision.message, ...(decision.saw && { saw: decision.saw }), ...(decision.also?.length && { also: decision.also }),
       ...(agent?.state === 'asking' && agent.question && { screen: agent.question.id }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
-      ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }),
+      ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }), ...(decision.about && { about: decision.about }),
       pick: decision.pick, ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model,
     }, why)
     tell()
@@ -310,7 +310,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return add({
       kind: d.kind, agent: next.agent, message: next.message, ...(next.saw && { saw: next.saw }), also, question: d.question, options: d.options,
       facts: isKnown ? [`What did they say to ${other}? "${said.words || d.options[said.call!]}"`, ...d.facts].slice(0, 8) : d.facts, spoken: isKnown ? askedToo(name!, d.options[said.call!]!, d.spoken) : d.spoken,
-      tone: d.tone, topic: d.topic, due: d.due, because: d.because, pick: d.pick, ...(isKnown ? { yes: said.call! } : { yes: d.yes, no: d.no }), why: d.why,
+      tone: d.tone, topic: d.topic, due: d.due, because: d.because, about: d.about, pick: d.pick, ...(isKnown ? { yes: said.call! } : { yes: d.yes, no: d.no }), why: d.why,
     }, why)
   }
 

@@ -161,6 +161,39 @@ describe('"I settled that hours ago"', () => {
   })
 })
 
+describe('"what is that for?"', () => {
+  const ABOUT = 'It is a key for the tests of your shop alone. The shop has its own.', KEY = { question: 'Get a second key?', options: ['Yes, get it', 'No, wait'], spoken: 'Shop needs another key. Get it?' }
+  const put = async (about?: string): Promise<Decision> => {
+    const d = waits('Second key', KEY)
+    if (about) decisions.better(d.id, { about })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    return d
+  }
+  it.each(["What's what's a Mazda ski for?", 'what are you talking about', 'what is the issue here?'])('"%s": what was written down of it comes at once, with its question, and a yes is to that', async (words) => {
+    const d = await put(ABOUT), from = asked.length
+    expect(await say(words)).toBe(`${ABOUT} Get it?`)
+    expect([asked.length, devices.sends]).toEqual([from, []])
+    await say('yes')
+    expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Yes, get it/) })])
+    expect(decisions.get(d.id)!.call).toBe(0)
+  })
+  it('asked once more, it comes in other words, and with none written down too', async () => {
+    mind = () => '<say>[calm] Your shop takes real cards, and the tests must not. That is why they need one of their own. Get it?</say>'
+    await put(ABOUT)
+    await say('what is that for')
+    const from = asked.length
+    expect(await say("I don't get it")).toMatch(/^Your shop takes real cards/)
+    expect(asked.length).toBeGreaterThan(from)
+    // The model has it too, whatever they ask.
+    expect(asked.at(-1)).toContain(`What it is: ${ABOUT}`)
+  })
+  it('in their language alone', async () => {
+    mind = () => '<say>[calm] Đó là chìa khoá để chạy thử cửa hàng. Lấy nhé?</say>'
+    await put(ABOUT)
+    expect(await say('cái này để làm gì vậy')).toMatch(/^Đó là chìa khoá/)
+  })
+})
+
 it('"Thôi." to a question is a no, and is said back; with nothing asked they want nothing', async () => {
   const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
   expect(await say('Thôi.')).toMatch(/\?$/)

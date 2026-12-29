@@ -294,6 +294,8 @@ export interface Decision {
   topic?: string
   /** Why it is theirs to decide, said when they ask why they are asked: one short sentence to them, as [why] is. */
   because?: string
+  /** What it is about, said when they ask what that is, or what it is for: two sentences, written once it is open (brain/about.ts). */
+  about?: string
   /** The time today by which it has to be settled, ISO, where a message says one. Urgent only while its agent stands still. */
   due?: string
   /** Chief's own choice, written before the person answers: an index of [options]. */

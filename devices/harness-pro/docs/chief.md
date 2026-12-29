@@ -265,6 +265,12 @@ Chief to devices:
   that another one started, to which the person never wrote, is its starter's to answer: it is looked at only when nobody has
   for half an hour. What the person answered within the hour is not brought again because the agent asks it once more in the
   same words, until it has stood so for half an hour.
+- **Whom an agent speaks to.** Where only other agents have written to one for two hours or more, the look is told so, by whom
+  last, and how long ago the person did: "you" in its words is then one of them, and what their thread leaves open is theirs to
+  settle. It is brought only where nobody but the person can give it: money, a login, a code, a thing in their hands, a yes to
+  delete what cannot be had again.
+- **One that works on for long** is news for the page ten minutes after it wrote something, with no look; the looks at its end
+  read all it wrote.
 - **Looks are kept over a restart** (`brain/lookBook.ts`), about a message by its time and words. While nobody wrote to its
   agent since, what they made of it holds, and none is taken again: Chief knows in seconds what waits. Those of an earlier
   prompt count until new ones have landed.
@@ -280,6 +286,11 @@ Chief to devices:
   and one more call says it better within seconds, unless the person has heard it by then. The reasons, `because` for why it
   is theirs and `why` for Chief's own pick, are said by code when they ask: one sentence of 90 letters to "you", in their
   language. `tone` (`curious`, `concerned`, `cheerful`) is given to the voice alone.
+- **What it is about** (`brain/about.ts`), for who hears it out of nowhere: "what is that?", "what's the test key for?". Once it is
+  open one more call, with time to think, writes two sentences in the person's own world, from what they asked that agent for and
+  what it wrote: "It's a key for the tests of your shop alone. The shop has its own." Code holds them to what the messages say
+  and to what can be heard. They come the moment they ask, with the question behind them; asked once more in the same talk, or
+  with none written yet, the model that talks says it.
 - **What it is called, and its place in the list** (`brain/list.ts`). `topic`: two to four words, its own among those that
   wait, the same for as long as it waits. `due`: a time today that a message names. `decisions.open()` is in the order of the
   list: urgent (an agent stands still on it, and it has a time today), then what an agent stands still on, then what its agent
@@ -777,6 +788,7 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
   "question": "Open the beta to everyone tonight?", "options": ["Yes", "Keep it closed"],
   "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?", "tone": "cheerful",
   "topic": "Beta launch", "due": "…", "because": "Only you can say who sees it first.",
+  "about": "It's the first version of your app that others can use. It waits only for your word.",
   "pick": 0, "yes": 0, "no": 1, "why": "…", "by": "<model>", "beside": 16, "still": "…",
   "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
