@@ -642,6 +642,7 @@ describe('RfbShaper', () => {
           keysOf([0xff61]), // Print
           keysOf([0x1008ff1b]), // the keyboard's Search key
           [keyEvent(1, alt), keyEvent(0, alt)], // Alt alone, the menu
+          [keyEvent(1, alt), keyEvent(1, alt), keyEvent(1, alt), keyEvent(0, alt)], // Alt held: its repeats are still Alt alone
           ...[0x44, 0x50, 0x4d].map(letter => [keyEvent(1, ctrl), keyEvent(1, shift), ...keysOf([letter]), keyEvent(0, shift), keyEvent(0, ctrl)]), // Ctrl+Shift+D, P, M
           ...[0x41, 0x42, 0x44, 0x49, 0x4e, 0x52].map(letter => [keyEvent(1, alt), keyEvent(1, shift), ...keysOf([letter]), keyEvent(0, shift), keyEvent(0, alt)]), // Alt+Shift+A, B, D, I, N, R
           // Tab groups: Alt+Shift+C, P, X, Z, W add a tab, make a group, move between groups, close one.

@@ -400,11 +400,11 @@ export class RfbShaper {
   }
 
   /** Ends the wait: a refused text goes as keys, then what was held, in order. A held text starts a wait of its own,
-   *  and what came after it stays held behind it. */
+   *  and what came after it stays held behind it. Only the wait's own answer calls it while the wait is the shaper's,
+   *  and dispose() drops the wait as it closes: an ended stream never gets here. */
   private release(outcome: TextOutcome): void {
     const { text, held } = this.waiting!
     this.waiting = undefined
-    if (this.closed) return
     if (outcome === 'refused') this.keys(text)
     for (let next = held.shift(); next && !this.closed; next = held.shift()) {
       this.handle(next)

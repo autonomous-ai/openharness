@@ -2676,6 +2676,44 @@ describe('the window', () => {
     expect(await running).toEqual({ ok: true, text: 'snapshot' })
   })
 
+  // A browser that leaves ready while its viewer stays open (its container exited, here at the proxy's exit code) asks
+  // no tool server for a text: refused, it goes to Xvnc as keys, after the press, and starts no tool server.
+  it('a viewer\'s text while its browser is not ready is refused, and goes as keys', async () => {
+    const podman = createPodman({ resolve: async () => fake.path, platform: 'linux' })
+    const events = new PassThrough()
+    const execs: ToolServer[] = []
+    vi.spyOn(podman, 'spawn').mockImplementation((args) => {
+      if (args[0] !== 'exec') return Object.assign(new EventEmitter(), { stdout: events, stderr: null, kill: vi.fn() }) as unknown as ChildProcess
+      const exec = toolServer(args)
+      execs.push(exec)
+      return exec as unknown as ChildProcess
+    })
+    const frames: Array<[string, string, Record<string, unknown>]> = []
+    const sw = startSwitching([session('a1', { browser: undefined })], {
+      options: { podman },
+      core: { clients: { browserFrame: (connId, type, payload) => { frames.push([connId, type, payload]); return true }, browserBytes: () => true } },
+    })
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    expect(sw.port.stream('local:w', 'agent_browser_open', { requestId: 'r-1', agentId: 'a1' }, LOCAL)).toBe(true)
+    const streamId = frames.find(([, type]) => type === 'agent_browser_open_result')![2].streamId as string
+    const xvnc: number[] = []
+    execs[0]!.stdin.on('data', (chunk: Buffer) => xvnc.push(...chunk))
+    const press = [5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144]
+    sw.port.streamInput(streamId, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, ...press))
+    const labels = { 'harness.agent': 'a1', 'harness.daemon': daemonIdOf(dataDir) }
+    fake.reply('ps -a --filter label=harness.agent=a1', { stdout: JSON.stringify([{ Names: ['harness-browser-a1'], Image: 'x', State: 'exited', ExitCode: 4, Labels: labels }]) })
+    events.write(`${JSON.stringify({ Status: 'died', Type: 'container', Attributes: labels })}\n`)
+    await eventually(() => expect(sw.port.published('a1')).toMatchObject({ state: 'failed', error: 'proxy_failed' }))
+    const committed = Buffer.from('你好')
+    sw.port.streamInput(streamId, Uint8Array.of(200, 0, 0, committed.length, ...committed))
+    const key = (down: number, sym: number) => [4, down, 0, 0, sym >>> 24, (sym >>> 16) & 255, (sym >>> 8) & 255, sym & 255]
+    const keys = [0x1004f60, 0x100597d].flatMap(sym => [...key(1, sym), ...key(0, sym)])
+    await until(() => xvnc.length >= 14 + press.length + keys.length)
+    expect(xvnc).toEqual([...Buffer.from('RFB 003.008\n'), 1, 1, ...press, ...keys])
+    expect(execs.map(exec => exec.args)).toEqual([VNC_PIPE_ARGS('a1')])
+  })
+
   // The stop ends the tool server, which answers the first text: the one held behind it must not start another.
   it('a text held behind another when the service stops is never asked, and starts no tool server', async () => {
     const frames: Array<[string, string, Record<string, unknown>]> = []

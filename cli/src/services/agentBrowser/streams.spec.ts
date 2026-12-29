@@ -175,6 +175,29 @@ describe('the text a viewer commits (#6424)', () => {
     warn.mockRestore()
   })
 
+  // The input that crosses the bound may be one of a run the shaper sends in one go (a text's keys): the stream has
+  // ended at the first, and the rest are not written to an exec whose input it closed.
+  it('keys still coming from the shaper after Xvnc\'s input closed its stream are not written', () => {
+    const h = harness()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const streamId = h.open('local:w')
+    h.manager.input(streamId, handshake)
+    const stdin = h.children[0].stdin
+    stdin.pause()
+    const cut = (n: number) => Buffer.concat([Uint8Array.of(6, 0, 0, 0, 0, (n >> 16) & 255, (n >> 8) & 255, n & 255), Buffer.alloc(n, 0x61)])
+    for (let n = 0; n < 4; n++) h.manager.input(streamId, cut(250 * KiB))
+    // Filled to 1 MiB exactly: one more byte is past it.
+    h.manager.input(streamId, cut(1024 * KiB - stdin.writableLength - 8))
+    expect(stdin.writableLength).toBe(1024 * KiB)
+    expect(h.closes()).toEqual([])
+    const write = vi.spyOn(stdin, 'write')
+    // No press yet: the text goes as keys, a press and a release for each of its three letters.
+    h.manager.input(streamId, textMessage('abc'))
+    expect(h.closes()).toEqual([['local:w', streamId, 'backlog']])
+    expect(write).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
+  })
+
   it('text comes in only on the stream\'s own input: the manager has no other way in', () => {
     expect(Object.getOwnPropertyNames(BrowserStreamManager.prototype).filter(name => !name.startsWith('constructor')).sort()).toEqual([
       'ack', 'close', 'closeAgent', 'closeAll', 'closeConnection', 'end', 'heard', 'input', 'of', 'open', 'output', 'pace',
