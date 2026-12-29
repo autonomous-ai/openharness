@@ -3,7 +3,9 @@
 // once the person closes it, and taken down with the agent.
 
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:harness/settings/settings_screen.dart';
@@ -664,11 +666,12 @@ void main() {
       bool nativeTabs = false,
       String url = 'http://127.0.0.1:4179/',
       Map<String, dynamic>? verdict,
+      List<TerminalBinaryFrame>? typed,
     }) async {
       final app = createApp();
       addTearDown(app.dispose);
       app.stateOf('m')!.nodeOnline = true;
-      app.adoptSessionForTest(terminal('a0', <TerminalBinaryFrame>[]));
+      app.adoptSessionForTest(terminal('a0', typed ?? <TerminalBinaryFrame>[]));
       if (shortcuts) {
         await configured.mount(tester, app, MemoryKeymap());
       } else {
@@ -1164,22 +1167,83 @@ void main() {
       /// How many focusPage asks the native side refuses before it takes one: a menu or a barrier still fading
       /// over the page fails its hit test.
       late int refusals;
+
+      /// While set, the native side's answer to focusPage reaches Dart only once it completes: the person's next
+      /// key reaches Dart before the answer does. The native side acts on each call as it arrives, in order.
+      Completer<void>? answerHeld;
+
+      /// Each move of the keys on the native side (a grant, a release, a press), with the page's frame it names (a
+      /// release for an ask: true) and how many text input calls Flutter had made by then.
+      late List<(String, Object?, int)> moves;
+
+      /// What the terminal a0 sent as typed.
+      late List<TerminalBinaryFrame> typed;
       setUp(() {
         asked = [];
         released = 0;
         refusals = 0;
+        answerHeld = null;
+        moves = [];
+        typed = [];
       });
+
+      /// Where the computer's keys are, as macOS's window moves them: a page (by its frame) has them after focusPage's
+      /// yes or a press, and keeps them at Flutter's clearClient and hide; releasePage gives them to Flutter's view,
+      /// for an ask only from the page the last focusPage gave them to; Flutter's text input (a terminal's, a box's)
+      /// takes them at its show, from a page too.
+      Object keysAt(WidgetTester tester) {
+        final log = tester.testTextInput.log;
+        Object at = 'flutter';
+        var call = 0;
+        void textInputUpTo(int end) {
+          for (; call < end; call++) {
+            final method = log[call].method;
+            if (method == 'TextInput.show') at = 'input';
+            if ((method == 'TextInput.hide' ||
+                    method == 'TextInput.clearClient') &&
+                at == 'input') {
+              at = 'flutter';
+            }
+          }
+        }
+
+        Object? asked;
+        for (final (move, page, calls) in moves) {
+          textInputUpTo(calls);
+          if (move == 'releasePage') {
+            final holder = at, last = asked;
+            if (holder is Map &&
+                (page == null || (last is Map && mapEquals(holder, last)))) {
+              at = 'flutter';
+            }
+          } else {
+            at = page!;
+            if (move == 'focusPage') asked = page;
+          }
+        }
+        textInputUpTo(log.length);
+        return at;
+      }
 
       void answerFocusPage(WidgetTester tester) {
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           channel,
           (call) async {
-            if (call.method == 'releasePage') released++;
+            final log = tester.testTextInput.log;
+            if (call.method == 'releasePage') {
+              released++;
+              moves.add(('releasePage', call.arguments, log.length));
+            }
             if (call.method != 'focusPage') return null;
             asked.add(call.arguments as Map);
-            if (refusals == 0) return true;
-            refusals--;
-            return false;
+            final taken = refusals == 0;
+            if (taken) {
+              moves.add(('focusPage', call.arguments as Map, log.length));
+            } else {
+              refusals--;
+            }
+            await answerHeld?.future;
+            return taken;
           },
         );
         addTearDown(
@@ -1199,6 +1263,7 @@ void main() {
 
       /// What the native side sends once the keyboard moved into the web view drawn at [rect].
       Future<void> pageKeyboard(WidgetTester tester, Rect rect) async {
+        moves.add(('press', frame(rect), tester.testTextInput.log.length));
         final done = Completer<void>();
         tester.binding.defaultBinaryMessenger.handlePlatformMessage(
           channel.name,
@@ -1242,7 +1307,12 @@ void main() {
                 .setMockMethodCallHandler(configured.nativeChannel, null),
           );
         }
-        final app = await open(tester, dsh: dsh, nativeTabs: nativeTabs);
+        final app = await open(
+          tester,
+          dsh: dsh,
+          nativeTabs: nativeTabs,
+          typed: typed,
+        );
         app.focusPane(terminalOf(app, 'a0').id);
         await tester.pump();
         expect(
@@ -1377,6 +1447,199 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 300));
       });
+
+      testWidgets(
+        'a page given the keys after a held pane key moved on to the terminal gives them to the terminal: abc arrives',
+        (tester) async {
+          final app = await withTerminalFocused(tester, nativeTabs: true);
+          final viewer = _viewers(app).single;
+          final terminal = terminalOf(app, 'a0');
+          final answer = answerHeld = Completer<void>();
+
+          await configured.native(tester, 'keymapCommand', {
+            'command': 'pane.focus_left',
+          });
+          await tester.pump();
+          await tester.pump();
+          expect(app.focusedPaneId, viewer.id);
+          expect(asked, hasLength(1), reason: 'the page is asked for the keys');
+
+          // The key's next repeat, before the native side has answered.
+          await configured.native(tester, 'keymapCommand', {
+            'command': 'pane.focus_right',
+          });
+          await tester.pump();
+          expect(app.focusedPaneId, terminal.id);
+
+          answer.complete();
+          await tester.pump();
+          await tester.pump();
+
+          expect(app.focusedPaneId, terminal.id);
+          expect(
+            keysAt(tester),
+            'input',
+            reason: 'the page took the keys after the frame left it: they go to the terminal the frame is on',
+          );
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          tester.testTextInput.updateEditingValue(
+            const TextEditingValue(
+              text: 'abc',
+              selection: TextSelection.collapsed(offset: 3),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 30));
+          expect(utf8.decode(typed.expand((f) => f.bytes).toList()), 'abc');
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      testWidgets(
+        'a page whose tab was left while it was asked gives the keys back',
+        (tester) async {
+          final app = await withTerminalFocused(tester, nativeTabs: true);
+          final viewer = _viewers(app).single;
+          final answer = answerHeld = Completer<void>();
+
+          await configured.native(tester, 'keymapCommand', {
+            'command': 'pane.focus_left',
+          });
+          await tester.pump();
+          await tester.pump();
+          expect(app.focusedPaneId, viewer.id);
+          expect(asked, hasLength(1));
+
+          app.newSwarm(name: 'Other');
+          await tester.pump();
+          expect(
+            released,
+            1,
+            reason: 'the release lands after the grant, whose answer is late',
+          );
+
+          answer.complete();
+          await tester.pump();
+          await tester.pump();
+
+          expect(released, 1, reason: 'once');
+          expect(keysAt(tester), 'flutter');
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      testWidgets(
+        'a held pane key from one page to the next leaves the keys in the next: the first one\'s release is its own',
+        (tester) async {
+          final app = await withTerminalFocused(tester);
+          app.adoptSessionForTest(terminal('a1', <TerminalBinaryFrame>[]));
+          await _synced(app, 'a1', viewerUrl: 'http://127.0.0.1:4180/');
+          await tester.pump();
+          final first = _viewers(app)
+              .firstWhere((pane) => pane.ownerAgentId != 'a1');
+          final second = _viewers(app)
+              .firstWhere((pane) => pane.ownerAgentId == 'a1');
+          Rect rectOf(TerminalPane pane) => tester.getRect(
+            find.descendant(
+              of: find.byKey(ValueKey('web-pane-${pane.id}')),
+              matching: page(),
+            ),
+          );
+          final answer = answerHeld = Completer<void>();
+
+          app.focusPane(first.id);
+          PageKeyboard.pointedAt(app);
+          await tester.pump();
+          await tester.pump();
+          // The key's next repeat, before the native side's answer for the first page is back.
+          app.focusPane(second.id);
+          PageKeyboard.pointedAt(app);
+          await tester.pump();
+          await tester.pump();
+          expect(asked, [frame(rectOf(first)), frame(rectOf(second))]);
+
+          answer.complete();
+          for (var frame = 0; frame < 3; frame++) {
+            await tester.pump();
+          }
+
+          expect(app.focusedPaneId, second.id);
+          expect(keysAt(tester), frame(rectOf(second)));
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      testWidgets(
+        'a page whose pane closed while it was asked gives the keys back once',
+        (tester) async {
+          final app = await withTerminalFocused(tester, nativeTabs: true);
+          final viewer = _viewers(app).single;
+          final answer = answerHeld = Completer<void>();
+
+          await configured.native(tester, 'keymapCommand', {
+            'command': 'pane.focus_left',
+          });
+          await tester.pump();
+          await tester.pump();
+          expect(app.focusedPaneId, viewer.id);
+          expect(asked, hasLength(1));
+
+          await tester.tap(find.byTooltip(RegExp(r'^Close viewer')));
+          await tester.pump();
+          await tester.pump();
+          expect(_viewers(app), isEmpty);
+
+          answer.complete();
+          await tester.pump();
+          await tester.pump();
+
+          expect(tester.takeException(), isNull);
+          expect(released, 1);
+          expect(keysAt(tester), isNot(isA<Map>()));
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      testWidgets(
+        'a page given the keys after a press put them in another page gives them to that page',
+        (tester) async {
+          final app = await withTerminalFocused(tester);
+          app.adoptSessionForTest(terminal('a1', <TerminalBinaryFrame>[]));
+          await _synced(app, 'a1', viewerUrl: 'http://127.0.0.1:4180/');
+          await tester.pump();
+          final first = _viewers(app)
+              .firstWhere((pane) => pane.ownerAgentId != 'a1');
+          final second = _viewers(app)
+              .firstWhere((pane) => pane.ownerAgentId == 'a1');
+          Rect rectOf(TerminalPane pane) => tester.getRect(
+            find.descendant(
+              of: find.byKey(ValueKey('web-pane-${pane.id}')),
+              matching: page(),
+            ),
+          );
+          final answer = answerHeld = Completer<void>();
+
+          app.focusPane(first.id);
+          PageKeyboard.pointedAt(app);
+          await tester.pump();
+          await tester.pump();
+          expect(asked, [frame(rectOf(first))]);
+
+          // A press on the second page, before the native side has answered for the first.
+          await pageKeyboard(tester, rectOf(second));
+          answer.complete();
+          for (var frame = 0; frame < 3; frame++) {
+            await tester.pump();
+          }
+
+          expect(app.focusedPaneId, second.id);
+          expect(asked, [
+            frame(rectOf(first)),
+            frame(rectOf(second)),
+          ], reason: 'the keys go back to the page the press chose');
+          expect(released, 0);
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
 
       for (final refused in [false, true]) {
         testWidgets('a page holding the keys gives them back when focus moves to another page by anything but a press '

@@ -499,7 +499,7 @@ final class WebViewKeyboardTests: XCTestCase {
   }
 
   /// Dart's focusPage, when its focus comes back to a page's pane (a menu or a dialog closed): the page whose
-  /// frame it names, of two, takes the keyboard, and Dart hears it as after a press.
+  /// frame it names, of two, takes the keyboard; Dart has its answer and hears nothing more.
   func testDartGivesTheKeyboardToThePageItNames() {
     let rig = rig()
     let other = Page(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
@@ -508,8 +508,29 @@ final class WebViewKeyboardTests: XCTestCase {
     XCTAssertTrue(rig.window.firstResponder === rig.page)
     XCTAssertTrue(rig.window.focusPage(NSRect(x: 0, y: 100, width: 400, height: 300)))
     XCTAssertTrue(rig.window.firstResponder === other)
-    XCTAssertEqual(rig.reports, [["x": 400, "y": 100, "width": 400, "height": 300],
-                                 ["x": 0, "y": 100, "width": 400, "height": 300]])
+    XCTAssertEqual(rig.reports, [], "Dart asked: each answer is its own reply")
+  }
+
+  /// A field in a page: WebKit gives it the keys inside the page that has them.
+  private final class PageField: NSView {
+    override var acceptsFirstResponder: Bool { true }
+  }
+
+  /// A held pane key: one repeat moves the frame onto the page (focusPage), the next off it (releasePage). Told of
+  /// the grant as of a press, Dart put the frame back on the page while the release gave the keys to Flutter's view:
+  /// the frame on the page, letters to nobody (#6414). Only a press is told.
+  func testFocusPagesGrantIsNotToldToDart() {
+    let rig = rig()
+    let field = PageField(frame: NSRect(x: 10, y: 10, width: 100, height: 20))
+    rig.page.addSubview(field)
+    XCTAssertTrue(rig.window.focusPage(NSRect(x: 400, y: 100, width: 400, height: 300)))
+    // The page's own word: WebKit moves the keys to its field.
+    XCTAssertTrue(rig.window.makeFirstResponder(field))
+    XCTAssertTrue(rig.window.releasePage())
+    XCTAssertTrue(rig.window.firstResponder === rig.flutter, "Flutter's view has the keys")
+    XCTAssertEqual(rig.reports, [], "Dart asked for the page and has its answer")
+    press(rig, at: NSPoint(x: 600, y: 200))
+    XCTAssertEqual(rig.reports, [["x": 400, "y": 100, "width": 400, "height": 300]], "a press is told")
   }
 
   /// A page hidden (another tab's) or covered (by a zoomed pane Flutter draws, or another page) takes nothing.
@@ -548,6 +569,51 @@ final class WebViewKeyboardTests: XCTestCase {
     press(rig, at: NSPoint(x: 600, y: 200))
     XCTAssertTrue(rig.window.releasePage())
     XCTAssertTrue(rig.window.firstResponder === rig.flutter, "Flutter's view has the keys")
+  }
+
+  /// Dart's releasePage for its ask (in flight when Dart's focus left the page): the page focusPage last gave the
+  /// keys to lets go, wherever a re-lay moved it since. Another page a press gave them to since keeps them.
+  func testDartReleasesThePageItAskedForAlone() {
+    let rig = rig()
+    let other = Page(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    rig.flutter.addSubview(other)
+    XCTAssertTrue(rig.window.focusPage(NSRect(x: 400, y: 100, width: 400, height: 300)))
+    // A resize lays the pane out anew before the release lands.
+    rig.page.frame = NSRect(x: 410, y: 0, width: 390, height: 300)
+    XCTAssertTrue(rig.window.releasePage(asked: true), "the page asked for, moved")
+    XCTAssertTrue(rig.window.firstResponder === rig.flutter, "Flutter's view has the keys")
+    XCTAssertTrue(rig.window.focusPage(NSRect(x: 410, y: 100, width: 390, height: 300)))
+    press(rig, at: NSPoint(x: 200, y: 150))
+    XCTAssertTrue(rig.window.firstResponder === other, "a press gave the other page the keys")
+    XCTAssertFalse(rig.window.releasePage(asked: true), "not the page asked for")
+    XCTAssertTrue(rig.window.firstResponder === other, "the other page keeps the keys")
+  }
+
+  /// A refused ask asks for no page: its release leaves the page an earlier ask gave the keys to, which has them still
+  /// or again by a press.
+  func testAReleaseForARefusedAskFreesNoPage() {
+    let rig = rig()
+    let hidden = Page(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    hidden.isHidden = true
+    rig.flutter.addSubview(hidden)
+    XCTAssertTrue(rig.window.focusPage(NSRect(x: 400, y: 100, width: 400, height: 300)))
+    XCTAssertFalse(rig.window.focusPage(NSRect(x: 0, y: 100, width: 400, height: 300)), "refused")
+    XCTAssertFalse(rig.window.releasePage(asked: true), "the refused ask's release")
+    XCTAssertTrue(rig.window.firstResponder === rig.page, "the page keeps the keys")
+    XCTAssertTrue(rig.window.releasePage())
+    XCTAssertTrue(rig.window.focusPage(NSRect(x: 400, y: 100, width: 400, height: 300)))
+    XCTAssertTrue(rig.window.releasePage())
+    XCTAssertFalse(rig.window.focusPage(NSRect(x: 0, y: 100, width: 400, height: 300)), "refused")
+    // The person presses the page before the refused ask's release lands.
+    press(rig, at: NSPoint(x: 600, y: 200))
+    XCTAssertFalse(rig.window.releasePage(asked: true), "a press since")
+    XCTAssertTrue(rig.window.firstResponder === rig.page, "the pressed page keeps the keys")
+    XCTAssertTrue(rig.window.releasePage())
+    // The page asked for, pressed while it has the keys and its ask's release is on the way.
+    XCTAssertTrue(rig.window.focusPage(NSRect(x: 400, y: 100, width: 400, height: 300)))
+    press(rig, at: NSPoint(x: 600, y: 200))
+    XCTAssertFalse(rig.window.releasePage(asked: true), "a press on the page asked for")
+    XCTAssertTrue(rig.window.firstResponder === rig.page, "the pressed page keeps the keys")
   }
 
   /// With no page holding the keys, releasePage leaves them where they are.

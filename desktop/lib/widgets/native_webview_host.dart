@@ -87,10 +87,11 @@ abstract final class PageKeyboard {
     }
   }
 
-  /// The page that has the keyboard gives it back to Flutter.
-  static Future<void> _releasePage() async {
+  /// The page that has the keyboard gives it back to Flutter; for an [asked]
+  /// page, only if the page the last focusPage gave it to has it.
+  static Future<void> _releasePage({bool asked = false}) async {
     try {
-      await channel.invokeMethod<void>('releasePage');
+      await channel.invokeMethod<void>('releasePage', asked ? true : null);
     } on MissingPluginException {
       // A platform that never gave a page the keyboard has none to take back.
     } on PlatformException catch (error) {
@@ -159,6 +160,11 @@ class _NativeWebViewHostState extends State<NativeWebViewHost> {
   /// closes.
   bool _holdsKeyboard = false;
 
+  /// A focusPage ask is in flight. The native side handles each call in
+  /// order, so a release for it sent meanwhile lands right after the grant,
+  /// and leaves a page a press gave the keys to since.
+  bool _asking = false;
+
   /// The next focus is the one [_tookKeyboard] asked for: the page already has
   /// the keyboard, so it asks nothing back.
   bool _focusFromPage = false;
@@ -191,7 +197,7 @@ class _NativeWebViewHostState extends State<NativeWebViewHost> {
   void dispose() {
     // A closed pane, a page that went: the keys must not stay in a web view
     // nothing draws.
-    if (_holdsKeyboard) unawaited(PageKeyboard._releasePage());
+    _letGo();
     PageKeyboard._hosts.remove(this);
     _release(widget.pane);
     _page.dispose();
@@ -231,7 +237,7 @@ class _NativeWebViewHostState extends State<NativeWebViewHost> {
           (host) => identical(host._page, primary) && host._holdsKeyboard,
         ) &&
         app?.panes.contains(widget.pane) == true;
-    if (_holdsKeyboard && !toPageHere) unawaited(PageKeyboard._releasePage());
+    if (!toPageHere) _letGo();
     final over = primary?.context == null
         ? null
         : ModalRoute.of(primary!.context!);
@@ -241,6 +247,16 @@ class _NativeWebViewHostState extends State<NativeWebViewHost> {
     // Another pane or another tab took the keys; a menu or a dialog over the
     // page leaves its pane focused, and gets the page the keyboard back.
     if (!identical(app?.focusedPane, widget.pane)) _holdsKeyboard = false;
+  }
+
+  /// The keys leave this page: given or being asked for, it lets them go.
+  void _letGo() {
+    if (_holdsKeyboard) {
+      unawaited(PageKeyboard._releasePage());
+    } else if (_asking) {
+      _asking = false;
+      unawaited(PageKeyboard._releasePage(asked: true));
+    }
   }
 
   /// [pointedBy] is the app whose command moved the pane onto this page; null
@@ -264,12 +280,43 @@ class _NativeWebViewHostState extends State<NativeWebViewHost> {
       final rect = _paintBounds;
       if (rect == null) return;
       try {
-        final taken = await PageKeyboard.channel.invokeMethod<bool>(
-          'focusPage',
-          PageKeyboard._frame(rect),
-        );
+        _asking = true;
+        final bool? taken;
+        // Released while it was asked: [_letGo] forgot the ask.
+        var letGo = false;
+        try {
+          taken = await PageKeyboard.channel.invokeMethod<bool>(
+            'focusPage',
+            PageKeyboard._frame(rect),
+          );
+        } finally {
+          letGo = !_asking;
+          _asking = false;
+        }
+        // Closed while it was asked: dispose released it.
+        if (!mounted) return;
         if (taken == true) {
-          _holdsKeyboard = true;
+          if (_page.hasFocus) {
+            // Flutter's focus left and came back while it was asked: the
+            // release went after the grant, so it is asked again.
+            if (letGo) continue;
+            _holdsKeyboard = true;
+            return;
+          }
+          // Flutter's focus left the page while it was asked (a held pane
+          // key's next move, its tab left, a menu, a press on another page):
+          // its leaving released this page. A menu over it leaves its pane
+          // focused, and the keys come back as it closes; a page a press took
+          // since may have lost them to this grant, and takes them again.
+          _holdsKeyboard = identical(
+            PageKeyboard._app?.focusedPane,
+            widget.pane,
+          );
+          for (final host in PageKeyboard._hosts) {
+            if (host._holdsKeyboard && host._page.hasFocus) {
+              unawaited(host._giveBack());
+            }
+          }
           return;
         }
       } on MissingPluginException {

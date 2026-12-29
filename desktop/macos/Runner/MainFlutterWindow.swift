@@ -27,9 +27,10 @@ private let kFontsChannel = "harness/fonts"
 private let kStallLogChannel = "harness/stall_log"
 
 /// Channel for which page has the keyboard. AppKit tells Dart `pageKeyboard` `{x, y, width, height}` (the page's frame
-/// in Flutter's view, logical points from the top left) when a press gives a page the keyboard; Dart asks
-/// `focusPage` with the same keys when its focus comes back to that page's pane, and hears whether it took it; and
-/// `releasePage` when its focus leaves for a pane with no text input, which gives the keys back to Flutter's view.
+/// in Flutter's view, logical points from the top left) when a press gives a page the keyboard, and only then; Dart
+/// asks `focusPage` with the same keys when its focus comes back to that page's pane, and hears whether it took it; and
+/// `releasePage` when its focus leaves for a pane with no text input, which gives the keys back to Flutter's view
+/// (with `true`, for its ask: only if the page its last focusPage gave them to has them).
 private let kPageKeyboardChannel = "harness/page_keyboard"
 
 class MainFlutterWindow: NSWindow, InstantResizing {
@@ -55,10 +56,10 @@ class MainFlutterWindow: NSWindow, InstantResizing {
        keymapMenu?.releasesPageKey(event.keyCode) == true {
       return
     }
-    if Self.isPress(event.type),
-       let webView = Self.webView(at: event.locationInWindow, in: contentView),
-       !Self.holds(webView, firstResponder) {
-      give(webView)
+    if Self.isPress(event.type), let webView = Self.webView(at: event.locationInWindow, in: contentView) {
+      // A press on a page, the one that has the keys too: a release for an earlier ask is not this page's.
+      askedPage = nil
+      if !Self.holds(webView, firstResponder) { give(webView, pressed: true) }
     }
     super.sendEvent(event)
   }
@@ -86,8 +87,16 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     return ahead ? .onward : PageKeyRoute.left(event)
   }
 
-  /// The page a press is giving the keyboard to, only while that move runs.
+  /// The page Dart's last focusPage gave the keyboard to, for a release of that ask. Weak: a closed page goes.
+  private weak var askedPage: WKWebView?
+
+  /// The page a press or Dart's focusPage is giving the keyboard to, only while that move runs.
   private var pageGrant: WKWebView?
+
+  /// Whether that move is a press's: only a press is told to Dart. focusPage's grant is answered by its reply; told
+  /// as well, Dart took it for a press and put the frame back on a page its focus had left while it asked (a held pane
+  /// key's next move), and the releasePage it sent for that move gave the keys to Flutter's view: letters to nobody.
+  private var grantIsPress = false
 
   /// Flutter's own classes: its view, which the engine hands the keyboard to at its text input's clearClient and
   /// hide, and that text input, an NSTextView, which takes it at show.
@@ -99,9 +108,13 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   var pageKeyboardReporter: (([String: Double]) -> Void)?
 
   @discardableResult
-  private func give(_ webView: WKWebView) -> Bool {
+  private func give(_ webView: WKWebView, pressed: Bool) -> Bool {
     pageGrant = webView
-    defer { pageGrant = nil }
+    grantIsPress = pressed
+    defer {
+      pageGrant = nil
+      grantIsPress = false
+    }
     return makeFirstResponder(webView)
   }
 
@@ -117,7 +130,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
       guard super.makeFirstResponder(responder) else { return false }
       if page !== holder {
         leftPage(holder)
-        if let frame = pageFrame(page) {
+        if grantIsPress, let frame = pageFrame(page) {
           pageKeyboardReporter?(["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height])
         }
       }
@@ -148,6 +161,8 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   /// keyboard again. [rect] names the page as pageKeyboard does. The page must be the one a press at its centre
   /// would reach: one in another tab is hidden, one under a zoomed pane or another page is covered.
   func focusPage(_ rect: NSRect) -> Bool {
+    // A refused ask asks for no page: its release frees none.
+    askedPage = nil
     guard let content = contentView else { return false }
     let centre = NSPoint(x: rect.midX, y: rect.midY)
     // Of the pages at the centre, the one whose frame is nearest the rectangle Dart sent.
@@ -158,16 +173,22 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     }.min { $0.distance < $1.distance }?.page
     let local = NSPoint(x: centre.x, y: content.isFlipped ? centre.y : content.bounds.height - centre.y)
     guard let page = named, Self.webView(at: content.convert(local, to: nil), in: content) === page else { return false }
-    return Self.holds(page, firstResponder) || give(page)
+    guard Self.holds(page, firstResponder) || give(page, pressed: false) else { return false }
+    askedPage = page
+    return true
   }
 
   /// Dart's releasePage: its focus left the page's pane for one with no text input (a Finder tile, a menu of
   /// buttons, the pane closed, another tab), where no show takes the keys back, so they go to Flutter's view as
   /// the engine itself puts them. Past the window's own rule, which keeps a page's keys from Flutter's view.
+  /// [asked]: Dart's focus left a page whose ask was in flight, so only the page focusPage last gave the keys to
+  /// lets go, wherever a re-lay moved it since; another that has them since (a press) keeps them. Calls are handled
+  /// in the order Dart sends them, so a later ask for another page comes after this release.
   @discardableResult
-  func releasePage() -> Bool {
-    guard let holder = HarnessKeymapMenu.page(holding: firstResponder), let view = flutterView(),
-          super.makeFirstResponder(view) else { return false }
+  func releasePage(asked: Bool = false) -> Bool {
+    guard let holder = HarnessKeymapMenu.page(holding: firstResponder) else { return false }
+    if asked, holder !== askedPage { return false }
+    guard let view = flutterView(), super.makeFirstResponder(view) else { return false }
     leftPage(holder)
     return true
   }
@@ -672,7 +693,11 @@ class MainFlutterWindow: NSWindow, InstantResizing {
         }
         result(self?.focusPage(rect) ?? false)
       case "releasePage":
-        result(self?.releasePage() ?? false)
+        guard call.arguments == nil || call.arguments is Bool else {
+          result(FlutterError(code: "INVALID_ARGUMENT", message: "expected true or none", details: nil))
+          return
+        }
+        result(self?.releasePage(asked: call.arguments as? Bool == true) ?? false)
       default:
         result(FlutterMethodNotImplemented)
       }
