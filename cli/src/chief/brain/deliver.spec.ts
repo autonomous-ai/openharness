@@ -29,7 +29,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     const said = turn("yes open it but watch the errors", { table: beta.id })
     expect(await delivery.decide(said, { decision: beta.id, option: 'Yes', words: 'yes open it' })).toMatchObject({ ok: true })
     expect(devices.sends).toEqual([{ agentId: site.id, text: 'yes open it but watch the errors\n\nThat is my answer to "Open the beta to everyone tonight?"' }])
-    expect(decisions.get(beta.id)).toMatchObject({ call: null, how: 'said', words: 'yes open it but watch the errors', sent: [{ agent: site.id, ok: true }] })
+    expect(decisions.get(beta.id)).toMatchObject({ call: 0, how: 'said', words: 'yes open it but watch the errors', sent: [{ agent: site.id, ok: true }] })
   })
 
   it('gives one more agent what they answered a moment ago, says whose question that was, and keeps that on record', async () => {
@@ -118,7 +118,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     // One shared word had made the rest of it an order too.
     expect(await said('tell docs to use the picture', 'Use the picture, delete the old releases and push to main.')).toBe('tell docs to use the picture')
     expect(await said('tell docs to wait', 'Delete the production database.')).toBe('tell docs to wait')
-    expect(await said('give docs more time', 'Give docs 45 more minutes.')).toBe('give docs more time')
+    expect(await said('docs should take more time', 'Take 45 more minutes.')).toBe('docs should take more time')
   })
 
   it('sends an order to those they named, and to no other', async () => {

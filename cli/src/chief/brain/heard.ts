@@ -367,9 +367,21 @@ const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 't�
  */
 export function ordersIt(words: string, names: string[]): boolean {
   if (doubts(words)) return false
-  const isTold = isOrder(words), said = meant(words)
-  if (!isTold && (isQuestion(words) || !(BEGINS.has(said[0]) || SHOULD.test(plain(words)) || WANTS.test(`${said.join(' ')} `)))) return false
+  const isTold = isOrder(words) || parted(words).some(isOrder), said = meant(words)
+  const does = (): boolean => (names.length ? isSaidTo(words, names) : (BEGINS.has(said[0]) && !JOINS.has(said[0])) || SHOULD.test(plain(words)) || WANTS.test(`${said.join(' ')} `))
+  if (!isTold && (isQuestion(words) || !does())) return false
   return tellsWhat(words, names)
+}
+/** Words an answer begins with, and no order does. */
+const JOINS = set('yes no but if when once until unless after before with without for instead rather either neither both all none half except not nhưng nếu khi sau trước cho cả không')
+/** The order is for one of [names], and not only about it: "Docs should wait", "stop Docs", "I want Docs to wait", "Docs, use the
+ *  pictures". "Close Docs", "leave Docs alone" and "no, Docs is fine" went to Docs as orders (chief-review, 2026-12-29). */
+function isSaidTo(words: string, names: string[]): boolean {
+  const name = `(?:the |my |con |bên )?(?:${names.map(plain).filter(Boolean).join('|')})(?: (?:agent|one|page|session|harness))?`, said = plain(words)
+  return new RegExp(`(?:^| )${name} (?:(?:should|must|shall)(?! (?:be|have|not be)(?= |$))|(?:needs?|has|have|had better|ought) to(?! be(?= |$))|can (?:go|start|stop|continue|proceed)|cần|phải|nên|cứ|hãy)(?= )`, 'u').test(said)
+    || new RegExp(`^(?:(?:please|ok|okay|and|so|then|now|just|chief) )*(?:stop|pause|hold|halt|resume|restart|unpause|wake|dừng|tạm dừng|ngưng|cho|để) ${name}(?= |$)`, 'u').test(said)
+    || new RegExp(`(?:^| )(?:(?:want|need|like) ${name} to|(?:muốn|cần) ${name}) (?=\\p{L})`, 'u').test(said)
+    || BEGINS.has(meant(saidOf(words, names))[0] ?? '')
 }
 const ONLY_YES_NO = /^(?:yes|yeah|yep|yup|no|nope|nah|sure|ok|okay|oke|m+h+m+|không|có|ừ+m*|ừa|dạ|vâng|được)$/u
 /** More is said than whom it is for. */
@@ -403,21 +415,17 @@ export function chosenOf(d: Pick<Decision, 'question' | 'options' | 'spoken'>, w
   const fits = d.options.flatMap((option, index) => (own[index][0] !== undefined && telling.includes(own[index][0]) && telling.every((word) => of[index].has(word)) && agrees(option, words) ? [index] : []))
   return fits.length === 1 ? fits[0] : undefined
 }
-const NAMING = set('for on about with as and the my that this one ones thing question agent page decision về cho còn với cái con vụ bên việc')
-/** What is said of the one they name: "the docs one, use topics" says "use topics". [names]: how it can be named. '' when nothing
- *  else is said. */
+const THING = '(?:\\s+(?:one|page|thing|question|agent|decision|part))', THE = '(?:(?:the|my|that|cái|con|vụ|bên|việc)\\s+)?'
+/** What is said of the one they name, where the name stands apart from it: "the docs one, use topics", "use topics for the docs
+ *  one". '' anywhere else: "no, Docs is fine" and "keep an eye on Docs" are about Docs, and no answer to what it asks. [names]:
+ *  how it can be named. */
 export function saidOf(words: string, names: string[]): string {
-  const own = new Set(names.flatMap((name) => plain(name).split(' ')).filter(Boolean).flatMap((word) => [word, stem(word)]))
-  const parts = [...words.normalize('NFC').matchAll(/[\p{L}\p{N}\p{M}'’]+/gu)], isOwn = (at: number): boolean => { const word = plain(parts[at]![0]); return own.has(word) || own.has(stem(word)) }
-  const isNaming = (at: number): boolean => isOwn(at) || NAMING.has(plain(parts[at]![0]))
-  let from = 0, to = parts.length
-  while (from < to && isNaming(from)) from++
-  if (!parts.slice(0, from).some((_, at) => isOwn(at))) from = 0
-  while (to > from && isNaming(to - 1)) to--
-  if (!parts.slice(to).some((_, at) => isOwn(to + at))) to = parts.length
-  if (from >= to) return ''
-  const last = parts[to - 1]!
-  return words.normalize('NFC').slice(parts[from]!.index, last.index + last[0].length)
+  const name = [...new Set(names.map(plain).filter(Boolean))].sort((a, b) => b.length - a.length).map((one) => one.split(' ').join('[\\s-]+')).join('|')
+  if (!name) return ''
+  const first = new RegExp(`^\\s*(?:(?:and|ok|okay|so|then|now)[,\\s]+)*(?:(?:for|on|about|with|as for|về|cho|còn|với)\\s+)?${THE}(?:${name})(?:${THING}\\s*[,:;–-]?|\\s*[,:;–-])\\s+(?=\\S)`, 'iu')
+  const last = new RegExp(`[,\\s]+(?:for|cho)\\s+${THE}(?:${name})${THING}?\\s*[.!]*$`, 'iu')
+  const said = words.normalize('NFC'), rest = first.test(said) ? said.replace(first, '') : last.test(said) ? said.replace(last, '') : ''
+  return /\p{L}/u.test(rest) ? rest.trim() : ''
 }
 const ASKING = has('what|how|why|which|who|whether|when|where|about|gì|sao|nào|thế nào|bao nhiêu|không biết')
 /** Every agent there is; those of a few just spoken of; and somebody who has to be known already. */

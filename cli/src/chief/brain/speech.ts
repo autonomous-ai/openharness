@@ -207,14 +207,17 @@ export function behindSaid(b: Behind, tongue: Tongue): string {
 /** That nothing waits, or the truth when that is not known. */
 export const nothingSaid = (b: Behind, tongue: Tongue): string => isBehind(b) ? `${tongue === 'vi' ? 'Chưa có gì.' : 'Nothing so far.'} ${behindSaid(b, tongue)}` : SAID.nothing[tongue]
 
-/** How many decisions wait for them, as the start of an answer. */
-export function countSaid(n: number, b: Behind, tongue: Tongue): string {
+/** What waits for them, as the start of an answer: how many, and which. [topics]: as a person says them, the most pressing first. */
+export function countSaid(topics: string[], b: Behind, tongue: Tongue): string {
+  const n = topics.length
   if (n === 0) return isBehind(b) ? nothingSaid(b, tongue) : tongue === 'vi' ? 'Không có gì cần quyết.' : 'Nothing needs you.'
-  const more = behindSaid(b, tongue)
-  if (tongue === 'vi') return more ? `Mới có ${n} việc cần quyết. ${more}` : `Có ${n} việc cần quyết.`
-  const count = n === 1 ? 'One decision waits' : `${n} decisions wait`
-  return more ? `${count} so far. ${more}` : `${count} for you.`
+  const more = behindSaid(b, tongue), count = COUNTS[tongue][n] ?? String(n), which = list(topics, tongue === 'vi' ? 'và' : 'and')
+  if (tongue === 'vi') return `${more ? 'Mới có' : 'Có'} ${count} việc cần quyết${n <= 3 ? `: ${which}` : `, gấp nhất là ${topics[0]}`}.${more ? ` ${more}` : ''}`
+  const waits = `${n === 1 ? 'One thing waits' : `${count.replace(/^./, (first) => first.toUpperCase())} wait`} ${more ? 'so far' : 'for you'}`
+  return `${waits}${n <= 3 ? `: ${which}` : `, ${topics[0]} first`}.${more ? ` ${more}` : ''}`
 }
+/** Their own last call. [topic]: as a person says it. */
+export const decidedSaid = (topic: string, words: string, tongue: Tongue): string => { const said = few(words, { sentences: 1, letters: 80 }).replace(/[.!?…]+$/, ''); return tongue === 'vi' ? `[calm] Về ${topic}: đã trả lời "${said}".` : `[calm] On ${topic}, you said "${said}".` }
 /** An option without the yes or no it begins with, as it is said back. */
 export const bareOption = (option: string): string => option.replace(/^(?:yes|no|có|không)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
 /** One option said back, as a question that a yes answers. */

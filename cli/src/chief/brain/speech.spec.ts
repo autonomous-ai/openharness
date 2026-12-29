@@ -63,16 +63,19 @@ describe('"nothing needs you"', () => {
   const at = new Date(2026, 11, 29, 10, 5).toISOString()
   const some: Behind[] = [{ agents: 30, starting: false }, { agents: 0, starting: true }, { agents: 12, starting: true }, { agents: 4, starting: false, since: at }, { agents: 0, starting: false, since: at }]
   it('is said only when every agent was looked at', () => {
-    expect([nothingSaid(all, 'en'), countSaid(0, all, 'en'), nothingSaid(all, 'vi'), countSaid(0, all, 'vi'), behindSaid(all, 'en')]).toEqual(['[cheerful] Nothing needs you right now.', 'Nothing needs you.', '[cheerful] Hiện không có gì cần quyết.', 'Không có gì cần quyết.', ''])
-    for (const left of some) for (const tongue of ['en', 'vi'] as const) for (const said of [nothingSaid(left, tongue), countSaid(0, left, tongue)]) expect(said).not.toMatch(/nothing needs|không có gì cần/i)
+    expect([nothingSaid(all, 'en'), countSaid([], all, 'en'), nothingSaid(all, 'vi'), countSaid([], all, 'vi'), behindSaid(all, 'en')]).toEqual(['[cheerful] Nothing needs you right now.', 'Nothing needs you.', '[cheerful] Hiện không có gì cần quyết.', 'Không có gì cần quyết.', ''])
+    for (const left of some) for (const tongue of ['en', 'vi'] as const) for (const said of [nothingSaid(left, tongue), countSaid([], left, tongue)]) expect(said).not.toMatch(/nothing needs|không có gì cần/i)
     expect(nothingSaid(some[0], 'en')).toBe('Nothing so far. I am still reading 30 of your agents.')
     expect(nothingSaid(some[1], 'en')).toBe('Nothing so far. I am still reading your agents.')
     expect(nothingSaid(some[3], 'en')).toBe('Nothing so far. I could not look at your agents since 10:05.')
     expect(nothingSaid(some[0], 'vi')).toBe('Chưa có gì. Còn 30 agent chưa đọc xong.')
   })
   it('is no more said of the rest when some wait', () => {
-    expect(countSaid(2, some[0], 'en')).toBe('2 decisions wait so far. I am still reading 30 of your agents.')
-    expect(countSaid(1, all, 'en')).toBe('One decision waits for you.')
+    expect(countSaid(['the beta', 'the old video'], some[0], 'en')).toBe('Two wait so far: the beta and the old video. I am still reading 30 of your agents.')
+    expect(countSaid(['the beta'], all, 'en')).toBe('One thing waits for you: the beta.')
+    expect(countSaid(Array(18).fill('the lamp price'), all, 'en')).toBe('Eighteen wait for you, the lamp price first.')
+    expect(countSaid(['Beta', 'Video cũ'], all, 'vi')).toBe('Có hai việc cần quyết: Beta và Video cũ.')
+    expect(countSaid(Array(18).fill('Giá đèn'), all, 'vi')).toBe('Có mười tám việc cần quyết, gấp nhất là Giá đèn.')
   })
 })
 
