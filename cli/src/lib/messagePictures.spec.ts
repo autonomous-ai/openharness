@@ -404,13 +404,14 @@ describe('a message\'s pictures in its writer', () => {
     expect(typed.steps).toEqual([...pasted, 'paste hi', 'Enter'])
   })
 
-  /** The writer's first [n] calls answer after [ms] each, as on a very slow computer (0.2 CPU): a paste's 250 ms from its look
-   *  are over by then, and its guard refuses it. Counts the calls, and when each began. */
-  function slowly(p: ReturnType<typeof writing>, n: number, ms = 300) {
+  /** The writer's first [n] calls, or [only] its calls that type that, answer after 300 ms each, as on a very slow computer
+   *  (0.2 CPU): a paste's 250 ms from its look are over by then, and its guard refuses it. Counts those calls, and when each began. */
+  function slowly(p: ReturnType<typeof writing>, n: number, only?: string) {
     const submit = p.writer.submit, began: number[] = []
     p.writer.submit = async (...args) => {
+      if (only !== undefined && args[0] !== only) return submit(...args)
       began.push(performance.now())
-      if (began.length <= n) await new Promise((settle) => setTimeout(settle, ms))
+      if (began.length <= n) await new Promise((settle) => setTimeout(settle, 300))
       return submit(...args)
     }
     return began
@@ -483,6 +484,24 @@ describe('a message\'s pictures in its writer', () => {
   })
 
   // As at putPictures' own level: 'never treats a second mark as one or retries a write with an unknown outcome'.
+  // The first picture in, the second's paste refused before it went in: nothing of it is in the box, so it goes again.
+  it('a later picture\'s paste refused by its 250 ms is tried again, and goes in once', async () => {
+    const p = writing(files, 'hi')
+    const calls = slowly(p, 2, `'${files[1]}'`)
+    expect(await p.send()).toEqual(ok)
+    expect(p.steps).toEqual([...pasted, 'paste hi', 'Enter'])
+    expect(calls).toHaveLength(3)
+  })
+
+  it('a later picture\'s paste refused for its 15 s leaves the first in the box, the second never in', async () => {
+    const p = writing(files, 'hi')
+    const calls = slowly(p, Infinity, `'${files[1]}'`)
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_not_taken'))
+    expect(p.steps).toEqual([pasted[0]])
+    expect(p.part()).toBe('[Image #]')
+    expect(calls.length).toBeGreaterThan(20)
+  })
+
   it('a paste that may have gone in is never tried again', async () => {
     let calls = 0
     const p = writing(files, 'hi', { before: () => { calls++; return terminalActionPossiblyExecuted('tmux timed out') } })
