@@ -83,6 +83,12 @@ function computer({ machineName }: ChiefAgent): string {
   const own = WINDOWS_OWN.exec(machineName)
   return own ? `the ${own[1]?.toLowerCase() ?? 'Windows computer'}` : machineName.replace(/\.local$/i, '').replace(/[-_]+/g, ' ').trim() || 'another computer'
 }
+/** "This Mac", in an agent's words, is the one it runs on, and they may sit at another. */
+const THIS_ONE = /(?<![\p{L}\p{M}\p{N}])(?:(?:this|the local) (?:mac(?:book)?(?: (?:mini|studio|pro|air))?|computer|laptop|pc|machine(?! learning))|(?:cái |con )?(?:máy(?: tính)?|mac|laptop) này)(?![\p{L}\p{M}\p{N}])/giu
+export const atItsComputer = (text: string, agent: ChiefAgent): string => text.replace(THIS_ONE, (said) => {
+  const name = computer(agent)
+  return /^\p{Lu}/u.test(said) ? name.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : name
+})
 const project = (agent: ChiefAgent): string => tidy(lastFolder(agent.folder))
 const runs = (agent: ChiefAgent): boolean => agent.state !== 'stopped' && agent.state !== 'gone'
 const ORDER = ['', 'the other ', 'the third ', 'the fourth ', 'the fifth ']

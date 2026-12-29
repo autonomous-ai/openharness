@@ -60,6 +60,20 @@ describe('what waits for the person', () => {
     expect(decisions.open().map((d) => d.id)).toEqual(['d1-aaa', 'd3-aaa'])
   })
 
+  it('calls the computer an agent runs on by its name, where they have more than one', () => {
+    const says = { spoken: 'Mac 1 has both files. Delete the copies left on this Mac?', question: "Clear this Mac's downloads?", options: ['Yes, clear this computer', 'No'], facts: ['This laptop is nearly full.', 'Máy này còn 9 GB.', 'This machine learning set stays.'] }
+    expect(ask(site, 'Clear it?', says)).toMatchObject(says)
+    const den = reader.add('Den', { machine: 'm2', machineName: 'den-mac-mini.local' })
+    const d = ask(den, 'Clear it?', says)
+    expect(d).toMatchObject({
+      spoken: 'Mac 1 has both files. Delete the copies left on den mac mini?', question: "Clear den mac mini's downloads?", options: ['Yes, clear den mac mini', 'No'],
+      facts: ['Den mac mini is nearly full.', 'Den mac mini còn 9 GB.', 'This machine learning set stays.'],
+    })
+    expect(decisions.better(d.id, { spoken: 'This Mac Studio is full. Clear it?' })!.spoken).toBe('Den mac mini is full. Clear it?')
+    decisions.called(d.id, { call: 0, words: 'yes, clear this Mac', sent: [{ agent: den.id, ok: true }] })
+    expect(decisions.get(d.id)!.words).toBe('yes, clear this Mac')
+  })
+
   it('has no key in it, whoever wrote it', () => {
     const key = `sk-ant-${'a1B2'.repeat(12)}`
     const d = ask(site, 'Use this?', { question: `Use ${key}?`, facts: [`it is ${key}`], spoken: `Use ${key}?`, why: key, options: [`Yes ${key}`, 'No'] })

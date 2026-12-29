@@ -11,7 +11,7 @@ import type { ChiefAgent, Decision, Log, Reader, Saw } from '../types.js'
 import { isOpen } from './check.js'
 import { plain, understood } from './heard.js'
 import { inOrder } from './list.js'
-import { handles } from './names.js'
+import { atItsComputer, handles } from './names.js'
 import { askedToo } from './too.js'
 import { asks, asksSame, writtenSince } from './still.js'
 
@@ -103,14 +103,17 @@ export function outweighs(b: Decision, a: Decision): boolean {
   return a.on === b.on ? (b.n ?? 0) > (a.n ?? 0) : (b.on ?? '') > (a.on ?? '')
 }
 
-/** No key or token is stored, whoever wrote the words it is in. */
-const clean = (d: Decision): Decision => ({
-  ...d,
-  question: redact(d.question), ...(d.topic !== undefined && { topic: redact(d.topic) }), options: d.options.map(redact), facts: d.facts.map(redact), spoken: redact(d.spoken), why: redact(d.why), ...(d.because !== undefined && { because: redact(d.because) }), ...(d.about !== undefined && { about: redact(d.about) }),
-  ...(d.words !== undefined && { words: redact(d.words).slice(0, WORDS_CHARS) }),
-  ...(d.reason !== undefined && { reason: redact(d.reason).slice(0, WORDS_CHARS) }),
-  ...(d.outcome !== undefined && { outcome: redact(d.outcome).slice(0, WORDS_CHARS) }),
-})
+/** No key or token is stored, whoever wrote the words it is in. [its]: the agent, where they have more computers than the one it runs on. */
+const clean = (d: Decision, its?: ChiefAgent): Decision => {
+  const told = (text: string): string => redact(its ? atItsComputer(text, its) : text)
+  return {
+    ...d,
+    question: told(d.question), ...(d.topic !== undefined && { topic: told(d.topic) }), options: d.options.map(told), facts: d.facts.map(told), spoken: told(d.spoken), why: told(d.why), ...(d.because !== undefined && { because: told(d.because) }), ...(d.about !== undefined && { about: told(d.about) }),
+    ...(d.words !== undefined && { words: redact(d.words).slice(0, WORDS_CHARS) }),
+    ...(d.reason !== undefined && { reason: redact(d.reason).slice(0, WORDS_CHARS) }),
+    ...(d.outcome !== undefined && { outcome: redact(d.outcome).slice(0, WORDS_CHARS) }),
+  }
+}
 
 /** `model` is written on each pick (`by`); `now` is the replay's, which runs at the time of its events. */
 export async function openDecisions({ book, reader, model, log, now = Date.now, thinks: isMine = true, changed }: {
@@ -173,7 +176,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
 
   const save = (d: Decision, why?: string): Decision => {
     const before = decisions.get(d.id)
-    const kept = here(book.write('decisions', clean(d), before?.w))
+    const kept = here(book.write('decisions', clean(d, reader.machines().length > 1 ? reader.agent(d.agent) : undefined), before?.w))
     decisions.set(kept.id, kept)
     changed?.(kept, before, why)
     return kept
