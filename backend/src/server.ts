@@ -25,6 +25,8 @@ import { startLastHour } from './lib/lastHour.js'
 import { WORKER_INDEX } from './lib/instance.js'
 import { startTurnCredentialRefresh } from './lib/turnCredentials.js'
 import { closeBus, pub, redisCount, redisSsoProfileStore } from './lib/bus.js'
+import { startRenewing } from './lib/renewingClient.js'
+import { stampsWritten } from './lib/stampLane.js'
 import { pingDatabase, prisma, prismaPing, prismaSecondary } from './lib/prisma.js'
 import { backendReadinessChecks, createReadiness, drainBeforeClosing, processDrain } from './lib/readiness.js'
 import { startMemoryStats } from './lib/memoryStats.js'
@@ -42,7 +44,7 @@ import { startEngineCpu } from './lib/engineCpu.js'
 import { startRelayStats } from './lib/relayStats.js'
 import { startPodRoutes } from './lib/hub.js'
 import { registerRouteLatency, startRouteLatency } from './lib/routeLatency.js'
-import { drainAllSockets, keepErrorListener, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
+import { drainServers, KEEP_ALIVE_MS, keepErrorListener, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
 import { endpointOf, refusedUpgrade, startWsCounterLog, watchUpgrade } from './lib/wsAttribution.js'
 
 // Node ≥ 15 turns an unhandled rejection into a process exit. On a cluster worker that holds thousands of
@@ -70,12 +72,12 @@ let pendingUpgrades = 0
 const app = Fastify({
   logger: false,
   requestIdLogLabel: 'reqId',
-  connectionTimeout: 120000,
-  keepAliveTimeout: 72000,
   serverFactory: (handler) => {
     const server = http.createServer((req, res) => {
       handler(req, res)
     })
+    // Set here: Fastify applies its own timeout options only to a server it makes itself.
+    server.keepAliveTimeout = KEEP_ALIVE_MS
     server.on('upgrade', (req, socket, head) => {
       keepErrorListener(socket)
       // Interactive low-latency channels (terminal PTY bytes, voice frames, control chat) — disable
@@ -152,6 +154,8 @@ const app = Fastify({
 })
 
 async function start(): Promise<void> {
+  // A client whose queries will never be answered is replaced by a new one (lib/renewingClient.ts); the worker's never is.
+  startRenewing()
   // Mint the Cloudflare TURN credential before the first socket lands; no-op when TURN is unconfigured.
   startTurnCredentialRefresh()
   // Every request is named by its route pattern before any hook reads the database, so its queries count for it.
@@ -247,7 +251,7 @@ async function start(): Promise<void> {
       // disconnect, and the drain below would never run.
       const fastifyClosed = app.close().catch((err) => logger.error('fastify close error', err))
       // Now end the WebSockets (invisible to http.Server#close), which is what lets fastifyClosed settle.
-      await drainAllSockets()
+      await drainServers([app.server, appProxyServer])
       // Sockets terminated at the end of the drain fire their 'close' handler on the next tick, and those
       // handlers clear presence/owner keys as fire-and-forget Redis writes. Let them land before closeBus
       // quits the connection, else a half-open socket's key survives on TTL alone.
@@ -255,7 +259,8 @@ async function start(): Promise<void> {
       // Bounded wait for Fastify to finish its onClose hooks; never block shutdown on it.
       await Promise.race([fastifyClosed, new Promise((resolve) => setTimeout(resolve, 5_000))])
       // The sockets have closed, so no connect is left to count. Bounded: a slow database must not hold the exit.
-      await Promise.race([stopRelayUsage().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3_000))])
+      // The stamps those closes asked for land in the same time.
+      await Promise.race([Promise.all([stopRelayUsage().catch(() => {}), stampsWritten()]), new Promise((resolve) => setTimeout(resolve, 3_000))])
       // The last partial minute of these logs, once the drain and the usage flush have run their queries.
       stopQueryStats()
       stopEngineCpu()

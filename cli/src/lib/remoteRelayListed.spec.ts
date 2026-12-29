@@ -22,20 +22,25 @@ const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0)) await cleanup() })
 
 /** A backend that refuses every select as webWs.ts refuses a relay's select of an offline machine. */
-async function offlineBackend(onRecheck?: (maxAgeMs: number) => void | Promise<void>) {
+async function offlineBackend(onRecheck?: (maxAgeMs: number) => void | Promise<void>, onDial?: () => void) {
   const dials: string[] = []
+  let otherKey = false
   const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
   await new Promise<void>(resolve => wss.once('listening', resolve))
   wss.on('connection', ws => {
     ws.send(JSON.stringify({ type: 'connected', payload: { userId: 'user-1' } }))
     ws.on('message', raw => {
       const frame = JSON.parse(raw.toString()) as { type: string; payload: { machineId: string } }
+      if (frame.type === 'e2e_hello') ws.send(JSON.stringify({ type: 'e2e_welcome', payload: {} }))
       if (frame.type !== 'machine_select') return
       dials.push(frame.payload.machineId)
+      onDial?.()
+      if (otherKey) return void ws.send(JSON.stringify({ type: 'connected', payload: { machineId: frame.payload.machineId } }))
       ws.send(JSON.stringify({ type: 'machine_select_error', payload: { machineId: frame.payload.machineId, error: 'MACHINE_OFFLINE', retryAfterMs: 30_000 } }))
     })
   })
   let now = 1_000_000
+  let why: string | null = null
   let rechecks = 0
   const asked: number[] = []
   const peers = new MachinePeerStore()
@@ -44,7 +49,7 @@ async function offlineBackend(onRecheck?: (maxAgeMs: number) => void | Promise<v
   const pool = new RemoteRelayPool(
     { accessToken: async () => 'fixture-token' } as never,
     `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`,
-    newIdentity(), peers, { p2p: false, now: () => now, recheckList: async (maxAgeMs) => { rechecks++; asked.push(maxAgeMs); await onRecheck?.(maxAgeMs) } },
+    newIdentity(), peers, { p2p: false, unlinkedWhy: () => why, now: () => now, recheckList: async (maxAgeMs) => { rechecks++; asked.push(maxAgeMs); await onRecheck?.(maxAgeMs) } },
   )
   cleanups.push(async () => {
     peers.unlink(machineId); peers.unlink(other)
@@ -53,7 +58,10 @@ async function offlineBackend(onRecheck?: (maxAgeMs: number) => void | Promise<v
     await new Promise<void>(resolve => wss.close(() => resolve()))
   })
   return {
-    pool,
+    pool, peers,
+    because(reason: string | null) { why = reason },
+    /** On, and answering with another key than the one linked here; or refused as off again. */
+    answersWithAnotherKey(yes: boolean) { otherKey = yes },
     dials: (id = machineId) => dials.filter(d => d === id).length,
     rechecks: () => rechecks,
     asked: () => asked,
@@ -100,6 +108,54 @@ describe('a machine the machine list shows offline', () => {
       b.advance(60_000)
     }
     expect(b.dials()).toBe(0)
+  })
+
+  it.each(['the list', 'its last refusal'])('off by %s and not linked: says why it is not linked first; off when nothing says why', async (by) => {
+    const b = await offlineBackend()
+    if (by === 'the list') b.pool.listed([machineId])
+    else await expect(b.window()).rejects.toMatchObject(offline)
+    const dials = b.dials()
+    b.peers.unlink(machineId)
+    for (const why of ['MACHINE_REMOVED', 'MACHINE_SET_UP_AGAIN', 'TOO_MANY']) {
+      b.because(why)
+      const said = { message: why, closeCode: 4404 }
+      await expect(b.window()).rejects.toMatchObject(said)
+      await expect(b.background()).rejects.toMatchObject(said)
+    }
+    b.because(null)
+    await expect(b.window()).rejects.toMatchObject(offline)
+    expect(b.dials()).toBe(dials)
+  })
+
+  it('off, after it answered with another key than the one linked here: still says it was set up again, until its new link', async () => {
+    const b = await offlineBackend()
+    b.because('MACHINE_SET_UP_AGAIN')
+    const again = { message: 'MACHINE_SET_UP_AGAIN', closeCode: 4404 }
+    b.answersWithAnotherKey(true)
+    await expect(b.window()).rejects.toMatchObject(again)
+    b.answersWithAnotherKey(false)
+    b.pool.listed([machineId])
+    await expect(b.window()).rejects.toMatchObject(again)
+    await expect(b.background()).rejects.toMatchObject(again)
+    // Linked with its new key, which the account's list may not name yet.
+    b.peers.pin(machineId, b64e(newIdentity().pub), 'test remote')
+    await expect(b.window()).rejects.toMatchObject(offline)
+    await expect(b.background()).rejects.toMatchObject(offline)
+  })
+
+  it.each(['MACHINE_REMOVED', 'MACHINE_SET_UP_AGAIN', 'TOO_MANY'])('off and linked: off, whatever the list says of another key (%s)', async (why) => {
+    const b = await offlineBackend()
+    b.because(why)
+    await expect(b.window()).rejects.toMatchObject(offline)
+    b.pool.listed([machineId])
+    await expect(b.window()).rejects.toMatchObject(offline)
+  })
+
+  it('taken out while it is asked for: says so at once', async () => {
+    const taken = () => { b.peers.unlink(machineId); b.because('MACHINE_REMOVED') }
+    const b = await offlineBackend(undefined, () => taken())
+    await expect(b.window()).rejects.toMatchObject({ message: 'MACHINE_REMOVED', closeCode: 4404 })
+    expect(b.dials()).toBe(1)
   })
 
   it('is dialled again as soon as the list shows it online', async () => {

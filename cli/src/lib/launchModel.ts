@@ -16,9 +16,7 @@ export type ParsedLaunchModel =
 
 // One word, as the engines name models: an alias, a full name, `claude-opus-5[1m]`. A flag, a space or a shell
 // character never fits, and it travels as its own argv item besides, so it is never read by a shell.
-// Qualified ids such as provider/team/model use the configured provider.
-// Keep the existing total limit and reject empty segments, flags and relative paths.
-const MODEL = /^(?=.{1,64}$)[A-Za-z0-9][A-Za-z0-9._:\-[\]]*(?:\/[A-Za-z0-9][A-Za-z0-9._:\-[\]]*)*$/
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\-[\]]{0,63}$/
 const EFFORT = /^[a-z]{1,16}$/
 const SHAPE = 'model and effort must each be a short word'
 

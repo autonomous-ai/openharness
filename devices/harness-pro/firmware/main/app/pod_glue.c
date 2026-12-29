@@ -5,7 +5,6 @@
 
 #include "pod/home/ph.h"
 #include "pod/pod_card.h"
-#include "pod/pod_clock.h"
 #include "pro_app_api.h"   // PRO_TOAST_WAIT_MS
 #include "pro_canvas.h"
 
@@ -28,7 +27,6 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     u->frame.hit_count = 0;
     u->frame.asks = POD_ASKS_OFF;
     pod_model_clock(&u->model, now_ms);
-    pod_pet_season(pod_xmas_on(&u->model.wall, now_ms));   // the holiday look: the one place it is switched, by the local date
     if (u->ota) {   // the update owns the glass: no stack, no banner, no notice pill
         u->frame.banner = false;
         ph_view_ota(&u->frame, u->ota_from, u->ota_to, u->ota_pct, u->ota_restarting);

@@ -24,7 +24,7 @@ import '../core/models.dart'
     show Agent, ConnectionStatus, GridModels, GridModel;
 import '../core/relative_time.dart';
 
-import 'account_devices.dart' show AccountDevice;
+import 'account_devices.dart' show AccountDevice, removalAskedRow;
 import 'app_state.dart';
 import 'harness_activity.dart';
 import '../core/first_task.dart';
@@ -2050,20 +2050,6 @@ class SwarmSearchController extends ChangeNotifier {
       ? MachineSearchSection.phones
       : MachineSearchSection.computers;
 
-  /// Selects the device row for [pub] — a deep link to one device (a new one to review). False when
-  /// the list holds no such row (yet).
-  bool selectDevice(String pub) {
-    final index = rows.indexWhere(
-      (row) =>
-          row.devicePub == pub ||
-          (row.isMachine &&
-              _machineDevices?.forMachine(row.machineId!)?.pub == pub),
-    );
-    if (index < 0) return false;
-    if (index != cursor) move(index - cursor);
-    return true;
-  }
-
   /// Selects the first phone or app, for a way in that is about them (Add Phone's Manage devices…).
   bool selectFirstPhone() {
     final index = rows.indexWhere(
@@ -2098,7 +2084,9 @@ class SwarmSearchController extends ChangeNotifier {
     DateTime now,
   ) {
     final device = devices.forMachine(row.machineId!);
-    if (device == null) return row;
+    final ownCode = devices.ownCodeOf(row.machineId!);
+    final asked = devices.computerRemovalAsked(row.machineId!);
+    if (device == null && ownCode == null && !asked) return row;
     final cached = _decoratedMachines[row.id];
     if (cached != null &&
         identical(cached.$1, row) &&
@@ -2106,8 +2094,9 @@ class SwarmSearchController extends ChangeNotifier {
       return cached.$3;
     }
     final local =
-        device.self || app.stateOf(row.machineId!)?.isLocalMachine == true;
-    final code = device.fingerprint.split('·').first;
+        device?.self == true || devices.isThisComputer(row.machineId!);
+    final fingerprint = device?.fingerprint ?? ownCode;
+    final code = fingerprint?.split('·').first ?? '';
     final decorated = SwarmDestination(
       id: row.id,
       title: row.title,
@@ -2116,19 +2105,25 @@ class SwarmSearchController extends ChangeNotifier {
         if (local) ...[
           'This computer',
           if (code.isNotEmpty) 'code $code…',
-        ] else
+        ] else if (device == null || devices.removalAsked(device))
+          removalAskedRow
+        else
           activityPhrase(
             lastSeen: device.lastSeen,
             addedAt: device.addedAt,
             now: now,
           ),
-        if (device.suspended) 'Suspended' else if (devices.isNew(device)) 'New',
+        if (device != null)
+          if (device.suspended)
+            'Suspended'
+          else if (devices.isNew(device))
+            'New',
       ].join(' · '),
       machineId: row.machineId,
       swarmId: row.swarmId,
       current: row.current,
       members: row.members,
-      searchFields: [...row.fields.skip(1), device.fingerprint, device.label],
+      searchFields: [...row.fields.skip(1), ?fingerprint, ?device?.label],
     );
     _decoratedMachines[row.id] = (row, devices.stamp, decorated);
     return decorated;

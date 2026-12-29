@@ -1439,7 +1439,7 @@ static void pod_model_test_link_clears_apps(void) {
 static void pod_model_test_host_names(void) {
     const char *pairs[][2] = {{"orca", "Orca"}, {"herdr", "herdr"}, {"rex", "Rex"}, {"zellij", "Zellij"},
                               {"tmux", "tmux"}, {"kitty", "kitty"}, {"wezterm", "WezTerm"}, {"ghostty", "Ghostty"},
-                              {"cmux", "cmux"}, {"iterm", "iTerm2"}, {"vscode", "VS Code"}, {"cursor", "Cursor"},
+                              {"cmux", "cmux"}, {"cterm", "CTerm"}, {"iterm", "iTerm2"}, {"vscode", "VS Code"}, {"cursor", "Cursor"},
                               {"warp", "Warp"}, {"claude", "Claude"}, {"codex", "ChatGPT"}, {"opencode", "opencode"},
                               {"harness", "Tim"}};
     for (unsigned i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {

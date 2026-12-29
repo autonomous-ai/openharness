@@ -31,11 +31,12 @@ impl StateFile for JsonStateFile {
         };
         let saved = text.and_then(|text| serde_json::from_str::<Saved>(&text).ok());
         // A file from a newer app means what this one cannot know: start over rather than guess. Only a missing file is
-        // a first run, though: the CLI counts as seen, so one the person removed is not installed again.
+        // a first run, though: the CLI counts as seen and the login item as registered, so what the person removed or
+        // turned off does not come back.
         saved.filter(|saved| saved.version == 1).unwrap_or_else(|| {
             // No reason in the line: a parse error quotes the file, and the file is the person's.
             self.log.line("state: unreadable, starting from defaults");
-            Saved { cli_seen: true, ..Saved::default() }
+            Saved { cli_seen: true, login_item: true, ..Saved::default() }
         })
     }
 
@@ -120,8 +121,9 @@ mod tests {
 
     #[test]
     fn an_unknown_or_unreadable_file_gives_defaults_with_the_cli_seen_and_one_log_line() {
-        // A file there is no first run: a CLI the person removed is never installed again on their behalf.
-        let seen = Saved { cli_seen: true, ..Saved::default() };
+        // A file there is no first run: a CLI the person removed is never installed again on their behalf,
+        // nor a login item they turned off registered.
+        let seen = Saved { cli_seen: true, login_item: true, ..Saved::default() };
         let contents = [
             "not json",
             "[]",

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -27,18 +28,36 @@ publisher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)
 
 
+def program(version, name="harness-install"):
+    """A stand-in for Tim-install.exe: the version block rc.exe writes from installer/build.rs, with these two texts."""
+    def block(key, value, kind, inside=b""):
+        # Its length, its value's length and its kind, then the key, the value and what is inside, each from a multiple of 4.
+        data = bytes(6)
+        for part in (f"{key}\0".encode("utf-16-le"), value, inside):
+            data += bytes(-len(data) % 4 if len(data) > 6 else 0) + part
+        length = len(value) // 2 if kind else len(value)
+        return struct.pack("<HHH", len(data), length, kind) + data[6:] + bytes(-len(data) % 4)
+    texts = b"".join(block(key, f"{value}\0".encode("utf-16-le"), 1)
+                     for key, value in (("FileVersion", version), ("InternalName", name), ("ProductVersion", version)))
+    fixed = struct.pack("<I", 0xFEEF04BD) + bytes(48)
+    return b"MZ\0\0" + block("VS_VERSION_INFO", fixed, 0, block("StringFileInfo", b"", 1, block("040904B0", b"", 1, texts)))
+
+
 def make_parts(directory, version, base_url, signer):
     directory.mkdir(parents=True, exist_ok=True)
     entries = {}
     for name, keys in publisher.PARTS.items():
         part = {}
         for key in sorted(keys):
-            payload = f"Publication contract fixture: {version} {key}\n".encode()
-            part[key] = dict(version=version, url=f"{base_url}/{key}",
+            installer = key == publisher.INSTALLER
+            payload = program(version) if installer else f"Publication contract fixture: {version} {key}\n".encode()
+            part[key] = dict(version=version, url=f"{base_url}/{publisher.FILES[key]}",
                              size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
             if file_name := publisher.verification.SIGNED.get(key):
                 part[key]["signature"] = signer.sign(payload, desktop_comment(file_name, version))
-            (directory / key).write_bytes(payload)
+            if installer:
+                part[key]["built"] = version
+            (directory / publisher.FILES[key]).write_bytes(payload)
         (directory / name).write_text(json.dumps(part))
         entries.update(part)
     return entries

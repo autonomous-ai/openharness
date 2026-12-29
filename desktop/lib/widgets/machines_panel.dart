@@ -28,7 +28,7 @@ import 'link_another_machine_dialog.dart'
         kLinkServerStartCommand;
 import 'link_machine_dialog.dart';
 import 'machine_actions.dart';
-import 'new_device_notice.dart' show DeviceListReviewLine;
+import 'device_list_review.dart' show DeviceListReviewLine;
 import 'pointer_words.dart';
 import 'terminal_name_prompt.dart';
 import 'terminal_prompt.dart';

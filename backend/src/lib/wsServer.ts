@@ -11,7 +11,7 @@
  * invisible to `http.Server#close`, which is why the old shutdown just let `process.exit` cut them.
  */
 import { WebSocket, WebSocketServer } from 'ws'
-import type { IncomingMessage } from 'http'
+import type { IncomingMessage, Server } from 'http'
 import type { Socket } from 'net'
 
 // A raw upgrade socket carries its pre-auth-slot release fn under this symbol (set in server.ts). Every server made by
@@ -105,6 +105,17 @@ export async function drainAllSockets(graceMs = 4_000): Promise<void> {
       try { client.terminate() } catch { /* ignore */ }
     }
   }
+}
+
+/** How long an idle connection is kept, for a gateway that uses it again: on Node's own 5 s it could pick one just closed
+ *  here, and answer 502 by itself (#6300). */
+export const KEEP_ALIVE_MS = 72_000
+
+/** Ends what still holds the closing [servers]: the WebSockets, then the connections of requests answered since they began
+ *  to close, which would else be kept for the whole keep-alive. */
+export async function drainServers(servers: Server[], graceMs?: number): Promise<void> {
+  await drainAllSockets(graceMs)
+  for (const server of servers) server.closeIdleConnections()
 }
 
 const UPGRADE_STATUS_TEXT: Record<number, string> = {

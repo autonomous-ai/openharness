@@ -7,6 +7,8 @@ import 'package:harness_mobile/api/api_client.dart' show VoiceLimitException;
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/terminal_search.dart';
+import 'package:harness_mobile/phone/tty_controls.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
@@ -231,6 +233,7 @@ void main() {
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
+    await tester.pump(allTries);
 
     expect(messages(), isEmpty);
     expect(find.text('offline · tap the mic to send'), findsOneWidget);
@@ -249,7 +252,7 @@ void main() {
     expect(find.text('offline · tap the mic to send'), findsNothing);
     expectNoWords();
 
-    batch.pending!.complete('một hai ba');
+    batch.pending!.complete('ba');
     await settle(tester);
     expect(messages(), ['một hai ba']);
     expect(recorder.starts, 1, reason: 'no new take was started');
@@ -268,7 +271,7 @@ void main() {
     await tester.tap(mic);
     await settle(tester);
 
-    expect(find.text("couldn't transcribe · tap the mic"), findsOneWidget);
+    expect(find.text('audio is kept · tap the mic to send'), findsOneWidget);
     expect(face(tester), VoiceMicFace.retry);
     expect(messages(), isEmpty);
 
@@ -279,7 +282,7 @@ void main() {
     await settle(tester);
     expect(messages(), ['chạy lại các test']);
     expect(recorder.starts, 1, reason: 'no new take was started');
-    expect(find.text("couldn't transcribe · tap the mic"), findsNothing);
+    expect(find.text('audio is kept · tap the mic to send'), findsNothing);
     await tester.pump(const Duration(seconds: 2));
   });
 
@@ -300,11 +303,11 @@ void main() {
     expect(face(tester), VoiceMicFace.retry);
     expectNoWords();
 
-    batch.replies.add('một hai ba');
+    // Every word was confirmed before the app left: nothing goes up.
     await tester.tap(mic);
     await settle(tester);
     expect(messages(), ['một hai ba']);
-    expect(batch.calls.single.fallback, isFalse);
+    expect(batch.calls, isEmpty);
     await tester.pump(const Duration(seconds: 2));
   });
 
@@ -457,6 +460,201 @@ void main() {
     expect(face(tester), VoiceMicFace.talk);
   });
 
+  /// A take said and stopped whose first upload fails offline: tried again by itself.
+  Future<void> failOnce(WidgetTester tester) async {
+    await open(tester);
+    await startSaying(tester, 'một hai');
+    backend.socket.drop();
+    await talk(tester, 500);
+    batch.error = offline;
+    await tester.tap(mic);
+    await settle(tester);
+    expect(find.text('trying again · audio is kept'), findsOneWidget);
+    expect(face(tester), VoiceMicFace.busy);
+    batch.error = null;
+  }
+
+  testWidgets('an upload that fails: its line and a busy mic, then sent by '
+      'itself, once', (tester) async {
+    await failOnce(tester);
+    batch.replies.add('ba bốn');
+    // A tap starts nothing.
+    await tester.tap(mic);
+    await tester.pump(const Duration(seconds: 1));
+    expect(recorder.starts, 1);
+    expect(messages(), isEmpty);
+
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(messages(), ['một hai ba bốn']);
+    expect(find.text('trying again · audio is kept'), findsNothing);
+    await tester.pump(allTries);
+    expect(face(tester), VoiceMicFace.talk);
+    expect(messages(), hasLength(1));
+    expect(batch.calls, hasLength(2));
+  });
+
+  testWidgets('a swipe down while an upload waits to be sent again drops the '
+      'take: nothing more goes up, nothing sent', (tester) async {
+    await failOnce(tester);
+    await tester.drag(mic, const Offset(0, 60));
+    await settle(tester);
+    expect(find.text('trying again · audio is kept'), findsNothing);
+    expect(face(tester), VoiceMicFace.talk);
+    expect(voice.kept, isNull);
+    await tester.pump(allTries);
+    expect(batch.calls, hasLength(1));
+    expect(messages(), isEmpty);
+  });
+
+  testWidgets('the keyboard coming up while a take is tried again keeps it for '
+      'a tap', (tester) async {
+    await failOnce(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    await tester.pump();
+    expect(voice.kept, isNotNull);
+    await tester.pump(allTries);
+    expect(voice.kept, isNotNull);
+    expect(batch.calls, hasLength(1));
+    expect(messages(), isEmpty);
+  });
+
+  void keyboardUp(WidgetTester tester) {
+    tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+    addTearDown(tester.view.resetViewInsets);
+  }
+
+  testWidgets('the keyboard coming up during the first upload keeps the take, '
+      'and a tap sends it', (tester) async {
+    await open(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    await talk(tester, 500);
+    backend.socket.drop();
+    batch.pending = Completer<String>();
+    await tester.tap(mic);
+    await settle(tester);
+    expect(voice.status, VoiceInputStatus.transcribing);
+    keyboardUp(tester);
+    await settle(tester);
+    expect(voice.kept, isNotNull);
+    expect(batch.calls.single.cancel.isCancelled, isTrue);
+    // More of its ticks leave it.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 910);
+    await settle(tester);
+    expect(voice.kept, isNotNull);
+
+    tester.view.resetViewInsets();
+    await tester.pump(const Duration(seconds: 1));
+    batch
+      ..pending = null
+      ..replies.add('một hai');
+    await tester.tap(mic);
+    await settle(tester);
+    expect(messages(), ['một hai']);
+    await tester.pump(allTries);
+  });
+
+  testWidgets('the keyboard coming up over words held from a failed send '
+      'leaves them, and a kept take with them', (tester) async {
+    await open(tester);
+    unawaited(voice.submitText('một hai', (_) async => false));
+    await settle(tester);
+    await voice.startListening();
+    recorder.speak(500);
+    backend.socket.drop();
+    batch.error = offline;
+    unawaited(voice.submit((_) async => true));
+    await tester.pump(allTries);
+    expect(voice.kept, isNotNull);
+    expect(voice.transcript, 'một hai');
+    keyboardUp(tester);
+    await settle(tester);
+    expect(voice.kept, isNotNull);
+    expect(voice.transcript, 'một hai');
+    await tester.pump(allTries);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  Future<void> openFind(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TerminalSearchOverlay(
+            notifier: app,
+            animation: const AlwaysStoppedAnimation(1),
+            onClose: () {},
+            showing: (machineId: 'm', agentId: 'a'),
+            voice: voice,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  Future<void> closeFind(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(allTries);
+  }
+
+  final fieldMic = find.byType(TtyFieldMic);
+
+  String query(WidgetTester tester) => tester
+      .widget<EditableText>(find.byType(EditableText).first)
+      .controller
+      .text;
+
+  testWidgets("a take said into Find and kept: its mic sends it into the "
+      'search', (tester) async {
+    await openFind(tester);
+    await tester.tap(fieldMic);
+    await tester.pump();
+    recorder.speak(500);
+    backend.socket.drop();
+    batch.error = offline;
+    await tester.tap(fieldMic);
+    await settle(tester);
+    await tester.pump(allTries);
+    expect(voice.kept, isNotNull);
+
+    batch
+      ..error = null
+      ..replies.add('docker');
+    await tester.tap(fieldMic);
+    await settle(tester);
+    expect(recorder.starts, 1);
+    expect(voice.kept, isNull);
+    expect(query(tester), 'docker');
+    expect(messages(), isEmpty);
+    await closeFind(tester);
+  });
+
+  testWidgets("a take said to an agent leaves Find no mic, tried again or "
+      'kept: its field still takes a name', (tester) async {
+    await failOnce(tester);
+    batch.error = offline;
+    await openFind(tester);
+    expect(voice.tryingAgain, isTrue);
+    expect(fieldMic, findsNothing);
+    await tester.pump(allTries);
+    expect(voice.kept, isNotNull);
+    expect(fieldMic, findsNothing);
+    await tester.enterText(find.byType(EditableText).first, 'docker');
+    await tester.pump();
+    expect(query(tester), 'docker');
+    expect(voice.kept, isNotNull);
+
+    // Gone: Find's mic is back.
+    await tester.enterText(find.byType(EditableText).first, '');
+    voice.deleteKept();
+    await tester.pump();
+    expect(fieldMic, findsOneWidget);
+    await closeFind(tester);
+  });
+
   testWidgets("a swipe down on a kept take's retry face deletes it, and its "
       'line', (tester) async {
     await open(tester);
@@ -466,6 +664,7 @@ void main() {
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
+    await tester.pump(allTries);
     expect(face(tester), VoiceMicFace.retry);
 
     await tester.drag(mic, const Offset(0, 60));
@@ -474,6 +673,6 @@ void main() {
     expect(find.text('offline · tap the mic to send'), findsNothing);
     expect(face(tester), VoiceMicFace.talk);
     expect(messages(), isEmpty);
-    expect(batch.calls, hasLength(1), reason: 'nothing was heard again');
+    expect(batch.calls, hasLength(4), reason: 'nothing more goes up');
   });
 }

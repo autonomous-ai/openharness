@@ -238,7 +238,7 @@ The native desktop target uses the CLI for cloud access and SSO tokens:
   (`widgets/sign_in_step.dart`, `AppNotifier.signInStepShowing`; design
   `../docs/research/2026-10-08-onboarding-redesign/index.html` 1b, owner 2026-10-12).
   The tour has five slides: machines, agents, persistent sessions, phone and device;
-  the ⌘P and ⌘N slides are removed. The sign-in page keeps its four benefits and
+  the ⌘P and ⌘N slides are removed. The sign-in page keeps its three benefits and
   standalone Google and Apple buttons, with Continue with email centered underneath;
   there is no surrounding card or Skip. It applies to existing signed-out installations and relaunches after
   setup too. A successful explicit sign-out brings it back. A signed-in offline launch
@@ -827,8 +827,7 @@ add a kind there, not at the call site.
   the account's computers, phones and apps, each device's code, Remove (a computer: sign out AND
   delete its machine record), History… and Show in this window in the Machines picker
   (`state/machine_devices.dart`, `widgets/machine_picker_extras.dart`). A way in from outside the
-  workspace asks for Machines with `AppNotifier.requestMachines` (`openMachines` in
-  `widgets/new_device_notice.dart`). What agents may do with Harness is in Experimental, the
+  workspace asks for Machines with `AppNotifier.requestMachines`. What agents may do with Harness is in Experimental, the
   account's (owner, 2026-10-12): Settings ▸ Agents, which read and wrote this computer's daemon,
   is gone. An experiment an older backend does not name is shown off and unavailable, never a
   failed read (`ExperimentalFeaturesStore._apply`).

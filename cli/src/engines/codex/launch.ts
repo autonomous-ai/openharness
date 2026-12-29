@@ -23,7 +23,6 @@ const permissionModes = {
 export const launch: EngineLaunch = {
   permissionModes, bypassPermission: permissionModes.auto,
   firstPromptArgs: [], resumeArgs: ['resume'], forkArgs: { lead: ['fork'] },
-  modelArgs: { model: ['--model', '{value}'], effort: ['-c', 'model_reasoning_effort="{value}"'], efforts: [...CODEX_EFFORTS] },
   instructionFiles: ['AGENTS.override.md', 'AGENTS.md'],
   /**
    * Codex runs a session's commands in a shared app server (`codex app-server --managed-daemon`, codex-cli

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { isMessageHold, messageHold, messageHoldText, messageBehindText, messageChangedText, messageStillWaitsText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHold.js'
+import { isMessageHold, messageHold, messageHoldText, messageBehindText, messageChangedText, messageStillWaitsText, messageWaitsText, messageWithheldText, partBehindText, passingHold, pictureNotTakenText, picturesLeftText, wordsBehindText, type MessageHold } from './messageHold.js'
 import {
   CLAUDE_PROMPT, CLAUDE_REWIND_CONFIRM, CLAUDE_REWIND_LIST, CODEX_BROWSING_FULLSCREEN, CODEX_BROWSING_SCROLLBACK, CODEX_PROMPT,
 } from './__fixtures__/rewindPickers.js'
@@ -435,5 +435,18 @@ describe('what the person is told when their message was typed and its Enter wit
     expect(messageStillWaitsText('codex', true)).toBe('Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal, then press Enter there to send it, or clear it.')
     expect(messageBehindText('codex', true)).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Finish what\'s on its screen in its terminal, then press Enter there to send that one, or clear it.')
     expect(messageChangedText('claude')).toBe('Your message was changed in Claude Code\'s prompt, so it was not sent. Press Enter in its terminal to send it.')
+    // Behind part of a message with pictures, or words from before a restart, Enter is never asked for (#6162, #6058).
+    expect(partBehindText('claude')).toBe('Waiting: part of an earlier message is in Claude Code\'s prompt. Clear it there.')
+    expect(wordsBehindText('codex')).toBe('Waiting: words are still in Codex\'s prompt. Clear them there, or send them if they are whole.')
+  })
+
+  it('says a message with pictures was not sent where they were not taken (#6162)', () => {
+    expect(pictureNotTakenText('codex')).toBe('Not sent: Codex didn\'t take the picture.')
+    expect(pictureNotTakenText('claude')).toBe('Not sent: Claude Code didn\'t take the picture.')
+    // Part of it went in, never its Enter: an Enter there would send that part alone (#6162).
+    expect(picturesLeftText('claude', null)).toBe('Not sent: part of your message is left in Claude Code\'s prompt. Clear it in its terminal, then send again.')
+    expect(picturesLeftText('codex', 'permission_open')).toBe('Not sent: Codex asked for permission first, and part of your message is left in its prompt. Answer it, clear the prompt, then send again.')
+    expect(picturesLeftText('claude', 'question_open')).toBe('Not sent: Claude Code asked you a question first, and part of your message is left in its prompt. Answer it, clear the prompt, then send again.')
+    expect(picturesLeftText('codex', 'menu_open')).toBe('Not sent: Codex opened another screen first, and part of your message is left in its prompt. Finish it, clear the prompt, then send again.')
   })
 })

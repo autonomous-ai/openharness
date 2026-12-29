@@ -62,8 +62,9 @@ What the script does, for reading the workflow:
 
 1. Reads the current version from the live manifest (falling back to `package.json` if the manifest is
    unreadable), then bumps or takes the version it was given.
-2. Bundles with `ADAPTER_VERSION="$VERSION" npm run bundle` and asserts `node dist/cli.js version`
-   reads back that exact string, and that `node dist/inbox.mjs device claude inbox not-a-session-id` answers
+2. Bundles with `HARNESS_REQUIRE_PROCESS_IMAGES=1 ADAPTER_VERSION="$VERSION" npm run bundle`, which ends without the
+   native helpers' artifact (`HARNESS_PROCESS_IMAGES_ARTIFACT`, from the workflow's own job), and asserts
+   `node dist/cli.js version` reads back that exact string, and that `node dist/inbox.mjs device claude inbox not-a-session-id` answers
    `{"off":true}` and exits 0 in a throwaway home within 15 s (`scripts/check-inbox-bundle.mjs`), before uploading
    anything.
 3. Uploads `cli.js`, `notify.mjs` and `inbox.mjs` to `harness/cli/<version>/`, then download-merge-reuploads
@@ -118,7 +119,9 @@ Publishing it, and every other listing, is in
 
 `bash cli/scripts/install-cli.sh` bundles **this working tree** into `~/.harness/cli` — the same
 layout the public installer produces — and restarts the daemon on it, so `harness` on this machine
-means your code without publishing anything:
+means your code without publishing anything. On a Mac every bundle built from source makes its own
+native helper, which takes Xcode's command line tools (`xcode-select --install`); without them the
+build ends and nothing on the computer changes:
 
 ```bash
 make install-cli                    # bundle + install + restart the daemon

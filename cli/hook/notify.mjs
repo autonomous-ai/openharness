@@ -615,6 +615,9 @@ function postObserved(port, body) {
  * the one platform cmux runs on. cmux sets CMUX_SOCKET_PASSWORD and other CMUX_ names there too, and they must never
  * leave this process.
  *
+ * CTERM_SESSION is CTerm's id of the terminal (a UUID): an id, no credential, which `cterm://session/<uuid>` shows the tab
+ * of. Sent on macOS alone, the one platform CTerm runs on.
+ *
  * ZELLIJ_PANE_ID is Zellij's id of the pane (digits) and ZELLIJ_SESSION_NAME the name of the Zellij session holding it,
  * which `zellij --session <name> action …` targets: an id and a name, no credential. KITTY_LISTEN_ON is the address of
  * the socket kitty's remote control listens on (`unix:…`), which `kitten @ --to` needs from outside kitty: an address,
@@ -624,8 +627,8 @@ function postObserved(port, body) {
  * In order: the app's names first, then the hosts from the nearest, as detectHost reads them (cable/hosts/hostDetect.ts),
  * so a session with more than MAX_HINTS set loses the farthest. Zellij's names come before kitty's: a session in Zellij
  * inside kitty keeps Zellij's, the nearer host. HC_TERMINAL_ID comes after the multiplexers: one started
- * in an hc terminal keeps that terminal's address, and is the nearer host. cmux's ids come after them: a multiplexer
- * started in a cmux terminal keeps cmux's ids, and is the nearer host. ORCA_TERMINAL_HANDLE comes before
+ * in an hc terminal keeps that terminal's address, and is the nearer host. cmux's ids and CTerm's come after them: a
+ * multiplexer started in a terminal of theirs keeps the ids, and is the nearer host. ORCA_TERMINAL_HANDLE comes before
  * ORCA_AGENT_SESSION_ID: a session id with no handle is an Orca chat's (cable/hosts/orcaChat.ts orcaChatId), so the cap
  * never makes an Orca terminal's agent look like a chat. CLAUDE_CODE_ENTRYPOINT is last, the first the
  * cap drops: without it a tap still brings the app forward.
@@ -665,7 +668,7 @@ function postObserved(port, body) {
  */
 const HOST_HINTS = ['TERM_PROGRAM', '__CFBundleIdentifier', 'HERDR_PANE_ID', 'REX_BLOCK', 'REX_SESSION', 'ZELLIJ',
   'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'TMUX_PANE', 'HC_TERMINAL_ID', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID',
-  'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID',
+  'CTERM_SESSION', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID',
   'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT']
 /** The hints a cut would turn into another pane, session or socket (see HOST_HINTS): sent whole or not at all. */
 const WHOLE_HINTS = ['REX_SESSION', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'KITTY_LISTEN_ON',
@@ -709,8 +712,9 @@ function hostHints(appBundle) {
       || process.env.HERDR_SESSION || (process.env.HC_SESSION && process.env.HC_SESSION !== 'default'))) continue
     // cmux's ids off macOS (see HOST_HINTS), and under herdr or hc, the nearer host when started in a cmux terminal: a
     // named session of either sends no pane id or address above, and the ids alone would read as cmux's own terminal
-    // (hostDetect.ts inCmux), which the dial's words are pasted into. Skipped before the cap counts them too.
-    if ((name === 'CMUX_SURFACE_ID' || name === 'CMUX_WORKSPACE_ID') && (process.platform !== 'darwin'
+    // (hostDetect.ts inCmux), which the dial's words are pasted into. CTerm's session the same (inCterm). Skipped before
+    // the cap counts them too.
+    if ((name === 'CMUX_SURFACE_ID' || name === 'CMUX_WORKSPACE_ID' || name === 'CTERM_SESSION') && (process.platform !== 'darwin'
       || process.env.HERDR_PANE_ID || process.env.HERDR_SESSION || process.env.HC_TERMINAL_ID)) continue
     // Skipped before the cap counts it too.
     if (WHOLE_HINTS.includes(name) && process.env[name]?.length > 64) continue
@@ -1416,8 +1420,9 @@ function daemonPaneOwner(dataDir) {
 }
 
 /**
- * The pane, as tmux describes it, in one call: its root process, its session, and the tag of the daemon
- * that made it (from the pane's option, or before tmux 3.0 from its start command). Read once per hook:
+ * The pane, as tmux describes it, in one call: its root process, whether the engine Harness started there has
+ * ended (src/lib/engineExitOption.ts), its session, and the tag of the daemon that made it (from the pane's
+ * option, or before tmux 3.0 from its start command). Read once per hook:
  * the route to the daemon is chosen from it first, and the offline fallback reads it again. Undefined
  * when tmux could not answer.
  */
@@ -1428,17 +1433,18 @@ function describePane(pane) {
 }
 async function readPaneDescription(pane) {
   const format = (await tmuxHasPaneOptions()) ? PANE_OWNER_FORMAT : PANE_OWNER_FORMAT_OLD_TMUX
-  const stdout = await execFileText('tmux', ['display-message', '-p', '-t', pane, `#{pane_pid}|#{session_name}|${format}`], 2000)
+  const stdout = await execFileText('tmux', ['display-message', '-p', '-t', pane, `#{pane_pid}:#{@harness_engine_exit}|#{session_name}|${format}`], 2000)
   if (stdout === null) return undefined
   const line = (stdout || '').trim()
   const first = line.indexOf('|')
   const last = line.lastIndexOf('|')
   if (first < 0 || last <= first) return undefined
-  const pid = Number(line.slice(0, first))
+  const [root, exit] = line.slice(0, first).split(':')
+  const pid = Number(root)
   const session = line.slice(first + 1, last)
   const field = line.slice(last + 1)
   const owner = field.startsWith(OWNER_COMMAND_PREFIX) ? field.slice(OWNER_COMMAND_PREFIX.length).split(' ')[0] : field
-  return { pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null, session, owner }
+  return { pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null, session, owner, ended: !!exit }
 }
 
 /**
@@ -1453,11 +1459,11 @@ async function readPaneDescription(pane) {
 async function paneFacts(pane, dataDir) {
   const described = await describePane(pane)
   if (!described) return undefined
-  const { pid, session, owner } = described
+  const { pid, session, owner, ended } = described
   const taken = owner ? (owner === daemonPaneOwner(dataDir) ? 'yes' : 'no')
     : session.startsWith(HARNESS_SESSION_PREFIX) ? 'yes'
     : /^[a-z][a-z0-9]*-\d{13}$/.test(session) ? 'if-held' : 'no'
-  return { pid, taken }
+  return { pid, taken, ended }
 }
 
 /**
@@ -2657,7 +2663,9 @@ function validV2Registry(rows) {
     const placementKeys = row.runtimes.map(runtimePlacementKey)
     if (new Set(placementKeys).size !== placementKeys.length) return false
     const routeKeys = row.runtimes.map(runtimeRouteKey)
-    if (row.active ? !routeKeys.includes(row.primaryRuntimeKey) : row.primaryRuntimeKey !== '') return false
+    // An agent that failed, is held or stopped names its pane still, as src/lib/registry.ts strictPersistedRow has it; an
+    // older build's names none. Refused, that one row kept every other agent's hook from writing.
+    if (row.primaryRuntimeKey ? !routeKeys.includes(row.primaryRuntimeKey) : row.active) return false
     const tmuxProjection = row.runtimes.find((runtime) => runtime.backend === 'tmux')?.paneId
     if (tmuxProjection ? row.tmuxPane !== tmuxProjection : Object.hasOwn(row, 'tmuxPane')) return false
     if (agents.has(row.agentId)) return false
@@ -2785,6 +2793,8 @@ async function fallbackRegister(input, engine, tmuxPane) {
       : s.tmuxPane && routeKeys.has(runtimeRouteKey({ backend: 'tmux', paneId: s.tmuxPane })))
     // A session an older build named is the daemon's only while its registry holds an agent there.
     if (taken === 'if-held' && !sessions.some(onRoute)) return
+    // A conversation from elsewhere is on its way into this pane (src/lib/externalResume.ts externalResumePending).
+    if (sessions.some((s) => onRoute(s) && s.externalResume && s.externalResume.phase !== 'admitted')) return
     const now = Date.now()
     const sameRuntime = (s) => s && s.engine === engine
       && s.processIdentity?.pid === process.identity.pid
@@ -2792,11 +2802,16 @@ async function fallbackRegister(input, engine, tmuxPane) {
         ? s.processIdentity.startTicks === process.identity.startTicks
         : s.processIdentity?.startMarker === process.identity.startMarker)
     let existingIndex = sessions.findIndex(sameRuntime)
-    // A restart into another home takes the process off the row before it stops the engine, so a daemon that ended then
-    // left a row only its pane can tell, whatever conversation the engine is in by now. Taken for a stranger, the agent
-    // lost its id.
+    // A start has no process on its row until the daemon sees its engine, also one held or given up on, and a restart takes
+    // the old one off, so a daemon that ended meanwhile left a row only its pane can tell, whatever conversation the engine
+    // is in by now. Taken for a stranger, the agent lost its id, its name and its harness. Once the engine it waited for
+    // has ended, one on another conversation is the person's, as the daemon has it (src/core/agents/discovery.ts, #6146):
+    // the row's stays its own. Not in a switch of homes, where the engine may still be the old one, in a pane one before
+    // it left its exit on.
+    const awaited = (s) => (['starting', 'held', 'failed'].includes(s.launch?.state) && !s.launch.home || s.awaitsEngine)
+      && !(pane.ended && s.sessionId && s.sessionId !== sessionId)
     if (existingIndex < 0) existingIndex = sessions.findIndex((s) => s?.engine === engine
-      && !s.processIdentity && pendingHome(s) && onRoute(s))
+      && !s.processIdentity && (pendingHome(s) || awaited(s)) && onRoute(s))
     // An engine typed into a terminal is that terminal's agent from then on, as the daemon adopts it
     // (registry.adoptEngine): the same agent, its name and its tile, now this engine's. Taken for a
     // stranger on its pane, the terminal's row was dropped for a new agent, and the tile the person had
@@ -2807,10 +2822,22 @@ async function fallbackRegister(input, engine, tmuxPane) {
     const settled = pending ? homeAnnounced(engine, existing, pending, sessionId, transcriptPath, p) : undefined
     if (pending ? !settled : !announced) return
     const transcript = settled?.transcriptPath ?? transcriptPath
-    // A resumed session moves to this process agent; the previous process remains visible but unbound.
-    sessions = sessions.map((s) => s && s.sessionId === sessionId && !sameRuntime(s)
-      ? { ...s, sessionId: '', boundAt: null, transcriptPath: null, source: null, updatedAt: now }
-      : s)
+    // An agent that took this conversation over under another of its ids has it still, and binding it twice makes a file
+    // the daemon refuses whole (registry.register()'s admittedAlias; src/lib/externalResume.ts externalReservations).
+    if (sessions.some((s) => {
+      if (!s || s === existing || s.sessionId === sessionId || s.externalResume?.phase !== 'admitted') return false
+      const { request, session } = s.externalResume
+      return (!s.sessionId || s.sessionId === session?.sessionId)
+        && [request?.sessionId, session?.sessionId, ...(session?.aliases ?? [])].includes(sessionId)
+    })) return
+    // A resumed session moves to this process agent, as registry.register() moves it: a running agent it leaves remains
+    // visible but unbound, with nothing of that conversation, and one that no longer runs goes.
+    sessions = sessions.flatMap((s) => {
+      if (!s || s === existing || s.sessionId !== sessionId) return [s]
+      if (s.active === false) return []
+      const { externalResume: _taken, resumeOnly: _resumeOnly, identityHold: _identity, interpretationHold: _interpretation, forkedFrom: _forked, ...left } = s
+      return [{ ...left, sessionId: '', boundAt: null, transcriptPath: null, source: null, updatedAt: now }]
+    })
     if (existingIndex < 0) sessions = sessions.filter((s) => !onRoute(s))
     const agentId = typeof existing?.agentId === 'string' && existing.agentId ? existing.agentId : randomUUID()
     const runtimes = mergeRuntimes(existing?.runtimes, observedRuntimes)
@@ -2843,8 +2870,8 @@ async function fallbackRegister(input, engine, tmuxPane) {
     // restart leaves the daemon down relaunched a harness as a plain engine, out of the mode it was made
     // in and under another name, and never closed an agent its person had asked to close (#831;
     // e2e/hookclient.e2e.ts). The launch is over once a hook comes, as `registry.register()` has it:
-    // left behind, or `ready` on a row that may only be resumed.
-    const { launch: _launch, ...kept } = existing ?? {}
+    // left behind, or `ready` on a row that may only be resumed. So is the request that created it.
+    const { launch: _launch, creationId: _creationId, ...kept } = existing ?? {}
     const entry = {
       ...kept,
       ...(existing?.resumeOnly === true ? { launch: { state: 'ready' } } : {}),
@@ -2887,7 +2914,7 @@ async function fallbackRegister(input, engine, tmuxPane) {
     }
     if (!tmuxProjection) delete entry.tmuxPane
     if (settled) entry[engine === 'codex' ? 'codexHome' : 'claudeHome'] = settled.home
-    if (existingIndex >= 0) sessions[existingIndex] = entry
+    if (existing) sessions[sessions.indexOf(existing)] = entry
     else sessions.push(entry)
     if (!process.current()) return
     // Commit rows before advancing their boot authority. If the native fence or durability

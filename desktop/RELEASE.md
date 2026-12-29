@@ -175,6 +175,9 @@ tmux level, and keep it level with what Homebrew ships.
 
 ## Managed grid runtime
 
+The grid runtime is no longer released. The archives and the manifest already published stay in the bucket, because
+computers may still fetch them; this is what reads them.
+
 The grid CLI, as a runtime beside Node and tmux: the daemon shells out to `grid` for every Local
 model (`gridExec.ts`), and the Local model manager has an agent run it by name in its pane, so a
 machine that installs the harness must have one without a second installer. Same shape as the other
@@ -188,26 +191,6 @@ directory — fails loudly instead of overwriting the pin; the daemon also sets
 `GRID_NO_UPDATE_CHECK=1` on every spawn and pane. Never linked into `~/.local/bin`: that path is
 grid's own installer's (uv's, on a Mac), and the daemon puts the managed grid on an agent pane's
 PATH itself.
-
-Linux archives **wrap** autonomous-grid's own release binaries (`grid-linux-{x86_64,arm64}`, verified
-against the release's `SHA256SUMS` at build time, then re-hosted under our manifest so nothing is
-fetched from GitHub at install time). macOS archives are **built** by `cli/scripts/build-managed-grid.sh`
-from a checkout of the release tag with grid's own `packaging/build_binary.sh` — Nuitka onefile,
-ad-hoc signed, not notarized: the SIGKILL grid's README attributes to ad-hoc signing is Gatekeeper on a
-*quarantined* download, which a `curl`-fetched runtime never is (the managed tmux runs the same way).
-Nuitka does not cross-compile, so `darwin-x64` builds on an Intel runner; drop it from `platforms`
-when none is available.
-
-```bash
-gh workflow run release-grid-runtime.yml -f grid_version=0.3.47                                   # build all four, publish
-gh workflow run release-grid-runtime.yml -f grid_version=0.3.47 -f publish=false                  # build only, inspect
-gh workflow run release-grid-runtime.yml -f grid_version=0.3.47 -f platforms=darwin-arm64,linux-x64,linux-arm64
-make upload-grid-runtime ARGS="0.3.47 /path/to/archives"                                          # the publisher CI calls
-```
-
-The pin may only move to a version at or above `GRID_VERSION_FLOOR` (`cli/src/lib/gridExec.ts`); the
-publisher refuses anything lower, because the daemon would too. Move the floor and the pin in the
-same change when a harness release starts to need a newer `grid`.
 
 ## Two macOS builds — Intel on Skia, Apple Silicon on Impeller
 
@@ -354,7 +337,16 @@ are not rerun: a build that failed uploaded nothing). A macOS
 rerun builds, signs and notarizes again, so its files always differ from the first attempt's (1.4.73's
 Intel zip: two attempts, two sha-256s). Since nothing uploads until both macOS builds have packaged, that
 matters only when an upload itself failed midway: the rerun then fails naming the path, nothing is
-overwritten, and the release goes out as the next version.
+overwritten, and the release goes out as the next version. A rerun mends neither a missing sum nor
+one that differs: that release goes out as the next version too.
+
+**Each job that signs or publishes takes only the files the job before it recorded.** Every build gives its files'
+sha256 as job outputs. `sign-linux` and `sign-windows` compare them before they sign, and give those of the files they
+hand on; `upload-linux` and, while Windows signing is on, `upload-windows` compare those before they upload. `publish`
+compares the files all six parts name with what `build-macos`, `sign-linux`, `sign-windows` (`build-windows` while
+Windows signing is off) and `windows-installer` (a kept `Tim-install.exe`) recorded, before it writes the manifest;
+`candidate` does the same before its receipt. A reused candidate has no build in the run: `preflight` hands on the sums
+its receipt names.
 
 ### One build, two artifacts — per macOS build — and why the dmg is separate
 
@@ -570,6 +562,11 @@ a build that starts but is otherwise broken, publish a **higher** version contai
 the updater refuses to move backwards, so editing the manifest to an older version will not roll a
 running app back.
 
+`Tim-install.exe` needs nothing of its own in a rollback. The older code keeps the last release's file when that
+file's program is the same in it, and otherwise builds and signs its own as a new one; publishing takes both. An
+older signed installer is never put back. Code from before the kept installer (1.5.1 and older) releases with its own
+workflow, which builds a new one each time, and that one is then the last.
+
 ## Linux
 
 Linux ARM64 and x64 publish to the **same** `metadata.json` as macOS, from three jobs of `release-desktop.yml`, so no
@@ -580,18 +577,18 @@ job that runs build code holds the bucket write or the signing key:
    (pub packages, CMake, appimagetool) runs here, so it holds no secret, no GCP and no `id-token`. Flutter cannot
    cross-compile, so each architecture builds on its own host, `ubuntu-22.04` and `ubuntu-22.04-arm`: the oldest Ubuntu
    supported, because the bundle links the build host's GLib and glibc and a 24.04 build will not start on 22.04.
-2. **`sign-linux`**, one job for both, checks each AppImage against its `.sha256` and signs it with Harness Device's
-   Tauri key (`scripts/sign-desktop-linux.sh`). It runs nothing but minisign 0.12, pinned by its sha256
-   (`device-app/scripts/release-setup.sh minisign`), and its checkout holds nothing that builds. The key reaches
-   minisign as a 0600 file the script deletes, its password on stdin. The next step,
+2. **`sign-linux`**, one job for both, checks each AppImage against the sum `build-linux` recorded and its `.sha256`,
+   and signs it with Harness Device's Tauri key (`scripts/sign-desktop-linux.sh`). It runs nothing but minisign 0.12,
+   pinned by its sha256 (`device-app/scripts/release-setup.sh minisign`), and its checkout holds nothing that builds.
+   The key reaches minisign as a 0600 file the script deletes, its password on stdin. The next step,
    `scripts/verify-desktop-release.py --signed`, checks both signatures against the key the apps pin
    (`device-app/src-tauri/tauri.conf.json`), so a wrong key stops the release here. The job passes on the two `.sig`
    files (Tauri's form: the `.minisig` text base64-encoded on one line) as `desktop-linux-signatures`.
 3. **`upload-linux`** holds the bucket write and no key. Its download merges build-linux's artifact, which build code
-   made, with the signatures, so it first runs `scripts/verify-desktop-release.py --signed` on both AppImages against
-   the pinned key. Then `scripts/upload-desktop-linux.sh <X.Y.Z> <folder>` checks the sums and that each `.sig` is one
-   line of base64, uploads both AppImages create-only and writes their parts, each with its `signature`, for `publish`
-   to merge.
+   made, with the signatures, so it first compares both AppImages with the sums `sign-linux` handed on, and runs
+   `scripts/verify-desktop-release.py --signed` on them against the pinned key. Then
+   `scripts/upload-desktop-linux.sh <X.Y.Z> <folder>` checks the sums and that each `.sig` is one line of base64,
+   uploads both AppImages create-only and writes their parts, each with its `signature`, for `publish` to merge.
 
 The trusted comment is `timestamp:<unix>`, `file:Tim-linux-<arch>.AppImage` and `desktop-version:<X.Y.Z>`,
 tab-separated; the app matches the file and version fields whole, so a signature for another file or version does not
@@ -725,8 +722,9 @@ its own runner and `upload-windows` publishes from ubuntu. Three files go to `ha
 - `Tim-install.exe` (`tim-windows-installer`), the `harness-install.exe` program, what the website's **Download for
   Windows** serves. It carries no app: it reads the manifest when it runs, picks this PC's zip as `install.ps1 -App`
   does, checks it and runs its `Tim.exe --install` (`installer/`, docs/superpowers/specs/2026-10-19-windows-installer-design.md).
+  Most releases publish the last one again: see "One `Tim-install.exe` over releases" below.
 
-`sign-windows` Authenticode-signs every `.exe` and `.dll` in both zips and `Tim-install.exe` through Azure Artifact
+`sign-windows` Authenticode-signs every `.exe` and `.dll` in both zips, and a new `Tim-install.exe`, through Azure Artifact
 Signing, then writes and signs `app/<version>/harness-desktop.cat`, a catalog of every file in the version folder
 that the updater checks ("How a running app self-updates", step 4), as **AUTONOMOUS INC.**, once the repository variable `WINDOWS_SIGNING` is `required`
 ([docs/windows-code-signing.md](../docs/windows-code-signing.md)). Until then it is skipped and the files ship
@@ -736,6 +734,57 @@ not reused. A failed Windows build stops the release, as a failed macOS or Linux
 
 If Microsoft Defender flags `harness-install.exe` or the app, submit the file as a software developer at
 https://www.microsoft.com/wdsi/filesubmission with the release version. Do not change the build to dodge a detection.
+
+### One `Tim-install.exe` over releases
+
+Windows gives each file a reputation of its own, so a new installer starts as one Windows has never seen. A release
+therefore publishes the last signed `Tim-install.exe` again, byte for byte, under its own version
+(`scripts/desktop-windows-installer.py`, the `windows-installer` job). It makes a new one only when:
+
+- something in the program changed since the release that built the last one: `installer/` without `installer/tests/`,
+  or its icon, `desktop/windows/runner/resources/app_icon.ico`;
+- the publisher we sign as changed (`WINDOWS_SIGNING_PUBLISHER`);
+- there is no last one: none in the live manifest, or no tag of the release that built it;
+- Windows signing is off.
+
+A new compiler or runner image alone makes no new file. Neither does a change to the workflow step that builds it: a
+test holds that step, and asks for a new file when it changes.
+
+**By hand:** raise `version` in `installer/Cargo.toml` and in its line of `installer/Cargo.lock`, in a pull request. The
+next release then makes a new file.
+
+**When the last file is wrong, the release stops** before anything is built or uploaded: its size, its sha256, its
+signature or its timestamp does not hold, its properties name another release than `built`, or it cannot be read. If the
+network failed, `gh run rerun <run> --failed` goes on with the same version; a candidate (`prepare_only`) is started as
+a new run instead. Otherwise ask for a new file by hand, which gets past the stop, and release it as the next version.
+
+**The version inside the file** (its properties, its log, its user agent) is the release that built the program, not
+the app's. The manifest, the download address and the release page carry the app's version. The manifest's
+`tim-windows-installer` also says who built the file, as `built`:
+
+```json
+"tim-windows-installer": {
+  "version": "1.5.2",
+  "url": "https://cdn.autonomous.ai/harness/desktop/1.5.2/Tim-install.exe",
+  "sha256": "<64 hex>",
+  "size": 549152,
+  "built": "1.5.1"
+}
+```
+
+**An older installer never comes back.** All of ours are signed, so the signature does not say which is the last. The
+publish step takes a file an earlier release built only when its `built`, sha256 and size are those of the live
+manifest it is about to replace. If another release put out a new one meanwhile, publishing refuses and the release goes
+out as the next version. A prepared candidate that kept a file is reused only while that file is the live one;
+if not, the release builds afresh.
+
+**Dry run:** see what the next release would do. It runs that one job and builds, signs and publishes nothing:
+
+```bash
+gh workflow run release-desktop.yml --ref <branch> -f version=<version> -f test_installer=true
+```
+
+The run's summary says `keep` or `new`, why, and the kept file's sha256.
 
 ### Staging
 

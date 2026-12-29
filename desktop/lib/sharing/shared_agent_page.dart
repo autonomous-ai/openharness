@@ -65,6 +65,9 @@ class _SharedAgentPageState extends State<SharedAgentPage>
   /// The owner was offline while the page could not be seen: read once when it can.
   bool _offlineOwed = false;
   late bool _signedIn = widget.app.status == AppStatus.authenticated;
+
+  /// The kept sign-in turned out to have ended as the page opened: what was read with it is read again without.
+  bool _ended = false;
   late final _usage = widget.usage ?? hubUsage;
   bool _viewCounted = false;
   final _opens = <SharedOpen>{};
@@ -72,6 +75,7 @@ class _SharedAgentPageState extends State<SharedAgentPage>
   @override
   void initState() {
     super.initState();
+    _ended = widget.app.sessionExpired;
     _usage.accessToken = _accessToken;
     _countView();
     unawaited(_load());
@@ -154,8 +158,12 @@ class _SharedAgentPageState extends State<SharedAgentPage>
     super.didUpdateWidget(oldWidget);
     _countView();
     final signedIn = widget.app.status == AppStatus.authenticated;
-    if (signedIn != _signedIn || oldWidget.location.id != widget.location.id) {
+    final ended = widget.app.sessionExpired;
+    if (signedIn != _signedIn ||
+        ended && !_ended ||
+        oldWidget.location.id != widget.location.id) {
       _signedIn = signedIn;
+      _ended = ended;
       unawaited(_load());
     }
   }

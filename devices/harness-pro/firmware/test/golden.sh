@@ -41,23 +41,15 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  need:menu need:menu:picked need:menu:sending need:menu:upgrade need:menu:closed need:menu:line need:menu:longest
  inbox:needs agent:fw:need agent:be:needs tabs:needs tabs:notices:needs
  recap:desk:short:need recap:desk:long:need recap:desk:long:mid:need
- agent:fw:xmas agent:ota:xmas agent:be:xmas agent:cli:xmas agent:site:xmas agent:fw:ask:xmas agent:be:offline:xmas recap:desk:xmas recap:docs:xmas
- talk:fw:xmas talk:fw:send:xmas talk:be:xmas talk:be:send:xmas tabs:working:xmas tabs:working:codex:xmas inbox:xmas
- agent:web:xmas talk:web:xmas agent:fw:builder agent:fw:builder:xmas
+ agent:fw:builder
  agent:site agent:site:asks agent:site:asks:press agent:fw:asks agent:fw:asks:press recap:desk:asks recap:desk:asks:press
- agent:site:asks:need agent:site:asks:xmas)
+ agent:site:asks:need)
 for s in "${screens[@]}"; do
     for now in 0 600 1234 2500 5000; do
         hash=$("$out/pod_render" "$s" - "$now" | shasum -a 256 | cut -d' ' -f1)
         echo "$hash  $s@$now"
     done
-done > "$out/now.unsorted"
-# The holiday look (#5141): every step of every Claude and Codex scene, once each (the step is in the name).
-while read -r s; do
-    hash=$("$out/pod_render" "$s" - | shasum -a 256 | cut -d' ' -f1)
-    echo "$hash  $s"
-done < <("$out/pod_render" --pet-screens) >> "$out/now.unsorted"
-LC_ALL=C sort "$out/now.unsorted" > "$out/now.txt"
+done | LC_ALL=C sort > "$out/now.txt"
 
 if [[ -z "$check" ]]; then
     cp "$out/now.txt" "$base"

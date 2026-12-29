@@ -10,7 +10,7 @@ import { WebSocket } from 'ws'
 
 const m = vi.hoisted(() => {
   process.env.DEEPGRAM_API_KEY = 'dg-key'
-  return { factory: null as null | (() => unknown), auth: vi.fn(), manager: vi.fn(),
+  return { factory: null as null | (() => unknown), auth: vi.fn(), manager: vi.fn(), renewing: vi.fn(),
     /** What a subscription waits for, and the ones held now. */
     gate: Promise.resolve(), asked: 0, held: new Set<object>() }
 })
@@ -22,6 +22,7 @@ vi.mock('./lib/turnCredentials.js', async (original) => ({
   ...await original<typeof import('./lib/turnCredentials.js')>(),
   startTurnCredentialRefresh: () => { throw new Error('only the http server is wanted') },
 }))
+vi.mock('./lib/renewingClient.js', () => ({ startRenewing: m.renewing }))
 vi.mock('./lib/ssoAuth.js', async (original) => ({
   ...await original<typeof import('./lib/ssoAuth.js')>(), authenticateAccessToken: m.auth,
 }))
@@ -93,6 +94,7 @@ beforeAll(async () => {
   await import('./server.js')
   await vi.waitFor(() => expect(exit).toHaveBeenCalledTimes(1)) // start() stopped
   exit.mockRestore()
+  expect(m.renewing, 'this process replaces a database client that hangs').toHaveBeenCalledOnce()
   server = m.factory!() as http.Server
   server.on('connection', (socket) => {
     const from = socket.remotePort!
@@ -122,6 +124,10 @@ beforeEach(() => {
 afterEach(() => {
   for (const answer of answerSignIns) answer()
   for (const socket of open.values()) socket.destroy()
+})
+
+it('keeps an idle connection for 72 s, for a gateway that uses it again', () => {
+  expect(server.keepAliveTimeout).toBe(72_000)
 })
 
 const signInsAsked = () => m.auth.mock.calls.length + m.manager.mock.calls.length

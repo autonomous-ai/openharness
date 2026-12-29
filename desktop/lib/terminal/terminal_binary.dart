@@ -51,7 +51,17 @@ enum TerminalBinaryKind {
 
   /// An agent browser's VNC bytes, both ways — the CLI's `TerminalBinaryKind.browser`. Raw, never
   /// compressed: VNC already is, and the far side reads the bytes as they are.
-  browser(8);
+  browser(8),
+
+  /// What the app pastes into an agent's box itself (a dropped file's path, the space after a file it attached), not a
+  /// person: [paste]'s bytes, ways and ceiling, under a kind of its own so the computer can tell the app's puts from a
+  /// person's draft (#6217). Sent only to a computer that says it reads them (`MachineState.marksPutsAvailable`). Upload
+  /// only.
+  appPaste(9),
+
+  /// What the app types into an agent's box itself (a dropped picture's Ctrl+V): [input]'s bytes, ways and seq, kept
+  /// apart for the same reason as [appPaste], and sent on the same terms. Upload only.
+  appInput(10);
 
   final int code;
   const TerminalBinaryKind(this.code);
@@ -71,6 +81,7 @@ enum TerminalBinaryKind {
 int maxTerminalPayloadBytesFor(TerminalBinaryKind kind) {
   switch (kind) {
     case TerminalBinaryKind.paste:
+    case TerminalBinaryKind.appPaste:
       return terminalLocalPasteMaxPayloadBytes;
     case TerminalBinaryKind.imagePaste:
       return terminalLocalImagePasteMaxPayloadBytes;
@@ -107,7 +118,21 @@ final _localMagic = Uint8List.fromList(const [0x48, 0x54, 0x52, 0x4c]);
 const _flagZlib = 1;
 const _flagSwarm = 2;
 bool _canCarrySwarm(TerminalBinaryKind kind) =>
-    kind == TerminalBinaryKind.input || kind == TerminalBinaryKind.paste;
+    kind == TerminalBinaryKind.input ||
+    kind == TerminalBinaryKind.paste ||
+    kind == TerminalBinaryKind.appInput ||
+    kind == TerminalBinaryKind.appPaste;
+
+/// The kinds that are never compressed: a client's, which nothing on the computer inflates, and VNC's, which already is.
+bool _uncompressed(TerminalBinaryKind kind) =>
+    kind == TerminalBinaryKind.input ||
+    kind == TerminalBinaryKind.sync ||
+    kind == TerminalBinaryKind.paste ||
+    kind == TerminalBinaryKind.imagePaste ||
+    kind == TerminalBinaryKind.pasteFile ||
+    kind == TerminalBinaryKind.browser ||
+    kind == TerminalBinaryKind.appPaste ||
+    kind == TerminalBinaryKind.appInput;
 int terminalFrameFlags(TerminalBinaryFrame frame) =>
     (frame.compressed ? _flagZlib : 0) | (frame.tabId == null ? 0 : _flagSwarm);
 
@@ -130,15 +155,7 @@ String _uuidString(Uint8List bytes) {
 Uint8List? encodeTerminalPlain(TerminalBinaryFrame frame) {
   final id = _uuidBytes(frame.streamId);
   if (id == null || frame.seq < 0 || frame.seq > maxSafeInteger) return null;
-  if ((frame.kind == TerminalBinaryKind.input ||
-          frame.kind == TerminalBinaryKind.sync ||
-          frame.kind == TerminalBinaryKind.paste ||
-          frame.kind == TerminalBinaryKind.imagePaste ||
-          frame.kind == TerminalBinaryKind.pasteFile ||
-          frame.kind == TerminalBinaryKind.browser) &&
-      frame.compressed) {
-    return null;
-  }
+  if (_uncompressed(frame.kind) && frame.compressed) return null;
   if (frame.kind == TerminalBinaryKind.sync && frame.bytes.isNotEmpty) {
     return null;
   }
@@ -185,13 +202,7 @@ TerminalBinaryFrame? decodeTerminalPlain(
 ) {
   if ((flags & ~(_flagZlib | _flagSwarm)) != 0 ||
       ((flags & _flagSwarm) != 0 && !_canCarrySwarm(kind)) ||
-      ((kind == TerminalBinaryKind.input ||
-              kind == TerminalBinaryKind.sync ||
-              kind == TerminalBinaryKind.paste ||
-              kind == TerminalBinaryKind.imagePaste ||
-              kind == TerminalBinaryKind.pasteFile ||
-              kind == TerminalBinaryKind.browser) &&
-          (flags & _flagZlib) != 0)) {
+      (_uncompressed(kind) && (flags & _flagZlib) != 0)) {
     return null;
   }
   var metaBytes = kind == TerminalBinaryKind.keyframe ? 28 : 24;

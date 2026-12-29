@@ -29,7 +29,7 @@ export interface SharedTrustDesired { pins?: SharedPeer[]; keys?: SharedPeer[] }
 export const SHARED_TRUST_MAX = 1000
 
 export interface SharedTrustDeps {
-  peers: Pick<MachinePeerStore, 'get' | 'pin' | 'unlink' | 'list'>
+  peers: Pick<MachinePeerStore, 'get' | 'pin' | 'unlink' | 'list' | 'keys'>
   paired: () => PairedClient[]
   trust: (peer: LinkedPeer) => void
   untrust: (pub: string) => void
@@ -59,43 +59,51 @@ export function sharedPeers(raw: unknown): SharedPeer[] {
   return out
 }
 
-/** Make the stores hold exactly `desired` among what sharing put there; how many of each it holds now. */
+/** Make the stores hold exactly `desired` among what sharing put there; how many of each it holds now. One that fails holds
+ *  up none of the others, and is thrown once they are done. */
 export function applySharedTrust(deps: SharedTrustDeps, desired: SharedTrustDesired): { pins: number; keys: number } {
   const self = deps.selfPub()
-  return {
-    pins: desired.pins ? applyPins(deps, desired.pins.filter((p) => p.pub !== self)) : deps.peers.list().filter((p) => p.shared).length,
-    keys: desired.keys ? applyKeys(deps, desired.keys.filter((k) => k.pub !== self)) : deps.paired().filter((p) => p.shared).length,
-  }
+  const failed: unknown[] = []
+  const each: Each = (work) => { try { return work() } catch (err) { failed.push(err); return undefined } }
+  // The keys first: they are who may come in here.
+  const keys = each(() => desired.keys ? applyKeys(deps, desired.keys.filter((k) => k.pub !== self), each) : deps.paired().filter((p) => p.shared).length)
+  const pins = each(() => desired.pins ? applyPins(deps, desired.pins.filter((p) => p.pub !== self), each) : deps.peers.list().filter((p) => p.shared).length)
+  if (pins === undefined || keys === undefined || failed.length) throw failed[0]
+  return { pins, keys }
 }
 
-function applyPins(deps: SharedTrustDeps, desired: SharedPeer[]): number {
+/** Does `work`, or keeps why it failed for the end. */
+type Each = <T>(work: () => T) => T | undefined
+
+function applyPins(deps: SharedTrustDeps, desired: SharedPeer[], each: Each): number {
   const pins = new Map(desired.map((p) => [p.machineId, p]))
   for (const held of deps.peers.list()) {
     if (!held.shared || pins.get(held.machineId)?.pub === held.pub) continue
-    deps.peers.unlink(held.machineId)
-    deps.dropSessions(held.machineId)
+    each(() => deps.peers.unlink(held.machineId))
+    each(() => deps.dropSessions(held.machineId))
   }
+  const former = pins.size ? deps.peers.keys().former : new Map<string, never>()
   let pinned = 0
-  for (const want of pins.values()) {
+  for (const want of pins.values()) each(() => {
     const held = deps.peers.get(want.machineId)
-    if (held && !held.shared) continue // the account's own machine: its pin is the trust group's
+    if (held ? !held.shared : former.has(want.machineId)) return // the account's own machine: its key is the trust group's
     if (!held || held.pub !== want.pub) deps.peers.pin(want.machineId, want.pub, want.label, Date.now(), true)
     pinned++
-  }
+  })
   return pinned
 }
 
-function applyKeys(deps: SharedTrustDeps, desired: SharedPeer[]): number {
+function applyKeys(deps: SharedTrustDeps, desired: SharedPeer[], each: Each): number {
   const keys = new Map(desired.map((k) => [k.pub, k]))
   const paired = deps.paired()
-  for (const held of paired) if (held.shared && !keys.has(held.identityPub)) deps.untrust(held.identityPub)
+  for (const held of paired) if (held.shared && !keys.has(held.identityPub)) each(() => deps.untrust(held.identityPub))
   let trusted = 0
-  for (const want of keys.values()) {
+  for (const want of keys.values()) each(() => {
     const held = paired.find((p) => p.identityPub === want.pub)
-    if (held && !held.shared) continue // trusted as the account's own already
+    if (held && !held.shared) return // trusted as the account's own already
     deps.trust({ pub: want.pub, machineId: want.machineId, kind: 'machine', label: want.label, shared: true, ...(want.email ? { sharedWith: want.email } : {}) })
     trusted++
-  }
+  })
   return trusted
 }
 

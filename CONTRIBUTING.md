@@ -202,7 +202,7 @@ while developing. Shared state, authentication, protocols, dependencies, and cha
 with an unclear impact also need the full CLI suite. A passing CI run on the tested
 source satisfies that full-suite check; do not run it again locally before release.
 Manual CI offers `cli`, `tui`, `backend`, `desktop`, and `full` scopes; `full` remains the default.
-CLI scope runs the typecheck and the default Vitest suite in four Linux shards.
+CLI scope runs the typecheck and the default Vitest suite in five Linux shards.
 Desktop scope runs the VM suite in four Linux shards. PR CI runs only the suites of
 the components a PR changes. Coverage gates, serial/PTY specs, macOS Desktop tests and
 end to end are not part of PR CI: run the ones your change touches yourself (see

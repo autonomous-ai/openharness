@@ -2,6 +2,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/runtime_model_name.dart';
 
 void main() {
+  test('a shown model\'s family alone, only where it is one of a version', () {
+    expect(modelFamily('Opus 5.6'), 'Opus');
+    expect(modelFamily('Sonnet 5.6'), 'Sonnet');
+    expect(modelFamily('GPT-6.2 Sol'), 'GPT-6.2');
+    expect(modelFamily('GPT-6.1 Terra'), 'GPT-6.1');
+    // Already the family, or a name of its own: nothing shorter.
+    expect(modelFamily('Opus'), isNull);
+    expect(modelFamily('GPT-6.2'), isNull);
+    expect(modelFamily('Qwen-35B'), isNull);
+    expect(modelFamily('Llama 3.1 8B'), isNull);
+    expect(modelFamily('Anthropic'), isNull);
+    // A local model's own name, though it starts like one.
+    expect(modelFamily('Opus Magnum 7B'), isNull);
+    expect(modelFamily('Haiku Writer'), isNull);
+    expect(modelFamily('GPT-4 mini'), isNull);
+    expect(modelFamily('GPT-5 Codex'), 'GPT-5');
+    expect(modelFamily('Fable 1'), 'Fable');
+  });
+
   test('observed model names preserve identity and never infer a version', () {
     for (final (engine, model, label) in [
       ('codex', 'gpt-6-astra', 'GPT-6 Astra'),

@@ -109,7 +109,7 @@ The adapter id is the name today's log lines use (`[device] open · claude · fa
 (PM, 2026-11-15).
 
 `ObservedSource` keeps every pane an adapter recognises for an entry, in a fixed order (`adapters` in
-`services/devices.ts`): herdr, Zellij, tmux, Herdr (`herdr-app`), cmux, kitty, WezTerm, Orca, the Claude app, the
+`services/devices.ts`): herdr, Zellij, tmux, Herdr (`herdr-app`), cmux, CTerm, kitty, WezTerm, Orca, the Claude app, the
 Codex app, VS Code, Cursor, Cursor's folder window, then a tab by tty. The nearest host first: a multiplexer keeps the
 environment it started in, and Herdr and cmux tell their programs they run in Ghostty, whose tabs hold none of them.
 Zellij is a multiplexer as tmux is, and kitty a terminal as WezTerm is.
@@ -152,6 +152,7 @@ pane it left (PM, 2026-11-15).
 | `herdr` | `hosts/herdr.ts` (new, from `open.ts`) | `HERDR_PANE_ID` | none | `herdr agent focus` | none |
 | `herdr-app` | `hosts/herdrApp.ts` | `HC_TERMINAL_ID` | Herdr Core's `terminal.send` | `open -b dev.herdr.app`, then `herdr-app do agent.focus`, macOS only | `herdr-app do agent.focus`, while Herdr is in front |
 | `cmux` | `hosts/cmuxApp.ts` | `CMUX_SURFACE_ID` and `CMUX_WORKSPACE_ID` in a cmux terminal | `cmux paste --submit`, only with Automation mode, an idle empty prompt and the same agent | the `cmux://workspace/<w>/surface/<s>` link to cmux alone (`open -b com.cmuxterm.app <url>`) through `hosts/appLink.ts`, macOS only | the link, while cmux is in front |
+| `cterm` | `hosts/ctermApp.ts` | `CTERM_SESSION`, a whole UUID, in a CTerm terminal; macOS only | none | the `cterm://session/<id>` link to CTerm alone (`open -b net.doubletapsoftware.cterm <url>`) through `hosts/appLink.ts`; when the link fails, or with no session (before CTerm 1.4.6), CTerm comes forward | the link, while CTerm is in front |
 
 herdr's adapter now types, over herdr's socket, and its focus is still `herdr agent focus` ([herdr](2026-11-16-device-herdr.md#the-herdr-adapter-hostsherdrts)).
 

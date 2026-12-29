@@ -1408,6 +1408,32 @@ void main() {
       await phone.close();
     });
 
+    // Codex gave back to its box what it had queued (a No to its approval), and the computer typed the next message
+    // right behind those words, which went in with it as one turn (#6217): the first was told sent as it was queued, and
+    // nothing more is said of it.
+    testWidgets('a waiting message told sent after its words went with the '
+        'next: no Waiting, nothing put back in the box', (tester) async {
+      final phone = await openWithOneQueued(
+        tester,
+        _Computer(engine: 'codex')..pane = 'draft',
+      );
+      await phone.turnEnds();
+      await phone.send('paint the fence');
+      await phone.turnStarts('${_text}paint the fence');
+      await phone.outcome('sent');
+      expect(_waiting, findsNothing);
+      expect(phone.boxText, isEmpty);
+
+      phone.computer.pane = 'idle';
+      await phone.turnEnds();
+      await tester.pump(const Duration(minutes: 2));
+      expect(_waiting, findsNothing);
+      expect(phone.boxText, isEmpty);
+      expect(find.text(_mayNotBeSent), findsNothing);
+      expect(phone.messages, hasLength(2), reason: 'nothing sent again');
+      await phone.close();
+    });
+
     testWidgets('a heartbeat is no rest', (tester) async {
       final phone = await openWithOneQueued(tester);
       await phone.turnEnds();

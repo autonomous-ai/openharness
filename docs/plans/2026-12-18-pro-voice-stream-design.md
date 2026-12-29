@@ -233,12 +233,12 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 
 **Messages and keep-alive:**
 - `{"type":"KeepAlive"}` every 5 s while no audio has arrived. Deepgram closes after about 10 s without audio. The Pro streams silence too, so this matters only before the first chunk.
-- On the daemon's finalize: `{"type":"Finalize"}`. The backend waits for the `Results` with `from_finalize: true`, then sends `done` and `{"type":"CloseStream"}`.
+- On the daemon's finalize: `{"type":"Finalize"}`. The backend waits for the `Results` with `from_finalize: true`, then sends `done` and `{"type":"CloseStream"}`. An answer that ends over 100 ms before the audio sent is not the last (#6305): the backend sends `CloseStream`, and `done` once an answer reaches the end.
 
 **Timeouts:**
 - Deepgram open: 3 s, else `UPSTREAM_FAILED`.
-- Finalize answer: **2 s**, else `done` with what it has, marked `"partial":true`. That is shorter than the daemon's 2.5 s, so the daemon always hears a `done` before it gives up.
-- A partial `done` is never charged. The daemon treats a missing or partial final as a stream failure (§5.4).
+- Finalize answer, to the end of the audio: **2 s**, else `done` with what it has, marked `"partial":true`. That is shorter than the daemon's 2.5 s, so the daemon always hears a `done` before it gives up.
+- A partial `done` pays only up to its last confirmed word (§5.5). The daemon treats a missing or partial final as a stream failure (§5.4).
 
 ### 5.3 The daemon's `VoiceStream` (new, `cli/src/cable/voiceStream.ts`)
 
@@ -286,7 +286,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
   1. sends `close` and ignores any later frame from that socket;
   2. sends the Pro `voice.partial` with `state:"batch"`;
   3. feeds the audio from that offset into a fresh `VoiceSegments`, exactly today's path: segments, gain, retries, the fallback;
-  4. joins the confirmed text, then the batch text.
+  4. joins the confirmed text, then the batch text. A rest that holds speech and comes back empty is asked for once more (`again()`), for 15 s at most and never past 55 s from the stop; then the confirmed text goes alone (#6306).
 - With no confirmed segment, the whole clip goes.
 
 **Why from the offset and not the whole clip:**
@@ -347,7 +347,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - The backend charges the whole audio on a whole `done`, and otherwise only up to the last confirmed word (§5.5).
 - The backend's finalize deadline (2 s) is shorter than the daemon's (2.5 s), so a whole `done` always lands before the daemon gives up.
 - A daemon that gives up closes first and ignores what follows.
-- A batch takeover posts only the audio after the last confirmed word, and the batch route charges that, as today. So each second is charged once. A whole recording sent again after a `done` with no words (`again()`, or a quiet voice, #5804) is charged twice: by the stream and by the batch route.
+- A batch takeover posts only the audio after the last confirmed word, and the batch route charges that, as today. So each second is charged once, but for a rest asked again after an empty answer (#6306), charged a second time when the fallback answers. A whole recording sent again after a `done` with no words (`again()`, or a quiet voice, #5804) is charged twice: by the stream and by the batch route.
 
 ### 5.5 Metering (backend)
 
@@ -431,7 +431,7 @@ cable: voice stream open=<ms> first=<ms> lag=<p50 ms> partials=<n> final=<ms> en
 **Backend, one line per stream:**
 
 ```
-voice-stream {user, model, lang, audioMs, openMs, firstPartialMs, partials, finalizeMs, chars, outcome, code?}
+voice-stream {user, model, lang, audioMs, openMs, firstPartialMs, partials, finalizeMs, chars, outcome, unpaidMs, flushed?, code?}
 ```
 
 `user` is the same internal id `voice-stt` logs today. No text.

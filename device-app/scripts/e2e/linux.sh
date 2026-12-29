@@ -298,7 +298,8 @@ brought() {
   waits told_since "$since" "$name"
 }
 
-MENU="menu: Plug in your device | Sign in… | Export logs | About | Quit"
+MENU="menu: Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
+MENU_OFF="${MENU/ ✓/}"
 
 # Starts the app in a session of its own, so its whole process group ends together. The arguments are the session's
 # variables.
@@ -365,8 +366,13 @@ relaunched() {
 }
 
 if [[ -n "$update" ]]; then
-  # cliSeen, askedSignIn and loginItem: nothing is installed and no window opens.
+  # cliSeen, askedSignIn and loginItem: nothing is installed and no window opens. The login item is turned off, as the
+  # menu's row leaves it.
   save_state true true
+  mkdir -p "$(dirname "$entry")"
+  printf '%s\n' '[Desktop Entry]' 'Hidden=true' 'Type=Application' 'Name=Harness Device' "$own_exec" \
+    'X-GNOME-Autostart-enabled=true' >"$entry"
+  cp "$entry" "$work/entry.before"
   "$python" -m http.server "$PORT" --bind 127.0.0.1 --directory "$update" >"$work/server.log" 2>&1 &
   started
   waits curl -fs --max-time 5 -o /dev/null "http://127.0.0.1:$PORT/0.0.1/" \
@@ -396,6 +402,9 @@ if [[ -n "$update" ]]; then
     || fail "the relaunched app checks again, a minute later"
   [[ "$(times_logged "update: found 0.0.2")" -eq 1 ]] || fail "0.0.2 finds no update: one update: found in the log"
   ok "0.0.2 checks the manifest and finds no update"
+  cmp -s "$work/entry.before" "$entry" || fail "the update leaves a login item that is off as it was"
+  run_log | grep -q '^menu: .*Start at login ✓' && fail "after the update, Start at login stays off"
+  ok "a login item turned off stays off over the update"
   echo "0 FAILED"
   exit 0
 fi
@@ -408,10 +417,10 @@ base+=(HARNESS_DEVICE_CLI="$fake_cli" FAKE_HARNESS="$fake")
 start_watcher
 save_state true false
 launch XDG_SESSION_TYPE=x11
-waits logged "$MENU" || fail "the menu reads Plug in your device | Sign in… | Export logs | About | Quit"
+waits logged "$MENU" || fail "the menu reads Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
 waits tray_registered || fail "the tray registers with the tray host"
 ok "the tray registers with the tray host"
-ok "the menu reads Plug in your device | Sign in… | Export logs | About | Quit"
+ok "the menu reads Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
 
 waits logged "login item: registered" || fail "the first run registers the login item"
 printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Harness Device' "$own_exec" 'X-GNOME-Autostart-enabled=true' \
@@ -419,6 +428,28 @@ printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Harness Device' "$own_e
 cmp -s "$work/entry.expected" "$entry" || fail "the first run writes harnessd.desktop with the app's Exec="
 [[ "$(ls -A "$config/autostart")" == harnessd.desktop ]] || fail "the login item is the one harnessd.desktop"
 ok "the first run writes the one harnessd.desktop, with the app's Exec="
+
+# The menu's row, clicked: off, on again, off, which the second run below finds.
+sed 's/^\[Desktop Entry\]$/&\nHidden=true/' "$work/entry.expected" >"$work/entry.off"
+login_clicked() {
+  click "Start at login"
+  waits cmp -s "$work/entry.$1" "$entry" || fail "a click on Start at login makes the entry $2"
+  waits logged_times "$3" "login item: turned $4" || fail "a click on Start at login logs login item: turned $4"
+}
+logged_times() { [[ "$(times_logged "$2")" -eq "$1" ]]; }
+login_clicked off "Hidden=true, and the rest as it was" 1 off
+waits logged "$MENU_OFF" || fail "with the entry off, the menu's Start at login has no check"
+login_clicked expected "the first run's again" 1 on
+waits logged_times 2 "$MENU" || fail "with the entry on again, the menu's Start at login has its check"
+login_clicked off "Hidden=true, and the rest as it was" 2 off
+waits logged_times 2 "$MENU_OFF" || fail "with the entry off again, the menu's Start at login has no check"
+ok "a click on Start at login turns the entry off (Hidden=true), on and off, and the row follows"
+# As a desktop's own page changes it, seen on a tick; then off again there.
+cp "$work/entry.expected" "$entry"
+waits logged_times 3 "$MENU" || fail "an entry turned on elsewhere puts the row's check back"
+cp "$work/entry.off" "$entry"
+waits logged_times 3 "$MENU_OFF" || fail "an entry turned off elsewhere takes the row's check away"
+ok "an entry changed outside the app moves the row by itself"
 
 waits logged "app list: entry written" || fail "the first run lists the app: the log has app list: entry written"
 cmp -s "$work/app-list.expected" "$app_entry" \
@@ -514,7 +545,8 @@ stop_watcher
 cp "$entry" "$work/entry.before"
 stamp >"$work/app-list.before"
 launch XDG_SESSION_TYPE=wayland
-waits logged "$MENU" || fail "Wayland: the menu reads as on X11"
+waits logged "$MENU_OFF" || fail "Wayland: the menu reads as on X11, Start at login still off"
+logged "$MENU" && fail "a second run turns Start at login on again"
 waits logged "tray: no host" || fail "with no tray host, the log has tray: no host"
 [[ "$(times_logged "tray: no host")" -eq 1 ]] || fail "tray: no host is logged once"
 ok "with no tray host, the log has tray: no host, once"
@@ -526,7 +558,7 @@ run_log | grep -q '^front:' && fail "a Wayland session with neither sway nor Hyp
 ok "a Wayland session with neither sway nor Hyprland tells no app and logs no front: line"
 
 cmp -s "$work/entry.before" "$entry" || fail "a second run leaves the entry's bytes"
-ok "a second run leaves harnessd.desktop as it is"
+ok "a second run leaves harnessd.desktop as it is, off as the menu left it"
 waits logged "app list: entry kept" || fail "a second run leaves the app-list entry: the log has app list: entry kept"
 stop_app
 logged "app list: entry written" && fail "a second run leaves the app-list entry: the log has app list: entry written"
@@ -562,7 +594,7 @@ waits sway_has e2e-foot || fail "foot opens on sway"
 waits sway_has e2e-kitty || fail "foot copied as kitty opens on sway"
 
 launch XDG_SESSION_TYPE=wayland SWAYSOCK="$swaysock" WAYLAND_DISPLAY="$wayland" GDK_BACKEND=x11
-waits logged "$MENU" || fail "sway: the menu reads as on X11"
+waits logged "$MENU_OFF" || fail "sway: the menu reads as on X11, Start at login off"
 focus() { swaymsg -s "$swaysock" "[title=\"^e2e-$1\$\"] focus" >/dev/null || fail "swaymsg focuses $1"; }
 # The source first tells the window in focus, kitty, opened last: the moves count from it.
 focus kitty
@@ -634,7 +666,7 @@ rm "$app_entry"
 chmod 555 "$applications"
 start_watcher
 launch XDG_SESSION_TYPE=x11
-waits logged "menu: Plug in your device | Sign in… | Open Tim | Export logs | About | Quit" \
+waits logged "menu: Plug in your device | Sign in… | Start at login | Open Tim | Export logs | About | Quit" \
   || fail "with the desktop app installed, the menu has Open Tim"
 [[ ! -e "$entry" ]] || fail "a deleted entry stays deleted"
 ok "a deleted harnessd.desktop stays deleted"
@@ -686,7 +718,7 @@ script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","
 save_state true true
 launch XDG_SESSION_TYPE=x11
 waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Voice language: English \
-| Open Tim | Export logs | About | Quit" || fail "a status with screen has the rest of the menu"
+| Start at login | Open Tim | Export logs | About | Quit" || fail "a status with screen has the rest of the menu"
 run_log | grep -q '^menu: .*| Screen' && fail "a status with screen has no Screen in the menu"
 ok "a status with screen has no Screen in the menu"
 stop_app
@@ -750,8 +782,8 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
   ok "install.sh --desktop exits 0"
   WAIT=$((START_WAIT + WAIT)) waits logged "$MENU" \
     || fail \
-      "with the CLI it installed, the menu reads Plug in your device | Sign in… | Export logs | About | Quit"
-  ok "with the CLI it installed, the menu reads Plug in your device | Sign in… | Export logs | About | Quit"
+      "with the CLI it installed, the menu reads Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
+  ok "with the CLI it installed, the menu reads Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
   stop_app
 else
   note "not a GitHub-hosted runner: the app's own install lines are not run here"

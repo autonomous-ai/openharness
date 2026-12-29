@@ -55,7 +55,6 @@ idf_component_register(
         "pod/pets.c"
         "pod/pets_ask.c"
         "pod/pets_codex.c"
-        "pod/pets_xmas.c"
         "pod/pod_apps.c"
         "pod/pod_card.c"
         "pod/pod_clock.c"

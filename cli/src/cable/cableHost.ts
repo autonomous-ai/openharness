@@ -15,9 +15,9 @@
 // port across the service link. It keeps a router of its own for this computer alone, and uses it
 // whenever the fleet cannot answer — off, or its call failed — as the dial did before the fleet was a
 // service. Its tests give it a bare fleet to route over by itself.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { coreAnswer, coreReviewed, dialCommandCard } from './dialCommand.js'
 import { join } from 'node:path'
-import { accountHome } from '../lib/accountHome.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 
 import type { RegisteredSession } from '../lib/registry.js'
@@ -33,19 +33,6 @@ import type { ForkResult } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
-import { askCodex, ChiefCodex } from './chiefCodex.js'
-import { checkDelivery } from './chiefDelivery.js'
-import { ChiefPeers, type ProgressCard } from './chiefFeed.js'
-import type { ChiefSignal } from './chiefSignal.js'
-import { chiefCard, ChiefSupervisor } from './chiefSupervisor.js'
-import { openProject } from './chiefThreads.js'
-import { readPages } from './chiefPages.js'
-import { chiefPassage } from './chiefPassage.js'
-import { askChiefQuestion, chiefProvision } from './chief.js'
-import { factFields } from './chiefFacts.js'
-import { groups, projectEvidence } from './chiefProjects.js'
-import { ChiefLearning, rewardWorker } from './chiefLearning.js'
-import { ChiefPolicy, chiefFile } from './chiefPolicy.js'
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'
@@ -67,8 +54,6 @@ import { isTier, type Tier } from '../lib/notifyTier.js'
 import { notNewsOf, silentCard, type NotNews } from '../lib/agentNotifications.js'
 import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER, type DialOpenEnd } from '../lib/dialUsageContract.js'
 import { HarnessSource } from './hosts/harness.js'
-import { readTeam } from './chiefLive.js'
-import type { PromptSource } from './chiefKeys.js'
 import { AppFilter, type AppCounts } from './hosts/appFilter.js'
 import { agentPlace, appDisplayName } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
@@ -191,8 +176,7 @@ export interface CableHostWiring {
    *  `needs` is given none, as it shows each in a row of its own. */
   noticeRows?: () => UnreadNotification[]
   /** The Needs you rows of the dials that say `needs`, oldest first. */
-  chiefChanged?: () => void
-  needRows?: (scope?: 'walk') => NeedRow[]
+  needRows?: () => NeedRow[]
   /** Which Harness pane request rang on which dial (dial-rang.json, CableHost.rang). */
   rang?: DialRang
   /** ✕ on a Needs you row (CableHost.needsIgnore). */
@@ -214,6 +198,9 @@ export interface CableHostWiring {
   /** How a voice turn ended, once a turn: the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md). A
    *  reviewed draft's send is told too, apart from its recording's `other`. */
   voiceEnded?: (end: VoiceEnd) => void
+  /** A dial's voice message, or words held for a busy agent (`who`: that session, or this host), may be open for that
+   *  long, 0 once none is: an update waits for it (lib/voiceOpen.ts). */
+  voiceOpen?: (who: object, forMs: number) => void
   /** The person's words from the dial reached that agent: its notice cards close (cable/notices.ts `spoken`). */
   spoke?: (agentId: string) => void
   /** Words go to that session, by its id in the observed source, from another source (ObservedSource.wordsOut). Absent, they
@@ -229,8 +216,9 @@ export interface CableHostWiring {
    *  is a Pro's swipe, however its open ends. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
   /** The dial answered a Harness agent's question, told once it is handed on, for the same counts: with the fleet
-   *  on, the answer goes through the fleet's router and never through `answer` or `answerReviewed` here. */
-  answered?: (agentId: string, requestId: string) => void
+   *  on, the answer goes through the fleet's router and never through `answer` or `answerReviewed` here. [rows]: those
+   *  picked, in the words asked. */
+  answered?: (agentId: string, requestId: string, rows: string[]) => void
   notificationRead?: (machineId: string, agentId: string, readToken: string) => void
   /** A fork the dial asked for is open: the window puts it beside its source and focuses it. */
   forked?: (machineId: string, agentId: string, sourceAgentId: string) => void
@@ -364,173 +352,6 @@ const REFUSALS = new Set(['NEEDS_LINK', 'UNKNOWN_MACHINE', 'NOT_YOURS', 'BILLING
 const MARKING_SOURCES: ReadonlySet<string> = new Set(['observed', 'claude-app', 'codex-app'])
 
 export class DaemonCableHost implements CableHost {
-  private personal?: {
-    owner: string; policy: ChiefPolicy; training: boolean; thread: ChiefCodex
-    supervisor: ChiefSupervisor; peers: ChiefPeers
-  }
-  readonly chiefSubscriptions = () => this.personal?.peers.coverage()
-  chiefSession() { return this.personal?.thread }
-  chiefTrace() {
-    if (this.personal && this.wiring.signedIn?.() && this.personal.owner === this.wiring.machineId())
-      return this.personal.supervisor.trace
-  }
-  closeChief() {
-    this.readingChief?.abort()
-    this.personal?.peers.close()
-    this.personal?.supervisor.close()
-    this.personal?.thread.close()
-    this.personal?.policy.close()
-    this.personal = undefined
-  }
-
-  chiefMachines(ids: string[]) {
-    this.chiefPolicy()
-    const active = this.personal
-    if (!active) return
-    const remote = ids.filter(id => id !== active.owner)
-    active.supervisor.retain(new Set([active.owner, ...remote]))
-    active.peers.sync(remote)
-  }
-
-  chiefCard(event: ProgressCard) {
-    this.personal?.peers.card(event, () => this.describe(event.agentId)?.engine)
-  }
-
-  chiefEvents(events: ChiefSignal[]) {
-    const active = this.personal
-    active?.supervisor.receive(active.owner, events)
-  }
-
-  private watchChief(owner: string) {
-    const thread = new ChiefCodex()
-    const policy = new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner))
-    const log = (line: string) => this.wiring.log(line)
-    const current = () => this.personal?.thread === thread && this.wiring.machineId() === owner && !!this.wiring.signedIn?.()
-    let projects: ReturnType<typeof groups> = []
-    const membership = new Map<string,string[]>()
-    const supervisor: ChiefSupervisor = new ChiefSupervisor({
-      policy, current, log,
-      source: a => ({
-        machine:this.describe(a.id)?.machine ?? '',
-        feed:a.machineId === owner ? 'Local events' : peers.summaryOnly(a.machineId) ? 'Remote reports' : 'Live events',
-      }),
-      ask: async (system, data, signal) => {
-        const provision = chiefProvision()
-        if (!provision || !current()) throw Error('Chief unavailable')
-        return askCodex(provision.key, system, data, signal, undefined, thread)
-      },
-      roster: async () => {
-        const agents = await this.playerLibrary('chief')
-        projects = groups({tabs: () => this.listSwarms().swarms}, agents)
-        membership.clear()
-        for (const { key, members } of projects) for (const a of members) {
-          const keys = membership.get(a.id) ?? []
-          if (keys.length < 8) keys.push(key)
-          membership.set(a.id,keys)
-        }
-        return agents
-      },
-      bound: (a, session) => a.machineId === owner
-        ? this.wiring.sessions().some(s => s.active && s.agentId === a.id && s.sessionId === session && s.engine === a.engine)
-        : this.machineOf(a.id) === a.machineId,
-      request: async (a, session, signal) => {
-        const client = await openProject(a.machineId, signal)
-        try {
-          const pages = await readPages(client, a, signal, chiefPassage, { active:session })
-          return pages?.passages.findLast(p => p.role === 'request')?.text
-        } finally { client.close() }
-      },
-      verify: async (a, session, signal) => {
-        if (a.machineId === owner) return true
-        const client = await openProject(a.machineId, AbortSignal.any([signal,AbortSignal.timeout(4000)]))
-        try {
-          if (client.machineId !== a.machineId) return false
-          const reply = await client.request('sessions_list', {agentId:a.id}, 2500)
-          if (reply.error || !Array.isArray(reply.sessions) || reply.sessions.length !== 1) return false
-          const source = reply.sessions[0]
-          return source?.id === session && (source.engine === undefined || source.engine === a.engine) &&
-            (source.agentId === undefined || source.agentId === a.id) && source.active !== false
-        } finally { client.close() }
-      },
-      related: (agent, events) => {
-        const keys = membership.get(agent.id) ?? []
-        if (!events || projects.length < 2) return keys
-        const latest = events.findLast(e => e.kind === 'progress' || e.kind === 'request')
-        if (!latest || !/\b(?:waiting|blocked|depends?|needs?|requires?|handoff|shared)\b/i.test(latest.text)) return keys
-        const mentioned = factFields(latest.text, projects).projects
-        return [...new Set([...keys,...mentioned])].slice(0,8)
-      },
-      existing: () => this.wiring.needRows?.('walk') ?? [],
-      changed: () => this.wiring.chiefChanged?.(),
-      send: async (a, words) => this.sendTurn(a.id, words),
-    })
-    const peers = new ChiefPeers((machine, events) => supervisor.receive(machine, events), log)
-    return { owner, thread, policy, supervisor, peers, training:false }
-  }
-
-  private readingChief?: AbortController
-  readonly chiefPolicy = () => this.openChief(chiefProvision())
-  private openChief(provision: ReturnType<typeof chiefProvision>) {
-    const owner = this.wiring.signedIn?.() && this.wiring.machineId()
-    if (!owner || !provision || this.personal?.owner !== owner) {
-      this.closeChief()
-    }
-    if (!owner || !provision) return
-    this.personal ??= this.watchChief(owner)
-    const training = provision.training === true
-    if (this.personal.training !== training) {
-      const worker = training ? rewardWorker() : undefined
-      this.personal.policy.setLearning(worker && new ChiefLearning(owner, async job => {
-        // A scheduled job can be the first activity since the owner opted out.
-        if (this.wiring.machineId() !== owner || !this.wiring.signedIn?.() || !chiefProvision()?.training) {
-          worker.close()
-          return { ok: false }
-        }
-        return worker.run(job)
-      }, line => this.wiring.log(line), worker.close))
-      this.personal.training = training
-    }
-    return this.personal.policy
-  }
-  readonly chiefDelivery = async (agent: PlayerSession, signal: AbortSignal) => {
-    const find = () => {
-      if (!this.wiring.signedIn?.() || agent.machineId !== this.wiring.machineId() || signal.aborted) return
-      const matches = this.wiring.sessions().filter(s => s.active && s.agentId === agent.id && s.engine === agent.engine)
-      if (matches.length === 1) return matches[0]
-    }
-    const before = find()
-    if (!before?.sessionId || !before.cwd) return {}
-    const { sessionId, cwd } = before
-    const result = await checkDelivery(cwd, signal)
-    const after = find()
-    return after?.sessionId === sessionId && after.cwd === cwd ? result : {}
-  }
-  readonly askChief = async (text: string) => {
-    const provision = chiefProvision()
-    const policy = this.openChief(provision)
-    if (!provision || !policy || this.readingChief) return
-    const read = this.readingChief = new AbortController()
-    const signal = AbortSignal.any([read.signal, AbortSignal.timeout(10500)])
-    const current = () => !signal.aborted && policy === this.chiefPolicy()
-    const expired = new Promise<undefined>(resolve => signal.addEventListener('abort', () => resolve(undefined), { once: true }))
-    try {
-      // A roster refresh may be waiting on another computer. It cannot hold
-      // the next question hostage or ask the model once this turn is over.
-      const agents = await Promise.race([this.playerLibrary('chief'), expired])
-      if (!agents || !current()) return
-      const turn = askChiefQuestion(provision.key, text, policy, agents.slice(0, 1000), {
-        read: projectEvidence, delivery: this.chiefDelivery, subscriptions: this.chiefSubscriptions, appSession: this.chiefAppSession, machines: () => this.listMachines(), selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
-        update: async id => (await this.activitySnapshot(id))?.action,
-        reports: id => this.recentSummaries(id),
-      }, this.needRows('walk').slice(0, 1000), signal, current, this.chiefSession())
-      const answer = await Promise.race([turn, expired])
-      if (current()) return answer
-    } finally {
-      read.abort()
-      this.readingChief = undefined
-    }
-  }
-  readonly chiefRead = readTeam
   /**
    * This host's own router: over the bare fleet it is given (its tests), or over none, for this computer
    * alone. Asked whenever the fleet service cannot answer — see route.
@@ -579,7 +400,7 @@ export class DaemonCableHost implements CableHost {
   constructor(private readonly wiring: CableHostWiring, fleet?: MachineFleet) {
     this.harness = new HarnessSource(Date.now, wiring.launchDesktop !== undefined)
     this.holds = new OutsideHolds({ now: Date.now, after: wiring.appTimer ?? unrefAfter, log: (line) => wiring.log(line),
-      sending: (entry, what) => this.wordsOut(entry, what) })
+      sending: (entry, what) => this.wordsOut(entry, what), waiting: (forMs) => this.voiceOpen(this, forMs) })
     this.rings = new AppRings(wiring.scanLearnsApps)
     this.local = new FleetRouter({
       ...wiring,
@@ -996,7 +817,7 @@ export class DaemonCableHost implements CableHost {
    *  no wait, but takes over a tap's, and the wait is then `counted` no more. A Pro's swipe onto another app's agent
    *  is the round dial's focus (CableSession) and ends none, as the round dial's swipe, though it stops a tap still
    *  opening (supersedeTap). In memory only. */
-  private waiting: { machineId: string; agentId: string; counted: boolean; cancel: () => void } | null = null
+  private waiting: { machineId: string; agentId: string; counted: boolean; cancel: () => void; inCall: <T>(run: () => T) => T } | null = null
 
   /** The person's taps, and the Pro's swipes (openAgent, supersedeTap), in turn: a source that waits before it acts asks
    *  whether its tap is still the latest (openAgent). */
@@ -1027,7 +848,8 @@ export class DaemonCableHost implements CableHost {
     if (!waiting) return
     waiting.cancel()
     this.waiting = null
-    if (waiting.counted) this.openEnded(waiting.agentId, end)
+    // A window's word or another dial's tap ends it: said in the call of the dial that tapped, for its counts.
+    if (waiting.counted) waiting.inCall(() => this.openEnded(waiting.agentId, end))
   }
 
   /** Every agent on this computer, by source; null when the devices have none. Read for the machine list, and on the
@@ -1251,6 +1073,10 @@ export class DaemonCableHost implements CableHost {
     this.wiring.voiceEnded?.(end)
   }
 
+  voiceOpen(dial: object, forMs: number): void {
+    this.wiring.voiceOpen?.(dial, forMs)
+  }
+
   spoke(agentId: string): void {
     this.wiring.spoke?.(agentId)
   }
@@ -1305,14 +1131,11 @@ export class DaemonCableHost implements CableHost {
     return this.wiring.rang
   }
 
-  needRows(scope?: 'walk'): NeedRow[] {
-    const rows = this.wiring.needRows?.(scope) ?? []
-    const extra = this.personal?.supervisor.rows()
-    return extra?.length ? [...rows, ...extra] : rows
+  needRows(): NeedRow[] {
+    return this.wiring.needRows?.() ?? []
   }
 
   needsIgnore(id: string, kind: NeedRow['kind']): boolean {
-    if (chiefCard(id)) return this.personal?.supervisor.ignore(id) ?? false
     return this.wiring.needsIgnore?.(id, kind) ?? false
   }
 
@@ -1580,29 +1403,6 @@ export class DaemonCableHost implements CableHost {
     return text ? { text } : null
   }
 
-  readonly chiefAppSession = (worker: PlayerSession) => {
-    if (!this.wiring.signedIn?.() || worker.machineId !== this.wiring.machineId()) return
-    const app = this.outside(worker.id)
-    if (app?.sessionId && !app.ended && app.engine === worker.engine &&
-        observedAgentId(app.engine, app.sessionId) === worker.id) return app.sessionId
-  }
-
-  chiefSessions(): ReadonlyMap<string, PromptSource> {
-    const bindings = new Map<string, PromptSource>()
-    const sessions = this.wiring.sessions().slice(0, 1000)
-    const counts = new Map<string, number>()
-    for (const s of sessions) {
-      const key = s.engine + ':' + s.cwd
-      counts.set(key, (counts.get(key) ?? 0) + 1)
-    }
-    for (const s of sessions) {
-      if (s.sessionId) bindings.set(s.agentId, { session: s.sessionId })
-      else if (s.active && s.cwd && counts.get(s.engine + ':' + s.cwd) === 1)
-        bindings.set(s.agentId, { cwd: s.cwd, since: s.registeredAt })
-    }
-    return bindings
-  }
-
   /**
    * Every agent the router knows, as the library pages it. The desktop's closed sessions are not ported (cable.md, open
    * point 1). Each status is the one the agent's last device card left, the same the round dial shows: the page is sent
@@ -1611,31 +1411,10 @@ export class DaemonCableHost implements CableHost {
    * devices started is `idle`. A local agent's age is its last activity, which the Pro's Recent list is ordered by;
    * another machine's is unknown.
    */
-  async playerLibrary(scope?: 'chief'): Promise<PlayerSession[]> {
+  async playerLibrary(): Promise<PlayerSession[]> {
     const [agents, times] = await Promise.all([this.listAgentsFlat(), this.viaFleet((r) => r.activityTimes())])
-    const library = agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
+    return agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
       status: LIBRARY_STATUS[this.harness.stateOf(a.id) ?? 'idle'], lastActivityAt: times?.get(a.id) ?? null }))
-    return scope === 'chief' ? this.chiefLibrary(library) : library
-  }
-
-  chiefLibrary(rows: PlayerSession[]): PlayerSession[] {
-    const library = rows.slice(0, 1000)
-    // Needs includes app sessions outside the player's Harness tabs. Only the registry can
-    // bind such a decision to an actual session. A matching display name is insufficient.
-    if (this.registry && library.length < 1000) {
-      const ids = new Set(library.map(a => a.id))
-      const sessions = new Set(this.wiring.sessions().map(s => s.sessionId))
-      const machineId = this.wiring.machineId()
-      for (const { agent, source } of this.registry.entries()) {
-        if (library.length >= 1000) break
-        if (source.id === 'harness' || agent.ended || ids.has(agent.id) || (agent.sessionId && sessions.has(agent.sessionId)) ||
-            /^(terminal|shell|cmd|powershell|pwsh|bash|zsh)$/i.test(agent.engine)) continue
-        ids.add(agent.id)
-        library.push({ id: agent.id, name: agent.name, engine: agent.engine, machineId,
-          status: LIBRARY_STATUS[agent.state], lastActivityAt: agent.lastActivityAt })
-      }
-    }
-    return library
   }
 
   /** A card arrived from a machine for an agent — see the router's noteAgent. */
@@ -1741,7 +1520,7 @@ export class DaemonCableHost implements CableHost {
   /** The tap waits from now, before Desktop is asked: a window that connects while it is still being started finds it. */
   private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>): Promise<void | { ok: false; line: ToastLine }> {
     const tap = {
-      machineId, agentId, counted: true,
+      machineId, agentId, counted: true, inCall: AsyncLocalStorage.snapshot(),
       // Ended through endWaiting: a swipe may have taken the wait over, and then it counts no end.
       cancel: (this.wiring.appTimer ?? unrefAfter)(HARNESS_OPEN_WAIT_MS, () => {
         this.endWaiting({ outcome: 'failed', code: 'desktop_no_window' })
@@ -1835,17 +1614,12 @@ export class DaemonCableHost implements CableHost {
   }
 
   replyPin(id: string, agentId: string): { ok: true; pin: ReplyPin; name: string } | { ok: false; message: string } {
-    if (chiefCard(id)) {
-      const pin = this.personal?.supervisor.pin(id, agentId)
-      return pin ? { ok:true, pin, name:this.describe(agentId)?.name ?? '' } : { ok:false, message:'Answered elsewhere.' }
-    }
     const answer = this.wiring.replyPin?.(id, agentId)
     if (answer?.ok) return { ok: true, pin: answer.pin, name: this.describe(agentId)?.name ?? '' }
     return { ok: false, message: answer?.why === 'sending' ? 'Still sending.' : 'Answered elsewhere.' }
   }
 
   sendReply(pin: ReplyPin, words: string, tell?: DeviceTell): Promise<SendOutcome> {
-    if (chiefCard(pin.id)) return this.personal?.supervisor.answer(pin, words) ?? Promise.resolve({ok:false})
     return this.wiring.sendReply?.(pin, words, tell) ?? Promise.resolve({ ok: false })
   }
 
@@ -1887,7 +1661,7 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.answerReviewed(answer, () => {
       if (counted) return
       counted = true
-      this.answered(answer.agentId, answer.requestId)
+      this.answered(answer.agentId, answer.requestId, Object.values(answer.selections ?? {}).flat())
     }))
   }
 
@@ -1896,15 +1670,15 @@ export class DaemonCableHost implements CableHost {
     if (this.outside(agentId)) return true
     const answers = coreAnswer(agentId, requestId, given)
     return when(this.viaFleet((r) => r.answer(agentId, requestId, answers)), (sent) => {
-      if (sent) this.answered(agentId, requestId)
+      if (sent) this.answered(agentId, requestId, Object.values(answers))
       return sent
     })
   }
 
   /** An answer on the dial, for the dial's usage counts, once it goes: a refused send is not an answer, and with the
    *  dial answering again it would count one answer twice (#5598). A count never changes where the answer goes. */
-  private answered(agentId: string, requestId: string): void {
-    try { this.wiring.answered?.(agentId, requestId) } catch (error) { this.wiring.log(`cable: answer not counted (${errorKind(error)})`) }
+  private answered(agentId: string, requestId: string, rows: string[]): void {
+    try { this.wiring.answered?.(agentId, requestId, rows) } catch (error) { this.wiring.log(`cable: answer not counted (${errorKind(error)})`) }
   }
 
 
@@ -2473,7 +2247,7 @@ export function cableEventFor(
  */
 export function cableQuestionFor(
   frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown; permission?: unknown } },
-): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true } | null {
+): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true; permission?: true } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
   const questions = frame.payload?.questions
@@ -2483,7 +2257,8 @@ export function cableQuestionFor(
   const dialog = frame.payload?.dialog
   // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
   if (dialog === undefined) return { agentId: frame.agentId, requestId, questions: dialCommandCard(frame.agentId, requestId, questions, frame.payload?.permission),
-    ...(frame.payload?.queued === true && { queued: true as const }) }
+    ...(frame.payload?.queued === true && { queued: true as const }),
+    ...(frame.payload?.permission !== undefined && { permission: true as const }) }
   return isPersonDialog(dialog) && dialTakes(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 

@@ -42,12 +42,58 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
   bool _removing = false;
   String? _error;
 
+  /// Its removal was asked for and is not confirmed yet.
+  late bool _asked;
+  late int _revision;
+
+  @override
+  void initState() {
+    super.initState();
+    _asked = widget.row.unconfirmed;
+    _revision = widget.notifier.devicesRevision;
+    widget.notifier.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.notifier.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (widget.notifier.devicesRevision == _revision) return;
+    _revision = widget.notifier.devicesRevision;
+    if (_asked && !_removing) unawaited(_settle());
+  }
+
+  /// The list was read again: off it, the device is removed; still on it and no longer waiting, it was
+  /// not.
+  Future<void> _settle() async {
+    final listing = await widget.notifier.deviceListing();
+    if (!mounted || !_asked || _removing) return;
+    final row = [
+      for (final r in listing.members)
+        if (r.member.pub == _row.member.pub) r,
+    ].firstOrNull;
+    if (row == null) {
+      if (!listing.off.contains(_row.member.pub)) return;
+      if (ModalRoute.of(context)?.isCurrent ?? false) {
+        Navigator.of(context).pop();
+      }
+    } else if (!row.unconfirmed) {
+      setState(() => _asked = false);
+    }
+  }
+
   DeviceLogRow get _row => widget.row;
   String get _name =>
       _row.member.label.trim().isEmpty ? 'Unnamed device' : _row.member.label;
 
+  String get _nameInLine =>
+      _row.member.label.isEmpty ? 'this device' : _row.member.label;
+
   Future<void> _remove() async {
-    final name = _row.member.label.isEmpty ? 'this device' : _row.member.label;
+    final name = _nameInLine;
     final confirmed = await confirmPhoneAction(
       context,
       title: 'Remove $name?',
@@ -62,7 +108,10 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       _removing = true;
       _error = null;
     });
-    final error = await widget.notifier.removeDevice(_row.member.pub);
+    final error = await widget.notifier.removeDevice(
+      _row.member.pub,
+      machineId: _row.member.machineId,
+    );
     if (!mounted) return;
     if (error == null) {
       Navigator.of(context).pop();
@@ -70,7 +119,8 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     }
     setState(() {
       _removing = false;
-      _error = 'Couldn’t remove $name. Try again.';
+      _asked = error == 'UNCONFIRMED';
+      _error = _asked ? null : 'Couldn’t remove $name. Try again.';
     });
   }
 
@@ -179,6 +229,22 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                       style: tty.style(color: tty.red),
                     ),
                   ],
+                  if (_row.waits) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _row.otherKey
+                          ? otherKeyLine(_nameInLine)
+                          : setUpAgainLine(_nameInLine),
+                      style: tty.style(color: tty.yellow),
+                    ),
+                  ],
+                  if (_asked && !_removing) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      removalAskedLine(_nameInLine),
+                      style: tty.style(color: tty.yellow),
+                    ),
+                  ],
                   if (_error case final error?) ...[
                     const SizedBox(height: 12),
                     Text(error, style: tty.style(color: tty.red)),
@@ -187,7 +253,8 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                     const SizedBox(height: 16),
                     SettingsGroup(
                       children: [
-                        if (_row.pending)
+                        // It would not let one in that waits for its link.
+                        if (_row.pending && !_row.waits)
                           SettingsRow(
                             key: const Key('device-detail-mine'),
                             title: kItsMine,

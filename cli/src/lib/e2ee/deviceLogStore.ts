@@ -10,6 +10,7 @@ import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { env } from '../../config/env.js'
 import { atomicWriteFile, jsonObject, requireState, type TrustFile } from '../secureState.js'
+import type { DevLogToldBy } from './deviceHistory.js'
 import { parseDevLogEntry, type DevLogEntry, type DevLogHead, type DevLogState } from './deviceLog.js'
 
 /** How many of the newest entries are kept verbatim, for a peer that is behind. */
@@ -56,6 +57,8 @@ export interface DevLogDeparted {
   removedByLabel: string
   /** It removed itself (signed out). */
   selfRemoved: boolean
+  /** The device the signer was told by (deviceHistory.ts). */
+  toldBy?: DevLogToldBy
 }
 
 /** How many departed keys are kept; the oldest goes first. */
@@ -132,6 +135,12 @@ const isDeparted = (v: unknown): v is DevLogDeparted => {
     && typeof d.selfRemoved === 'boolean'
 }
 
+const isToldBy = (v: unknown): v is DevLogToldBy => {
+  if (!v || typeof v !== 'object') return false
+  const t = v as Record<string, unknown>
+  return typeof t.pub === 'string' && typeof t.label === 'string' && typeof t.fingerprint === 'string' && typeof t.flagged === 'boolean'
+}
+
 const isConfirmed = (v: unknown): v is DevLogConfirmed => {
   if (!v || typeof v !== 'object') return false
   const c = v as Record<string, unknown>
@@ -170,7 +179,7 @@ function parseFile(value: unknown): DevLogFile {
     ...(typeof raw.owner === 'string' && raw.owner ? { owner: raw.owner } : {}),
     ...(raw.joining === true ? { joining: true } : {}),
     ...(isConflict(raw.conflict) ? { conflict: raw.conflict } : {}),
-    ...(Array.isArray(raw.departed) ? { departed: raw.departed.filter(isDeparted) } : {}),
+    ...(Array.isArray(raw.departed) ? { departed: raw.departed.filter(isDeparted).map(({ toldBy, ...d }) => (isToldBy(toldBy) ? { ...d, toldBy } : d)) } : {}),
     ...parseConfirmed(raw.confirmed),
   }
 }
@@ -245,6 +254,11 @@ export class DeviceLogStore {
   archivedFile(acct: string): DevLogFile | null {
     const kept = this.archived()[acct]
     return kept?.state && kept.state.acct === acct ? kept : null
+  }
+
+  /** The kept accounts whose list names `pub`. */
+  archivedNaming(pub: string): string[] {
+    return Object.entries(this.archived()).filter(([, f]) => !!f.state?.active[pub]).map(([acct]) => acct)
   }
 
   /** A suspension lifted here holds for every kept account too: none of them keeps the key out. */

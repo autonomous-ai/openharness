@@ -1158,7 +1158,7 @@ void main() {
       await settle(
         tester,
         () =>
-            daemon.binary.length == 3 &&
+            daemon.binary.length == 5 &&
             panel(tester).session.uploadProgress == null,
       );
       // The image first, then each other file, as on the owner's panes.
@@ -1173,8 +1173,13 @@ void main() {
       expect(daemon.sent.first.bytes, _png);
       expect(daemon.sent[1].kind, TerminalBinaryKind.pasteFile);
       expect(daemon.sent[1].bytes, notes);
-      expect(daemon.sent.last.kind, TerminalBinaryKind.pasteFile);
-      expect(daemon.sent.last.bytes, plan);
+      // Each file's path is followed by a space, so what comes after stands apart from it (#6217).
+      expect(daemon.sent[2].kind, TerminalBinaryKind.paste);
+      expect(utf8.decode(daemon.sent[2].bytes), ' ');
+      expect(daemon.sent[3].kind, TerminalBinaryKind.pasteFile);
+      expect(daemon.sent[3].bytes, plan);
+      expect(daemon.sent.last.kind, TerminalBinaryKind.paste);
+      expect(utf8.decode(daemon.sent.last.bytes), ' ');
       await finish(tester);
     });
 

@@ -23,6 +23,7 @@ import { DAEMON_LOCAL_ONLY_TYPES, logSafeType, RelayConnectError } from './relay
 import { knownCode } from './knownLine.js'
 
 export { DAEMON_LOCAL_ONLY_TYPES, RelayConnectError }
+
 import type { MachinePeerStore } from './e2ee/machinePeers.js'
 import { RelaySessionCrypto } from './e2ee/relayClient.js'
 import { encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from './terminalBinary.js'
@@ -43,6 +44,10 @@ import { admitRelayedPairFrame, AGENT_BROWSER_DOWN_TYPES, AGENT_BROWSER_UP_TYPES
 import { declaredClientQuery } from './declaredClient.js'
 import { HourlyCounts } from './hourlyCounts.js'
 import { REPLY_COUNTS, ReplyRoutes, type ReplyCount } from './replyRoutes.js'
+
+/** A window's select of a machine not linked here is closed with this, and why (localWsServer.ts says the same of
+ *  NO_PEER_LINK). */
+const UNLINKED_CLOSE = 4404
 
 /** The backend's select refusals (backend/src/lib/webWs.ts `refuse`), the only ones that pass on as a code. A refusal or a
  *  close reaches the window's close reason (localWsServer.ts), which the Desktop reads by code: anything else is a token,
@@ -250,7 +255,15 @@ function bindAttached(entry: Entry): void {
       return delivered
     },
   }
-  entry.onClosed = (code, reason) => { for (const client of [...clients]) client.onClosed(code, reason) }
+  entry.onClosed = (code, reason) => {
+    for (const client of [...clients]) {
+      try {
+        client.onClosed(code, reason)
+      } catch (err) {
+        console.warn(`[relay] a window was not told its session with machine=${sid(entry.machineId)} ended: ${errorKind(err)}`)
+      }
+    }
+  }
 }
 
 interface Entry {
@@ -274,6 +287,8 @@ interface Entry {
    *  (`acquire`): the rest of that one read of the socket. Null once every one is. */
   early: Frame[] | null
   onClosed: ((code: number, reason: string) => void) | null
+  /** The machine's key this session was opened with. */
+  pub: string
   lingerTimer: ReturnType<typeof setTimeout> | null
   heartbeat: LivenessWatch | null
   p2p: TerminalP2pInitiator | null
@@ -422,6 +437,10 @@ export interface RemoteRelayPoolOptions {
    *  tries (DENIED_TRIES within DENIED_WINDOW_MS) instead of being dropped at once. Shared with the
    *  background pools. */
   expectsTrust?: (machineId: string, pub: string) => boolean
+  /** Why a machine with no pin is not linked, when the account's device log says it (deviceLogSyncer.ts). */
+  unlinkedWhy?: (machineId: string) => string | null
+  /** The window's pool, of a background one: it holds every session of a machine. */
+  root?: RemoteRelayPool
   /** Shared record of recent denials per machine, for the above. */
   denials?: Map<string, number[]>
   /** Shared record of the machines being backed off after a failed dial (REFUSED_BACKOFF_MAX_MS). */
@@ -456,6 +475,11 @@ interface Refusal { until: number; error: unknown; count: number; askedUntil: nu
  *  at once when the machine is known back. One record for the window's pool and its background pools. */
 interface Blinks { seenAt: Map<string, number>; wakers: Map<string, Set<() => void>> }
 
+/** The machine answered with another key than `dialled`, the one linked here. */
+class OtherKey extends RelayConnectError {
+  constructor(message: string, closeCode: number | undefined, readonly dialled: string) { super(message, closeCode) }
+}
+
 /** An explicit redial: the app saw its session die, or a person asked again. */
 const isRedial = (selectFrame: Frame): boolean =>
   (selectFrame.payload as { forceReconnect?: unknown } | undefined)?.forceReconnect === true
@@ -477,6 +501,12 @@ export class RemoteRelayPool {
   private readonly dialCooldownMs: number
   private readonly onSessionReady: ((machineId: string) => void) | null
   private readonly expectsTrust: ((machineId: string, pub: string) => boolean) | null
+  private readonly unlinkedWhy: RemoteRelayPoolOptions['unlinkedWhy']
+  private readonly root: RemoteRelayPool
+  /** The key linked here, of each machine that last answered with another one. */
+  private readonly answeredOtherKey = new Map<string, string>()
+  /** The machines that denied this machine's key since they last took it: said at each select, whether their pin is there. */
+  private readonly deniedBy = new Set<string>()
   private readonly denials: Map<string, number[]>
   private readonly refusals: Map<string, Refusal>
   private readonly blinks: Blinks
@@ -489,8 +519,9 @@ export class RemoteRelayPool {
   private readonly recheckList: ((maxAgeMs: number) => Promise<void>) | null
   private readonly replyCounts: HourlyCounts<ReplyCount>
   /** Warm background pools per machine, each holding one lingering session nobody is attached to —
-   *  see acquireIsolated(). A pool is either here (idle) or in a client's hands, never both. */
+   *  see acquireIsolated(). A pool is either here (idle) or in a client's hands (busy), never both. */
   private readonly idleIsolated = new Map<string, RemoteRelayPool[]>()
+  private readonly busyIsolated = new Map<string, Set<RemoteRelayPool>>()
   /** Per machine, the group counters this pool's sessions opened, carried to its next session so a
    *  relay cannot replay an old broadcast into it (relayClient.ts `groupSeen`). This pool's alone: the
    *  background pools are clients of their own, sent every broadcast as this one is. */
@@ -509,6 +540,8 @@ export class RemoteRelayPool {
     this.onSessionReady = opts.onSessionReady ?? null
     this.lastDialFailure = opts.dialFailures ?? new Map()
     this.expectsTrust = opts.expectsTrust ?? null
+    this.unlinkedWhy = opts.unlinkedWhy
+    this.root = opts.root ?? this
     this.denials = opts.denials ?? new Map()
     this.refusals = opts.refusals ?? new Map()
     this.blinks = opts.blinks ?? { seenAt: new Map(), wakers: new Map() }
@@ -549,10 +582,22 @@ export class RemoteRelayPool {
     return at !== undefined && at <= now && now - at < RECENT_SESSION_MS
   }
 
+  /** The refusal `machineId` is held by; none once it is linked with another key than the one it was refused for. */
+  private refused(machineId: string): Refusal | undefined {
+    const refused = this.refusals.get(machineId)
+    if (!refused || !this.linkedAnew(machineId, refused.error)) return refused
+    this.refusals.delete(machineId)
+    return undefined
+  }
+
+  private linkedAnew(machineId: string, error: unknown): boolean {
+    return error instanceof OtherKey && this.peers.get(machineId)?.pub !== error.dialled
+  }
+
   /** Whether `machineId` is refused, for another reason than offline, for a while yet: a held select then waits it out as
    *  `connect` does. Only the backend's offline word is asked past while the machine was seen a moment ago. */
   private refusedOtherwise(machineId: string, selectFrame: Frame): boolean {
-    const refused = this.refusals.get(machineId)
+    const refused = this.refused(machineId)
     if (!refused || (refused.error instanceof RelayConnectError && refused.error.message === 'MACHINE_OFFLINE')) return false
     return this.now() < (isRedial(selectFrame) ? refused.askedUntil : refused.until)
   }
@@ -607,6 +652,7 @@ export class RemoteRelayPool {
   /** `machineId` denied this machine's key. Drop the pin — unless the device key log says it should
    *  trust us, and it has not denied us DENIED_TRIES times within DENIED_WINDOW_MS yet. */
   private denied(machineId: string): void {
+    this.root.deniedBy.add(machineId)
     const pub = this.peers.get(machineId)?.pub
     if (pub && this.trustExpected(machineId, pub)) {
       const now = Date.now()
@@ -622,6 +668,7 @@ export class RemoteRelayPool {
       // A pin file that cannot be read or written. Nothing above catches: this runs in the socket's message handler.
       console.warn(`[relay] could not drop the pin of a machine that denied this one: ${errorKind(err)}`)
     }
+    this.root.cut(machineId)
   }
 
   /** Whether the device key log says `machineId` should trust this machine. One that cannot be read says no, and the
@@ -652,13 +699,19 @@ export class RemoteRelayPool {
     const shelf = this.idleIsolated.get(machineId) ?? []
     const pool = shelf.pop() ?? new RemoteRelayPool(this.auth, this.backendWsBase, this.selfIdentity, this.peers,
       { p2p: false, lingerMs: ISOLATED_LINGER_MS, dialCooldownMs: ISOLATED_DIAL_COOLDOWN_MS, dialFailures: this.lastDialFailure,
-        ...(this.expectsTrust ? { expectsTrust: this.expectsTrust } : {}), denials: this.denials, refusals: this.refusals, blinks: this.blinks, now: this.now,
+        ...(this.expectsTrust ? { expectsTrust: this.expectsTrust } : {}), unlinkedWhy: this.unlinkedWhy, root: this.root, denials: this.denials, refusals: this.refusals, blinks: this.blinks, now: this.now,
         listedOffline: this.listedOffline, ...(this.recheckList ? { recheckList: this.recheckList } : {}), replyCounts: this.replyCounts })
+    const busy = this.busyIsolated.get(machineId) ?? new Set<RemoteRelayPool>()
+    this.busyIsolated.set(machineId, busy.add(pool))
+    const left = (): void => {
+      busy.delete(pool)
+      if (busy.size === 0 && this.busyIsolated.get(machineId) === busy) this.busyIsolated.delete(machineId)
+    }
     const session = await pool.acquire(machineId, autonomousEnv, selectFrame, {
       ...sink,
       sendFrame: frame => sink.sendFrame(frame.type === 'connected'
         ? { ...frame, payload: { ...framePayload(frame), relayIsolation: true } } : frame),
-    }, onClosed)
+    }, (code, reason) => { left(); onClosed(code, reason) }).catch((error: unknown) => { left(); throw error })
     let detached = false
     return {
       ...session,
@@ -666,6 +719,7 @@ export class RemoteRelayPool {
         if (detached) return
         detached = true
         session.detach() // the pool's own linger starts here
+        left()
         const idle = this.idleIsolated.get(machineId) ?? []
         if (idle.length >= ISOLATED_IDLE_MAX) { pool.invalidate(machineId, { code: 1000, reason: 'shelf full' }); return }
         idle.push(pool)
@@ -684,6 +738,43 @@ export class RemoteRelayPool {
     this.idleIsolated.delete(machineId)
   }
 
+  /** `machineId` was unlinked, or linked with another key: every session opened with the key it had ends, in use or not,
+   *  and the windows on them are told why. One opened with the key it has now stays. */
+  cut(machineId: string): void {
+    this.endEach((entry) => (entry.machineId === machineId ? this.staleness(machineId, entry.pub) : null))
+  }
+
+  /** `pub` was taken out here: every session opened with it ends, whether or not a pin still says whose it was. */
+  cutKey(pub: string): void {
+    this.endEach((entry) => (entry.pub === pub ? this.staleness(entry.machineId, pub) ?? this.unlinked(entry.machineId) : null))
+  }
+
+  private endEach(over: (entry: Entry) => RelayConnectError | null): void {
+    const pools = [this as RemoteRelayPool, ...[...this.busyIsolated.values()].flatMap((busy) => [...busy]), ...[...this.idleIsolated.values()].flat()]
+    for (const pool of pools) {
+      for (const [machineId, entry] of [...pool.entries]) {
+        const why = over(entry)
+        if (!why) continue
+        const told = entry.onClosed
+        pool.invalidate(machineId)
+        told?.(why.closeCode ?? UNLINKED_CLOSE, why.message)
+      }
+    }
+  }
+
+  /** Why a session with `machineId` opened with `pub` is over: null while that is its key, or while that cannot be read. */
+  private staleness(machineId: string, pub: string): RelayConnectError | null {
+    let now: string | undefined
+    try {
+      now = this.peers.gone().has(machineId) ? undefined : this.peers.pinnedKey(machineId)
+    } catch (err) {
+      console.warn(`[relay] could not tell the key of machine=${sid(machineId)}: ${errorKind(err)}`)
+      return null
+    }
+    if (now === pub) return null
+    return now ? new RelayConnectError('RELAY_CLOSED', 1012) : this.unlinked(machineId)
+  }
+
   /** Force-drops a pooled entry so the next `acquire()` dials fresh instead of reusing it. For when
    *  the transport itself never closed but the app-level session behind it is known dead anyway — e.g.
    *  the relayed machine's own Harness process restarted, dropping its in-memory E2EE session state
@@ -694,6 +785,10 @@ export class RemoteRelayPool {
     const entry = this.entries.get(machineId)
     if (!entry) return
     this.entries.delete(machineId)
+    this.end(entry, close)
+  }
+
+  private end(entry: Entry, close?: { code: number; reason: string }): void {
     entry.viewers?.close()
     entry.heartbeat?.stop()
     if (entry.lingerTimer) clearTimeout(entry.lingerTimer)
@@ -734,11 +829,29 @@ export class RemoteRelayPool {
     sink: LocalClientSink,
     onClosed: (code: number, reason: string) => void,
   ): Promise<RelaySession> {
+    try {
+      return await this.attach(machineId, autonomousEnv, selectFrame, sink, onClosed)
+    } catch (error) {
+      const offline = error instanceof RelayConnectError && error.message === 'MACHINE_OFFLINE'
+      throw (offline && this.askForLink(machineId)) || error
+    }
+  }
+
+  private async attach(
+    machineId: string,
+    autonomousEnv: string,
+    selectFrame: Frame,
+    sink: LocalClientSink,
+    onClosed: (code: number, reason: string) => void,
+  ): Promise<RelaySession> {
     const client: AttachedClient = { sink, onClosed }
     // Before the lookups below, so a select that waited for the list joins a dial begun meanwhile. Not even a redial is
     // dialled while held: the backend, whose list this is, would refuse it.
     const holding = this.holds && this.recent(machineId) && !this.refusedOtherwise(machineId, selectFrame)
     if (!holding && !this.entries.has(machineId) && !this.pending.has(machineId) && this.heldByList(machineId)) await this.askList(machineId, isRedial(selectFrame))
+    // Opened with a key the machine no longer has: whoever changed it could not say so here (`harness link`, a daemon's
+    // file it could not read).
+    if (this.entries.has(machineId)) this.root.cut(machineId)
     const existing = this.entries.get(machineId)
     if (existing) {
       if (existing.lingerTimer) { clearTimeout(existing.lingerTimer); existing.lingerTimer = null }
@@ -769,10 +882,10 @@ export class RemoteRelayPool {
   private connect(machineId: string, autonomousEnv: string, selectFrame: Frame): Promise<Entry> {
     // An explicit redial is not made to wait out the backoff, only what the backend itself asked for.
     const redial = isRedial(selectFrame)
-    const refused = this.refusals.get(machineId)
+    const refused = this.refused(machineId)
     if (refused && this.now() < (redial ? refused.askedUntil : refused.until)) return Promise.reject(refused.error)
     const failed = this.lastDialFailure.get(machineId)
-    if (failed && this.dialCooldownMs > 0 && Date.now() - failed.at < this.dialCooldownMs) {
+    if (failed && !this.linkedAnew(machineId, failed.error) && this.dialCooldownMs > 0 && Date.now() - failed.at < this.dialCooldownMs) {
       return Promise.reject(failed.error)
     }
     const promise = this.dialOnce(machineId, autonomousEnv, selectFrame)
@@ -800,6 +913,8 @@ export class RemoteRelayPool {
     const attempt = (forceRefresh: boolean): Promise<Entry> => this.dial(machineId, autonomousEnv, selectFrame, forceRefresh)
     return attempt(false).catch((err) => {
       if (err instanceof RelayConnectError && err.closeCode === 4401) return attempt(true)
+      // Linked with another key meanwhile (staleness): that one is dialled.
+      if (err instanceof RelayConnectError && err.message === 'RELAY_CLOSED') return attempt(false)
       throw err
     })
   }
@@ -855,13 +970,15 @@ export class RemoteRelayPool {
   /** A dial of `machineId` failed: hold its next selects for the backoff's next step, or the backend's retry-after.
    *  An unlinked machine is not held: nothing was dialled, and a link made a moment later must work at once. */
   private backOff(machineId: string, error: unknown): void {
-    if (error instanceof RelayConnectError && error.message === 'NO_PEER_LINK') return
+    if (error instanceof RelayConnectError && !(error instanceof OtherKey) && (error.message === 'NO_PEER_LINK' || error.closeCode === UNLINKED_CLOSE)) return
     // The person's own machine was deleted (roadmap Phase 1.1: one daemon dialled a machine deleted weeks before every few
     // seconds). Its pin goes, and stays gone until the machine list shows it again; every select is then NO_PEER_LINK,
     // answered here without a dial. Only this reason: a share check that failed for a moment says NOT_YOUR_MACHINE too.
     if (error instanceof RelayConnectError && error.message === 'NOT_YOUR_MACHINE' && error.reason === 'deleted') {
       try {
         this.peers.markGone(machineId)
+        this.root.deniedBy.delete(machineId)
+        this.root.cut(machineId)
         this.refusals.delete(machineId)
         return
       } catch (err) {
@@ -879,10 +996,31 @@ export class RemoteRelayPool {
     this.refusals.set(machineId, { until: this.now() + Math.max(backoff, asked), error, count, askedUntil: this.now() + asked })
   }
 
+  /** What a machine that is off says first: why it needs its person's link. Null when it needs none, or nothing says why. */
+  private askForLink(machineId: string): RelayConnectError | null {
+    const pin = this.peers.gone().has(machineId) ? null : this.peers.get(machineId)
+    // Linked, it needs none, whatever the list says of its key: only its own answer with another one does.
+    if (pin && this.root.answeredOtherKey.get(machineId) !== pin.pub) return null
+    const why = this.unlinked(machineId)
+    return why.message === 'NO_PEER_LINK' || why.message === 'E2E_DENIED' || (pin && why.message !== 'MACHINE_SET_UP_AGAIN') ? null : why
+  }
+
+  private unlinked(machineId: string): RelayConnectError {
+    let why: string | null = null
+    try {
+      why = this.unlinkedWhy?.(machineId) ?? null
+    } catch (err) {
+      console.warn(`[relay] could not tell why machine=${sid(machineId)} is not linked: ${errorKind(err)}`)
+    }
+    // `E2E_DENIED` is the apps' own word for it.
+    why ??= this.root.deniedBy.has(machineId) ? 'E2E_DENIED' : null
+    return why ? new RelayConnectError(why, UNLINKED_CLOSE) : new RelayConnectError('NO_PEER_LINK')
+  }
+
   private async dial(machineId: string, autonomousEnv: string, selectFrame: Frame, forceRefresh: boolean): Promise<Entry> {
     const peer = this.peers.get(machineId)
     // A machine marked gone is not dialled even when its pin could not be removed (machinePeers.ts markGone).
-    if (!peer || this.peers.gone().has(machineId)) throw new RelayConnectError('NO_PEER_LINK')
+    if (!peer || this.peers.gone().has(machineId)) throw this.unlinked(machineId)
     // A token error can carry the SSO service's own words (authRefresh.ts), which would become the window's close reason:
     // its kind goes to the log, a code to the window (#5366).
     const token = await this.auth.accessToken({ force: forceRefresh }).catch((error: unknown) => {
@@ -908,6 +1046,7 @@ export class RemoteRelayPool {
       sink: null,
       early: [],
       onClosed: null,
+      pub: peer.pub,
       lingerTimer: null,
       heartbeat: null,
       p2p: null,
@@ -1015,7 +1154,18 @@ export class RemoteRelayPool {
           }
           if (frame.type === 'e2e_welcome') {
             const ok = crypto.handleWelcome((frame.payload ?? {}) as Record<string, unknown>)
-            if (!ok) { if (!settled) { settled = true; clearTimeout(timeout); reject(new RelayConnectError('E2EE_WELCOME_INVALID')) } ; return }
+            if (!ok) {
+              if (!settled) {
+                settled = true; clearTimeout(timeout)
+                // The signed list names another key for it than the one pinned here: only the person's link changes that.
+                const why = this.unlinked(machineId)
+                this.root.answeredOtherKey.set(machineId, peer.pub)
+                reject(why.message === 'MACHINE_SET_UP_AGAIN' ? new OtherKey(why.message, why.closeCode, peer.pub) : new OtherKey('E2EE_WELCOME_INVALID', undefined, peer.pub))
+              }
+              return
+            }
+            this.root.answeredOtherKey.delete(machineId)
+            this.root.deniedBy.delete(machineId)
             try { this.onSessionReady?.(machineId) } catch { /* an observer must not break the session */ }
             // Three ways p2p never even starts, and until now all three looked identical from outside —
             // the terminal just quietly stayed on the ws relay. The peer-version case is the important
@@ -1039,13 +1189,13 @@ export class RemoteRelayPool {
               settled = true; clearTimeout(timeout)
               // The peer no longer trusts our identity — most commonly `harness unpair` run on ITS
               // side. Our own pinned trust is now stale too; drop it so the next attempt fails fast
-              // with NO_PEER_LINK (same close-code-4404 mapping in localWsServer.ts) instead of
+              // with E2E_DENIED (same close-code-4404 mapping in localWsServer.ts) instead of
               // repeating a handshake that will only be denied again. The handshake never got as far
               // as being usable, so there is nothing more to read from this socket — close it rather
               // than leaving it dangling open.
               this.denied(machineId)
               try { ws.close(1000, 'peer denied') } catch { ws.terminate() }
-              reject(new RelayConnectError('NO_PEER_LINK'))
+              reject(this.unlinked(machineId))
             }
             return
           }
@@ -1099,7 +1249,7 @@ export class RemoteRelayPool {
           // linked": the `ws.on('close', ...)` handler below forwards this code verbatim to
           // `entry.onClosed`, which `localWsServer.ts` wires straight to the local client's own close.
           this.denied(machineId)
-          try { ws.close(4404, 'peer revoked trust') } catch { ws.terminate() }
+          try { ws.close(4404, 'E2E_DENIED') } catch { ws.terminate() }
           return
         }
         // The backend's own answer to this pool's ask for the policy: in the clear, as `connected` is.
@@ -1178,6 +1328,12 @@ export class RemoteRelayPool {
         ws.terminate()
       }
       throw err
+    }
+    // Unlinked, or linked with another key, while it was dialled: this session is not that machine's any more.
+    const stale = this.staleness(machineId, peer.pub)
+    if (stale) {
+      this.end(entry)
+      throw stale
     }
     // Handshake done — from here on, a close is the entry's real end-of-life, not a handshake failure.
     ws.on('close', (code, reasonBuf) => {

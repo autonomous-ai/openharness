@@ -589,6 +589,12 @@ describe('the daemon\'s shape', () => {
     expect(listed, `Keep src/${CORE_FILES} in order, each file once: lines kept in order merge without conflicts.`).toEqual([...new Set(listed)].sort())
   }, WALK_TIMEOUT_MS)
 
+  // A message's pictures are written through what its writer lends them (core/input.ts `messageWriter`): they know no pane, agent or
+  // lease, and load none of the core's own code (#6162).
+  it('a message\'s pictures load nothing of core/', () => {
+    expect([...closureOf('lib/messagePictures.ts').keys()].filter((file) => file.startsWith('core/'))).toEqual([])
+  })
+
   it('the core never loads computerName.ts: a machine\'s name is the command\'s and the gateway\'s', () => {
     // It runs scutil on a Mac, a child process the core has no need of: the core's own uses of the hostname are display only.
     expect(readPathList(join(SRC, CORE_FILES))).not.toContain('lib/computerName.ts')

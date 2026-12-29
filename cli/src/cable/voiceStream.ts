@@ -20,6 +20,8 @@ export const STREAM_FINAL_MS = 2_500
  *  would ask Deepgram, which the stream already did, so the clip is not sent again. */
 export const AGAIN_MAX_SECONDS = 305
 export const AGAIN_MAX_BYTES = AGAIN_MAX_SECONDS * 16_000 * 2
+/** How long the second ask for an empty rest may take: the person's confirmed words wait for it (#6306). */
+const REST_AGAIN_MS = 15_000
 /** The word lags a turn keeps for its p50: about 25 minutes of partials, past the 615 s a turn may run. */
 const LAGS_MAX = 2_048
 /** The confirmed words a turn may hold, in characters: over 100 a second for all of its 615 s, where fast speech is about
@@ -46,7 +48,8 @@ type StreamEnd = 'done' | 'batch' | 'again' | 'error'
  * The audio is kept as it came, so when the stream cannot give a final it trusts (it would not open, dropped, said an
  * error, or no whole `done` came within 2.5 s of the end), the words it confirmed stay, and only the audio after the
  * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. So does a quiet recording a
- * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A day's quota
+ * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A rest that holds
+ * speech and comes back with no words is asked for once more, as a whole such turn is (again()). A day's quota
  * spent ends the turn in the daily limit's words instead: today's path would be refused the same way.
  */
 export class VoiceStream implements VoiceRecording {
@@ -54,9 +57,9 @@ export class VoiceStream implements VoiceRecording {
   private readonly lang: string
   private readonly joiner: string
   private readonly dial: VoiceStreamDial
-  private readonly shortCommand: boolean
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
+  private readonly againByMs: number
   private readonly now: () => number
   private readonly log: (line: string) => void
   /** The recording as it came: what a takeover and again() send. Bounded by the session's VOICE_MAX_BYTES. */
@@ -103,15 +106,16 @@ export class VoiceStream implements VoiceRecording {
   private reported = false
 
   constructor(options: { rate: number; lang: string; dial: VoiceStreamDial; transcribe: SegmentTranscriber;
-    timer: SegmentTimer; now?: () => number; shortCommand?: boolean; log(line: string): void }) {
+    timer: SegmentTimer; /** From voice.end, how long a second ask may run until. */ againByMs: number;
+    now?: () => number; log(line: string): void }) {
     this.rate = recordingRate(options.rate)
     this.lang = options.lang
     // As VoiceSegments joins its texts: Japanese is written without spaces between words.
     this.joiner = options.lang === 'ja' ? '' : ' '
     this.dial = options.dial
-    this.shortCommand = options.shortCommand === true
     this.transcribe = options.transcribe
     this.timer = options.timer
+    this.againByMs = options.againByMs
     this.now = options.now ?? (() => performance.now())
     this.log = options.log
     this.startedAt = this.now()
@@ -170,9 +174,9 @@ export class VoiceStream implements VoiceRecording {
   }
 
   /**
-   * After a whole `done` with no words for speech the gate heard: the kept clip, as it came, to the backend's fallback
-   * transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip the fallback takes. A
-   * takeover's is today's path's own.
+   * After a whole `done` with no words, for a recording that held speech: the kept clip, as it came, to the backend's
+   * fallback transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip the fallback
+   * takes. A takeover's is today's path's own.
    */
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
     if (this.batch) return this.batch.again(ms)
@@ -265,11 +269,10 @@ export class VoiceStream implements VoiceRecording {
       if (!this.finishing) return this.takeOver('unknown')
       if (frame.partial === true) return this.takeOver('partial')
       const text = typeof frame.text === 'string' ? frame.text.trim() : ''
-      // A quiet voice, which today's path would raise. Once: the takeover hears no later frame, and again() is for speech
-      // the gate heard. It raises nothing under a second, and VoiceSegments sends no such recording the gate heard
-      // nothing in. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
-      if (!text && !this.level().heard && ((this.shortCommand && this.bytes < 2 * this.rate) ||
-        raisesAny(this.clip(), this.rate))) return this.takeOver('quiet')
+      // A quiet voice the gate did not hear, which today's path would raise. Once: the takeover hears no later frame. It
+      // raises nothing under a second: a word that short, and speech today's path would not raise, are again()'s, which
+      // asks the fallback. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
+      if (!text && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
       this.phase = 'done'
       this.emptyDone = !text
       this.end = 'done'
@@ -327,7 +330,7 @@ export class VoiceStream implements VoiceRecording {
     this.clearFinal()
     // After confirmed words, a short quiet rest may still hold the last of them (from 250 ms: VoiceSegments).
     const batch = new VoiceSegments({ rate: this.rate, lang: this.lang, transcribe: this.transcribe, timer: this.timer,
-      afterWords: this.confirmed !== '', shortCommand: this.shortCommand })
+      afterWords: this.confirmed !== '', triedAsCame: kind === 'quiet' })
     this.batch = batch
     // Whole samples, so no sample is split.
     const from = Math.min(this.bytes, Math.floor(this.confirmedMs * this.rate / 1000) * 2)
@@ -337,9 +340,21 @@ export class VoiceStream implements VoiceRecording {
   }
 
   private finishBatch(): void {
-    this.batch!.finish().then(
+    const batch = this.batch!
+    batch.finish().then(text => text || !this.confirmed ? text : this.restAgain(batch)).then(
       text => this.settle([this.confirmed, text].map(part => part.trim()).filter(Boolean).join(this.joiner)),
       error => this.fail(error))
+  }
+
+  /** The words of a rest that came back with none though it held speech: the confirmed ones would otherwise
+   *  go without it, and nothing would say so. '' when there are still none. */
+  private async restAgain(batch: VoiceSegments): Promise<string> {
+    const ms = Math.min(REST_AGAIN_MS, this.againByMs - (this.now() - this.endAt))
+    const again = batch.level().speech ? await batch.again(ms) : undefined
+    if (!again) return ''
+    this.log(`cable: voice rest again · ${again.end === 'answered' ? `transcript=${again.text.length}` : again.end}`)
+    this.end = 'again'
+    return again.text
   }
 
   private refuse(line: DeviceLine, kind: string): void {

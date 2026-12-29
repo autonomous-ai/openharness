@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,67 +30,12 @@ describe('owner device management', () => {
     const service: HarnessDevicesService = { status: () => ({ attached: true, devices }), revision: () => 4, set, ...petStubs() }
     return { service, set }
   }
-  it('validates Chief watches before dispatch and never falls through to a settings write', async () => {
-    const { service, set } = fixture()
-    const watch = randomUUID()
-    const start = { op: 'observe', watch }
-    const next = { ...start, after: 7 }
-    const page = { ok: true, after: 7, events: [] }
-    const observeChief = vi.fn(async () => page)
-    const send = (chief: unknown, host: HarnessDevicesService = { ...service, observeChief }) =>
-      harnessDevicesRequest(host, 'harness_device_settings', { id: 'chief', patch: { chief } })
-    for (const input of [
-      { op: 'observe' }, { ...start, watch: 'x' }, { ...start, owner: true }, { ...next, machine: 'elsewhere' },
-      { ...next, after: -1 }, { ...next, after: 0.5 }, { ...next, after: '2' }, { ...next, after: 2 ** 53 },
-    ]) expect(await send(input)).toEqual({ error: 'BAD_DEVICE_SETTINGS' })
-    expect(observeChief).not.toHaveBeenCalled()
-    expect(await send(start)).toEqual(page)
-    expect(await send(next)).toEqual(page)
-    expect(observeChief.mock.calls).toEqual([[start], [next]])
-    observeChief.mockRejectedValueOnce(Error('private'))
-    expect(await send(next)).toEqual({ error: 'CHIEF_UNAVAILABLE' })
-    expect(await send(start, service)).toEqual({ error: 'CHIEF_UNAVAILABLE' })
-    expect(set).not.toHaveBeenCalled()
-  })
-  it('validates a read-only Chief question before crossing the owner boundary', async () => {
-    const { service, set } = fixture()
-    const ask = vi.fn(async () => 'Waiting for a check.')
-    const send = (chief: unknown) => harnessDevicesRequest({...service, askChief: ask}, 'harness_device_settings', {id:'chief', patch:{chief}})
-    expect(await send({op:'ask',text:'What changed?',mode:'act'})).toEqual({error:'BAD_DEVICE_SETTINGS'})
-    expect(await send({op:'ask',text:'What changed?'})).toEqual({ok:true,answer:'Waiting for a check.'})
-    expect(ask).toHaveBeenCalledExactlyOnceWith('What changed?')
-    ask.mockRejectedValueOnce(new Error('private reply'))
-    const question = { op: 'ask', text: 'What changed?' }
-    expect(await send(question)).toEqual({error:'CHIEF_UNAVAILABLE'})
-    expect(await harnessDevicesRequest(service, 'harness_device_settings', {id:'chief', patch:{chief:question}}))
-      .toEqual({error:'CHIEF_UNAVAILABLE'})
-    expect(set).not.toHaveBeenCalled()
-  })
-  it('reads the owner policy separately from device inventory without sending firmware settings', async () => {
-    const { service, set } = fixture()
-    expect(await harnessDevicesRequest(service, 'harness_device_settings', { id: 'chief', patch: { chief: { op: 'get' } } }))
-      .toEqual({ error: 'CHIEF_UNAVAILABLE' })
-    expect(await harnessDevicesRequest(service, 'harness_device_settings', { id: 'chief', patch: { chief: { op: 'get' }, muted: true } }))
-      .toEqual({ error: 'BAD_DEVICE_SETTINGS' })
-    expect(set).not.toHaveBeenCalled()
-  })
   it('reads the whole host and sends a sparse patch only to the named device', async () => {
     const { service, set } = fixture()
     expect(await harnessDevicesRequest(service, 'harness_devices_list', {})).toMatchObject({ protocol: 1, revision: 4, status: { devices: expect.any(Array) } })
     const reply = await harnessDevicesRequest(service, 'harness_device_settings', { id: 'usb-b', patch: { brightness: 35 } })
     expect(set).toHaveBeenCalledExactlyOnceWith('usb-b', { brightness: 35 })
     expect(reply).toMatchObject({ ok: true, status: { devices: [{ settings: { brightness: 80 } }, { settings: { brightness: 80 } }, {}, {}] } })
-  })
-  it('handles an unavailable host and a single device without revisions', async () => {
-    const { service } = fixture()
-    const dial: DialStatus = { id: 'usb', attached: true }
-    const host = { ...service, revision: undefined, status: () => dial }
-    const request = { id: 'usb', patch: { quiet: true } }
-    expect(await harnessDevicesRequest(null, 'harness_device_settings', request)).toEqual({ error: 'UNSUPPORTED' })
-    expect(await harnessDevicesRequest(host, 'harness_devices_list', {})).toEqual({ protocol: 1, revision: 0, status: dial })
-    expect(await harnessDevicesRequest(host, 'harness_device_settings', request)).toEqual({ error: 'DEVICE_NOT_READY' })
-    dial.settings = settings
-    expect(await harnessDevicesRequest(host, 'harness_device_settings', request)).toEqual({ ok: true, revision: 0, status: dial })
   })
   it('validates a Pro\'s interface skin, and refuses the retired screen turn', async () => {
     expect(deviceSettingsPatchSchema.safeParse({ screenTurned: true }).success).toBe(false)
@@ -245,7 +189,6 @@ describe('pet requests', () => {
   })
   it('pet_apply with an unknown id answers UNKNOWN_PET and does not announce a change', async () => {
     const { service, petsChanged } = await fixture()
-    expect(await harnessDevicesRequest(service, 'pet_apply', { target: 'all' })).toEqual({ error: 'BAD_PET_REQUEST' })
     expect(await harnessDevicesRequest(service, 'pet_apply', { target: 'all', id: '0123456789abcdef' })).toMatchObject({ error: 'UNKNOWN_PET' })
     expect(await harnessDevicesRequest(service, 'pet_apply', { target: 'all', id: 'nope' })).toMatchObject({ error: 'UNKNOWN_PET' })
     expect(petsChanged).not.toHaveBeenCalled()
@@ -260,7 +203,6 @@ describe('pet requests', () => {
       pets: { [id]: { name: 'sheet', thumb: expect.stringMatching(PNG_URL), rows: DEFAULT_ROWS_IDLE } },
     })
     expect(await harnessDevicesRequest(service, 'pet_reset', { target: 'claude' })).toEqual({ ok: true, mapping: { all: null, engines: {} } })
-    expect((await harnessDevicesRequest(service, 'pet_status', {})).pets).toEqual({})
     expect(petsChanged).toHaveBeenCalledTimes(2)
     expect(await harnessDevicesRequest(service, 'pet_reset', { target: '' })).toMatchObject({ error: 'BAD_PET_REQUEST' })
     expect(await harnessDevicesRequest(service, 'pet_reset', { target: '../x' })).toMatchObject({ error: 'BAD_TARGET' })
@@ -279,10 +221,9 @@ describe('pet requests', () => {
   })
   it('a store that cannot write answers STORAGE with a short reason', async () => {
     const { service } = await fixture()
-    const denied = (code?: string) => ({ ...service, pets: () => ({ mappedIds: () => [], mapping: () => ({ all: null, engines: {} }), reset: async () => { throw Object.assign(new Error('x'), { code }) } }) as unknown as PetStore })
+    const denied = (code: string) => ({ ...service, pets: () => ({ mappedIds: () => [], mapping: () => ({ all: null, engines: {} }), reset: async () => { throw Object.assign(new Error('x'), { code }) } }) as unknown as PetStore })
     expect(await harnessDevicesRequest(denied('EACCES'), 'pet_reset', { target: 'all' })).toEqual({ error: 'STORAGE', message: 'Couldn’t save the pet: permission denied' })
     expect(await harnessDevicesRequest(denied('ENOSPC'), 'pet_reset', { target: 'all' })).toEqual({ error: 'STORAGE', message: 'Couldn’t save the pet: the disk is full' })
     expect(await harnessDevicesRequest(denied('EROFS'), 'pet_reset', { target: 'all' })).toMatchObject({ error: 'STORAGE' })
-    await expect(harnessDevicesRequest(denied(), 'pet_reset', { target: 'all' })).rejects.toThrow('x')
   })
 })

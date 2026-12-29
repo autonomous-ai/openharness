@@ -40,12 +40,14 @@ DeviceLogRow row(
   bool self = false,
   bool pending = false,
   bool suspended = false,
+  bool unconfirmed = false,
 }) => DeviceLogRow(
   m,
   fingerprint: fpOf(m.pub),
   self: self,
   pending: pending,
   suspended: suspended,
+  unconfirmed: unconfirmed,
 );
 
 DevLogHistoryRow historyRow(
@@ -55,6 +57,7 @@ DevLogHistoryRow historyRow(
   String label = 'Device',
   String? previousLabel,
   DevLogHistoryBy? by,
+  DevLogToldBy? toldBy,
   bool thisDevice = false,
   bool pending = false,
   bool active = true,
@@ -70,6 +73,7 @@ DevLogHistoryRow historyRow(
   previousLabel: previousLabel,
   fingerprint: fpOf(pub),
   by: by,
+  toldBy: toldBy,
   at: at,
   thisDevice: thisDevice,
   afterJoin: true,
@@ -99,6 +103,9 @@ class DevicesApp extends AppNotifier {
   /// What the listing names as the "already on your account" set; empty = not named.
   List<String> baseline = const [];
 
+  /// The keys the listing says were taken off it.
+  Set<String> off = {};
+
   /// A frozen list (offers Review / Trust again) and the log that answers it.
   DeviceLogFreeze? frozen;
   ViewerDeviceLog? log;
@@ -113,6 +120,9 @@ class DevicesApp extends AppNotifier {
 
   /// What [removeDevice] answers: null is done, else why not.
   String? removeError;
+
+  /// The same, for one device.
+  final removeErrors = <String, String>{};
   final removed = <String>[];
 
   /// When set, a removal waits on it — to see the page while the removal is in flight.
@@ -141,6 +151,7 @@ class DevicesApp extends AppNotifier {
     joinedSeq: joinedSeq,
     baseline: baseline,
     baselineSeen: baselineSeen,
+    off: off,
     registerError: registerError,
   );
 
@@ -187,9 +198,16 @@ class DevicesApp extends AppNotifier {
   Future<Map<String, int>> devicesLastSeen() async => seen;
 
   @override
-  Future<String?> removeDevice(String pub) async {
+  Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     removed.add(pub);
     await removeGate?.future;
+    final removeError = removeErrors[pub] ?? this.removeError;
+    if (removeError == 'UNCONFIRMED') {
+      rows = [
+        for (final r in rows)
+          r.member.pub == pub ? row(r.member, unconfirmed: true) : r,
+      ];
+    }
     if (removeError == null) {
       rows = [
         for (final r in rows)

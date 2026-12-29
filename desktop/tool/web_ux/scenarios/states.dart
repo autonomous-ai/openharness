@@ -5,7 +5,6 @@
 library;
 
 import 'package:harness/core/models.dart';
-import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 
@@ -48,16 +47,6 @@ class _Subscribed extends WebUxApp {
 final Map<String, WebUxScenario> statesScenarios = {
   'error-banner': WebUxScenario(
     () => withPanes(signedIn(), 2)..error = 'Could not start Claude Code on Studio Mac: the folder no longer exists.',
-  ),
-  'new-device': WebUxScenario(
-    () => withPanes(signedIn(), 2)
-      ..newDevices.add(
-        const NewDeviceNotice(
-          pub: 'fixture-key',
-          label: "Jamie's iPhone",
-          kind: 'phone',
-        ),
-      ),
   ),
   // Settings ▸ Usage in a browser, with the account's subscriptions (P6).
   'subscriptions': WebUxScenario(

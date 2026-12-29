@@ -61,7 +61,6 @@ export function deviceRequest(deps: DevicesClientDeps, machineId: string, type: 
 
 export const DEVICES_USAGE = `harness hardware — your Harness hardware across computers
   list [--json]                                      read owned computers and devices
-  chief --machine ID --ask TEXT [--json]             ask this computer’s Chief about your work
   set --machine ID --device ID --patch JSON [--json]  change only the supplied settings
   watch [--json]                                     one line each time this computer's dial changes
 Offline computers never receive queued changes. A write is complete only when confirmed.`
@@ -533,17 +532,14 @@ export async function devicesCommand(argv: string[], deps: DevicesClientDeps): P
   const words = argv.filter(word => word !== '--json')
   const command = words.shift() ?? 'list'
   if (command === 'help' || helpAsked(argv)) return { help: DEVICES_USAGE }
-  if (command !== 'list' && command !== 'set' && command !== 'chief') throw new Error(DEVICES_USAGE)
+  if (command !== 'list' && command !== 'set') throw new Error(DEVICES_USAGE)
   const options: Record<string, string> = {}
-  const flags = command === 'chief' ? ['--machine', '--ask'] : ['--machine', '--device', '--patch']
   if (command === 'list' && words.length) throw new Error(DEVICES_USAGE)
   for (let i = 0; i < words.length; i += 2) {
     const key = words[i]!
-    if (!flags.includes(key) || !words[i + 1] || key in options) throw new Error(DEVICES_USAGE)
+    if (!['--machine', '--device', '--patch'].includes(key) || !words[i + 1] || key in options) throw new Error(DEVICES_USAGE)
     options[key] = words[i + 1]!
   }
-  if (command === 'chief' && (!options['--machine'] || !options['--ask']?.trim() || options['--ask'].length > 1600))
-    throw new Error(DEVICES_USAGE)
   let patch: Record<string, unknown> | undefined
   if (command === 'set') {
     if (!options['--machine'] || !options['--device'] || !options['--patch']) throw new Error(DEVICES_USAGE)
@@ -563,10 +559,6 @@ export async function devicesCommand(argv: string[], deps: DevicesClientDeps): P
   const host = hosts.find(host => host.machineId === options['--machine'])
   if (!host) throw new Error('That computer is not owned by this account.')
   if (!host.online) throw new Error('That computer is offline. No change was sent.')
-  if (command === 'chief') {
-    const body = { id: 'chief', patch: { chief: { op: 'ask', text: options['--ask'] } } }
-    return request(host.machineId, 'harness_device_settings', body)
-  }
   const id = options['--device']!
   let reply = await request(host.machineId, 'harness_device_settings', { id, patch })
   if (reply.error || reply.ok !== true) return { ...reply, confirmed: false }

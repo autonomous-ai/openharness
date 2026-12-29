@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 // How the wheel's rows are composed: the local row, and the fleet's rows around it.
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -1203,49 +1204,6 @@ describe('the dial with no window: this computer\'s agents', () => {
     capabilities: () => ({ status: true, voice: false, focus: false, answer: false }),
   })
 
-  it('Chief finds live app sessions by registry identity without adding duplicates or terminal panes to the player', async () => {
-    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
-    host.setRegistry(new HostRegistry([host.harness, observed([
-      observedAgent({ id:'other', engine:'codex', state:'needs-you', name:'API', lastActivityAt:91 }),
-      observedAgent({ id:'done', ended:true }), observedAgent({ id:'shell', engine:'terminal' }),
-      observedAgent({ id:'duplicate', sessionId:'s-h2', engine:'codex' }),
-    ])]))
-    const normal = await host.playerLibrary()
-    expect(normal.some(a => a.id === 'other')).toBe(false)
-    expect(await host.playerLibrary('chief')).toEqual([...normal, {
-      id:'other', engine:'codex', name:'API', machineId:'mine', status:'question', lastActivityAt:91,
-    }])
-    const snapshot = normal.slice()
-    expect(host.chiefLibrary(normal)).toEqual(await host.playerLibrary('chief'))
-    expect(normal).toEqual(snapshot)
-    const row = host.chiefLibrary(normal).at(-1)!
-    const full = Array.from({ length: 1000 }, (_, i) => ({ ...row, id: 'w' + i }))
-    expect(host.chiefLibrary(full)).toEqual(full)
-    host.setRegistry(null)
-    expect(await host.playerLibrary('chief')).toEqual(normal)
-  })
-
-  it('binds app history to the signed-in local session for its lifetime only', async () => {
-    let signedIn = true
-    const host = new DaemonCableHost(wiring({ sessions, signedIn: () => signedIn }), fleetOf([]))
-    const sessionId = 'external'
-    const app = observedAgent({ id: observedAgentId('claude', sessionId), sessionId })
-    host.setRegistry(new HostRegistry([host.harness, observed([app])]))
-    const row = (await host.playerLibrary('chief')).find(a => a.id === app.id)!
-    expect(host.chiefAppSession(row)).toBe(sessionId)
-    expect(host.chiefAppSession({ ...row, machineId: 'other' })).toBeUndefined()
-    expect(host.chiefAppSession({ ...row, engine: 'codex' })).toBeUndefined()
-    expect(host.chiefAppSession({ ...row, id: 'other' })).toBeUndefined()
-    signedIn = false
-    expect(host.chiefAppSession(row)).toBeUndefined()
-    signedIn = true
-    app.sessionId = 'changed'
-    expect(host.chiefAppSession(row)).toBeUndefined()
-    app.sessionId = sessionId
-    app.ended = true
-    expect(host.chiefAppSession(row)).toBeUndefined()
-  })
-
   it('no window and a registry: the rows of the ring with host and caps, and view machine', async () => {
     const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, observed([
@@ -1593,6 +1551,17 @@ describe('the dial with no window: this computer\'s agents', () => {
       started(true)
       expect(await tap).toBeUndefined()
       expect(vi.mocked(w.opened!).mock.calls).toEqual([['mine', 'h1']])
+    })
+
+    // The window's word comes from the core, and a later tap from another dial: the end is still that of the tap's own dial.
+    it('a waiting tap\'s end is told in its own dial\'s call', async () => {
+      const dial = new AsyncLocalStorage<string>()
+      const ends: Array<[string | undefined, string]> = []
+      const { host } = await setup({ openEnded: (_agentId, { outcome }) => { ends.push([dial.getStore(), outcome]) } })
+      await dial.run('one', () => host.openAgent('h1'))
+      await dial.run('two', () => host.openAgent('h2'))
+      onTab(host, [])
+      expect(ends).toEqual([['one', 'failed'], ['two', 'ok']])
     })
 
     // `open -b` that fails or runs out its time after the window came: the window has the open, and a later tap's own
@@ -3290,7 +3259,7 @@ describe('the dial that shows one app at a time', () => {
     expect(await ids()).toEqual(['ghostty', 'vscode'])
   })
 
-  it('eighteen other apps and a window agent: the Pro\'s tab apps are Harness and the first fifteen', async () => {
+  it('nineteen other apps and a window agent: the Pro\'s tab apps are Harness and the first fifteen', async () => {
     const others = APP_IDS.filter((app) => app !== 'harness')
     const host = setup(others.map((app) => agent(`a-${app}`, app)), { sessions })
     onTab(host, ['h1'])
@@ -3334,9 +3303,9 @@ describe('the dial that shows one app at a time', () => {
     expect((await bare.listAgentSnapshot({ apps: true })).apps).toStrictEqual({ shown: 'harness', apps: [] })
   })
 
-  it('eighteen other apps: the tab\'s apps are the first sixteen', async () => {
+  it('nineteen other apps: the tab\'s apps are the first sixteen', async () => {
     const others = APP_IDS.filter((app) => app !== 'harness')
-    expect(others).toHaveLength(18)
+    expect(others).toHaveLength(19)
     const host = setup(others.map((app) => agent(`a-${app}`, app)), { sessions })
     onTab(host, ['h1'])
     expect((await host.listAgentSnapshot({ apps: true })).apps?.apps.map((a) => a.id)).toEqual(others.slice(0, 16))
@@ -4344,7 +4313,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     vi.mocked(fleet.answerReviewed).mockImplementation(async (_answer, handing) => { handing?.(); return { ok: true, pending: true } })
     expect(host.answer('r1', 'q1', { k: 'v' })).toBe(true)
     expect(await reviewed()).toEqual({ ok: true, pending: true })
-    expect(answered.mock.calls).toEqual([['r1', 'q1'], ['r1', 'q2']])
+    expect(answered.mock.calls).toEqual([['r1', 'q1', ['v']], ['r1', 'q2', []]])
   })
 
   // An answer the router placed only after asking the core again is counted as it comes back, as one placed at once.
@@ -4356,7 +4325,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(answered).not.toHaveBeenCalled()
     vi.mocked(fleet.answer).mockResolvedValue(true)
     expect(await host.answer('r1', 'q1', { k: 'v' })).toBe(true)
-    expect(answered.mock.calls).toEqual([['r1', 'q1']])
+    expect(answered.mock.calls).toEqual([['r1', 'q1', ['v']]])
   })
 
   // #5598 review: the fleet's router told it was handing the answer on, then failed, and this host's own router handed it
@@ -4374,7 +4343,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(await host.answerReviewed({ agentId: 'local-1', requestId: 'q', questions: [], answers: {}, selections: {} }))
       .toEqual({ ok: true })
     expect(w.answerReviewed).toHaveBeenCalledTimes(1)
-    expect(answered.mock.calls).toEqual([['local-1', 'q']])
+    expect(answered.mock.calls).toEqual([['local-1', 'q', []]])
   })
 
   it('an answer told that throws changes nothing the dial does', async () => {
@@ -4855,7 +4824,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     describe('bringAgent', () => {
       /** Every door a tap, a pick, a rest, a turn or a voice tells. */
       const DOORS = ['tapped', 'tappedUnlisted', 'openEnded', 'opened', 'focused', 'swiped', 'turned', 'appPicked', 'appBrought',
-        'appPickBrought', 'appSwitched', 'appView', 'launchDesktop', 'dialShows', 'spoke', 'answered', 'voiceEnded'] as const
+        'appPickBrought', 'appSwitched', 'appView', 'launchDesktop', 'dialShows', 'spoke', 'answered', 'voiceEnded', 'voiceOpen'] as const
       /** The host with its source's agents o1 and o2, whose open reads till `read`, then acts if it is still the latest. */
       function bringing(source: Partial<HostSource> = {}) {
         const opened: string[] = []
@@ -5151,14 +5120,6 @@ describe('cableEventFor update', () => {
 })
 
 describe('DaemonCableHost player library and member ids', () => {
-  it('maps Chief prompts by exact session, never a tab open or background update', () => {
-    const sessions = () => [{ agentId: 'a1', lastHookAt: 7000 }, { agentId: 'a2', lastOpenedAt: 5000 },
-      { agentId: 'a3', sessionId: 's3', engine: 'codex', cwd: '/shared' },
-      { agentId: 'a4', active: true, engine: 'codex', cwd: '/shared', registeredAt: 10 },
-      { agentId: 'a5', active: true, engine: 'codex', cwd: '/unique', registeredAt: 20 }] as unknown as RegisteredSession[]
-    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
-    expect(host.chiefSessions()).toEqual(new Map([['a3', { session: 's3' }], ['a5', { cwd: '/unique', since: 20 }]]))
-  })
   it('keeps each tab\'s agent ids in the window\'s order', () => {
     const host = new DaemonCableHost(wiring(), fleetOf([]))
     host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['b', 'a'], panes: 2 }], tiles: [] })
@@ -5797,6 +5758,25 @@ describe('sendTurn to a busy agent outside Harness', () => {
     return { host, w, send, typed, said, tell, change, hold, listeners, live: () => timers.filter((t) => !t.cancelled) }
   }
   const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+  // #6367: held in memory alone, so a restart would lose them.
+  it('tells how long its words may still wait, and 0 once they went', async () => {
+    const s = setup('herdr'), told: Array<[object, number]> = []
+    s.w.voiceOpen = (who, forMs) => { told.push([who, forMs]) }
+    await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+    expect(told).toHaveLength(1)
+    expect(told[0][0]).toBe(s.host)
+    expect(told[0][1]).toBeGreaterThan(9 * 60_000)
+    expect(told[0][1]).toBeLessThanOrEqual(10 * 60_000)
+    const open = s.hold()
+    s.change({ state: 'idle' })
+    await settle()
+    expect(told, 'still being typed').toHaveLength(1)
+    open()
+    await settle()
+    expect(s.typed).toEqual(['run the tests'])
+    expect(told.at(-1)).toEqual([s.host, 0])
+  })
 
   describe.each(FAMILIES)('%s', (family) => {
     it('is queued at once, types nothing while it works, and sends once when its prompt shows', async () => {

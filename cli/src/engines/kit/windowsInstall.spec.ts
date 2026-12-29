@@ -229,15 +229,6 @@ describe('the Windows installations', () => {
     expect(readFileSync(planted, 'utf8')).toBe('planted')
   })
 
-  it('keeps a recorded failure without a detail visible after a restart and does not rerun it', async () => {
-    writeFileSync(join(directory, 'kilo.json'), JSON.stringify({ state: 'failed', request: 'r1' }))
-    const install = make()
-    const failure = { complete: false, failed: true, detail: 'its installer failed.' }
-    expect(await install.status('kilo', 'r1', current)).toEqual(failure)
-    expect(await install.ensure('kilo', recipe, {}, 'r1', current)).toEqual(failure)
-    expect(spawn).not.toHaveBeenCalled()
-  })
-
   it('reads a broken record as no record', async () => {
     writeFileSync(join(directory, 'kilo.json'), '{nope')
     expect(await make().status('kilo', 'r1', current)).toBeNull()

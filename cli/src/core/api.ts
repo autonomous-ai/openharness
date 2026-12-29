@@ -36,7 +36,7 @@ import type { GridLaunchAnswer, GridLaunchOverride, GridLaunchRequest } from '..
 import type { NewAgentModel } from '../lib/newAgentModel.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
 import type { SessionRecaps } from '../lib/recapReads.js'
-import type { SessionInputDelivery } from '../lib/sessionInput.js'
+import type { SessionInputDelivery, StopSource } from '../lib/sessionInput.js'
 import type { AgentCloseRequest, AgentCloseResult } from '../lib/closeAgentService.js'
 import type { GitProjectFolder } from '../lib/projectFolder.js'
 import type { WorkspaceInspection, WorkspaceTarget, WorktreeReview } from '../lib/worktreeDeletion.js'
@@ -237,9 +237,10 @@ export interface CoreApi {
   turns: {
     /** Deliver text into a live agent. */
     send(agentId: string, text: string): void
-    /** Stop a live agent's turn. False when the Stop failed, up to about 6 s later, so the dial can say so; true too where
-     *  nothing went on (#6216). */
-    stop(agentId: string): Promise<boolean>
+    /** Stop a live agent's turn: a dial's press (`device`), or a program's. Whose it is says whether the person's next message
+     *  may take the place of the words it put back (#6252). False when the Stop failed, up to about 6 s later, so the dial can
+     *  say so; true too where nothing went on (#6216). */
+    stop(agentId: string, source: Exclude<StopSource, 'app'>): Promise<boolean>
     /** A live agent's last `n` completed turns, newest first. A promise, so that the devices in their own
      *  process ask it of the core when they need it. */
     recent(agentId: string, n: number): Promise<RecentTurn[]>

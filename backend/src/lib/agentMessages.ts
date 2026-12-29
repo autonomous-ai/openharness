@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { Prisma } from '@prisma/client'
 import { prisma } from './prisma.js'
+import { saveChoice } from './saveChoice.js'
 import { parseTabs } from './desk.js'
 
 /**
@@ -54,14 +54,9 @@ export async function setAgentMessages(userId: string, tabId: string, patch: Age
   if (patch.enabled === undefined) {
     row = await prisma.agentMessageTab.findUnique({ where: { id }, select: { userId: true, tabId: true, enabled: true, revision: true } })
   } else {
-    const data = { enabled: patch.enabled, revision: { increment: 1 } }
-    try {
-      row = await prisma.agentMessageTab.upsert({ where: { id }, create: { id, userId, tabId, enabled: patch.enabled, revision: 1 }, update: data })
-    } catch (error) {
-      // Two first writes at once: the loser updates the record the winner made.
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
-      row = await prisma.agentMessageTab.update({ where: { id }, data })
-    }
+    const { enabled } = patch
+    row = await saveChoice(tx => tx.agentMessageTab.upsert({ where: { id }, create: { id, userId, tabId, enabled, revision: 1 },
+      update: { enabled, revision: { increment: 1 } } }))
   }
   if (row && (row.userId !== userId || row.tabId !== tabId)) throw new Error('Agent Messages record identity mismatch')
   return { tabId, enabled: row?.enabled ?? false, revision: row?.revision ?? 0 }

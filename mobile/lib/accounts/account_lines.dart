@@ -611,6 +611,50 @@ String _inUse(String name, int count) => switch (count) {
 
 String updateLine(String computer) => 'Update Harness on $computer.';
 
+/// An account sheet's lines over its actions (#6278): its 5-hour limit, its week, and a model's own week.
+const k5HourLimit = '5-hour limit', kWeek = 'Week';
+String modelWeekLabel(String model) => '$model week';
+
+/// What is used of [window] as of [now], with its reset: `Limited` once it is spent. Null once it has started over, or may
+/// have, since it was read: its figure is from before (#6267).
+String? windowLine(AccountWindow window, DateTime now) => window.isOver(now)
+    ? null
+    : withReset(
+        window.usedPercent >= 100 ? 'Limited' : window.usedLabel,
+        window.resetsAt,
+        now,
+      );
+
+/// The accounts' page of a person with no computer of their own yet.
+const kLinkComputer = 'Link a computer to see its accounts.';
+
+/// A computer whose Harness is from before accounts was asked what its accounts used, and said nothing (#6278).
+const kNoAnswer = 'No answer';
+
+/// What such a computer says of one engine's account (#6278): what is used of it, as an account's row says it, or why
+/// that isn't known. Null with nothing to say: not read yet, or a week that is over.
+String? olderUsageLine(ProviderUsage reading, DateTime now) {
+  final words = switch (reading.status) {
+    UsageStatus.ok => _olderFigure(reading, now),
+    UsageStatus.signedOut => kNotSignedIn,
+    UsageStatus.failed => reading.message ?? "Couldn't read usage",
+    UsageStatus.loading => null,
+  };
+  if (words == null) return null;
+  final engine =
+      AccountEngine.of(reading.provider.engineId)?.label ??
+      reading.provider.label;
+  return '$engine: $words';
+}
+
+String? _olderFigure(ProviderUsage reading, DateTime now) {
+  final figure = reading.figureAt(now);
+  if (figure == null) return null;
+  return reading.limitedUntil(now) == null
+      ? withReset(figureUsed(figure), figure.resetsAt, now)
+      : reading.figureLine(now);
+}
+
 String? _computerError(Object? error, String computer) => switch (error) {
   'UNREACHABLE' => computerOfflineLine(computer),
   'UNSUPPORTED' => updateLine(computer),

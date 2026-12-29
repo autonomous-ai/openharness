@@ -100,6 +100,13 @@ String? runtimeEffort(Object? value) =>
     ? (name: observed, effort: effort)
     : null;
 
+/// A shown model's family alone, for a header with no room for its name: "Opus" of "Opus 5.6", "GPT-6.2" of
+/// "GPT-6.2 Sol", only in the forms [modelDisplayName] gives. Null where the name is its family already, or any other.
+String? modelFamily(String name) =>
+    (RegExp(r'^(Fable|Opus|Sonnet|Haiku) \d+(?:\.\d+)*$').firstMatch(name) ??
+    RegExp(r'^(GPT-\d+(?:\.\d+)*) (?:Astra|Sol|Terra|Luna|Codex)$')
+        .firstMatch(name))?[1];
+
 /// A model as people know it: "Opus 5.5" for `claude-opus-5-5`, its dated and long-context ids too
 /// (`claude-opus-5-5-20261101[1m]`), "Opus" for the `opus` alias, "GPT-5.6 Sol" for `gpt-5.6-sol`. Other names stay exact.
 String modelDisplayName(String model) {

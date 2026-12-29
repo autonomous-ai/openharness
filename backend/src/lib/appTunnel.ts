@@ -247,6 +247,7 @@ export async function tunnelHttp(
     clearTimeout(responseTimer)
     if (idleTimer) clearTimeout(idleTimer)
     channel?.teardown()
+    req.resume() // what is left of an upload is read and dropped, or the next request on its connection never is
     if (!res.socket) release() // its turn has not come
     logger.info('app-tunnel http close', { machineId, subdomain, streamId, reason, requestBytes, responseBytes })
   }

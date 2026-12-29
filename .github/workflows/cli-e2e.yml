@@ -51,6 +51,10 @@ concurrency:
 # which test_node_pin.py holds to it.
 env:
   CLI_NODE_VERSION: 24.22.3
+  # A git transfer slower than this for a minute fails, and checkout tries its fetch again. It doesn't see every fetch
+  # that stands still: the checkout steps have a limit of their own.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
 
 jobs:
   e2e:
@@ -75,7 +79,39 @@ jobs:
       # dotfiles and engine-homes tests write a .zshrc and expect it read.
       SHELL: /bin/zsh
     steps:
-      - uses: actions/checkout@v7
+      # Some checkouts stand still until the job's own limit, without a word (#6389): one is ended after 3 minutes, three
+      # times what the longest good one takes, and tried once more. A second failure fails the job; a cancelled run tries
+      # no more. An action of our own can't hold these steps, since it would need the checkout first.
+      - &checkout
+        name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+      - &checkout-cut
+        name: End the cut checkout
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          echo '::warning::This checkout failed or stood still for 3 minutes: it is tried once more.'
+          # The second try starts in a quiet folder: a process that stands in the workspace is ended, by its pid.
+          if [ -d /proc ]; then
+            for at in /proc/[0-9]*/cwd; do
+              case "$(readlink "$at" || true)/" in
+                "$GITHUB_WORKSPACE"/*) pid="${at#/proc/}"; kill -9 "${pid%/cwd}" || true ;;
+              esac
+            done
+          else
+            for pid in $(lsof -t -a -d cwd +d "$GITHUB_WORKSPACE" || true); do kill -9 "$pid" || true; done
+          fi
+      - &checkout-again
+        name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
       # The shells the tests launch through, and the real backend its specs run against.
       - uses: ./.github/actions/cli-e2e-setup
         with:
@@ -137,7 +173,9 @@ jobs:
       run:
         working-directory: cli
     steps:
-      - uses: actions/checkout@v7
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -212,14 +250,24 @@ jobs:
     needs: e2e
     if: ${{ !cancelled() && !inputs.agent_browser_podman && !inputs.dial_hosts }}
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-        with:
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &summary-tree
           sparse-checkout: |
             scripts/verify-cli-test-shards.py
             cli/ci-e2e-durations.json
           sparse-checkout-cone-mode: false
+      - *checkout-cut
+      - name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *summary-tree
       - uses: actions/download-artifact@v4
         with:
           pattern: cli-e2e-shard-*
@@ -255,7 +303,9 @@ jobs:
       LANG: C.UTF-8
       SHELL: /bin/zsh
     steps:
-      - uses: actions/checkout@v7
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: ./.github/actions/cli-e2e-setup
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}

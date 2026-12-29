@@ -8,6 +8,9 @@
  * a process on this computer. The rest of the relay's rules are held where they always were, through the
  * socket and its gateway together (backendSocket.spec.ts).
  */
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackendSocket } from '../backendSocket.js'
 import type { Asker, GatewayEvents } from '../core/api.js'
@@ -19,12 +22,18 @@ import type { DeviceLogTrustOutcome } from '../lib/e2ee/deviceLogSyncer.js'
 import { unknownHelloReader, unpairedHandler } from './start.js'
 import { StateFileUnreadable } from '../lib/secureState.js'
 import { RelayGateway, UI_GATED_EVENTS, UI_QUIET_MS, UI_SNAPSHOT_MAX_MS } from './gateway.js'
+import { PasteDrops } from './pasteDropFiles.js'
 import { env } from '../config/env.js'
 
 /** The machine the sessions are bound to: every hello and welcome is signed over it. */
 const MACHINE = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
 
-afterEach(() => vi.restoreAllMocks())
+// The systems that keep files, which the specs that keep set to this one: none is listed yet (keptMessages.ts `KEEPS_ON`).
+const keeps = vi.hoisted(() => ({ on: [] as string[] }))
+vi.mock('./keptMessages.js', async (original) => ({ ...await original<typeof import('./keptMessages.js')>(), KEEPS_ON: keeps.on }))
+const keepHere = () => { keeps.on.splice(0, keeps.on.length, process.platform) }
+
+afterEach(() => { vi.restoreAllMocks(); keeps.on.length = 0 })
 
 it('passes only lifecycle scalars to product reporting and keeps relaying if reporting fails', async () => {
   const socket = relaySocket(MACHINE)
@@ -76,8 +85,10 @@ it('stops only once its link has, so what the link still sends is waited for', a
   let linkStopped!: () => void
   vi.spyOn((gateway as unknown as { link: { stop(): Promise<void> } }).link, 'stop')
     .mockReturnValue(new Promise<void>((resolve) => { linkStopped = resolve }))
+  const e2eeStopped = vi.spyOn(gateway.e2ee, 'stop')
   let done = false
   const stopping = gateway.stop().then(() => { done = true })
+  expect(e2eeStopped).toHaveBeenCalledOnce() // at once: another gateway may hold the files next
   await new Promise((resolve) => setImmediate(resolve))
   expect(done).toBe(false)
   linkStopped()
@@ -1030,6 +1041,365 @@ describe('a share changed on the backend', () => {
     // A machine added, renamed or removed is not a share: the relay's list stays as it is.
     await dispatchDown(socket, { type: 'machines_changed', payload: { reason: 'updated' } }, '')
     expect(sharesChanged).toHaveBeenCalledTimes(1)
+    await socket.stop()
+  })
+})
+
+describe('a phone\'s keep upload, taken by the gateway', () => {
+  const STREAM = '00000000-0000-4000-8000-000000000009'
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2])
+  const LIMIT = 500 * 1024 * 1024
+  const keepBegin = { streamId: STREAM, uploadKind: 'image', totalBytes: PNG.byteLength, keep: true }
+  const chunk = (bytes = PNG, seq = 0): TerminalBinaryClear => ({ kind: TerminalBinaryKind.imagePaste, streamId: STREAM, seq, bytes, compressed: false })
+  let data: string
+  beforeEach(() => { data = mkdtempSync(join(tmpdir(), 'gateway-kept-')); keepHere() })
+  afterEach(() => rmSync(data, { recursive: true, force: true }))
+
+  /** A client on a live stream, a store to keep into, and what the core and the client hear. */
+  async function onStream(peer: Parameters<typeof pairedClient>[2] = { kind: 'viewer' }, store = true) {
+    const socket = relaySocket(MACHINE)
+    const gateway = gatewayOf(socket)
+    const drops = new PasteDrops(data)
+    if (store) gateway.keepFiles(drops)
+    const phone = await pairedClient(socket, 'phone-1', peer)
+    gateway.terminal('phone-1', 'terminal_ready', { streamId: STREAM })
+    const coreFrames = vi.spyOn(socket.fromGateway, 'frame').mockImplementation(async () => {})
+    const coreBytes = vi.spyOn(socket.fromGateway, 'binary').mockImplementation(() => {})
+    const link = vi.spyOn(upstreamOf(socket) as unknown as { sendBestEffort(msg: unknown): boolean }, 'sendBestEffort')
+    const heard = () => link.mock.calls.map(([msg]) => msg as { targetConnId?: string; frame?: Frame })
+      .filter((msg) => msg.targetConnId === 'phone-1')
+      .map((msg) => ({ type: msg.frame!.type, payload: phone.open(msg.frame!) as Frame }))
+    const send = (type: string, payload: Frame) => dispatchDown(socket, phone.seal(type, payload), 'phone-1')
+    const bytes = (clear: TerminalBinaryClear) =>
+      (gateway as unknown as { enqueueTerminalBinary(connId: string, raw: Uint8Array): void }).enqueueTerminalBinary('phone-1', phone.sealBinary(clear))
+    const roomFree = async () => {
+      const all = await drops.reserve(LIMIT)
+      expect(all).not.toBeNull()
+      all!.release()
+    }
+    const done = async () => { drops.close(); await socket.stop() }
+    return { socket, gateway, drops, coreFrames, coreBytes, heard, send, bytes, roomFree, done }
+  }
+
+  it('from an owner\'s app is accepted, kept and answered with its path, and the core hears none of it', async () => {
+    const t = await onStream()
+    await t.send('terminal_chunked_upload_begin', { ...keepBegin, put: 'app' })
+    expect(t.heard()).toEqual([{ type: 'terminal_chunked_upload_begin_result', payload: { streamId: STREAM, accepted: true } }])
+    t.bytes(chunk())
+    await vi.waitFor(() => expect(t.heard().map((frame) => frame.type)).toContain('terminal_paste_file_result'))
+    const result = t.heard().find((frame) => frame.type === 'terminal_paste_file_result')!.payload
+    expect(dirname(result.path as string)).toBe(join(data, 'kept-files'))
+    expect(readFileSync(result.path as string)).toEqual(Buffer.from(PNG))
+    expect(t.heard().map((frame) => frame.type)).toEqual(['terminal_chunked_upload_begin_result', 'terminal_chunked_upload_progress', 'terminal_paste_file_result'])
+    expect(t.coreFrames).not.toHaveBeenCalled()
+    expect(t.coreBytes).not.toHaveBeenCalled()
+    await t.done()
+  })
+
+  it.each([
+    ['another of the owner\'s computers', { machineId: 'machine-2' }],
+    ['a guest', { kind: 'viewer' as const, shared: true, sharedWith: 'kim@example.com' }],
+    ['a key paired with no kind', {}],
+  ])('from %s is refused KEEP_REFUSED, and never reaches the core', async (_, peer) => {
+    const t = await onStream(peer)
+    await t.send('terminal_chunked_upload_begin', { ...keepBegin, usageSurface: 'phone' })
+    expect(t.heard()).toEqual([{ type: 'terminal_chunked_upload_begin_result', payload: expect.objectContaining({ streamId: STREAM, accepted: false, code: 'KEEP_REFUSED' }) }])
+    t.bytes(chunk())
+    expect(t.coreFrames).not.toHaveBeenCalled()
+    await t.done()
+  })
+
+  it('with no store to keep into is refused, never forwarded to be typed', async () => {
+    const t = await onStream({ kind: 'viewer' }, false)
+    await t.send('terminal_chunked_upload_begin', keepBegin)
+    expect(t.heard()[0].payload).toMatchObject({ accepted: false, code: 'KEEP_REFUSED' })
+    expect(t.coreFrames).not.toHaveBeenCalled()
+    await t.done()
+  })
+
+  it('leaves a non-keep upload as it is: its begin and chunks reach the core byte for byte, answered by the core alone', async () => {
+    const t = await onStream()
+    const begin = { streamId: STREAM, uploadKind: 'image', totalBytes: PNG.byteLength, protocolVersion: 3 }
+    await t.send('terminal_chunked_upload_begin', begin)
+    t.bytes(chunk())
+    expect(t.coreFrames).toHaveBeenCalledTimes(1)
+    expect((t.coreFrames.mock.calls[0][1] as Frame).payload).toEqual(begin)
+    expect(t.coreBytes.mock.calls).toEqual([['phone-1', chunk()]])
+    expect(t.heard()).toEqual([])
+    await t.done()
+  })
+
+  it('waits for the core\'s upload on the same stream to end, and then is taken', async () => {
+    const t = await onStream()
+    await t.send('terminal_chunked_upload_begin', { streamId: STREAM, uploadKind: 'image', totalBytes: 10 })
+    await t.send('terminal_chunked_upload_begin', keepBegin)
+    expect(t.heard().at(-1)!.payload).toEqual({ streamId: STREAM, accepted: false, reason: 'an upload is already in progress on this pane' })
+    t.gateway.terminal('phone-1', 'terminal_paste_image_result', { streamId: STREAM, pasted: true })
+    await t.send('terminal_chunked_upload_begin', keepBegin)
+    expect(t.heard().at(-1)!.payload).toEqual({ streamId: STREAM, accepted: true })
+    expect(t.coreFrames).toHaveBeenCalledTimes(1)
+    await t.done()
+  })
+
+  it.each([
+    ['its stream closes', (t: Awaited<ReturnType<typeof onStream>>) => { t.gateway.terminal('phone-1', 'terminal_closed', { streamId: STREAM }) }],
+    ['its client leaves', (t: Awaited<ReturnType<typeof onStream>>) => dispatchDown(t.socket, { type: '__client_disconnected', payload: {} }, 'phone-1')],
+    ['its cancel comes', (t: Awaited<ReturnType<typeof onStream>>) => t.send('terminal_chunked_upload_cancel', { streamId: STREAM })],
+  ])('ends, its room free, when %s', async (_, end) => {
+    const t = await onStream()
+    await t.send('terminal_chunked_upload_begin', keepBegin)
+    await expect(t.drops.reserve(LIMIT)).resolves.toBeNull()
+    await end(t)
+    await t.roomFree()
+    expect(t.coreFrames).not.toHaveBeenCalled()
+    await t.done()
+  })
+})
+
+describe('a phone\'s message that names kept files, checked by the gateway', () => {
+  const MESSAGE = '0b8f6a52-3c1d-4e2f-9a7b-1c2d3e4f5a6b'
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2])
+  const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2])
+  let data: string
+  beforeEach(() => { data = mkdtempSync(join(tmpdir(), 'gateway-messages-')); keepHere() })
+  afterEach(() => rmSync(data, { recursive: true, force: true }))
+
+  async function keep(drops: PasteDrops, kind: 'picture' | 'file', bytes: Uint8Array, name?: string): Promise<string> {
+    const reservation = await drops.reserve(bytes.byteLength)
+    return reservation!.write(kind, bytes, name)
+  }
+
+  /** A client, a store with two pictures and a file kept, and what the core, the client and the counts hear. */
+  async function withKept(peer: Parameters<typeof pairedClient>[2] = { kind: 'viewer' }) {
+    const socket = relaySocket(MACHINE)
+    const gateway = gatewayOf(socket)
+    const counter = vi.fn()
+    gateway.productUsage = { observe: vi.fn(), opened: vi.fn(), presence: vi.fn(), counter }
+    const drops = new PasteDrops(data)
+    gateway.keepFiles(drops)
+    const paths = [await keep(drops, 'picture', PNG), await keep(drops, 'picture', JPEG), await keep(drops, 'file', PNG, 'notes.txt')]
+    const phone = await pairedClient(socket, 'phone-1', peer)
+    // Each hold's end, as the store sees it.
+    const ended = vi.fn()
+    const takeKept = drops.takeKept.bind(drops)
+    vi.spyOn(drops, 'takeKept').mockImplementation((text) => {
+      const kept = takeKept(text)
+      return kept === null || kept === 'gone' ? kept : { ...kept, ended: () => { ended(); kept.ended() } }
+    })
+    const coreFrames = vi.spyOn(socket.fromGateway, 'frame').mockImplementation(async () => {})
+    const toCore = () => coreFrames.mock.calls.map(([, frame]) => (frame as Frame).payload as Frame)
+    const send = (payload: Frame) => dispatchDown(socket, phone.seal('message', payload), 'phone-1')
+    const heard = () => queuedFor(socket, 'phone-1').filter((frame) => frame.type === 'message_outcome').map((frame) => phone.open(frame) as Frame)
+    const outcome = (state: string) => gateway.broadcast({ type: 'message_outcome', agentId: 'a1', dbSessionId: 's1', payload: { messageId: MESSAGE, state } })
+    const counts = () => counter.mock.calls.map(([metric]) => metric as string)
+    const done = async () => { drops.close(); await socket.stop() }
+    return { socket, gateway, drops, paths, phone, ended, coreFrames, toCore, send, heard, outcome, counts, done }
+  }
+
+  it('from the owner\'s phone reaches the core as its words and file path, with its two pictures checked', async () => {
+    const t = await withKept()
+    await t.send({ agentId: 'a1', messageId: MESSAGE, engine: 'codex', content: ['look', ...t.paths].join('\n') })
+    expect(t.toCore()).toEqual([{ agentId: 'a1', messageId: MESSAGE, engine: 'codex', content: `look\n${t.paths[2]}`, pictures: [t.paths[0], t.paths[1]] }])
+    expect(t.heard()).toEqual([])
+    await t.done()
+  })
+
+  it.each([
+    ['the owner\'s phone', { kind: 'viewer' as const }],
+    ['another of the owner\'s computers', { machineId: 'machine-2' }],
+    ['a guest', { kind: 'viewer' as const, shared: true, sharedWith: 'kim@example.com' }],
+    ['a key paired with no kind', {}],
+  ])('from %s never carries pictures it named itself', async (_, peer) => {
+    const t = await withKept(peer)
+    await t.send({ agentId: 'a1', messageId: MESSAGE, content: 'plain words', pictures: ['/etc/passwd'] })
+    expect(t.toCore()).toEqual([{ agentId: 'a1', messageId: MESSAGE, content: 'plain words' }])
+    await t.done()
+  })
+
+  it.each([
+    ['a guest', { kind: 'viewer' as const, shared: true, sharedWith: 'kim@example.com' }],
+    ['another of the owner\'s computers', { machineId: 'machine-2' }],
+  ])('from %s goes as today: its lines typed as text, nothing held or refused', async (_, peer) => {
+    const t = await withKept(peer)
+    const content = ['look', t.paths[0]].join('\n')
+    await t.send({ agentId: 'a1', messageId: MESSAGE, content })
+    expect(t.toCore()).toEqual([{ agentId: 'a1', messageId: MESSAGE, content }])
+    expect(t.heard()).toEqual([])
+    await t.done()
+  })
+
+  it('that is /goal with a picture is refused once to its sender, and the core never hears of it', async () => {
+    const t = await withKept()
+    await t.send({ agentId: 'a1', messageId: MESSAGE, engine: 'claude', content: ['/goal ship it', t.paths[0]].join('\n') })
+    expect(t.toCore()).toEqual([])
+    expect(t.heard()).toEqual([{ messageId: MESSAGE, state: 'refused', message: "Commands can't take a picture. Send it on its own." }])
+    expect(t.ended).toHaveBeenCalledTimes(1)
+    await t.done()
+  })
+
+  it('whose kept file is gone is refused once to its sender, and the core never hears of it', async () => {
+    const t = await withKept()
+    rmSync(t.paths[0])
+    await t.send({ agentId: 'a1', messageId: MESSAGE, engine: 'claude', content: ['look', t.paths[0]].join('\n') })
+    expect(t.toCore()).toEqual([])
+    expect(t.heard()).toEqual([{ messageId: MESSAGE, state: 'refused', message: 'The message could not be delivered to the agent.' }])
+    expect(t.counts()).toEqual(['paste_drops_message_gone'])
+    await t.done()
+  })
+
+  it('sent twice holds once, and the core\'s one outcome counts it once', async () => {
+    const t = await withKept()
+    const message = { agentId: 'a1', messageId: MESSAGE, engine: 'claude', content: ['look', t.paths[0]].join('\n') }
+    await t.send(message)
+    await t.send(message)
+    expect(t.toCore()).toHaveLength(2)
+    expect(t.toCore()[1]).toEqual(t.toCore()[0])
+    t.outcome('waiting')
+    expect(t.counts()).toEqual([])
+    expect(t.ended).not.toHaveBeenCalled()
+    t.outcome('sent')
+    t.outcome('sent')
+    expect(t.ended).toHaveBeenCalledTimes(1)
+    expect(t.counts()).toEqual(['message_pictures_claude_sent'])
+    await t.done()
+  })
+
+  it('held for the owner\'s phone is not a guest\'s: the guest\'s same messageId is refused to it alone, and the core never hears it', async () => {
+    const t = await withKept()
+    await t.send({ agentId: 'a1', messageId: MESSAGE, engine: 'claude', content: ['look', t.paths[0]].join('\n') })
+    const guest = await pairedClient(t.socket, 'guest-1', { kind: 'viewer', shared: true, sharedWith: 'kim@example.com' })
+    await dispatchDown(t.socket, guest.seal('message', { agentId: 'a1', messageId: MESSAGE, content: 'other words' }), 'guest-1')
+    expect(t.toCore()).toHaveLength(1)
+    const toGuest = queuedFor(t.socket, 'guest-1').filter((frame) => frame.type === 'message_outcome').map((frame) => guest.open(frame) as Frame)
+    expect(toGuest).toEqual([{ messageId: MESSAGE, state: 'refused', message: 'The message could not be delivered to the agent.' }])
+    expect(t.heard()).toEqual([])
+    expect(t.ended).not.toHaveBeenCalled()
+    t.outcome('sent')
+    expect(t.ended).toHaveBeenCalledTimes(1)
+    await t.done()
+  })
+
+  it('held by a gateway that stops is let go, uncounted', async () => {
+    const t = await withKept()
+    await t.send({ agentId: 'a1', messageId: MESSAGE, engine: 'claude', content: ['look', t.paths[0]].join('\n') })
+    await t.gateway.stop()
+    expect(t.ended).toHaveBeenCalledTimes(1)
+    t.outcome('sent')
+    expect(t.ended).toHaveBeenCalledTimes(1)
+    expect(t.counts()).toEqual([])
+    await t.done()
+  })
+
+  it('kept by a gateway that stopped is found by the next, and the message goes whole', async () => {
+    const t = await withKept()
+    t.drops.close()
+    await t.socket.stop()
+    const next = await withKept()
+    await next.send({ agentId: 'a1', messageId: MESSAGE, content: ['look', t.paths[0]].join('\n') })
+    expect(next.toCore()).toEqual([{ agentId: 'a1', messageId: MESSAGE, content: 'look', pictures: [t.paths[0]] }])
+    await next.done()
+  })
+
+  it('counts each keep upload once: a picture by its kind, a file, and a full store', async () => {
+    const t = await withKept()
+    const send = (t.gateway as unknown as { keptUploads: { send(connId: string, type: string, payload: Frame): void } }).keptUploads.send
+    send('phone-1', 'terminal_paste_file_result', { streamId: 's', path: t.paths[0] })
+    send('phone-1', 'terminal_paste_file_result', { streamId: 's', path: t.paths[1] })
+    send('phone-1', 'terminal_paste_file_result', { streamId: 's', path: t.paths[2] })
+    send('phone-1', 'terminal_paste_file_result', { streamId: 's', code: 'KEEP_KIND' })
+    send('phone-1', 'terminal_chunked_upload_begin_result', { streamId: 's', accepted: false, code: 'PASTE_DROPS_FULL', reason: 'No room on the computer for this picture.' })
+    send('phone-1', 'terminal_chunked_upload_begin_result', { streamId: 's', accepted: true })
+    expect(t.counts()).toEqual(['paste_drops_kept_png', 'paste_drops_kept_jpeg', 'paste_drops_kept_file', 'paste_drops_refused_full'])
+    await t.done()
+  })
+
+  it('tells no phone it may keep files while no system says so', async () => {
+    const t = await withKept()
+    keeps.on.length = 0
+    const link = vi.spyOn(upstreamOf(t.socket) as unknown as { sendBestEffort(msg: unknown): boolean }, 'sendBestEffort')
+    t.gateway.terminal('phone-1', 'terminal_capabilities_result', { requestId: 'r', features: { keyframe: true } })
+    const opened = t.phone.open((link.mock.calls[0][0] as { frame: Frame }).frame) as Frame
+    expect(opened).toEqual({ requestId: 'r', features: { keyframe: true } })
+    await t.done()
+  })
+})
+
+describe('a client\'s own pictures key, on every way to the core', () => {
+  const PICTURES = ['/etc/passwd']
+
+  it.each([
+    ['the owner\'s phone', { kind: 'viewer' as const }],
+    ['another of the owner\'s computers', { machineId: 'machine-2' }],
+    ['a guest', { kind: 'viewer' as const, shared: true, sharedWith: 'kim@example.com' }],
+    ['a key paired with no kind', {}],
+  ])('from %s never reaches the core, in a frame of any type', async (_, peer) => {
+    const socket = relaySocket(MACHINE)
+    const phone = await pairedClient(socket, 'phone-1', peer)
+    const coreFrames = vi.spyOn(socket.fromGateway, 'frame').mockImplementation(async () => {})
+    for (const type of ['message', 'cancel', 'question_response']) {
+      await dispatchDown(socket, phone.seal(type, { agentId: 'a1', pictures: PICTURES }), 'phone-1')
+    }
+    expect(coreFrames.mock.calls.map(([, frame]) => [(frame as Frame).type, (frame as Frame).payload]))
+      .toEqual(['message', 'cancel', 'question_response'].map((type) => [type, { agentId: 'a1' }]))
+    await socket.stop()
+  })
+
+  it('from a Share viewer never reaches the core', async () => {
+    const socket = relaySocket(MACHINE)
+    const observer = vi.spyOn(socket.fromGateway, 'observer').mockImplementation(async () => {})
+    await dispatchDown(socket, { type: 'message', payload: { agentId: 'a1', pictures: PICTURES } }, 'observer:kim')
+    expect(observer.mock.calls).toEqual([['observer:kim', 'message', { agentId: 'a1' }]])
+    await socket.stop()
+  })
+
+  it('from a Wi-Fi device never reaches the core', async () => {
+    const socket = relaySocket(MACHINE)
+    const device = await pairedClient(socket, 'device-1', { role: 'device' })
+    const toCore = vi.spyOn(socket.fromGateway, 'device').mockImplementation(async () => {})
+    await dispatchDown(socket, device.seal('autonomous_device_request', { requestId: 'r', pictures: PICTURES }), 'device-1')
+    expect(toCore).toHaveBeenCalledTimes(1)
+    expect((toCore.mock.calls[0][2] as Frame).payload).toEqual({ requestId: 'r' })
+    await socket.stop()
+  })
+
+  it('from a connection with a share window open never reaches the core: its frames are the window\'s', async () => {
+    const socket = relaySocket(MACHINE)
+    const gateway = gatewayOf(socket)
+    gateway.serveShareWindows((() => new Promise(() => {})) as never)
+    const phone = await pairedClient(socket, 'phone-1', { kind: 'viewer' })
+    const coreFrames = vi.spyOn(socket.fromGateway, 'frame').mockImplementation(async () => {})
+    await dispatchDown(socket, phone.seal('shared_window_open', { requestId: 'r', machineId: 'm', shareId: 's' }), 'phone-1')
+    await dispatchDown(socket, phone.seal('message', { agentId: 'a1', content: 'hi', pictures: PICTURES }), 'phone-1')
+    expect(coreFrames).not.toHaveBeenCalled()
+    await socket.stop()
+  })
+})
+
+describe('a system not listed to keep files', () => {
+  const STREAM = '00000000-0000-4000-8000-00000000000a'
+  const MESSAGE = '0b8f6a52-3c1d-4e2f-9a7b-1c2d3e4f5a6c'
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2])
+  let data: string
+  beforeEach(() => { data = mkdtempSync(join(tmpdir(), 'gateway-unlisted-')) })
+  afterEach(() => rmSync(data, { recursive: true, force: true }))
+
+  it('refuses the owner\'s phone a keep begin, and takes no kept path from its message, which goes as typed', async () => {
+    const socket = relaySocket(MACHINE)
+    const gateway = gatewayOf(socket)
+    const drops = new PasteDrops(data)
+    gateway.keepFiles(drops)
+    const kept = await (await drops.reserve(PNG.byteLength))!.write('picture', PNG)
+    const phone = await pairedClient(socket, 'phone-1', { kind: 'viewer' })
+    gateway.terminal('phone-1', 'terminal_ready', { streamId: STREAM })
+    const coreFrames = vi.spyOn(socket.fromGateway, 'frame').mockImplementation(async () => {})
+    const link = vi.spyOn(upstreamOf(socket) as unknown as { sendBestEffort(msg: unknown): boolean }, 'sendBestEffort')
+    await dispatchDown(socket, phone.seal('terminal_chunked_upload_begin', { streamId: STREAM, uploadKind: 'image', totalBytes: PNG.byteLength, keep: true }), 'phone-1')
+    const answer = phone.open((link.mock.calls.at(-1)![0] as { frame: Frame }).frame) as Frame
+    expect(answer).toMatchObject({ streamId: STREAM, accepted: false, code: 'KEEP_REFUSED' })
+    const content = ['look', kept].join('\n')
+    await dispatchDown(socket, phone.seal('message', { agentId: 'a1', messageId: MESSAGE, content }), 'phone-1')
+    expect(coreFrames.mock.calls.map(([, frame]) => (frame as Frame).payload)).toEqual([{ agentId: 'a1', messageId: MESSAGE, content }])
+    drops.close()
     await socket.stop()
   })
 })

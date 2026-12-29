@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { stripVTControlCharacters } from 'node:util'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { shortPane } from '../testing/shortPane.js'
@@ -18,7 +19,10 @@ import type { TerminalBackend } from '../lib/terminalBackend.js'
 import { TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
 import { terminalRouteKey } from '../lib/terminalRuntime.js'
 import { createTerminalControl } from './terminals/control.js'
-import type { SubmissionPolicy } from '../engines/facets/submission.js'
+import type { SubmissionPolicy, SubmissionReading } from '../engines/facets/submission.js'
+import type { ScreenReading } from '../engines/facets/screen.js'
+import { withPictures } from '../engines/kit/submission.js'
+import { writePictured } from '../lib/messagePictures.js'
 import { CLAUDE_REWIND_LIST, CODEX_BROWSING_SCROLLBACK } from '../lib/__fixtures__/rewindPickers.js'
 import { createCloudMessage, createInput, createKeyRequest, createMessageRequest, deviceInputDeps, messageWriter, sessionInputDeps, type InputDeps, type KeyRequestDeps } from './input.js'
 import { createShortTurnGuard } from './turns/shortTurnGuard.js'
@@ -28,8 +32,14 @@ import { LeftInBox } from './leftInBox.js'
 import { screenFor } from '../engines/screens.js'
 import { readerEngine } from '../engines/worker/protocol.js'
 import { agentStarting } from '../lib/agentFrame.js'
-import { messageBehindText, messageStillWaitsText } from '../lib/messageHolds.js'
+import { messageStillWaitsText, wordsBehindText } from '../lib/messageHolds.js'
 import { RegistryPersistenceUnavailable } from '../lib/registryPersistence.js'
+
+// The writer's own call, keys, looks and guards, as it lends them to its pictures (#6162).
+vi.mock('../lib/messagePictures.js', async (actual) => {
+  const pictures = await actual<typeof import('../lib/messagePictures.js')>()
+  return { ...pictures, writePictured: vi.fn(pictures.writePictured) }
+})
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
 const fixture = (name: string) => readFileSync(new URL(`../lib/__fixtures__/${name}`, import.meta.url), 'utf8')
@@ -587,7 +597,7 @@ describe('the session input controller\'s dependencies', () => {
     }
     const wired = sessionInputDeps(run.deps, () => ({ legacyWrite: async (_id, write) => { step('waited'); return write() } }), left)
     const writes: Array<[string, (text: string) => Promise<boolean | TerminalActionResult>]> = [
-      ['a teammate\'s', (text) => wired.injectTeam!('a1', text, 'd1')], ['the app\'s', (text) => wired.inject('a1', text)], ['a delivery', (text) => wired.inject('a1', text, true)]]
+      ['a teammate\'s', (text) => wired.injectTeam!('a1', text, 'd1')], ['the app\'s', (text) => wired.inject('a1', text)], ['a delivery', (text) => wired.inject('a1', text, 'delivery')]]
     for (const [whose, write] of writes) for (const at of ['waited', 'checked', 'read', 'pasted']) {
       run.calls.length = 0
       stopAt = at
@@ -632,7 +642,7 @@ describe('the session input controller\'s dependencies', () => {
 
   // #5661, a real run: Claude Code 2.1.354 waits for its limit's reset itself under an empty prompt. A message typed there
   // would end that wait and run on the limited account: a team turn, a delivery and the Device's all wait, the team turn
-  // by the limit's own hold.
+  // by the limit's own hold. The person's own from an app goes, as their Enter there would (#6217).
   it('holds a team turn, a delivery and the Device\'s at Claude Code\'s own wait for a limit\'s reset', async () => {
     const run = deps()
     const wired = sessionInputDeps(run.deps, () => lock(run.calls))
@@ -642,9 +652,11 @@ describe('the session input controller\'s dependencies', () => {
     expect(await wired.injectTeam!('a1', 'from a teammate', 'team:service:messages:d1'))
       .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_limit' })
     const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
-    expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await wired.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
     expect(await device.inject('a1', 'from the lamp', () => {})).toEqual(draftHold)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+    expect(await wired.inject('a1', 'from the app', 'person')).toBe(ok)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app'])
   })
 
   // #4843: after #4836 a delivery (the orchestrator's, a reply's, an agent browser's notice) to a working Claude Code or
@@ -657,19 +669,19 @@ describe('the session input controller\'s dependencies', () => {
     const run = deps()
     const wired = sessionInputDeps(run.deps, () => lock(run.calls))
     run.setPane(claudeAtWork('half a thought'))
-    expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await wired.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
     run.setPane(codexAtWork('half a thought'))
-    expect(await wired.inject('cx', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await wired.inject('cx', 'from the orchestrator', 'delivery')).toEqual(draftHold)
     // A pane not read may hold one.
-    expect(await sessionInputDeps(deps({ readScreen: async () => null }).deps, () => lock([])).inject('a1', 'hi', true)).toEqual(draftHold)
+    expect(await sessionInputDeps(deps({ readScreen: async () => null }).deps, () => lock([])).inject('a1', 'hi', 'delivery')).toEqual(draftHold)
     run.setPane(null)
-    expect(await wired.inject('cc', 'hi', true)).toEqual(draftHold)
+    expect(await wired.inject('cc', 'hi', 'delivery')).toEqual(draftHold)
     expect(run.calls).toEqual(['lock a1', 'lock cx', 'lock cc'])
     // An OpenClaw that cannot send says so first, as for any message.
     run.setPane(readFileSync(new URL('../engines/openclaw/__fixtures__/screen-history-failed.txt', import.meta.url), 'utf8'))
-    expect(await wired.inject('oc', 'hi', true)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'openclaw_not_ready' })
+    expect(await wired.inject('oc', 'hi', 'delivery')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'openclaw_not_ready' })
     run.setPane(claudeAtWork(''))
-    expect(await wired.inject('a1', 'from the orchestrator', true)).toBe(ok)
+    expect(await wired.inject('a1', 'from the orchestrator', 'delivery')).toBe(ok)
     run.setPane(claudeAtWork('my own words'))
     expect(await wired.inject('a1', 'from the app')).toEqual({ ...ok, over: claudeAtWork('my own words') })
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the app'])
@@ -694,12 +706,12 @@ describe('the session input controller\'s dependencies', () => {
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
     for (const [id, pane] of drafts) {
       run.setPane(pane)
-      expect(await session.inject(id, 'from the orchestrator', true)).toEqual(draftHold)
+      expect(await session.inject(id, 'from the orchestrator', 'delivery')).toEqual(draftHold)
       expect(await device.inject(id, 'from the lamp', () => {})).toEqual(draftHold)
     }
     // A dialog's rows read as text in the box: it says so itself, never a draft.
     run.setPane(CLAUDE_PERMISSION)
-    expect(await session.inject('a1', 'from the orchestrator', true)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'permission_open' })
+    expect(await session.inject('a1', 'from the orchestrator', 'delivery')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'permission_open' })
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
   })
 
@@ -715,7 +727,7 @@ describe('the session input controller\'s dependencies', () => {
       : result.state === 'succeeded' ? 'typed' : result.reason
     const routes = async (id: string, pane: string) => {
       run.setPane(pane)
-      return [outcome(await session.inject(id, 'from the app')), outcome(await session.inject(id, 'from the orchestrator', true)),
+      return [outcome(await session.inject(id, 'from the app')), outcome(await session.inject(id, 'from the orchestrator', 'delivery')),
         outcome(await device.inject(id, 'from the lamp', () => {})), outcome(await session.injectTeam!(id, 'from a teammate', 'd1')),
         // A command is held by text in the box before a dialog: at full height the person's last message, echoed `❯` over
         // the dialog, reads as such text. Held either way.
@@ -767,7 +779,7 @@ describe('the session input controller\'s dependencies', () => {
       : result.state === 'succeeded' ? 'typed' : result.reason
     const routes = async (pane: string) => {
       run.setPane(pane)
-      return [outcome(await session.inject('a1', 'from the app')), outcome(await session.inject('a1', 'from the orchestrator', true)),
+      return [outcome(await session.inject('a1', 'from the app')), outcome(await session.inject('a1', 'from the orchestrator', 'delivery')),
         outcome(await device.inject('a1', 'from the lamp', () => {})), outcome(await session.injectTeam!('a1', 'from a teammate', 'd1')),
         outcome(await session.injectCommand!('a1', '/session'))]
     }
@@ -782,7 +794,8 @@ describe('the session input controller\'s dependencies', () => {
   })
 
   // Claude Code caps a long draft's box to the rows it has (#4815): in a pane 8 rows tall, the capped top rule, the
-  // draft's last rows, the bottom rule and the footer (engines/claude/__fixtures__/capped-draft-2.1.339-100x27.txt).
+  // draft's last rows, the bottom rule and the footer (engines/claude/__fixtures__/capped-draft-2.1.339-100x27.txt). No
+  // prompt row is found there (`team_waiting_idle`), which holds no person's message (#6217): it goes as before.
   it('types a person\'s message after a long draft in a pane 8 rows tall, and holds a delivery and a team turn', async () => {
     const lines = readFileSync(new URL('../engines/claude/__fixtures__/capped-draft-2.1.339-100x27.txt', import.meta.url), 'utf8').split('\n')
     const top = lines.findIndex((line) => line.includes('↑ 12 more'))
@@ -793,16 +806,31 @@ describe('the session input controller\'s dependencies', () => {
     const session = sessionInputDeps(run.deps, () => lock(run.calls))
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
     const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
-    expect(await session.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await session.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
     expect(await device.inject('a1', 'from the lamp', () => {})).toEqual(draftHold)
     expect(await session.injectTeam!('a1', 'from a teammate', 'd1')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_idle' })
-    expect(await session.inject('a1', 'from the app')).toBe(ok)
+    expect(await session.inject('a1', 'from the app', 'person')).toBe(ok)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app'])
   })
 
+  // A box it can't read holds no person's message (#6217): it may hold nothing. A delivery waits there, as before.
+  it('a person\'s message from an app: held by a draft read in the box, not by a box it can\'t read', async () => {
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    run.setPane(readFileSync(new URL('../engines/claude/__fixtures__/multiline-draft-dialog-words-2.1.339-100x30.txt', import.meta.url), 'utf8'))
+    expect(await wired.inject('a1', 'from the app', 'person')).toEqual(draftHold)
+    // The agent's first task, typed into the box as it stands.
+    expect(await wired.inject('a1', 'the first task')).toMatchObject({ state: 'succeeded' })
+    const unread = deps({ readScreen: async () => null })
+    const blind = sessionInputDeps(unread.deps, () => lock(unread.calls))
+    expect(await blind.inject('a1', 'from the app', 'person')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'screen_unreadable' })
+    expect(await blind.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
+  })
+
   // An IDE connected draws what is open there first in Claude Code's box, over two rows of a narrow pane (#6246): taken for a
-  // draft, it held every delivery for as long as the file was open. Words beside it are one, on whichever row.
-  it('a delivery goes into a box with only an IDE\'s label, as a message from an app does, and waits for words beside it', async () => {
+  // draft, it held every message for as long as the file was open. Words beside it are one, on whichever row.
+  it('a message from an app and a delivery go into a box with only an IDE\'s label, and wait for words beside it', async () => {
     const lines: string[] = []
     for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...line) => { lines.push(line.join(' ')) })
     const run = deps()
@@ -812,15 +840,61 @@ describe('the session input controller\'s dependencies', () => {
     for (const size of ['80x24', '40x24', '28x24']) {
       run.calls.length = 0
       run.setPane(drawn(`long-box-empty-2.1.358-${size}`))
-      expect(await wired.inject('a1', 'from the app')).toMatchObject({ state: 'succeeded' })
-      expect(await wired.inject('a1', 'from the orchestrator', true)).toMatchObject({ state: 'succeeded' })
+      expect(await wired.inject('a1', 'from the app', 'person')).toMatchObject({ state: 'succeeded' })
+      expect(await wired.inject('a1', 'from the orchestrator', 'delivery')).toMatchObject({ state: 'succeeded' })
       expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app', 'submit a1 from the orchestrator'])
       run.setPane(drawn(`long-words-2.1.358-${size}`))
-      expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+      expect(await wired.inject('a1', 'from the app', 'person')).toEqual(draftHold)
     }
     run.setPane(drawn('word-below-2.1.358-28x24'))
-    expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await wired.inject('a1', 'from the app', 'person')).toEqual(draftHold)
     expect(lines.join('\n')).not.toMatch(/⧉|made-up|notes/)
+  })
+
+  // The app's own words that may stand in the box are read against it in the lock: a read that fails knows nothing, and the
+  // message waits for the box as for any draft (#6217).
+  it('a person\'s message from an app, the box unread against the app\'s own words: it waits', async () => {
+    const run = deps({ submission: { ...inlineSubmission, read: async () => { throw new Error('gone') } } })
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    run.setPane(readFileSync(new URL('../engines/claude/__fixtures__/multiline-draft-dialog-words-2.1.339-100x30.txt', import.meta.url), 'utf8'))
+    const box = { verdict: (reads: (words: string) => Promise<boolean>) => reads('what the Stop put back'), emptied: () => {} }
+    expect(await wired.inject('a1', 'from the app', 'person', undefined, box)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' })
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+  })
+
+  // #6217, the second design: whose marked puts are in the box is read in the lock. A box read empty starts the record again;
+  // over a draft, its verdict lets the message in with the app's own puts.
+  it('a person\'s message from an app that marks its puts: a box read empty starts the record again, a draft is weighed by it', async () => {
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    const asked: string[] = []
+    const box = (goes: boolean) => ({ verdict: async () => { asked.push('verdict'); return goes }, emptied: () => { asked.push('emptied') } })
+    run.setPane(READY_PANE)
+    expect(await wired.inject('a1', 'into the empty box', 'person', undefined, box(false))).toMatchObject({ state: 'succeeded' })
+    expect(asked).toEqual(['emptied'])
+    run.setPane(readFileSync(new URL('../engines/claude/__fixtures__/multiline-draft-dialog-words-2.1.339-100x30.txt', import.meta.url), 'utf8'))
+    expect(await wired.inject('a1', 'with its own puts', 'person', undefined, box(true))).toMatchObject({ state: 'succeeded' })
+    expect(await wired.inject('a1', 'over a draft', 'person', undefined, box(false))).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' })
+    expect(asked).toEqual(['emptied', 'verdict', 'verdict'])
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 into the empty box', 'submit a1 with its own puts'])
+  })
+
+  // Only a prompt row read empty says the box is empty: a pane whose prompt row wasn't found, and Claude Code's wait for its
+  // limit's reset, let the message go as before, and tell the record nothing (#6217).
+  it('a box not read (no prompt row) leaves the record unknown', async () => {
+    const lines = readFileSync(new URL('../engines/claude/__fixtures__/capped-draft-2.1.339-100x27.txt', import.meta.url), 'utf8').split('\n')
+    const top = lines.findIndex((line) => line.includes('↑ 12 more'))
+    const panes = [[lines[top], ...lines.slice(20, 27)].join('\n'),
+      readFileSync(new URL('../engines/claude/__fixtures__/limit-wait-2.1.354-80x24.txt', import.meta.url), 'utf8')]
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    const asked: string[] = []
+    const box = { verdict: async () => { asked.push('verdict'); return false }, emptied: () => { asked.push('emptied') } }
+    for (const pane of panes) {
+      run.setPane(pane)
+      expect(await wired.inject('a1', 'from the app', 'person', undefined, box)).toBe(ok)
+    }
+    expect(asked).toEqual([])
   })
 
   // Claude Code says `Starting MCP servers` under its empty box as it starts, which is no draft: a message is typed then
@@ -829,7 +903,7 @@ describe('the session input controller\'s dependencies', () => {
     const rule = '─'.repeat(40)
     const run = deps()
     run.setPane(['', rule, '❯ ', rule, '  ? for shortcuts', '  Starting MCP servers (1/3)…', ''].join('\n'))
-    expect(await sessionInputDeps(run.deps, () => lock(run.calls)).inject('a1', 'from the orchestrator', true)).toBe(ok)
+    expect(await sessionInputDeps(run.deps, () => lock(run.calls)).inject('a1', 'from the orchestrator', 'delivery')).toBe(ok)
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
     expect(await device.inject('a1', 'from the lamp', () => {})).toBe(ok)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the lamp'])
@@ -920,6 +994,8 @@ describe('the device input\'s dependencies', () => {
     const wired = deviceInputDeps(run.deps, () => ({ acquireControl: vi.fn(), submit: vi.fn(), cancelDelivery: vi.fn() }))
     run.setPane(null)
     expect(await wired.isAwaitingUser!(agents.get('a1')!)).toBe(true)
+    // What it cannot read it does not say asks.
+    expect(await wired.asking!(agents.get('a1')!)).toBe(false)
     run.setPane(READY_PANE)
     expect(await wired.isAwaitingUser!(agents.get('a1')!)).toBe(false)
   })
@@ -1233,9 +1309,9 @@ describe('createInput', () => {
     inputs.submitAgent('cc', '/loop fix it')
     inputs.submitAgent('nobody', 'hi')
     expect(submit.mock.calls).toEqual([
-      ['a1', 'hello', 'd1', undefined],
-      ['cc', 'fix it', undefined, undefined],
-      ['nobody', 'hi', undefined, undefined],
+      ['a1', 'hello', 'd1', undefined, undefined],
+      ['cc', 'fix it', undefined, undefined, undefined],
+      ['nobody', 'hi', undefined, undefined, undefined],
     ])
     expect(log.mock.calls.flat().filter((line) => String(line).includes('slash-command adapted'))).toHaveLength(1)
   })
@@ -1299,7 +1375,7 @@ describe('a row marked with words in its box', () => {
     const run = marked()
     run.inputs.submitAgent('a1', 'the next ask')
     await pass(3_000)
-    expect(run.deps.clients.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', payload: { message: messageBehindText('claude') } }))
+    expect(run.deps.clients.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', payload: { message: wordsBehindText('claude') } }))
     expect(run.calls).toEqual([])
     run.setPane(box(''))
     await pass(2_000)
@@ -1317,10 +1393,83 @@ describe('a row marked with words in its box', () => {
     expect(warn.mock.calls.flat().filter((line) => String(line).includes('RegistryPersistenceUnavailable'))).toHaveLength(1)
     run.inputs.input.forget('a1')
   })
+
+  it('is not marked when the registry no longer takes it, and the log says the mark is not set', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const row = { ...agents.get('a1')!, processIdentity: { pid: 1, executable: '/fixture/claude', startMarker: 'one' } } as RegisteredSession
+    const run = deps({ resolve: () => row, markWordsInBox: () => { throw new RegistryPersistenceUnavailable('registry is closing') } })
+    sessionInputDeps(run.deps, () => lock([])).left!.keep('a1', 'private words')
+    expect(warn.mock.calls).toEqual([['[inject] a1 left in box · mark not set · RegistryPersistenceUnavailable']])
+  })
+})
+
+/** The box of a prompt a Stop put back, cleared for the message that takes its place (#6252): what each read of it shows, in turn, the
+ *  last repeated, and what its keys are answered. The whole of it over a real pane is leftInBox.spec.ts's. */
+describe('a box cleared for the message that replaces its words', () => {
+  type Shown = 'ours' | 'empty' | 'open' | 'other' | 'unread' | 'throws'
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  async function replacing(shown: Shown[], { keys = ['Escape', 'Escape'], refused }: { keys?: string[] | null, refused?: number } = {}) {
+    const log = vi.spyOn(console, 'log').mockReset().mockImplementation(() => {})
+    const run = deps(), used: boolean[] = [], pressed: string[] = []
+    let now: Shown = shown[0]!
+    run.deps.terminal.captureTerminal = vi.fn(async () => { now = shown.length > 1 ? shown.shift()! : shown[0]!; return now === 'unread' ? null : READY_PANE })
+    run.deps.readScreen = async (_session, capture) => capture === null ? null
+      : ({ messageHold: now === 'open' ? 'menu_open' : null, pane: { draft: false, idle: true } }) as unknown as ScreenReading
+    run.deps.submission = { ...inlineSubmission, policy: () => (keys ? { clearKeys: keys } : undefined) as unknown as SubmissionPolicy,
+      read: async () => {
+        if (now === 'throws') throw new Error('worker gone')
+        return { draft: false, composer: true, nativeDraft: 'clear', box: now === 'empty' ? 'empty' : 'own', exact: now === 'ours' } as SubmissionReading
+      } }
+    run.deps.terminal.keyTerminalAction = vi.fn(async (_id: string, key: string) => {
+      if (pressed.length === refused) return terminalActionNotStarted('key refused')
+      pressed.push(key)
+      return ok
+    })
+    const written = messageWriter(run.deps)('a1', 'the next ask', undefined, undefined, undefined,
+      { text: 'words put back', still: () => true, used: (keysIn) => { used.push(keysIn) }, cleared: () => {} })
+    await vi.advanceTimersByTimeAsync(5_000)
+    const said = log.mock.calls.flat().map(String).filter((line) => line.includes('replaced')).map((line) => line.replace('[inject] a1 ', ''))
+    return { result: await written, used, pressed, said, typed: run.calls }
+  }
+  const typed = ['submit a1 the next ask']
+
+  it.each<[string, string[] | null]>([['no policy', null], ['no key that clears', []]])('is left as it is for an engine with %s', async (_what, keys) => {
+    expect(await replacing(['ours'], { keys })).toEqual({ result: ok, used: [], pressed: [], said: [], typed })
+  })
+
+  it.each<[Shown, string]>([['throws', 'box unread'], ['other', 'not exact']])('gets no key when its first look finds it %s', async (first, why) => {
+    expect(await replacing([first, 'empty'])).toEqual({ result: ok, used: [false], pressed: [], said: [`not replaced · ${why}`], typed })
+  })
+
+  it('gets no key under a dialog, or unread at its first look, and the message is not typed', async () => {
+    expect(await replacing(['open'])).toEqual({ result: terminalActionNotStarted('menu_open'), used: [false], pressed: [], said: ['not replaced · dialog open'], typed: [] })
+    expect(await replacing(['unread'])).toMatchObject({ result: terminalActionNotStarted('screen_unreadable'), pressed: [], said: ['not replaced · box unread'] })
+  })
+
+  it('whose first key is refused was not touched: the message goes on, and it may be cleared again', async () => {
+    expect(await replacing(['ours'], { refused: 0 })).toEqual({ result: ok, used: [], pressed: [], said: [], typed })
+  })
+
+  it('whose second key is refused with nothing come between keeps its words, and the message is not typed', async () => {
+    expect(await replacing(['ours'], { refused: 1 })).toEqual({ result: terminalActionNotStarted('box_not_empty'), used: [true], pressed: ['Escape'],
+      said: ['not replaced · key refused between keys'], typed: [] })
+  })
+
+  it('gets no second key under a dialog the first opened', async () => {
+    expect(await replacing(['ours', 'open'])).toEqual({ result: terminalActionNotStarted('menu_open'), used: [true], pressed: ['Escape'],
+      said: ['not replaced · dialog open between keys'], typed: [] })
+  })
+
+  it('not read after its last key is no empty box: the message is not typed', async () => {
+    expect(await replacing(['ours', 'ours', 'unread'])).toEqual({ result: terminalActionNotStarted('screen_unreadable'), used: [true],
+      pressed: ['Escape', 'Escape'], said: ['not replaced · box unread after clear'], typed: [] })
+  })
 })
 
 describe('message', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
   // The native-turn record that read it went with #3901: an input context a window still sends is taken and goes nowhere.
   it('writes a message that names an input context as any other, and passes the context on to nothing', async () => {
@@ -1331,7 +1480,7 @@ describe('message', () => {
     inputs.input.forget('a1')
     const plain = vi.fn(), request = createMessageRequest(plain)
     request({ agentId: 'a1', content: 'Unscoped', inputContext: { user: 'untrusted' } })
-    expect(plain.mock.calls).toEqual([['a1', 'Unscoped', undefined, undefined]])
+    expect(plain.mock.calls).toEqual([['a1', 'Unscoped', undefined, undefined, null]])
     // An observer is optional.
     expect(await messageWriter(deps().deps)('a1', 'Without observer')).toEqual(ok)
   })
@@ -1342,7 +1491,7 @@ describe('message', () => {
     const submit = vi.spyOn(inputs.input, 'submit').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
     inputs.messageRequest({ content: 'hello', agentId: 's1', tabId: 'swarm-a' })
-    expect(submit.mock.calls).toEqual([['a1', 'hello', undefined, undefined]])
+    expect(submit.mock.calls).toEqual([['a1', 'hello', undefined, undefined, null]])
     // The person sent it: a harness another agent started is theirs from then on (services/agentCleanup.ts).
     expect(typed).toHaveBeenCalledWith('s1')
   })
@@ -1352,7 +1501,7 @@ describe('message', () => {
     const submit = vi.spyOn(inputs.input, 'submit').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
     for (const engine of ['claude', 'codex', 'terminal', 'no-such-engine']) inputs.messageRequest({ content: 'hello', agentId: 'a1', engine })
-    expect(submit.mock.calls).toEqual(Array(4).fill(['a1', 'hello', undefined, undefined]))
+    expect(submit.mock.calls).toEqual(Array(4).fill(['a1', 'hello', undefined, undefined, null]))
   })
 
   it('names the agent by agent id or session id, and drops a frame with no text or no agent', () => {
@@ -1363,7 +1512,9 @@ describe('message', () => {
     message({ content: 'in a tab', agentId: 'a1', tabId: 'swarm-a' })
     message({ content: '', agentId: 'a1' })
     message({ content: 'nobody to type into' })
-    expect(submit.mock.calls).toEqual([['a1', 'hi', undefined, undefined], ['s1', 'hi', undefined, undefined], ['a1', 'in a tab', undefined, undefined]])
+    message({ agentId: 'a1' })
+    expect(submit.mock.calls).toEqual([['a1', 'hi', undefined, undefined, null], ['s1', 'hi', undefined, undefined, null],
+      ['a1', 'in a tab', undefined, undefined, null]])
   })
 
   it('hands what became of it to its measurement: a dropped frame is invalid, a kept one carries the receipt down', () => {
@@ -1374,7 +1525,7 @@ describe('message', () => {
     expect(receipt.mock.calls).toEqual([['invalid'], ['invalid']])
     message({ content: 'hi', agentId: 'a1' }, receipt)
     message({ content: 'scoped', agentId: 'a1', inputContext: 'conversation-input-context' }, receipt)
-    expect(submit.mock.calls).toEqual([['a1', 'hi', receipt, undefined], ['a1', 'scoped', receipt, undefined]])
+    expect(submit.mock.calls).toEqual([['a1', 'hi', receipt, undefined, null], ['a1', 'scoped', receipt, undefined, null]])
     expect(receipt).toHaveBeenCalledTimes(2)
 
     const inputs = createInput(deps().deps)
@@ -1382,7 +1533,41 @@ describe('message', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     inputs.messageRequest({ content: 'hello', agentId: 's1' }, receipt)
     inputs.messageRequest({ content: 'hello', agentId: 's1', inputContext: 'conversation-input-context' }, receipt)
-    expect(into.mock.calls).toEqual([['a1', 'hello', undefined, receipt], ['a1', 'hello', undefined, receipt]])
+    expect(into.mock.calls).toEqual([['a1', 'hello', undefined, receipt, null], ['a1', 'hello', undefined, receipt, null]])
+  })
+
+  // #6217: only an app that marks its own puts says so, and only it is weighed against them: its message carries who
+  // sent it. Any other value reads as an older app's, which said nothing: an app's message all the same (null), counted as one.
+  it('marksPuts true carries its client; any other value is no field', () => {
+    const submit = vi.fn(), message = createMessageRequest(submit)
+    message({ content: 'hi', agentId: 'a1', marksPuts: true }, undefined, 'identity-a')
+    message({ content: 'hi', agentId: 'a1', marksPuts: true }, undefined, 'local')
+    message({ content: 'hi', agentId: 'a1', marksPuts: true }, undefined, null)
+    for (const marksPuts of [false, 'true', 1, null, {}]) message({ content: 'hi', agentId: 'a1', marksPuts }, undefined, 'identity-a')
+    message({ content: 'hi', agentId: 'a1' }, undefined, 'identity-a')
+    expect(submit.mock.calls.map((call) => call[4])).toEqual([{ client: 'identity-a' }, { client: 'local' }, { client: null }, ...Array(6).fill(null)])
+
+    const inputs = createInput(deps().deps)
+    const into = vi.spyOn(inputs.input, 'submit').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    inputs.messageRequest({ content: 'hello', agentId: 's1', marksPuts: true }, undefined, 'identity-a')
+    inputs.messageRequest({ content: 'hello', agentId: 's1', marksPuts: 'yes' }, undefined, 'identity-a')
+    expect(into.mock.calls.map((call) => call[4])).toEqual([{ client: 'identity-a' }, null])
+  })
+
+  // #6217: `hold · unsaid` counts an older app's messages, typed into the box as it stands. A turn the core sends itself (an
+  // experiment's `turns.send`, which reaches the pane by backend.onMessage with no delivery id) is no app's message.
+  it('an internal turn logs no unsaid', async () => {
+    vi.useFakeTimers()
+    const run = deps(), inputs = createInput(run.deps)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    inputs.submitAgent('a1', 'from an experiment')
+    await vi.advanceTimersByTimeAsync(5_000)
+    inputs.messageRequest({ content: 'from an older app', agentId: 'a1' })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from an experiment', 'submit a1 from an older app'])
+    expect(log.mock.calls.map((line) => line.join(' ')).filter((line) => line.includes('hold · unsaid'))).toHaveLength(1)
+    inputs.input.forget('a1')
   })
 })
 
@@ -1523,23 +1708,79 @@ describe('what became of a message, told to the app that sent it', () => {
     const CLAUDE_WORDS = 'please look at the deploy script before tomorrow\nit asks Do you want to proceed? before each step\nand the last line says Do you want to allow it'
     const CODEX_DRAFT = real('codex', 'codex-0.175.0-draft-100x30.txt')
 
+    // #6217: typed into the box as it stood, the message joined the draft and both went as one prompt (real Claude Code, Codex
+    // and agy, 9 of 9). From an app that marks its own puts, over a draft none of them made (the box known empty since the last
+    // turn), it waits for the box to be sent or cleared, the app told once why, and goes once the box is empty.
+    const marked = { marksPuts: true }
+    /** The box known empty: a turn ran, and nothing was put there since but by hand. */
+    const known = (inputs: ReturnType<typeof createInput>, agentId: string) => { inputs.input.onTurnStarted(agentId, 'an earlier ask'); inputs.input.onTurnEnded(agentId) }
     it.each([
-      ['Claude Code', 'a1', CLAUDE_DRAFT, CLAUDE_WORDS],
-      ['Codex', 'cx', CODEX_DRAFT, 'fix the login bug'],
-    ])('it is sent, the draft untouched and nothing of it logged: %s', async (_name, agentId, pane, draft) => {
+      ['Claude Code', 'a1', CLAUDE_DRAFT, CLAUDE_WORDS, READY_PANE, undefined, 'the computer'],
+      ['Codex', 'cx', CODEX_DRAFT, 'fix the login bug', real('codex', 'codex-0.175.0-idle-100x30.txt'), () => 'Studio', 'Studio'],
+    ])('it waits, the draft untouched and nothing of it logged, then is sent into the emptied box: %s', async (_name, agentId, pane, draft, empty, computerName, where) => {
       const lines: string[] = []
       for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...line) => { lines.push(line.join(' ')) })
-      const run = deps(), inputs = createInput(run.deps)
+      const run = deps(computerName ? { computerName } : {}), inputs = createInput(run.deps)
       run.setPane(pane)
-      inputs.messageRequest({ agentId, content: 'ok, go', messageId }, () => {})
-      await vi.waitFor(() => expect(inputs.input.awaitingConfirmation(agentId)).toBe(true))
-      inputs.input.onTurnStarted(agentId, `${draft}ok, go`)
+      known(inputs, agentId)
+      inputs.messageRequest({ agentId, content: 'ok, go', messageId, ...marked }, () => {}, 'identity-phone')
       await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalled())
-      expect(vi.mocked(run.deps.clients.send).mock.calls).toEqual([[frame('sent', undefined, agentId)]])
+      expect(vi.mocked(run.deps.clients.send).mock.calls).toEqual([[frame('waiting', `Waiting: a prompt is half typed on ${where}.`, agentId)]])
+      expect(run.calls).toEqual([])
+      // The person sent or cleared it there.
+      run.setPane(empty)
+      await vi.waitFor(() => expect(inputs.input.awaitingConfirmation(agentId)).toBe(true), { timeout: 3_000 })
+      inputs.input.onTurnStarted(agentId, 'ok, go')
+      await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalledTimes(2))
+      expect(vi.mocked(run.deps.clients.send).mock.calls[1]).toEqual([frame('sent', undefined, agentId)])
       expect(run.calls).toEqual([`submit ${agentId} ok, go`])
       expect(lines.length).toBeGreaterThan(0)
       for (const row of draft.split('\n')) expect(lines.join('\n')).not.toContain(row)
       inputs.input.forget(agentId)
+    })
+
+    it('a Stop while it waits: never typed, though the box empties', async () => {
+      for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+      const run = deps(), inputs = createInput(run.deps)
+      run.setPane(CLAUDE_DRAFT)
+      known(inputs, 'a1')
+      inputs.input.setTurnOpen('a1', true)
+      inputs.messageRequest({ agentId: 'a1', content: 'ok, go', messageId, ...marked }, () => {}, 'identity-phone')
+      await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalled())
+      await inputs.input.cancel('a1')
+      run.setPane(READY_PANE)
+      // An idle box under a draft shows no turn for #6216's Stop to end: no key goes in, and the message is refused.
+      const stopped = 'Not sent: you pressed Stop while it waited.'
+      await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalledWith(frame('refused', stopped)), { timeout: 3_000 })
+      // Refused at its write's end: the box emptied, and nothing was pressed or typed into it.
+      expect(run.calls).toEqual([])
+      inputs.input.forget('a1')
+    })
+
+    it('a marked message sent again under its id while it waits is typed once', async () => {
+      for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+      const run = deps(), inputs = createInput(run.deps), usage = vi.fn(), copied = vi.fn()
+      run.setPane(CLAUDE_DRAFT)
+      known(inputs, 'a1')
+      inputs.messageRequest({ agentId: 'a1', content: 'ok, go', messageId, ...marked }, usage, 'identity-phone')
+      await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalled())
+      inputs.messageRequest({ agentId: 's1', content: 'ok, go', messageId, ...marked }, copied, 'identity-phone')
+      const waiting = frame('waiting', 'Waiting: a prompt is half typed on the computer.')
+      // The copy hears why the first waits, and no more: the one ending answers for both.
+      expect(vi.mocked(run.deps.clients.send).mock.calls).toEqual([[waiting], [waiting]])
+      run.setPane(READY_PANE)
+      await vi.waitFor(() => expect(inputs.input.awaitingConfirmation('a1')).toBe(true), { timeout: 3_000 })
+      inputs.input.onTurnStarted('a1', 'ok, go')
+      await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalledTimes(3))
+      expect(vi.mocked(run.deps.clients.send).mock.calls).toEqual([[waiting], [waiting], [frame('sent')]])
+      // A copy that had queued would be typed ahead of the next message.
+      inputs.input.onTurnEnded('a1')
+      inputs.messageRequest({ agentId: 'a1', content: 'and then', ...marked }, () => {}, 'identity-phone')
+      await vi.waitFor(() => expect(run.calls).toContain('submit a1 and then'), { timeout: 3_000 })
+      expect(run.calls).toEqual(['submit a1 ok, go', 'submit a1 and then'])
+      expect(usage.mock.calls).toEqual([['started']])
+      expect(copied).not.toHaveBeenCalled()
+      inputs.input.forget('a1')
     })
 
     it('the pane is kept with the message only when its box held a draft its engine\'s reader reads', async () => {
@@ -1552,6 +1793,129 @@ describe('what became of a message, told to the app that sent it', () => {
       // Capped, its first rows are out of the box.
       expect(await typedOver('a1', real('claude', 'capped-draft-2.1.339-60x40.txt'))).toEqual(ok)
     })
+  })
+
+  // #6217: words the box reads as exactly the app's own unsent or put-back words are the app's, whatever key put them back; a
+  // message that goes in with them tells each earlier one whose words went with it `sent`, once.
+  describe('joined with the app\'s own earlier words', () => {
+    const FIRST = '0c9d3a52-5b8e-4f1a-9d2c-7e6b4a1f3c80', NEXT = '6a1e0b7d-2c4f-4e9a-8b3d-5f7c9e2a1d64'
+    const claudeBox = (words: string) => `────────────\n❯ ${words}\n────────────\n  ? for shortcuts`
+    const codex = (name: string) => readFileSync(new URL(`../engines/codex/__fixtures__/codex-0.175.0-${name}-100x30.txt`, import.meta.url), 'utf8')
+    /** What each of the two messages was told, in order, by its state alone. */
+    const states = (run: ReturnType<typeof deps>, id: string) => vi.mocked(run.deps.clients.send).mock.calls
+      .map(([told]) => told as { payload: { messageId?: string; state?: string } }).filter(({ payload }) => payload.messageId === id).map(({ payload }) => payload.state)
+    const send = (inputs: ReturnType<typeof createInput>, agentId: string, content: string, messageId: string) =>
+      inputs.messageRequest({ agentId, content, messageId, marksPuts: true }, () => {}, 'identity-phone')
+    /** The first went in, and its words stand in the box again, by a key typed on the computer: its turn's end comes. */
+    const ways = {
+      // Codex queued it in a running turn; a No to its approval, pressed on the computer, gave its queue back to the box.
+      'still in the box': { agentId: 'cx', first: 'fix the login bug', empty: codex('idle'), back: codex('draft'),
+        typed: async (run: ReturnType<typeof deps>, inputs: ReturnType<typeof createInput>) => {
+          inputs.input.setTurnOpen('cx', true)
+          send(inputs, 'cx', 'fix the login bug', FIRST)
+          await vi.waitFor(() => expect(states(run, FIRST)).toEqual(['sent']))
+        } },
+      // Claude Code began a turn with it; an Escape before its first word, typed on the computer, put it back in the box.
+      'put back': { agentId: 'a1', first: 'what colour paint do we have?', empty: READY_PANE, back: claudeBox('what colour paint do we have?'),
+        typed: async (run: ReturnType<typeof deps>, inputs: ReturnType<typeof createInput>) => {
+          send(inputs, 'a1', 'what colour paint do we have?', FIRST)
+          await vi.waitFor(() => expect(inputs.input.awaitingConfirmation('a1')).toBe(true))
+          inputs.input.onTurnStarted('a1', 'what colour paint do we have?')
+          expect(states(run, FIRST)).toEqual(['sent'])
+        } },
+    }
+    const joined = async (way: keyof typeof ways) => {
+      for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+      // The engine's readings of each turn's record, to wait for them all before saying nothing more came.
+      const echo = vi.fn(inlineSubmission.echo)
+      const run = deps({ submission: { ...inlineSubmission, echo } }), inputs = createInput(run.deps), { agentId, first, empty, back, typed } = ways[way]
+      run.setPane(empty)
+      inputs.input.onTurnStarted(agentId, 'an earlier ask')
+      inputs.input.onTurnEnded(agentId)
+      await typed(run, inputs)
+      inputs.input.personTyped(agentId)
+      run.setPane(back)
+      inputs.input.onTurnEnded(agentId)
+      /** Every reading asked so far answered, and what each answer starts run. */
+      const settled = async () => {
+        await Promise.all(echo.mock.results.map(({ value }) => value))
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      return { run, inputs, agentId, first, settled }
+    }
+
+    it.each(['still in the box', 'put back'] as const)('a message that goes in with an earlier one\'s words, put back or still in the box, tells that one sent, once; a copy sent again hears sent: %s', async (way) => {
+      const { run, inputs, agentId, first } = await joined(way)
+      send(inputs, agentId, 'paint the fence', NEXT)
+      await vi.waitFor(() => expect(run.calls).toContain(`submit ${agentId} paint the fence`))
+      inputs.input.onTurnStarted(agentId, `${first}paint the fence`)
+      await vi.waitFor(() => expect(states(run, NEXT)).toEqual(['sent']))
+      expect(states(run, FIRST)).toEqual(['sent'])
+      send(inputs, agentId, first, FIRST)
+      expect(states(run, FIRST)).toEqual(['sent', 'sent'])
+      expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([`submit ${agentId} ${first}`, `submit ${agentId} paint the fence`])
+      inputs.input.forget(agentId)
+    })
+
+    // Phone 105 on Claude Code (and 0.7.98): the turn read "…have?paint the fence", and the app was told it may not have been sent,
+    // so it put the message back in its box for a second send. Claude Code may record it inside its envelope, and read it while
+    // the message's write is still answering.
+    const wrapped = (prompt: string) => `<pasted_content id="7f3a">\n${prompt}\n</pasted_content id="7f3a">`
+    it.each<[string, (prompt: string) => string, boolean]>([
+      ['its turn read after its write', (prompt) => prompt, false],
+      ['recorded wrapped', wrapped, false],
+      ['recorded wrapped, read during its write', wrapped, true],
+    ])('a message read joined with the app\'s own put-back words is told sent, and so is the earlier one, each once; neither is put back: %s', async (_how, recorded, during) => {
+      const { run, inputs, agentId, first, settled } = await joined('put back')
+      const prompt = recorded(`${first}paint the fence`)
+      if (during) {
+        vi.mocked(run.deps.terminal.submitTerminalAction).mockImplementation(async (id: string, text: string) => {
+          run.calls.push(`submit ${id} ${text}`)
+          if (text === 'paint the fence') inputs.input.onTurnStarted(agentId, prompt)
+          return ok
+        })
+      }
+      send(inputs, agentId, 'paint the fence', NEXT)
+      await vi.waitFor(() => expect(run.calls).toContain(`submit ${agentId} paint the fence`))
+      if (!during) inputs.input.onTurnStarted(agentId, prompt)
+      await vi.waitFor(() => expect(states(run, NEXT)).toEqual(['sent']))
+      // Nothing more comes of either, the turn's end included.
+      inputs.input.onTurnEnded(agentId)
+      await settled()
+      expect([states(run, FIRST), states(run, NEXT)]).toEqual([['sent'], ['sent']])
+      inputs.input.forget(agentId)
+    })
+
+    // The first was typed into a running turn and may be nowhere; the second's own turn ran, and its words alone came back.
+    it.each<[string, boolean]>([['typed over by the person', true], ['its paste only may have gone in', false]])(
+      'one queued before the words put back is not told sent with them: %s', async (_how, typedOver) => {
+        for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+        const run = deps(), inputs = createInput(run.deps), SECOND = '2b7f4c1e-8d3a-4b6c-9e5f-1a0d7c3b9f42'
+        run.setPane(READY_PANE)
+        inputs.input.setTurnOpen('a1', true)
+        vi.mocked(run.deps.terminal.submitTerminalAction).mockImplementation(async (id: string, text: string) => {
+          run.calls.push(`submit ${id} ${text}`)
+          if (text !== 'fix the gate') return ok
+          if (!typedOver) return { state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }
+          inputs.input.personTyped('a1')
+          return ok
+        })
+        send(inputs, 'a1', 'fix the gate', FIRST)
+        await vi.waitFor(() => expect(inputs.input.awaitingConfirmation('a1')).toBe(true))
+        send(inputs, 'a1', 'paint the fence', SECOND)
+        await vi.waitFor(() => expect(states(run, SECOND)).toEqual(['sent']))
+        inputs.input.onTurnEnded('a1')
+        inputs.input.onTurnStarted('a1', 'paint the fence')
+        inputs.input.personTyped('a1')
+        run.setPane(claudeBox('paint the fence'))
+        inputs.input.onTurnEnded('a1')
+        send(inputs, 'a1', ' and the door', NEXT)
+        await vi.waitFor(() => expect(run.calls).toContain('submit a1  and the door'))
+        inputs.input.onTurnStarted('a1', 'paint the fence and the door')
+        await vi.waitFor(() => expect(states(run, NEXT)).toEqual(['sent']))
+        expect([states(run, FIRST), states(run, SECOND)]).toEqual([['unknown'], ['sent']])
+        inputs.input.forget('a1')
+      })
   })
 
   it('a copy of one already sent is answered sent, typed once and counted once', async () => {
@@ -1628,6 +1992,261 @@ describe('what became of a message, told to the app that sent it', () => {
       expect(t.deliver).not.toHaveBeenCalled()
       expect(t.take.take('a1', Object.assign(vi.fn(), { id: messageId }))).not.toBeNull()
     })
+
+    // #6162: it has no box to paste a picture into, and its words alone would be half the message.
+    it.each([[['/kept/picture-a.png']], [['kept/picture-a.png']]])('one with pictures is refused whole, and not delivered: %j', (pictures) => {
+      const t = cloud()
+      expect(t.message({ agentId: 'cloud-1', content: 'hello', messageId, pictures })).toBe(true)
+      expect(t.deliver).not.toHaveBeenCalled()
+      expect(t.send).toHaveBeenCalledExactlyOnceWith(frame('refused', NOT_DELIVERED, 'cloud-1'))
+    })
+  })
+})
+
+/** A phone's message with pictures (#6162): paths the gateway checked, carried to the writer, which pastes them. None is typed here. */
+describe('a message\'s pictures', () => {
+  afterEach(() => vi.restoreAllMocks())
+  const messageId = 'b7e23ec2-9af1-4c3e-8d0a-0d8f1c2b3a47'
+  const files = ['/kept/picture-a.png', '/kept/picture-b.jpg']
+  const NOT_DELIVERED = 'The message could not be delivered to the agent.'
+  const guests = (id: string): RegisteredSession | undefined => id === 'gx'
+    ? { agentId: 'gx', sessionId: 'gx-s', engine: 'codex', guest: 'guest@example.com' } as RegisteredSession : agents.get(id)
+  const sent = (payload: Record<string, unknown>) => {
+    const run = deps({ resolve: guests, byAgent: guests }), inputs = createInput(run.deps)
+    const submit = vi.spyOn(inputs.input, 'submit').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    inputs.messageRequest(payload)
+    return { submit, told: () => vi.mocked(run.deps.clients.send).mock.calls.map(([frame]) => frame.payload) }
+  }
+
+  it.each([['a1', 'claude'], ['cx', 'codex']])('reaches %s (%s) as a mark a picture before the words, its paths carried with it', (agentId) => {
+    const { submit } = sent({ agentId, content: 'hi', pictures: files })
+    expect(submit.mock.calls).toEqual([[agentId, '[Image #][Image #]hi', undefined, undefined, null, { files, words: 'hi' }]])
+  })
+
+  // An engine reads a command only at the start of its box: its words go first, then its pictures (#6162).
+  it.each([['/review this'], ['$skill go']])('reaches the controller as a command\'s words, then a mark a picture: %s', (words) => {
+    const { submit } = sent({ agentId: 'a1', content: words, pictures: files })
+    expect(submit.mock.calls).toEqual([['a1', `${words}[Image #][Image #]`, undefined, undefined, null, { files, words }]])
+  })
+
+  it.each<[string, unknown]>([
+    ['eleven', Array.from({ length: 11 }, (_, i) => `/kept/picture-${i}.png`)],
+    ['a relative one', ['kept/picture-a.png']],
+    ['a line break', ['/kept/picture-a.png\n/kept/picture-b.png']],
+    ['a NUL', ['/kept/picture-a.png\0']],
+    ['a tab', ['/kept/picture\ta.png']],
+    ['an escape', ['/kept/picture-a.png\u001b[2J']],
+    ['a DEL', ['/kept/picture-a.png\u007f']],
+    ['one over 4096 bytes', [`/${'a'.repeat(4096)}`]],
+    ['one not a string', [files[0], 7]],
+    ['no list', files[0]],
+    ['an empty list', []],
+    ['nothing', null],
+  ])('refuses the whole message with pictures that are not up to ten absolute paths of a line: %s', (_what, pictures) => {
+    for (const content of ['hi', '']) {
+      const { submit, told } = sent({ agentId: 'a1', content, pictures, messageId })
+      expect(submit).not.toHaveBeenCalled()
+      // Not the engine's doing: told as a message that could not be delivered, by its id and to every window.
+      expect(told()).toEqual([{ messageId, state: 'refused', message: NOT_DELIVERED }, { message: NOT_DELIVERED }])
+    }
+  })
+
+  // A phone's message of pictures alone: the gateway forwards empty words with them.
+  it('of pictures alone is a whole message, its marks alone; empty words without pictures are none, as today', () => {
+    const { submit } = sent({ agentId: 'a1', content: '', pictures: files })
+    expect(submit.mock.calls).toEqual([['a1', '[Image #][Image #]', undefined, undefined, null, { files, words: '' }]])
+    const none = sent({ agentId: 'a1', content: '', messageId })
+    expect(none.submit).not.toHaveBeenCalled()
+    expect(none.told()).toEqual([{ messageId, state: 'refused', message: 'The message could not be delivered to the agent.' }])
+  })
+
+  it('a message with no pictures at all goes as today', () => {
+    const { submit, told } = sent({ agentId: 'a1', content: 'hi', messageId })
+    expect(submit.mock.calls).toEqual([['a1', 'hi', undefined, expect.any(Function), null]])
+    expect(told()).toEqual([])
+  })
+
+  it.each([
+    ['a guest\'s agent', 'gx', 'The message could not be delivered to the agent.'],
+    ['an engine that takes none', 'cc', 'Not sent: Command Code didn\'t take the picture.'],
+  ])('refuses the whole message to %s, and types none of it', (_to, agentId, words) => {
+    const { submit, told } = sent({ agentId, content: 'hi', pictures: files, messageId })
+    expect(submit).not.toHaveBeenCalled()
+    // Told as every refusal is: the app that sent it by its id, and every window.
+    expect(told()).toEqual([{ messageId, state: 'refused', message: words }, { message: words }])
+  })
+
+  // Named by why alone: a path or a word of the message in the log would be the person's content.
+  it('a picture refusal is logged by its reason, with no path or words', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const [agentId, pictures] of [['a1', ['kept/picture-a.png']], ['gx', files], ['cc', files]] as const) {
+      sent({ agentId, content: 'secret words', pictures, messageId })
+    }
+    const lines = warn.mock.calls.map((call) => call.join(' '))
+    expect(lines.map((line) => line.replace(/^.*pictures refused · /, ''))).toEqual(['paths', 'guest', 'engine'])
+    expect(lines.filter((line) => line.includes('kept') || line.includes('secret'))).toEqual([])
+  })
+
+  it('a guest\'s message without pictures goes as today', () => {
+    const { submit, told } = sent({ agentId: 'gx', content: 'hi', messageId })
+    expect(submit.mock.calls).toEqual([['gx', 'hi', undefined, expect.any(Function), null]])
+    expect(told()).toEqual([])
+  })
+})
+
+/** The box of a Claude Code pane a message's pictures go into (#6162): its marks as the engine numbers them, its words, a path it shows
+ *  as text. */
+interface PictureBox { marks: number[]; next: number; words: boolean; text: string }
+
+/**
+ * A Claude Code pane that takes a message's [files] and [words] (#6162): each quoted path pasted alone draws the box's next mark,
+ * from 3 on, or does what [paste] says; Ctrl+U empties the box. [before]: told each paste or key first, its answer the terminal's
+ * in their place. [steps]: what went in.
+ */
+function picturePane(files: string[], words: string, { paste, before }: { paste?: (box: PictureBox, quoted: string) => void,
+  before?: (typed: string) => TerminalActionResult | void } = {}) {
+  const steps: string[] = []
+  const box: PictureBox = { marks: [], next: 3, words: false, text: '' }
+  const held = () => {
+    const marks = box.marks.map((n) => `[Image #${n}]`).join(''), typed = box.words ? words : ''
+    return (/^[/$]/.test(words) ? typed + marks : marks + typed) + box.text
+  }
+  const run = deps()
+  let failing = false
+  const left = new LeftInBox({ ...run.deps, mark: () => {} })
+  run.deps.readScreen = async () => ({ messageHold: null, pane: { draft: !!held(), idle: true } }) as unknown as ScreenReading
+  run.deps.submission = { ...inlineSubmission, policy: () => ({ pictures: { quote: (path: string) => `'${path}'` } }) as unknown as SubmissionPolicy,
+    read: async (_session, _capture, prompt) => {
+      if (failing) throw new Error('worker gone')
+      const rest = held().replace(/\[Image #\d+\]/g, '')
+      const read: SubmissionReading['box'] = !held() ? 'empty' : held() === prompt ? 'own' : prompt.includes(held()) ? 'maybe' : 'other'
+      return { draft: false, composer: true, nativeDraft: 'clear', box: read,
+        pictures: { marks: [...box.marks], rest: rest && createHash('sha256').update(rest).digest('hex').slice(0, 16) } }
+    } }
+  run.deps.terminal.submitTerminalAction = vi.fn(async (_id: string, text: string, options?: SubmitOptions) => {
+    const answer = before?.(text)
+    if (answer) return answer
+    if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+    steps.push(`paste ${text}`)
+    if (!text.startsWith('\'')) box.words = true
+    else if (paste) paste(box, text)
+    else box.marks.push(box.next++)
+    const withheld = await options?.beforeEnter?.() ?? null
+    if (withheld) return terminalEnterWithheld(withheld)
+    steps.push('Enter')
+    return ok
+  })
+  run.deps.terminal.keyTerminalAction = vi.fn(async (_id: string, key: string, allowed?: () => boolean) => {
+    const answer = before?.(key)
+    if (answer) return answer
+    if (allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+    steps.push(key)
+    if (key === 'C-u') Object.assign(box, { marks: [], words: false, text: '' })
+    return ok
+  })
+  const write = messageWriter(run.deps, left)
+  const send = async () => {
+    const written = write('a1', withPictures(files.length, words), undefined, undefined, { goes: () => true, at: () => {}, pictures: { files, words } })
+    await vi.advanceTimersByTimeAsync(60_000)
+    return await written
+  }
+  const fail = (what: 'capture' | 'read' | null) => { run.setPane(what === 'capture' ? null : READY_PANE); failing = what === 'read' }
+  return { steps, left, send, fail }
+}
+
+/** A message's pictures in its writer, under the pane's lock (#6162). */
+describe('a message\'s pictures in its writer', () => {
+  beforeEach(() => { vi.useFakeTimers(); for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {}) })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+  const files = ['/kept/picture-a.png', '/kept/picture-b.jpg']
+  const pasted = files.map((file) => `paste '${file}'`)
+
+  // Its pictures go in through the writer's own guards: its one call, its keys, its looks, a Stop and whoever asked (lib/messagePictures.ts).
+  it('hands a message\'s pictures to their writer with its own call, keys, looks and guards', async () => {
+    const p = picturePane(files, 'hi')
+    expect(await p.send()).toEqual(ok)
+    const [pictures, writer] = vi.mocked(writePictured).mock.calls.at(-1)!
+    expect(pictures).toEqual({ files, words: 'hi' })
+    expect([writer.text, writer.typed, writer.quote('/a b.png')]).toEqual(['[Image #][Image #]hi', 'hi', '\'/a b.png\''])
+    expect(await writer.look('')).toEqual({ hold: null, reading: expect.objectContaining({ pictures: { marks: [3, 4], rest: expect.any(String) } }) })
+    // A pane not captured, or a reader that fails, is a look that read nothing.
+    p.fail('capture')
+    expect(await writer.look('')).toEqual({ hold: null, reading: null })
+    p.fail('read')
+    expect(await writer.look('')).toEqual({ hold: null, reading: null })
+    p.fail(null)
+    expect(await writer.key('C-u', () => true)).toEqual(ok)
+    expect(p.steps.slice(-1)).toEqual(['C-u'])
+    expect(writer.goes()).toBe(true)
+    p.left.stop('a1')
+    expect(writer.goes()).toBe(false)
+    expect(await writer.settled('[Image #3][Image #4]hi')).toBe('stopped')
+    expect(await writer.submit('more', async () => null, writer.goes)).toEqual(terminalActionNotStarted('terminal control revoked'))
+  })
+
+  // The lib may lend a call an `allowed` that forgets a Stop: core's own guard is asked with it on every paste and key.
+  it('the writer\'s own Stop guard holds on the pictures it lends out, whatever the lib passes', async () => {
+    const p = picturePane(files, 'hi')
+    expect(await p.send()).toEqual(ok)
+    const [, writer] = vi.mocked(writePictured).mock.calls.at(-1)!
+    const steps = p.steps.length
+    p.left.stop('a1')
+    expect(await writer.submit('more', async () => null, () => true)).toEqual(terminalActionNotStarted('terminal control revoked'))
+    expect(await writer.key('C-u', () => true)).toEqual(terminalActionNotStarted('terminal control revoked'))
+    expect(p.steps.length).toBe(steps)
+  })
+
+  // Nothing of the message reached the box: nothing is left in it to tell.
+  it('a picture refusal with nothing pasted leaves nothing behind', async () => {
+    const p = picturePane(files, 'hi', { before: (typed) => typed.startsWith('\'') ? terminalActionNotStarted('terminal lease refused') : undefined })
+    expect(await p.send()).toEqual(terminalActionNotStarted('terminal lease refused'))
+    expect(p.steps).toEqual([])
+    expect(p.left.has('a1')).toBe(false)
+  })
+
+  // Its pictures in the box, words or an Enter that do not go are no message never typed: its marks wait there, told (#6162).
+  it('a Stop between the pictures and the words leaves them the left-in-box way', async () => {
+    let stop = () => {}
+    const p = picturePane(files, 'hi', { before: (typed) => { if (typed === 'hi') stop() } })
+    stop = () => p.left.stop('a1')
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_terminal control revoked'))
+    expect(p.steps).toEqual(pasted)
+    expect(p.left.has('a1')).toBe(true)
+  })
+
+  // An Enter in the terminal sends what the box holds: the pictures alone, or a command's words with the marks put so far.
+  it('pictures left in the box are recorded as the marks alone, not the whole message', async () => {
+    let stop = () => {}
+    const p = picturePane(files, 'hi', { before: (typed) => { if (typed === 'hi') stop() } })
+    stop = () => p.left.stop('a1')
+    const typed = vi.spyOn(p.left, 'typed')
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_terminal control revoked'))
+    expect(typed.mock.calls.map(([, text, as]) => [text, as?.partial])).toEqual([['[Image #][Image #]', true]])
+  })
+
+  it('a command\'s words left in the box are recorded as its words and the marks put so far', async () => {
+    const refused = terminalActionNotStarted('terminal lease refused')
+    const p = picturePane(files, '/review hi', { before: (typed) => typed === `'${files[1]}'` ? refused : undefined })
+    const typed = vi.spyOn(p.left, 'typed')
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_unknown_mark'))
+    expect(p.steps).toEqual(['paste /review hi', pasted[0]])
+    expect(typed.mock.calls.map(([, text, as]) => [text, as?.partial])).toEqual([['/review hi[Image #]', true]])
+  })
+
+  it('pictures alone whose Enter is refused are left the left-in-box way', async () => {
+    const p = picturePane(files, '', { before: (key) => key === 'Enter' ? terminalActionRejected('enter refused') : undefined })
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_enter refused'))
+    expect(p.steps).toEqual(pasted)
+    expect(p.left.has('a1')).toBe(true)
+  })
+
+  // What one Ctrl+U leaves of a path Claude Code wrapped over two rows reads `maybe` against it: its own text, taken out.
+  it('a maybe box read against the quoted path is literal', async () => {
+    let shown = 0
+    const p = picturePane(files, 'hi', { paste: (box, quoted) => { if (shown++) box.marks.push(box.next++); else box.text = quoted.slice(0, 9) } })
+    expect(await p.send()).toEqual(ok)
+    expect(p.steps).toEqual([pasted[0], 'C-u', ...pasted, 'paste hi', 'Enter'])
   })
 })
 
@@ -2087,7 +2706,7 @@ describe('a person\'s message to a plain Terminal', () => {
     ['a client\'s keys', (t) => {
       const answer = vi.fn((result: Record<string, unknown>) => { expect(result).toMatchObject({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 0 }) })
       createKeyRequest({ resolve: () => t.row, held: () => false, moveGate: new MoveGate(), key: (id, key) => t.control.keyTerminalAction(id, key),
-        alone: (id, until, write) => t.inputs.deviceInput.exclusiveWrite(id, until, write) })({ agentId: 'sh', keys: ['Enter'] }, answer)
+        alone: (id, until, write) => t.inputs.deviceInput.exclusiveWrite(id, until, write), typed: () => {} })({ agentId: 'sh', keys: ['Enter'] }, answer)
       return vi.waitFor(() => expect(answer).toHaveBeenCalledOnce())
     }, () => {}],
   ])('%s is refused there as before, nothing written', async (_what, write, told) => {
@@ -2528,6 +3147,7 @@ describe('keys a client presses (agent_keys)', () => {
         return await over.taken?.(agentId, key) ?? ok
       },
       alone: (agentId, until, write) => { lockedFor.push(agentId); return lock.exclusiveWrite(agentId, until, write) },
+      typed: () => {},
     })
     const ask = (payload: Record<string, unknown>) => new Promise<Record<string, unknown>>((answer) => press(payload, answer))
     return { press, ask, writes, lockedFor }
@@ -2741,6 +3361,7 @@ describe('keys a client presses (agent_keys)', () => {
       resolve: (id) => agents.get(id), held: (id) => inputs.input.controlHeld(id), moveGate: new MoveGate(),
       key: (id, key) => run.deps.terminal.keyTerminalAction(id, key),
       alone: (id, until, write) => inputs.deviceInput.exclusiveWrite(id, until, write),
+      typed: (id) => inputs.input.personTyped(id),
     })
     const ask = (payload: Record<string, unknown>) => new Promise<Record<string, unknown>>((answer) => press(payload, answer))
     const typed = () => run.calls.filter((call) => /^(paste|Enter|key)/.test(call))

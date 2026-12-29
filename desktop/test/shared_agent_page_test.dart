@@ -34,6 +34,10 @@ class _App extends AppNotifier {
         configStore: null,
       );
 
+  bool ended = false;
+  @override
+  bool get sessionExpired => ended;
+
   int logins = 0;
   @override
   Future<void> login([SignInProvider? provider]) async => logins++;
@@ -247,6 +251,26 @@ void main() {
     expect(app.logins, 1);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'a kept sign-in that turns out ended: the link is read again without it',
+    (tester) async {
+      app.status = AppStatus.bootstrapping;
+      status = 401;
+      await show(tester, pinnedKey: key);
+      expect(find.textContaining('Sign in to open'), findsOneWidget);
+      status = 200;
+      app
+        ..ended = true
+        ..status = AppStatus.unauthenticated;
+      await show(tester, pinnedKey: key);
+      expect(requests, hasLength(2));
+      expect(find.textContaining('Sign in to open'), findsNothing);
+      await show(tester, pinnedKey: key);
+      expect(requests, hasLength(2), reason: 'once');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('a signed-in 401 says the sign-in ended, and signs in again', (
     tester,

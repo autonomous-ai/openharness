@@ -155,6 +155,7 @@ class _PendingDevicesApi extends ApiClient {
         },
       ],
       'pending': ['a'],
+      'registerError': 'TOO_MANY',
     };
   }
 }
@@ -441,6 +442,30 @@ void _lateDaemonTest(String name, void Function(FakeAsync async) body) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('the daemon found: an open device list is read again, now that this computer is known', () async {
+    final endpoint = LocalCliEndpoint(
+      computerId: _endpoint.computerId,
+      wsUri: _endpoint.wsUri,
+      protocolVersion: 1,
+      terminalProtocolVersion: 3,
+      machineId: 'm' * 32,
+    );
+    final notifier = _Notifier(
+      _ScriptedDiscovery([
+        LocalCliProbe.ready(endpoint),
+        LocalCliProbe.ready(endpoint),
+      ]),
+    );
+    addTearDown(notifier.dispose);
+    final before = notifier.devicesRevision;
+    await notifier.ensureCliDaemonReady();
+    expect(notifier.ownDaemonMachineId, 'm' * 32);
+    expect(notifier.devicesRevision, before + 1);
+    // The same daemon again changes nothing.
+    await notifier.ensureCliDaemonReady();
+    expect(notifier.devicesRevision, before + 1);
+  });
 
   test('local folder snapshots refresh projects without leaking to peers or changing membership', () async {
     final discovery = _ScriptedDiscovery([LocalCliProbe.ready(_endpoint)]);
@@ -1155,7 +1180,7 @@ void main() {
     }
 
     expect(api.reads, greaterThanOrEqualTo(1));
-    expect(notifier.newDevices.map((d) => d.pub), ['a']);
+    expect(notifier.deviceListTooMany, isTrue);
   });
 
   test(
@@ -1183,7 +1208,7 @@ void main() {
       api.ready = true;
       await tick();
       expect(api.reads, 3);
-      expect(notifier.newDevices.map((d) => d.pub), ['a']);
+      expect(notifier.deviceListTooMany, isTrue);
 
       // It has been read: the log's own changes and the daemon's frames say when to read again.
       await tick();
@@ -1211,6 +1236,5 @@ void main() {
     await tick();
     await tick();
     expect(api.reads, 1, reason: 'it answered; it has nothing more to say');
-    expect(notifier.newDevices, isEmpty);
   });
 }

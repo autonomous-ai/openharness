@@ -7,7 +7,7 @@ export const DIAL_USAGE_ENGINES = ['claude', 'codex', 'cursor', 'opencode', 'pi'
   'commandcode', 'devin', 'muse', 'amp', 'kilo', 'grok', 'agy', 'copilot', 'openclaw', 'terminal', 'other'] as const
 /** The dial's hosts (APP_IDS of cable/hosts/hostDetect.ts): `-` read as `_`, the unknown app (`terminal`) as `other`. */
 export const DIAL_USAGE_HOSTS = ['harness', 'orca', 'herdr', 'rex', 'zellij', 'tmux', 'kitty', 'wezterm', 'iterm',
-  'terminal_app', 'ghostty', 'cmux', 'vscode', 'cursor', 'warp', 'claude', 'codex', 'opencode', 'other'] as const
+  'terminal_app', 'ghostty', 'cmux', 'cterm', 'vscode', 'cursor', 'warp', 'claude', 'codex', 'opencode', 'other'] as const
 /** The apps behind the Other page, by product name only: a raw bundle id or TERM_PROGRAM stops at `unlisted`. */
 export const DIAL_OTHER_APPS = ['zed', 'alacritty', 'hyper', 'tabby', 'jetbrains', 'rio', 'wave', 'nova', 'windsurf',
   'unlisted', 'unknown'] as const
@@ -16,10 +16,14 @@ export const DIAL_RECOGNITION = ['placed', 'held', 'other', 'not_shown'] as cons
 /** queued: sent to an agent at work or waiting on the person, whose turn did not start within 10 s; it holds or steers
  * the words in. */
 export const DIAL_VOICE_OUTCOMES = ['delivered', 'queued', 'failed', 'held', 'cancelled'] as const
-/** The empty voice by cause: no_audio (none came), too_long (past the cap), no_speech (the dial's voice gate heard none),
- * no_words (it heard speech the transcript has no word of). */
-export const DIAL_VOICE_FAILURES = ['no_speech', 'no_audio', 'too_long', 'no_words', 'transcribe_failed', 'route_failed',
-  'no_agent', 'window_busy', 'refused', 'send_failed', 'no_turn', 'unlisted'] as const
+/** The empty voice by cause: no_audio (none came), too_long (past the cap), too_short (under a second, with no speech in
+ * it), silent (a second or longer, with no speech in it), speech_no_words (it held speech, and there were still no words
+ * after the second try, where one is made). A CLI that does not send those three (#6372) sends the older check's two, by
+ * the dial's own voice gate: no_speech (it heard none) and no_words (it heard speech the transcript has no word of). The
+ * checks differ, so old and new are never added up as one cause. */
+export const DIAL_VOICE_FAILURES = ['no_speech', 'no_audio', 'too_long', 'no_words', 'too_short', 'silent',
+  'speech_no_words', 'transcribe_failed', 'route_failed', 'no_agent', 'window_busy', 'refused', 'send_failed', 'no_turn',
+  'unlisted'] as const
 export const DIAL_OPEN_FAILURES = ['not_opened', 'desktop_not_started', 'desktop_no_window', 'unknown_agent',
   'unlisted'] as const
 export const DIAL_FIRST_AGENT_BUCKETS = ['under_1m', '1m_to_3m', '3m_to_10m', 'over_10m', 'none_1h'] as const
@@ -111,6 +115,70 @@ export type DialNeedsQuestionKind = typeof DIAL_NEEDS_QUESTION_KINDS[number]
  *  (#5683, docs/plans/2026-12-18-remote-needs-rows-design.md). */
 export const DIAL_REMOTE_ROW_KINDS = ['wait', 'question', 'dialog', 'menu', 'quota', 'stopped'] as const
 export type DialRemoteRowKind = typeof DIAL_REMOTE_ROW_KINDS[number]
+
+/** A dial's day kept by account (#6375): one row for an account, a computer and a UTC day, in names of its own, beside the
+ *  totals above, which stay. Same rules: fixed names and numbers, never an address, serial, title, path or text. */
+export const ACCOUNT_DIAL_BOARDS = ['round', 'pro', 'max', 'other'] as const
+/** 1 or absent, never a sum. */
+export const ACCOUNT_DIAL_FLAGS = ['connected', 'used'] as const
+/** A voice message's length: under 5 s, 5 to 20 s, longer. */
+export const ACCOUNT_VOICE_LENGTHS = ['short', 'middle', 'long'] as const
+/** The language set on the dial for the messages it delivered, never one heard in the words: VOICE_LANGS of lib/deepgram.ts, any
+ *  other code, and none told. */
+export const ACCOUNT_VOICE_LANGS = ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de', 'other', 'unknown'] as const
+export const ACCOUNT_DIAL_BUTTONS = ['reply', 'clarify', 'dismiss', 'allow', 'deny'] as const
+/** What is counted for each dial. Each number only grows within its day. */
+export const ACCOUNT_DIAL_COUNTS = [
+  ...ACCOUNT_DIAL_FLAGS, 'disconnects',
+  ...DIAL_VOICE_OUTCOMES.map(o => `voice_${o}` as const),
+  ...DIAL_VOICE_FAILURES.map(f => `voice_failed_${f}` as const),
+  ...ACCOUNT_VOICE_LENGTHS.map(l => `voice_${l}` as const),
+  ...ACCOUNT_VOICE_LANGS.map(l => `voice_lang_${l}` as const),
+  'rings',
+  ...DIAL_WAIT_BUCKETS.map(b => `answered_dial_${b}` as const),
+  ...DIAL_WAIT_BUCKETS.map(b => `answered_elsewhere_${b}` as const),
+  'answered_none',
+  ...ACCOUNT_DIAL_BUTTONS.map(b => `press_${b}` as const),
+  'open_ok', 'open_failed',
+] as const
+/** The computer's turns that day as a range, sent and kept as its place in this list: 0, 1 to 9, 10 to 49, 50 or more. */
+export const ACCOUNT_TURN_RANGES = ['none', '1_9', '10_49', '50_up'] as const
+export const ACCOUNT_USAGE_DIALS_MAX = 4
+/** Pairs of an engine and an app a row keeps. */
+export const ACCOUNT_USAGE_PAIRS_MAX = 40
+/** A day is taken until it is this old, so a computer that was away loses nothing. */
+export const ACCOUNT_USAGE_DAYS = 14
+export type AccountVoiceLang = typeof ACCOUNT_VOICE_LANGS[number]
+export type AccountDialBoard = typeof ACCOUNT_DIAL_BOARDS[number]
+export type AccountDialCount = typeof ACCOUNT_DIAL_COUNTS[number]
+/** One dial's part of a day, under an id the computer made up for this account, 16 hex digits. */
+export interface AccountDialDay {
+  board: AccountDialBoard
+  firmware: string
+  /** The computer had this dial before the account's start day, so its first day here is not its first ever. */
+  earlier?: true
+  counts: Partial<Record<AccountDialCount, number>>
+}
+export interface AccountUsageDay {
+  day: string
+  system: 'macos' | 'linux' | 'windows' | 'other'
+  cli: string
+  turns: number
+  dials: Record<string, AccountDialDay>
+  /** How many agents of each engine ran in each app: the agents by engine, and by app, are its sums. */
+  agents: Partial<Record<DialUsageEngine, Partial<Record<DialUsageHost, number>>>>
+}
+
+/** Written by the devices, read by the gateway: each account's days, under this computer's record id for that account. */
+export const ACCOUNT_USAGE_FILE = 'account-usage.json'
+export const ACCOUNT_USAGE_FILE_VERSION = 1
+export const ACCOUNT_USAGE_FILE_MAX_BYTES = 512 * 1024
+export const ACCOUNT_USAGE_ACCOUNTS_MAX = 3
+/** `{ version, machineId, startDay }`, written by the gateway while the backend takes days by account, and deleted before
+ *  the counts are: without it, for another record or before its day, the devices count nothing by account. */
+export const ACCOUNT_USAGE_CHOICE_FILE = 'account-usage-choice.json'
+/** In the file `turns` is a number, held at the last range's start: the gateway sends its place in the ranges. */
+export const ACCOUNT_TURNS_MAX = 50
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
@@ -255,6 +323,8 @@ export const DIAL_DERIVED_METRICS = [
   ...DIAL_WAIT_BUCKETS.map(b => `dial_wait_unused_day_elsewhere_${b}` as const),
   'dial_wait_unused_day_none',
   'dial_file_unreadable_installation_days',
+  // Each send of the days by account (#6375) that failed.
+  'dial_account_send_failed',
   // The active funnel's returns and new dials (docs/plans/2026-12-17-dial-active-funnel-design.md).
   ...RETURN_DAYS.map(d => `dial_active_d${d}_returning_installations` as const),
   'dial_new_installations', 'dial_new_active_installations',

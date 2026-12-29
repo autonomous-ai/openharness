@@ -1,0 +1,33 @@
+❯ Please do ASK3x31
+
+● Bash(touch v0-3x31.txt
+      touch v1-3x31.txt…)
+  ⎿  Waiting…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ A made-up step
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ touch v0-3x31.txt
+ │ touch v1-3x31.txt
+ │ touch v2-3x31.txt
+ │ touch v3-3x31.txt
+ │ touch v4-3x31.txt
+ │ touch v5-3x31.txt
+ │ touch v6-3x31.txt
+ │ touch v7-3x31.txt
+ │ touch v8-3x31.txt
+ │ touch v9-3x31.txt
+ │ touch v10-3x31.txt
+ │ touch v11-3x31.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for touch v0-3x31.txt, touch v1-3x31.txt, touch v2-3x31.txt, touch
+      v3-3x31.txt, and touch v4-3x31.txt commands in /tmp/made-up-garden/projects/p100l
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

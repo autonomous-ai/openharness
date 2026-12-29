@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client'
 const mocks = vi.hoisted(() => {
   const model = () => ({ findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn(),
     upsert: vi.fn(), update: vi.fn(), count: vi.fn() })
-  return { prisma: { agentMessageShare: model(), agentMessageInvite: model(), agentMessageMember: model(), machine: model(), user: model() } }
+  return { prisma: { agentMessageShare: model(), agentMessageInvite: model(), agentMessageMember: model(), machine: model(), user: model(), $transaction: vi.fn() } }
 })
 vi.mock('./prisma.js', () => ({ prisma: mocks.prisma, machineAlive: {} }))
 import { accept, accountIdByEmail, ROSTER_MAX_BYTES, admits, invite, listShares, moveShare, pendingInvites, putRoster, removeMember, revokeInvite, shareMemberIds, shareOwner, sharedTabId, stopSharing } from './agentMessageShares.js'
@@ -19,6 +19,8 @@ const p2002 = () => new Prisma.PrismaClientKnownRequestError('dup', { code: 'P20
 describe('agent message shares', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    p.$transaction.mockImplementation(async save => save(p))
+    p.agentMessageInvite.updateMany.mockResolvedValue({ count: 1 })
     p.machine.findFirst.mockResolvedValue({ machineId: 'm1' })
   })
 
@@ -293,7 +295,7 @@ describe('agent message shares', () => {
     p.agentMessageShare.findFirst.mockResolvedValue({ id: S })
     p.agentMessageInvite.findFirst.mockResolvedValue(row({ expiresAt: new Date('2028-01-01T00:00:00Z') }))
     expect(await accept({ sub: 'bob', email: 'bob@x.io', autonomousEnv: 'prod' }, 'i1', now)).toEqual({ error: 'EXPIRED' })
-    expect(p.agentMessageInvite.update).not.toHaveBeenCalled()
+    expect(p.agentMessageInvite.updateMany).not.toHaveBeenCalled()
     expect(p.agentMessageMember.upsert).not.toHaveBeenCalled()
   })
 
@@ -317,11 +319,37 @@ describe('agent message shares', () => {
     await expect(accept({ sub: 'bob', email: 'bob@x.io', autonomousEnv: 'prod' }, 'i1', now)).rejects.toThrow('down')
   })
 
+  it('an invite that runs again leaves an invitation taken back meanwhile as it is', async () => {
+    p.agentMessageShare.findFirst.mockResolvedValue({ id: S, ownerMachineId: 'm1' })
+    p.agentMessageMember.count.mockResolvedValue(1); p.agentMessageInvite.count.mockResolvedValue(0)
+    p.agentMessageInvite.findUnique.mockResolvedValueOnce({ revokedAt: null }).mockResolvedValueOnce({ revokedAt: new Date() })
+    p.agentMessageInvite.upsert.mockRejectedValueOnce({ code: 'P2034' }).mockResolvedValueOnce({ id: 'i2' })
+    expect(await inv()).toEqual({ error: 'FORBIDDEN' })
+    expect(p.agentMessageInvite.upsert).toHaveBeenCalledTimes(1)
+  })
+
+  it('accepts only an invitation that still waits when it is saved', async () => {
+    p.agentMessageShare.findFirst.mockResolvedValue({ id: S })
+    p.agentMessageInvite.findFirst.mockResolvedValue(row())
+    p.agentMessageInvite.updateMany.mockResolvedValue({ count: 0 })
+    expect(await accept({ sub: 'bob', email: 'bob@x.io', autonomousEnv: 'prod' }, 'i1', now)).toEqual({ error: 'NOT_FOUND' })
+    expect(p.agentMessageInvite.updateMany.mock.calls[0][0].where).toEqual({ id: 'i1', acceptedAt: null, revokedAt: null })
+    expect(p.agentMessageMember.upsert).not.toHaveBeenCalled()
+  })
+
+  it('a share stopped as someone joins has no member left', async () => {
+    p.agentMessageShare.findFirst.mockResolvedValueOnce({ id: S }).mockResolvedValueOnce(null)
+    p.agentMessageInvite.findFirst.mockResolvedValue(row())
+    p.agentMessageInvite.updateMany.mockResolvedValue({ count: 1 })
+    expect(await accept({ sub: 'bob', email: 'bob@x.io', autonomousEnv: 'prod' }, 'i1', now)).toEqual({ error: 'NOT_FOUND' })
+    expect(p.agentMessageMember.updateMany).toHaveBeenCalledWith({ where: { shareId: S, userId: 'bob', acceptedAt: now, removedAt: null }, data: { removedAt: expect.any(Date) } })
+  })
+
   it('accepts an invitation and (re)activates the member', async () => {
     p.agentMessageShare.findFirst.mockResolvedValue({ id: S })
     p.agentMessageInvite.findFirst.mockResolvedValue(row())
     expect(await accept({ sub: 'bob', email: 'bob@x.io', autonomousEnv: 'prod' }, 'i1', now)).toEqual({ sharedTabId: S })
-    expect(p.agentMessageInvite.update).toHaveBeenCalledWith({ where: { id: 'i1' }, data: { acceptedBy: 'bob', acceptedAt: now } })
+    expect(p.agentMessageInvite.updateMany).toHaveBeenCalledWith({ where: { id: 'i1', acceptedAt: null, revokedAt: null }, data: { acceptedBy: 'bob', acceptedAt: now } })
     const id = expect.stringMatching(/^[a-f0-9]{24}$/)
     expect(p.agentMessageMember.upsert).toHaveBeenCalledWith({ where: { id },
       create: { id, shareId: S, userId: 'bob', email: 'bob@x.io', inviteId: 'i1', acceptedAt: now, removedAt: null },

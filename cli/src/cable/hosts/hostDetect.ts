@@ -15,6 +15,7 @@ export const APP_BUNDLES: Readonly<Record<string, string>> = {
   'terminal-app': 'com.apple.Terminal',
   ghostty: 'com.mitchellh.ghostty',
   cmux: 'com.cmuxterm.app',
+  cterm: 'net.doubletapsoftware.cterm',
   vscode: 'com.microsoft.VSCode',
   cursor: 'com.todesktop.230313mzl4w4u92',
   warp: 'dev.warp.Warp-Stable',
@@ -38,6 +39,7 @@ const NAMES: Record<string, string> = {
   'terminal-app': 'Terminal',
   ghostty: 'Ghostty',
   cmux: 'cmux',
+  cterm: 'CTerm',
   vscode: 'VS Code',
   cursor: 'Cursor',
   warp: 'Warp',
@@ -47,7 +49,7 @@ const NAMES: Record<string, string> = {
   terminal: 'Terminal',
 }
 
-/** The apps an agent can run in, the dial's pages: the hosts, in the order of their names. Nineteen ids; the firmware
+/** The apps an agent can run in, the dial's pages: the hosts, in the order of their names. Twenty ids; the firmware
  *  holds 16 (`CABLE_MAX_APPS`), and the `apps` frame holds to it (`APP_LIMIT`, select.ts). */
 export const APP_IDS: readonly string[] = Object.keys(NAMES)
 
@@ -75,6 +77,7 @@ const PROGRAM_APPS: Readonly<Record<string, string>> = {
   'iTerm.app': 'iterm',
   Apple_Terminal: 'terminal-app',
   ghostty: 'ghostty',
+  CTerm: 'cterm',
   vscode: 'vscode',
   WarpTerminal: 'warp',
   WezTerm: 'wezterm',
@@ -121,9 +124,11 @@ export function inHerdr(hints: Readonly<Record<string, string>>): boolean {
 export const CMUX_UUID = '[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
 /** A cmux surface's or workspace's id. */
 export const CMUX_ID = new RegExp(`^${CMUX_UUID}$`)
+/** A CTerm session's id: a whole UUID too, and nothing beside it, as it goes into a link (ctermApp.ts). */
+export const CTERM_ID = CMUX_ID
 
-/** The terminals' own variables, beside the multiplexers': a terminal started from a cmux terminal keeps its CMUX_*. */
-const NOT_CMUX = [...NEARER_HOSTS, 'HC_TERMINAL_ID', 'KITTY_WINDOW_ID', 'WEZTERM_PANE', 'ORCA_AGENT_SESSION_ID', 'ORCA_TERMINAL_HANDLE']
+/** The terminals' own variables, beside the multiplexers': a terminal started from a cmux or CTerm terminal keeps its ids. */
+const OTHER_HOSTS = [...NEARER_HOSTS, 'HC_TERMINAL_ID', 'KITTY_WINDOW_ID', 'WEZTERM_PANE', 'ORCA_AGENT_SESSION_ID', 'ORCA_TERMINAL_HANDLE']
 
 /** The bundle ids a cmux terminal carries: the release app's, or Ghostty's, which cmux is built on. cmux NIGHTLY sets the
  *  same variables, and a tap's link goes to the release app alone, which has no such surface. */
@@ -136,7 +141,14 @@ export function inCmux(hints: Readonly<Record<string, string>>): boolean {
   const program = hints.TERM_PROGRAM ?? ''
   return CMUX_ID.test(hints.CMUX_SURFACE_ID ?? '') && CMUX_ID.test(hints.CMUX_WORKSPACE_ID ?? '')
     && (program === '' || program === 'ghostty') && CMUX_BUNDLES.includes(hints.__CFBundleIdentifier ?? '')
-    && !NOT_CMUX.some((own) => hints[own])
+    && !OTHER_HOSTS.some((own) => hints[own])
+}
+
+/** The agent runs in CTerm's own terminal, the one CTERM_SESSION names. Every program started there inherits it, so only
+ *  with a whole UUID, CTerm's own TERM_PROGRAM, its own bundle id or none, and no nearer or other app's variable. */
+export function inCterm(hints: Readonly<Record<string, string>>): boolean {
+  return CTERM_ID.test(hints.CTERM_SESSION ?? '') && hints.TERM_PROGRAM === 'CTerm'
+    && ['', APP_BUNDLES.cterm].includes(hints.__CFBundleIdentifier ?? '') && !OTHER_HOSTS.some((own) => hints[own])
 }
 
 /** The word Claude Code's extension gives the sessions of its tab, in VS Code and in its forks alike. */
@@ -257,6 +269,7 @@ export function detectHost(hints: Record<string, string>): string {
   if (program === 'iTerm.app' || bundle === APP_BUNDLES.iterm) return 'iterm'
   if (program === 'Apple_Terminal' || bundle === APP_BUNDLES['terminal-app']) return 'terminal-app'
   if (program === 'ghostty' || bundle === APP_BUNDLES.ghostty) return 'ghostty'
+  if (program === 'CTerm' || bundle === APP_BUNDLES.cterm) return 'cterm'
   if (program === 'vscode' || bundle === APP_BUNDLES.vscode) return 'vscode'
   if (program === 'WarpTerminal' || bundle === APP_BUNDLES.warp) return 'warp'
   return 'terminal'

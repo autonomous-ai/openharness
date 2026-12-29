@@ -160,8 +160,9 @@ void main() {
     // #6216's form of an MCP server that a Stop closes, #6222's such form over a cleared draft, #6253's three of
     // Codex's approval at 48 columns, #6254's twelve of boxes to tick over `space to toggle` and its five at the
     // phones' widths, #6262's fifteen of Codex's forms of questions, #6257's seven of the question on resuming a long
-    // idle conversation, and #6258's three: two of wide marks, and a command of Codex's over two rows, whole.
-    expect(read, hasLength(229));
+    // idle conversation, #6258's three: two of wide marks, and a command of Codex's over two rows, whole, and #6162's
+    // two of Codex's approval over a message with a picture, whole.
+    expect(read, hasLength(231));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.
@@ -334,7 +335,7 @@ void main() {
         for (final file in Directory(folder).listSync().whereType<File>())
           if (file.uri.pathSegments.last.startsWith('low-')) file,
     ];
-    expect(captures, hasLength(67));
+    expect(captures, hasLength(71));
     for (final file in captures) {
       final name = file.uri.pathSegments.last.replaceAll('.txt', '');
       // Its rows are all drawn too, but not whole at any size: it names a command it would let run again.

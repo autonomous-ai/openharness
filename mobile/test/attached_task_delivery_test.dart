@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/attached_task_delivery.dart';
 import 'package:harness_mobile/state/harness_attachments.dart';
+import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
 import 'viewer_app_fixture.dart';
@@ -41,7 +43,11 @@ class _RecordingSession extends TerminalSession {
   final calls = <String>[];
 
   @override
-  Future<UploadEnd> pasteFile(String filename, Uint8List content) async {
+  Future<UploadEnd> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
     calls.add('file:$filename');
     return UploadEnd.pasted;
   }
@@ -68,6 +74,44 @@ class _RecordingSession extends TerminalSession {
     calls.add('reopen:$force');
     watching = false;
     notifyListeners();
+  }
+}
+
+/// A harness's terminal on a computer that reads the app's marks (#6217): each file is recorded with whether it is the
+/// app's put, and every other frame goes out as the session sends it.
+class _MarkingSession extends TerminalSession {
+  _MarkingSession(this.calls)
+    : super(
+        machineId: 'box',
+        agentId: 'a1',
+        agentName: 'Weather',
+        engineId: 'claude',
+        send: (type, payload) async {
+          if (type == 'message') {
+            calls.add('message:${payload['content']}:${payload['marksPuts']}');
+          }
+          return true;
+        },
+        sendBinary: (frame) async {
+          calls.add('${frame.kind.name}:${utf8.decode(frame.bytes)}');
+          return true;
+        },
+        marksPutsAvailable: () => true,
+      ) {
+    status = TerminalSessionStatus.controlling;
+    streamId = 's1';
+  }
+
+  final List<String> calls;
+
+  @override
+  Future<UploadEnd> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
+    calls.add('file:$filename${app ? ':app' : ''}');
+    return UploadEnd.pasted;
   }
 }
 
@@ -304,6 +348,29 @@ void main() {
         'file:notes.md',
         'paste: ',
         'send:Summarise these',
+      ]);
+    });
+
+    test("New Agent with files: each space is the app's paste, the task carries marksPuts", () async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final calls = <String>[];
+      final session = _MarkingSession(calls);
+      app.adoptSessionForTest(session);
+      final problem = await deliverAttachedTask(
+        app,
+        machineId: 'box',
+        agentId: 'a1',
+        files: [_file('shot.png'), _file('notes.md')],
+        task: 'Summarise these',
+      );
+      expect(problem, isNull);
+      expect(calls, [
+        'file:shot.png:app',
+        '${TerminalBinaryKind.appPaste.name}: ',
+        'file:notes.md:app',
+        '${TerminalBinaryKind.appPaste.name}: ',
+        'message:Summarise these:true',
       ]);
     });
 

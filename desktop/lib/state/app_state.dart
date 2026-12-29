@@ -122,7 +122,6 @@ import 'take_over.dart';
 import '../widgets/engine_identity.dart'
     show allEngines, engineIdentity, isCloudAgentId, isTerminalEngine;
 import '../store/store_screen.dart' show openStoreAgent;
-import 'chief_settings.dart';
 import 'dial_status.dart';
 import 'machine_list_watch.dart';
 import 'grid_pictures.dart';
@@ -132,6 +131,7 @@ import 'harness_share_status.dart';
 import 'desk_sync.dart';
 import 'machine_profile.dart';
 import 'pane_layout_store.dart';
+import 'removals_by_new.dart';
 import 'profile_cache.dart';
 import 'clone_pane.dart';
 import 'clone_pane_follow.dart';
@@ -581,7 +581,21 @@ class MachineState {
   // `harness link connect <machineId>` (the other machine's remote password) before it can
   // connect. The CLI owns E2EE entirely now; this is just "is trust established yet", not a
   // crypto/pairing state the app has any data for.
-  bool needsLink = false;
+  bool get needsLink => _needsLink;
+  bool _needsLink = false;
+  set needsLink(bool value) {
+    _needsLink = value;
+    if (!value) linkAsk = null;
+  }
+
+  /// Why it [needsLink], where the daemon says so.
+  LinkAsk? linkAsk;
+
+  /// The account has no room for it: until it has, the daemon refuses every link.
+  bool get noRoom => linkAsk == LinkAsk.tooMany;
+
+  /// [linkAsk] in words.
+  String? get linkAskLine => linkAsk?.sentence(machine.displayName);
   List<Agent> _agents = [];
 
   /// This machine's agents. Every change counts in [agentsRevision].
@@ -622,6 +636,10 @@ class MachineState {
   /// nothing may be opened here without a person asking on this window — see
   /// [AppNotifier._attachPendingPanes] and [AttachIntent].
   bool terminalNoTakeoverAvailable = false;
+
+  /// Whether this machine's CLI reads the app's marks on what it puts in an agent's box itself (#6217) — see
+  /// [TerminalSession.marksPutsAvailable]. False: nothing is marked, and no message says `marksPuts`.
+  bool marksPutsAvailable = false;
   // Whether this machine's CLI daemon understands `terminal_paste` (a clipboard paste delivered as
   // one atomic tmux paste-buffer, not chunked like ordinary keystrokes — see TerminalSession.pasteText).
   // False for any CLI published before this existed; the panel falls back to the old chunked path.
@@ -854,9 +872,9 @@ class _AgentStop {
 /// push, the dial turning, a handoff.
 enum AttachIntent { person, automatic }
 
-/// Machines asked for from outside the workspace ([AppNotifier.requestMachines]): the device to
-/// select there, or the first phone or app.
-typedef MachinesRequest = ({String? devicePub, bool phones});
+/// Machines asked for from outside the workspace ([AppNotifier.requestMachines]): at its [phones], the
+/// first phone or app, or as it opens.
+typedef MachinesRequest = ({bool phones});
 
 /// Delete Harness's answer ([AppNotifier.purgeAgent]): [error] when nothing was
 /// deleted; otherwise [kept] says, in the daemon's words, what stayed.
@@ -1793,15 +1811,7 @@ class AppNotifier extends ChangeNotifier {
     onChanged: _applyLocalGitProjects,
   );
 
-  AppStatus _status = AppStatus.bootstrapping;
-  AppStatus get status => _status;
-  set status(AppStatus value) {
-    _status = value;
-    // Device notices the log raised while the app was still starting are said now (and dropped for good
-    // once the person is signed out).
-    if (value == AppStatus.authenticated) _flushDeviceNotices();
-    if (value == AppStatus.unauthenticated) _queuedDeviceNotices.clear();
-  }
+  AppStatus status = AppStatus.bootstrapping;
 
   CurrentUserProfile? _currentUser;
   CurrentUserProfile? get currentUser => _currentUser;
@@ -1854,6 +1864,13 @@ class AppNotifier extends ChangeNotifier {
   /// Who stopped sharing [machineId] with this account, and its name, if they did.
   ({String name, String owner})? sharingEnded(String machineId) =>
       _sharingEnded[machineId];
+
+  /// Computers removed from this account, by id: why, for a tile left on one once it has left the
+  /// list. Forgotten when it is back, and at sign-out.
+  final Map<String, String> _removedMachines = {};
+
+  /// Why [machineId] is not on the list, if it was removed from the account.
+  String? machineRemovedLine(String machineId) => _removedMachines[machineId];
 
   /// The "stopped sharing" message [lastError] shows, and for which machine: taken down once that
   /// machine is shared again, rather than left saying something no longer true.
@@ -2934,17 +2951,6 @@ class AppNotifier extends ChangeNotifier {
   final deviceHosts = DeviceHosts();
   final _deviceReads = <String, Future<void>>{};
 
-  // Reuse the runner's single lock listener. A lock invalidates a private
-  // read even if the person has already unlocked when it finishes.
-  final _sessionLocked = ValueNotifier(false);
-  ValueListenable<bool> get sessionLocked => _sessionLocked;
-  int _lockRevision = 0;
-
-  void sessionLockChanged(bool locked) {
-    if (locked) _lockRevision++;
-    _sessionLocked.value = locked;
-  }
-
   void _syncDeviceHosts() {
     deviceHosts.reconcile([
       for (final machine in machineStates.values)
@@ -3096,99 +3102,6 @@ class AppNotifier extends ChangeNotifier {
       return false;
     } catch (_) {
       return false;
-    }
-  }
-
-  Future<ChiefSettings> chiefRequest(
-    String machineId,
-    Map<String, Object> operation,
-  ) async {
-    final watch = Stopwatch()..start();
-    final settings = ChiefSettings.fromReply(
-      await _chiefRpc(machineId, operation),
-    );
-    appLog.debug(
-      'chief',
-      'received ${settings.preferences.length} preferences, '
-          '${settings.history.length} decisions in ${watch.elapsedMilliseconds} ms',
-    );
-    return settings;
-  }
-
-  Future<String> askChief(String machineId, String text) async {
-    if (text.length > chiefQuestionLimit || text.trim().isEmpty) {
-      throw ChiefFailure.invalid;
-    }
-    if (sessionLocked.value) throw ChiefFailure.unavailable;
-    final lock = _lockRevision;
-    // The coordinator has 10.5 s. Bound the view in wall time too, since
-    // the socket's deadline counts only the time this computer is awake.
-    const timeout = Duration(seconds: 12);
-    final watch = Stopwatch()..start();
-    try {
-      final reply = await _chiefRpc(
-        machineId,
-        {'op': 'ask', 'text': text.trim()},
-        timeout: timeout,
-      ).timeout(timeout, onTimeout: () => throw ChiefFailure.failed);
-      if (lock != _lockRevision) throw ChiefFailure.unavailable;
-      final answer = chiefAnswerFromReply(reply);
-      appLog.debug('chief', 'ask succeeded in ${watch.elapsedMilliseconds} ms');
-      return answer;
-    } on ChiefFailure catch (error) {
-      appLog.debug(
-        'chief',
-        'ask ${error.name} in ${watch.elapsedMilliseconds} ms',
-      );
-      rethrow;
-    }
-  }
-
-  /// Chief lives on the paired computer. Its address is independent of the
-  /// cable's USB id and must never fall back to a local dial.
-  Future<Map<String, dynamic>> _chiefRpc(
-    String machineId,
-    Map<String, Object> operation, {
-    Duration timeout = const Duration(seconds: 6),
-  }) async {
-    final machine = machineStates[machineId];
-    final account = currentUser?.id;
-    final generation = _authRevision;
-    bool current() =>
-        _authWorkCurrent(generation) &&
-        devicesEnabled &&
-        account != null &&
-        currentUser?.id == account &&
-        identical(machineStates[machineId], machine) &&
-        machine != null &&
-        machine.isOwnComputer &&
-        !machine.needsLink &&
-        !machine.isOffline &&
-        machine.connectionStatus == ConnectionStatus.connected;
-    if (!current()) throw ChiefFailure.offline;
-    final connection = _connectionOf(machineId);
-    if (connection == null || !connection.isReady) throw ChiefFailure.offline;
-    try {
-      final reply = await connection.request(
-        'harness_device_settings',
-        payload: {
-          'id': 'chief',
-          'patch': {'chief': operation},
-        },
-        timeout: timeout,
-      );
-      if (!current() ||
-          !identical(_connectionOf(machineId), connection) ||
-          !connection.isReady) {
-        throw ChiefFailure.offline;
-      }
-      return reply;
-    } on WsRequestFailure catch (failure) {
-      throw ChiefFailure.fromCode(failure.code);
-    } on ChiefFailure {
-      rethrow;
-    } catch (_) {
-      throw ChiefFailure.failed;
     }
   }
 
@@ -4630,6 +4543,7 @@ class AppNotifier extends ChangeNotifier {
     ViewerServices? viewer,
     PaneLayoutStore? paneLayoutStore,
     this.workspaceEnabled,
+    this.sharesOnly = false,
     this.turnActivityTimeout = const Duration(seconds: 12),
     AlertSounds? alerts,
     AgentAlerts? agentAlerts,
@@ -5011,6 +4925,10 @@ class AppNotifier extends ChangeNotifier {
   /// A viewer companion uses auth and machine connections without restoring, claiming or
   /// writing workspace panes. Read after OAuth has restored the browser destination.
   final bool Function()? workspaceEnabled;
+
+  /// The browser build: it opens shared links and nothing else. Signed in, it knows who is reading; it makes no
+  /// key, joins no account's devices and reads no computers or saved tabs.
+  final bool sharesOnly;
 
   /// The dial on this desk, for the rail's device row. Fed by `dial_status`
   /// frames from the local daemon; its own notifier, so the row rebuilds
@@ -5944,15 +5862,14 @@ class AppNotifier extends ChangeNotifier {
 
   MachinesRequest? _machinesRequest;
 
-  /// Machines was asked for from outside the workspace — a device band, the review line under a
-  /// password prompt — and the workspace has not opened it yet.
+  /// Machines was asked for from outside the workspace — the review line under a password prompt, Add
+  /// Phone — and the workspace has not opened it yet.
   MachinesRequest? get machinesRequest => _machinesRequest;
 
-  /// Opens Machines, where the account's computers, phones and apps are listed: [devicePub] selects
-  /// that device, [phones] the first phone or app.
-  void requestMachines({String? devicePub, bool phones = false}) {
+  /// Opens Machines, where the account's computers, phones and apps are listed.
+  void requestMachines({bool phones = false}) {
     if (_disposed) return;
-    _machinesRequest = (devicePub: devicePub, phones: phones);
+    _machinesRequest = (phones: phones);
     notifyListeners();
   }
 
@@ -7057,6 +6974,14 @@ class AppNotifier extends ChangeNotifier {
       _deviceLog?.beginSignIn(
         fresh: viewer?.auth.consumeFreshSignIn() ?? false,
       );
+    if (sharesOnly) {
+      await _identifyBeforeLayout(revision);
+      if (!_authWorkCurrent(revision)) return;
+      status = AppStatus.authenticated;
+      notifyListeners();
+      if (!_profileConfirmed) unawaited(_loadProfile());
+      return;
+    }
     // Stays on the pre-navigation `bootstrapping` screen (main.dart) until the daemon is
     // confirmed reachable — flipping to `authenticated` any earlier is what let the home UI
     // race `harness start`'s own backend handshake and surface a bogus 30s "Could not load
@@ -7146,13 +7071,13 @@ class AppNotifier extends ChangeNotifier {
         // this boot by `beginSignIn`), never the profile's id — nothing to wait for.
         unawaited(
           log.register().whenComplete(() {
-            unawaited(_syncPendingDevices());
+            unawaited(_syncDeviceListState());
             unawaited(_rereadRemovedMachines());
           }),
         );
       } else {
         // A desktop build: the daemon's own copy says which devices are still waiting to be seen.
-        unawaited(_syncPendingDevices());
+        unawaited(_syncDeviceListState());
       }
     }
     try {
@@ -7463,8 +7388,14 @@ class AppNotifier extends ChangeNotifier {
         currentUser = CurrentUserProfile.fromMe(me);
         _profileConfirmed = true;
       }
-    } catch (_) {
-      /* Unknown: the profile load after boot tries again. */
+    } catch (error) {
+      // Unknown: the profile load after boot tries again. A build for shared links learns only here that its
+      // sign-in has ended: it reads no computers.
+      if (sharesOnly &&
+          isUnauthorizedError(error) &&
+          _authWorkCurrent(revision)) {
+        _signedOutAtRuntime('Your sign-in expired. Sign in again.');
+      }
     }
   }
 
@@ -7644,7 +7575,10 @@ class AppNotifier extends ChangeNotifier {
         'answered ${seconds.toStringAsFixed(1)}s after the first look (late start)',
       );
     }
+    final before = ownDaemonMachineId;
     _cliEndpoint = endpoint;
+    // Which row is this computer is known now: an open device list is read again.
+    if (ownDaemonMachineId != before) _devicesChanged();
     _noteDaemonGate(null);
     _noteBackendOnline(endpoint.backendOnline);
     _startDaemonSupervision(_discovery);
@@ -7998,6 +7932,12 @@ class AppNotifier extends ChangeNotifier {
   void _updateLocalProjectSnapshot(LocalCliEndpoint endpoint) {
     if (_disposed) return;
     _followDaemonAccount(endpoint);
+    // A sign-in to another account in a terminal gives this computer another id, and other devices.
+    if (_cliEndpoint?.machineId case final before?
+        when endpoint.machineId != null && endpoint.machineId != before) {
+      _cliEndpoint = endpoint;
+      _devicesChanged();
+    }
     // Every five seconds the daemon answers ready: the one steady witness that this computer's
     // machine is up, whatever a timeout or a missed probe said. It used to skip a row whose endpoint
     // had been cleared — the very row that needed it.
@@ -8260,6 +8200,7 @@ class AppNotifier extends ChangeNotifier {
     machines = [];
     machinesAreStale = false;
     machineStates.clear();
+    _removedMachines.clear();
     sentMessages.clear();
     sessionPreviews.clear();
     sessionTails.clear();
@@ -9710,15 +9651,16 @@ class AppNotifier extends ChangeNotifier {
     // A machine the account's device key log names may simply not have read it yet: read it again,
     // and the link retry below picks the machine up once it has.
     if (_deviceLog case final log?) unawaited(log.refresh());
-    _markNeedsLink(machineId, machine);
+    _markNeedsLink(machineId, machine, reason);
   }
 
-  void _markNeedsLink(String machineId, MachineState machine) {
+  void _markNeedsLink(String machineId, MachineState machine, String reason) {
     // The local CLI's relay found no linked trust for this machine — it now owns E2EE entirely.
     // A `harness link connect` run in a terminal (or another app instance) has no way to notify
     // this one directly, so poll every few seconds until it's picked up instead of waiting for
     // the user to click back into this machine.
     machine.needsLink = true;
+    machine.linkAsk = LinkAsk.of(reason);
     machine.agentLoadStatus = AgentLoadStatus.needsLink;
     // A 4404 can also arrive MID-SESSION ("peer revoked trust" in the CLI's
     // remoteRelay.ts) with terminals open on this machine. The disconnect
@@ -9729,7 +9671,8 @@ class AppNotifier extends ChangeNotifier {
     // again.
     _markSessionsUnreachable(
       machine,
-      'This machine is no longer linked. Link it again to reconnect.',
+      machine.linkAskLine ??
+          'This machine is no longer linked. Link it again to reconnect.',
     );
     notifyListeners();
     _startLinkRetry(machineId);
@@ -9789,12 +9732,12 @@ class AppNotifier extends ChangeNotifier {
           '$short refused ($reason): the device list is frozen',
         );
         // The machine's password prompt says so (deviceListNeedsReview), from the listing.
-        unawaited(_syncPendingDevices());
+        unawaited(_syncDeviceListState());
         _trustRounds[machineId] = _trustSettleRounds;
         _endTrustSettle(machineId);
         final machine = machineStates[machineId]!
           ..connectionStatus = ConnectionStatus.disconnected;
-        _markNeedsLink(machineId, machine);
+        _markNeedsLink(machineId, machine, reason);
         return;
       }
       if (registration == DeviceLogRegistration.registered) {
@@ -9970,6 +9913,13 @@ class AppNotifier extends ChangeNotifier {
   void _onConnectionStatus(String machineId, ConnectionStatus nextStatus) {
     final machine = machineStates[machineId];
     if (machine == null) return;
+    // A daemon that says why a machine asks for its link looks at the link first: "off" is then of a linked one.
+    if (machine.linkAsk != null &&
+        nextStatus == ConnectionStatus.reconnecting &&
+        _connectionOf(machineId)?.isParked == true) {
+      machine.needsLink = false;
+      _stopLinkRetry(machineId);
+    }
     // A refusal being settled against the device log ([_settleTrust]) is still connecting.
     final settling =
         nextStatus == ConnectionStatus.disconnected &&
@@ -10253,7 +10203,7 @@ class AppNotifier extends ChangeNotifier {
   // cannot dismiss an error or reload panes for a superseded request.
   Future<int?> _refreshMachineInventory() async {
     final revision = _authRevision;
-    if (!_authWorkCurrent(revision)) return null;
+    if (sharesOnly || !_authWorkCurrent(revision)) return null;
     final request = ++_machineInventoryRevision;
     // From the first read on, answered or not: a list that failed is looked for again too.
     if (viewer != null) _deafMachineListWatch.start();
@@ -10552,6 +10502,7 @@ class AppNotifier extends ChangeNotifier {
     }
     final visible = machines.map((machine) => machine.machineId).toSet();
     _sharingEnded.removeWhere((id, _) => visible.contains(id));
+    _removedMachines.removeWhere((id, _) => visible.contains(id));
     // Seen 2026-10-16: "Tuan stopped sharing Mac Auto with you." stayed up after Tuan shared it again.
     final ended = _sharingEndedError;
     if (ended != null &&
@@ -10563,7 +10514,12 @@ class AppNotifier extends ChangeNotifier {
     for (final entry in machineStates.entries) {
       if (!visible.contains(entry.key)) {
         // A shared machine that left the list was taken back by its owner (a fresh list says so).
-        if (!machinesAreStale) _noteSharingEnded(entry.value.machine);
+        if (!machinesAreStale) {
+          _noteSharingEnded(entry.value.machine);
+          if (entry.value.linkAsk == LinkAsk.removed) {
+            _removedMachines[entry.key] = entry.value.linkAskLine!;
+          }
+        }
         _clearMachineActivity(entry.value);
         _stopOfflineRetry(entry.key);
         _endReachHolds(entry.key);
@@ -11507,16 +11463,12 @@ class AppNotifier extends ChangeNotifier {
   /// keeps its own (`harness devices`), and the Devices list reads it from there.
   ViewerDeviceLog? _deviceLog;
 
-  /// Devices that joined the account and this end had never trusted, not yet dismissed.
-  final List<NewDeviceNotice> newDevices = [];
-
-  /// Each device [_announceDevice] says joined the account, as it is said — never the pending list
-  /// rebuilt from the log ([_syncPendingDevices]), which is old news by then. Add Phone listens here
-  /// for the phone it is adding (`widgets/add_phone_dialog.dart`). Broadcast: with nobody listening,
-  /// a join is dropped, like [spokenTasks].
-  final StreamController<NewDeviceNotice> _deviceJoins =
-      StreamController<NewDeviceNotice>.broadcast();
-  Stream<NewDeviceNotice> get deviceJoins => _deviceJoins.stream;
+  /// Each device that joins the account, as its end of the log says so. Add Phone listens here for the
+  /// phone it is adding (`widgets/add_phone_dialog.dart`). Broadcast: with nobody listening, a join is
+  /// dropped, like [spokenTasks]. What is still new is on the device's row ([AccountDevice.pending]).
+  final StreamController<DeviceJoin> _deviceJoins =
+      StreamController<DeviceJoin>.broadcast();
+  Stream<DeviceJoin> get deviceJoins => _deviceJoins.stream;
 
   /// Each desk write the backend refused for good ([_deskDropRefused]), at most one a minute: the
   /// workspace says a tab change did not sync. Broadcast: with nobody listening, it is dropped,
@@ -11528,42 +11480,8 @@ class AppNotifier extends ChangeNotifier {
   /// When [deskWriteRefusals] last said so.
   DateTime? _deskRefusalSaid;
 
-  /// Devices taken out of the account by another device, not yet dismissed. Not persisted: the
-  /// history is the durable record.
-  final List<DeviceRemovalNotice> deviceRemovals = [];
-
-  /// The removal notices the band shows. A key that signed itself out and is also on the departed list
-  /// (it joined and left before anyone looked) is told once, by the departed band: that band's "Got it"
-  /// is its one dismissal, so the removal notice for the same key is left out, not dismissed.
-  List<DeviceRemovalNotice> get visibleDeviceRemovals => [
-    for (final n in deviceRemovals)
-      if (!(n.selfRemoved && departedDevices.any((d) => d.pub == n.pub))) n,
-  ];
-
-  /// Keys that joined the account and were taken out again before anyone looked at them, not yet
-  /// dismissed ("<label> joined your account and left before you looked."). The log keeps them (the
-  /// daemon's, or this app's own), so they outlast a restart; only "Got it" clears one.
-  final List<DeviceLogDeparted> departedDevices = [];
-
-  /// Whether [departed] was removed by a key that is itself new and unlooked-at (or one that left that
-  /// way): someone who just got in clearing up after themselves. A key's own sign-out is never red.
-  bool departedIsRed(DeviceLogDeparted departed) {
-    if (departed.selfRemoved || departed.removedBy == departed.pub)
-      return false;
-    return newDevices.any((d) => d.pub == departed.removedBy) ||
-        departedDevices.any((d) => d.pub == departed.removedBy);
-  }
-
-  /// Another key holds this computer's id on the account (a desktop build's daemon says so); null
-  /// when none does.
-  DeviceConflict? deviceConflict;
-
-  /// The conflict holder the band was dismissed for; the daemon keeps saying it until it is resolved.
-  String? _dismissedConflict;
-
-  /// New devices marked as seen here but not (yet) persisted — an in-flight write, or a daemon that
-  /// predates `POST /api/devices/dismiss`. The pending sync leaves them out.
-  final Set<String> _dismissedDevices = {};
+  /// The removals the History flags red.
+  late final _removalsByNew = RemovalsByNew(_paneLayout?.storage);
 
   /// The "Already on your account" list was acknowledged here, whether or not it could be persisted.
   bool _baselineSeenLocally = false;
@@ -11592,32 +11510,29 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// Everything this window said about the account's devices belongs to the account that is leaving
-  /// (logout and a runtime sign-out both): the banners, the unsaved dismissals, and any read still in
-  /// flight, which must not write the old account's listing under the next one.
+  /// (logout and a runtime sign-out both), and so does any read still in flight, which must not write the
+  /// old account's state under the next one.
   void _clearDeviceNoticeState() {
-    newDevices.clear();
-    departedDevices.clear();
-    deviceRemovals.clear();
+    _removalsAsked = {};
+    computersAsked = {};
     removedMachines = const {};
-    _queuedDeviceNotices.clear();
-    deviceConflict = null;
-    _dismissedConflict = null;
-    _dismissedDevices.clear();
     _baselineSeenLocally = false;
     _deviceListFrozen = false;
     _deviceListTooMany = false;
-    _pendingBootReadDone = false;
-    _pendingSyncGeneration++;
+    _deviceListStateRead = false;
+    _deviceListReads++;
   }
 
   /// Whether [machineId] is this computer's own daemon, as local discovery reported it — NOT
   /// `isLocalMachine`, which follows a backend-supplied computer id. Every machine's frames reach the
   /// app through that daemon, but only its own `device_*` frames are the daemon's word; a relayed
   /// machine's are anyone's.
-  bool _isOwnDaemonMachine(String machineId) {
-    if (viewer != null) return false;
-    final own = _cliEndpoint?.machineId;
-    return own != null && own.isNotEmpty && own == machineId;
+  bool _isOwnDaemonMachine(String machineId) => machineId == ownDaemonMachineId;
+
+  /// The machine id this computer's own daemon gives itself; null in a viewer build or before it is found.
+  String? get ownDaemonMachineId {
+    final own = viewer == null ? _cliEndpoint?.machineId : null;
+    return own == null || own.isEmpty ? null : own;
   }
 
   /// Bumped whenever the account's devices may have changed; the Devices list re-reads on it.
@@ -11625,7 +11540,7 @@ class AppNotifier extends ChangeNotifier {
 
   void _initDeviceLog() {
     final services = viewer;
-    if (services == null) return;
+    if (services == null || sharesOnly) return;
     final log = _deviceLog = ViewerDeviceLog(
       keys: services.keys,
       // This app's own key rides each read, so the backend counts it as used (not as abandoned).
@@ -11641,21 +11556,13 @@ class AppNotifier extends ChangeNotifier {
       fetchAcks: (since) => api.deviceAcks(since),
       postAck: (ack) => api.postDeviceAck(ack),
       label: _deviceLabel,
-      onAnnounce: (m) => _whenSignedIn(() {
-        // A key the person has already dismissed (while this waited) is not news any more.
-        if (_dismissedDevices.contains(m.pub)) return;
-        // The log says each key once, so the notification goes out even when the banner (rebuilt from
-        // the log's pending list meanwhile) already holds it.
-        _announceDevice(NewDeviceNotice.fromMember(m), always: true);
-        // The replay can name a key that has since left the pending list (removed, or dismissed on
-        // another device): the log's own list says who is still new, so the banner follows it.
-        unawaited(_syncPendingDevices());
-      }),
-      onRemoved: (n) => _whenSignedIn(() => _announceRemoval(n)),
+      onAnnounce: (m) =>
+          _deviceJoined((pub: m.pub, label: m.label, kind: m.kind)),
+      onRemoved: _deviceRemoved,
       onSignedOut: _deviceRemovedHere,
       onChanged: () {
         devicesRevision++;
-        unawaited(_syncPendingDevices());
+        unawaited(_syncDeviceListState());
         unawaited(_rereadRemovedMachines());
         unawaited(_redialPinnedMachines());
         if (!_disposed) notifyListeners();
@@ -11680,33 +11587,6 @@ class AppNotifier extends ChangeNotifier {
       notifyListeners();
     } catch (_) {
       // Unreadable now; the next change to the log reads it again.
-    }
-  }
-
-  /// What the device log announced while the app was not yet signed in (starting up): the log has
-  /// already recorded it as announced, so it is said once the app is authenticated — never lost to the
-  /// startup order, and dropped only when the person is signed out.
-  final List<void Function()> _queuedDeviceNotices = [];
-
-  void _whenSignedIn(void Function() say) {
-    switch (_status) {
-      case AppStatus.authenticated:
-        say();
-      case AppStatus.unauthenticated:
-        break;
-      case AppStatus.bootstrapping:
-      case AppStatus.checkingEnvironment:
-      case AppStatus.preparingEnvironment:
-        _queuedDeviceNotices.add(say);
-    }
-  }
-
-  void _flushDeviceNotices() {
-    if (_queuedDeviceNotices.isEmpty) return;
-    final queued = [..._queuedDeviceNotices];
-    _queuedDeviceNotices.clear();
-    for (final say in queued) {
-      say();
     }
   }
 
@@ -11736,178 +11616,78 @@ class AppNotifier extends ChangeNotifier {
     unawaited(log.ensureRegistered());
   }
 
-  /// A desktop build's link to its own daemon came back: a conflict, a new device or a departed key
-  /// that arose while it was down was only said in frames nobody heard, so the daemon's listing is
-  /// read again rather than waiting for the next change to the log.
+  /// A desktop build's link to its own daemon came back: what changed in the account's devices while it
+  /// was down was only said in frames nobody heard, so an open list is read again.
   void _rereadDevicesAfterDaemonReconnect(String machineId) {
     if (_deviceLog != null || !_isOwnDaemonMachine(machineId)) return;
-    unawaited(_syncPendingDevices());
+    unawaited(_syncDeviceListState());
+    _devicesChanged();
   }
 
-  void _announceDevice(NewDeviceNotice notice, {bool always = false}) {
-    final shown = newDevices.any((d) => d.pub == notice.pub);
-    // A daemon's frame can repeat; the viewer's log says each key once ([always]).
-    if (shown && !always) return;
-    if (!shown) {
-      newDevices.add(notice);
-      if (!_disposed) _deviceJoins.add(notice);
-    }
+  void _devicesChanged() {
     devicesRevision++;
-    systemNotifications.postNotice(
-      id: 'harness-device:${notice.pub}',
-      title: 'New device on your account',
-      body: '${notice.sentence} Not yours? Remove it in Machines.',
-      devicePub: notice.pub,
-    );
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
-  /// Rebuilds [newDevices] from the copy of the log that persists them — this app's (viewer) or the
-  /// daemon's (desktop) — so a restart, or a device the log read before this window opened, still
-  /// shows. A daemon that predates `pending` sends none: the in-memory notices stay as they are.
-  Future<void> _syncPendingDevices() async {
-    // Reads can overlap (a `device_keys_changed` and the `device_key_added` that follows it): only the
-    // latest one started may write, or an older listing could take back a device just announced.
-    final generation = ++_pendingSyncGeneration;
+  void _deviceJoined(DeviceJoin device) {
+    if (!_disposed) _deviceJoins.add(device);
+    _devicesChanged();
+  }
+
+  /// Reads [deviceListNeedsReview] and [deviceListTooMany] from the copy of the log this end keeps: this
+  /// app's (viewer) or the daemon's (desktop).
+  Future<void> _syncDeviceListState() async {
+    if (sharesOnly) return;
+    // Reads can overlap: only the latest one started may write.
+    final generation = ++_deviceListReads;
     try {
-      final List<String> pending;
-      final List<NewDeviceNotice> known;
-      final List<DeviceLogDeparted> departed;
-      DeviceConflict? conflict;
-      var daemon = false;
-      var legacyDaemon = false;
       var frozen = false;
-      String? registerError;
+      final Object? registerError;
       if (_deviceLog case final log?) {
         final listing = await log.list();
         frozen = listing.frozen != null;
         registerError = listing.registerError;
-        pending = listing.pending;
-        departed = listing.departed;
-        known = [
-          for (final r in listing.members)
-            NewDeviceNotice.fromMember(r.member, suspended: r.suspended),
-        ];
       } else {
         final raw = await api.daemonDevices();
         if (raw == null) return;
-        // A daemon that predates the persisted marks answers without `pending` (and without `departed`):
-        // it has nothing to say about them, and asking again every recovery tick would not change that.
-        legacyDaemon = raw['pending'] is! List;
-        final devices = legacyDaemon ? null : AccountDevices.fromDaemon(raw);
-        if (!legacyDaemon && devices == null) return;
-        daemon = true;
-        pending = devices?.pending ?? const [];
-        departed = DeviceLogDeparted.listFromJson(raw['departed']);
-        conflict = devices?.conflict;
-        registerError = devices?.registerError;
-        known = [
-          for (final d in devices?.devices ?? const <AccountDevice>[])
-            NewDeviceNotice(
-              pub: d.pub,
-              label: d.label,
-              kind: d.kind,
-              frameFingerprint: d.fingerprint,
-              suspended: d.suspended,
-            ),
-        ];
+        registerError = raw['registerError'];
       }
       // No account check: at boot the profile (which sets [currentUser]) and this read race, so one taken
-      // before it would drop the listing for good. A sign-out bumps the generation instead
+      // before it would drop the state for good. A sign-out bumps the generation instead
       // ([_clearDeviceNoticeState]), and a daemon's listing is the daemon's current account.
-      // Nor after a sign-out: a read already in flight must not put the old account's banner back.
       if (_disposed ||
-          generation != _pendingSyncGeneration ||
+          generation != _deviceListReads ||
           status == AppStatus.unauthenticated)
         return;
-      _pendingBootReadDone = true;
-      if (legacyDaemon) return;
+      _deviceListStateRead = true;
       final tooMany = registerError == 'TOO_MANY';
-      var changed =
-          frozen != _deviceListFrozen || tooMany != _deviceListTooMany;
+      if (frozen == _deviceListFrozen && tooMany == _deviceListTooMany) return;
       _deviceListFrozen = frozen;
       _deviceListTooMany = tooMany;
-      // Oldest first: the band names the first, and "(+n more)" the rest.
-      final order = {for (var i = 0; i < pending.length; i++) pending[i]: i};
-      final next = [
-        for (final n in known)
-          if (order.containsKey(n.pub) && !_dismissedDevices.contains(n.pub)) n,
-      ]..sort((a, b) => order[a.pub]!.compareTo(order[b.pub]!));
-      if (!_samePubs(newDevices, next)) {
-        changed = true;
-        newDevices
-          ..clear()
-          ..addAll(next);
-      }
-      final nextDeparted = [
-        for (final d in departed)
-          if (!_dismissedDevices.contains(d.pub)) d,
-      ];
-      if (!_sameDeparted(departedDevices, nextDeparted)) {
-        departedDevices
-          ..clear()
-          ..addAll(nextDeparted);
-        changed = true;
-      }
-      if (conflict == null) _dismissedConflict = null;
-      if (daemon &&
-          deviceConflict?.pub !=
-              (conflict?.pub == _dismissedConflict ? null : conflict?.pub)) {
-        deviceConflict = conflict?.pub == _dismissedConflict ? null : conflict;
-        changed = true;
-      }
-      if (changed) notifyListeners();
+      notifyListeners();
     } catch (_) {
       // Unreadable now; the next change retries.
     }
   }
 
-  int _pendingSyncGeneration = 0;
+  int _deviceListReads = 0;
 
-  /// Whether the pending list has been read once under this sign-in. Until it has, a recovery tick
+  /// Whether that state has been read once under this sign-in. Until it has, a recovery tick
   /// reads it again (the first read may have found nothing yet, or been dropped); after, the log's own
   /// changes and the daemon's frames say when to read, so a recovery tick every few seconds does not.
-  bool _pendingBootReadDone = false;
+  bool _deviceListStateRead = false;
 
-  static bool _sameDeparted(
-    List<DeviceLogDeparted> a,
-    List<DeviceLogDeparted> b,
-  ) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i].pub != b[i].pub || a[i].removedAt != b[i].removedAt)
-        return false;
-    }
-    return true;
-  }
-
-  static bool _samePubs(List<NewDeviceNotice> a, List<NewDeviceNotice> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i].pub != b[i].pub || a[i].suspended != b[i].suspended)
-        return false;
-    }
-    return true;
-  }
-
-  /// Persists "seen" for [pub] (one), every device (neither) or the baseline panel, in whichever copy
-  /// of the log this end keeps. Only when that cannot be — a daemon that predates it — does it stay
-  /// in memory ([_dismissedDevices]). [confirm]: the person pressed "It's mine" for that one device, so
-  /// the account's other devices are told too and stop showing it as new.
-  Future<void> _persistSeen({
+  /// Persists "seen" for [pub] or [pubs], or the baseline panel, in whichever copy of the log this end
+  /// keeps, and has the lists read it again. [confirm]: the person pressed "It's mine" for that one
+  /// device, so the account's other devices are told too and stop showing it as new. False: it could not
+  /// be saved, and is as it was.
+  Future<bool> _persistSeen({
     String? pub,
     List<String>? pubs,
     bool baseline = false,
     bool confirm = false,
   }) async {
-    // Which dismissals this write settles; the baseline panel's "Got it" settles none of them.
-    void settled() {
-      if (baseline) return;
-      _dismissedDevices.removeWhere(
-        (p) => pub != null ? p == pub : (pubs?.contains(p) ?? true),
-      );
-    }
-
+    var saved = true;
     try {
       if (_deviceLog case final log?) {
         if (baseline) {
@@ -11915,148 +11695,107 @@ class AppNotifier extends ChangeNotifier {
         } else {
           await log.dismiss(pub: pub, pubs: pubs, confirm: confirm);
         }
-        settled();
-        return;
+      } else {
+        saved = await api.daemonDismissDevices(
+          pub: pub,
+          pubs: pubs,
+          baseline: baseline,
+          confirm: confirm,
+        );
       }
-      if (await api.daemonDismissDevices(
-        pub: pub,
-        pubs: pubs,
-        baseline: baseline,
-        confirm: confirm,
-      )) {
-        settled();
-      }
-    } catch (_) {}
+    } catch (_) {
+      saved = false;
+    }
+    if (!saved) appLog.warn('devices', 'a dismissal was not saved');
+    _devicesChanged();
+    return saved;
   }
 
-  /// The devices list was opened: every device announced so far has been seen. [pending] is what the
-  /// list itself read as still new, which is written back even when no banner was up for it (a seen
-  /// that could not be written before, or a listing read before the banner's). Only the devices that
-  /// were shown are marked: one that joined after the read stays new.
-  ///
-  /// [shown] is the banner's set as it was when the list was READ: the read can wait on the network,
-  /// and a device announced meanwhile was never on screen. Without it, whatever the banner holds now.
-  ///
-  /// [departed] is what that same read listed as joined-and-left: at startup the app may not have read
-  /// them as departed yet (a replayed "New device" put one in the banner), and the list did.
-  void seenNewDevices({
-    Iterable<String> pending = const [],
-    Iterable<String>? shown,
-    Iterable<String> departed = const [],
-  }) {
-    final banner = (shown ?? newDevices.map((d) => d.pub)).toSet();
-    // A key that joined and left unseen is cleared by its own "Got it" only: opening the list must
-    // not mark it seen (a startup replay can have put it in the banner set meanwhile).
-    final gone = {for (final d in departedDevices) d.pub, ...departed};
-    final seen = banner.difference(gone);
-    final seenPending = pending.where((p) => !gone.contains(p)).toSet();
-    if (banner.isEmpty && pending.isEmpty && _dismissedDevices.isEmpty) return;
-    final marked = {...seen, ...seenPending, ..._dismissedDevices}.toList();
-    if (marked.isEmpty) {
-      // Only departed keys were up: nothing is marked, so a read of the list under way (the one a
-      // startup replay starts, which takes their stale "New device" down) is not stale — let it land.
-      final before = newDevices.length;
-      newDevices.removeWhere((d) => banner.contains(d.pub));
-      if (newDevices.length != before) notifyListeners();
-      return;
-    }
-    _dismissedDevices
-      ..addAll(seen)
-      ..addAll(seenPending);
-    newDevices.removeWhere((d) => banner.contains(d.pub));
-    _pendingSyncGeneration++;
-    notifyListeners();
-    unawaited(_persistSeen(pubs: marked));
-  }
+  /// [d] was set up again and waits for its link here: "It's mine" would not let it in. One that is
+  /// suspended waits for that first.
+  bool waitsForLink(AccountDevice d) =>
+      !d.suspended &&
+      (d.waits ?? machineStates[d.machineId]?.linkAsk == LinkAsk.setUpAgain);
 
-  ///
-  /// [pub] alone (the device's own page, where a suspension is shown) also lifts a suspension on it;
-  /// the banner's "It's mine" does not — it dismisses through [pubs], which leaves a fork's
-  /// suspension in place. Either way it is "It's mine" for this one device: the account's other
-  /// devices are told, and stop showing it as new (opening the list, [seenNewDevices], tells nobody).
-  void dismissNewDevice(String pub, {bool liftSuspension = false}) {
-    newDevices.removeWhere((d) => d.pub == pub);
-    // A key that joined and left before anyone looked: a "New device" for it is a stale replay, and its
-    // flag is cleared by its own "Got it" only ([dismissDeparted]) — "It's mine" here takes the banner
-    // down and marks nothing.
-    if (departedDevices.any((d) => d.pub == pub)) {
-      notifyListeners();
-      return;
-    }
-    _dismissedDevices.add(pub);
-    _pendingSyncGeneration++;
-    notifyListeners();
-    unawaited(
+  /// "It's mine" on [pub]: the account's other devices are told, and stop showing it as new. Only where
+  /// its suspension is shown does it lift one ([liftSuspension]).
+  Future<bool> dismissNewDevice(String pub, {bool liftSuspension = false}) =>
       liftSuspension
-          ? _persistSeen(pub: pub, confirm: true)
-          : _persistSeen(pubs: [pub], confirm: true),
-    );
-  }
+      ? _persistSeen(pub: pub, confirm: true)
+      : _persistSeen(pubs: [pub], confirm: true);
 
-  /// "Got it" on a key that joined and left before anyone looked: the one way its flag goes away (the
-  /// removal band's own "Got it" and opening the list leave it). Persisted where the log lives.
-  void dismissDeparted(String pub) => dismissDepartedAll([pub]);
-
-  /// "Got it" on the departed band: the key it shows and the "+N more" behind it, cleared together in
-  /// one persisted write (the History still lists each of them).
-  void dismissDepartedAll(Iterable<String> pubs) {
-    final cleared = pubs.toSet();
-    if (cleared.isEmpty) return;
-    _dismissedDevices.addAll(cleared);
-    departedDevices.removeWhere((d) => cleared.contains(d.pub));
-    // The departed band was the one telling of a key's own sign-out ([visibleDeviceRemovals] holds the
-    // removal notice back for it): once it is read, that notice must not surface in its place.
-    deviceRemovals.removeWhere((n) => n.selfRemoved && cleared.contains(n.pub));
-    _pendingSyncGeneration++;
-    notifyListeners();
-    unawaited(_persistSeen(pubs: cleared.toList()));
-  }
+  /// "Got it" on a device that joined and left before anyone looked: the one way its flag goes away.
+  Future<bool> dismissDeparted(String pub) => _persistSeen(pubs: [pub]);
 
   /// "Got it" on the "Already on your account" panel.
   Future<void> seeDeviceBaseline() async {
     _baselineSeenLocally = true;
     await _persistSeen(baseline: true);
-    devicesRevision++;
-    notifyListeners();
   }
 
   /// Every add and remove on the account, newest first, as this end verified the log. Null when the
   /// daemon predates it; throws when it cannot be read.
   Future<DeviceLogHistory?> loadDeviceHistory() async {
-    if (_deviceLog case final log?) return log.history();
-    final raw = await api.daemonDeviceHistory();
-    if (raw == null) return null;
-    return DeviceLogHistory.fromJson(raw) ?? (throw StateError('BAD_HISTORY'));
-  }
-
-  /// Another device took [notice]'s device out of the account (or it signed itself out).
-  void _announceRemoval(DeviceRemovalNotice notice) {
-    // A red notice (a new device nobody looked at removed it) is never softened by a later one for the
-    // same key — only the person's own dismissal takes it down.
-    if (!notice.red && deviceRemovals.any((n) => n.pub == notice.pub && n.red))
-      return;
-    deviceRemovals.removeWhere((n) => n.pub == notice.pub);
-    deviceRemovals.add(notice);
-    devicesRevision++;
-    systemNotifications.postNotice(
-      id: 'harness-device-removed:${notice.pub}',
-      title: notice.title,
-      body: notice.sentence,
-      // Red: a click opens the new device that did it.
-      devicePub: notice.red ? notice.signer : null,
+    final DeviceLogHistory? history;
+    var left = const <DeviceLogDeparted>[];
+    if (_deviceLog case final log?) {
+      history = await log.history();
+      left = (await log.list()).departed;
+    } else {
+      final (raw, list) = await (
+        api.daemonDeviceHistory(),
+        api.daemonDevices().catchError((_) => null),
+      ).wait;
+      if (raw == null) return null;
+      history = DeviceLogHistory.fromJson(raw);
+      left = DeviceLogDeparted.listFromJson(list?['departed']);
+    }
+    if (history == null) throw StateError('BAD_HISTORY');
+    return DeviceLogHistory.flagged(
+      history.rows,
+      complete: history.complete,
+      byNew: await _removalsByNew.of(_computerId),
+      left: left,
     );
-    notifyListeners();
   }
 
-  void dismissDeviceConflict() {
-    _dismissedConflict = deviceConflict?.pub;
-    deviceConflict = null;
-    notifyListeners();
+  /// The removals by a new device this app keeps, for when the history cannot be read.
+  Future<List<DeviceLogDeparted>> heldDeviceRemovals() =>
+      _removalsByNew.of(_computerId);
+
+  /// This computer's id under the account it is on.
+  String get _computerId => _cliEndpoint?.machineId ?? '';
+
+  /// Another device took [notice]'s device out of the account (or it signed itself out). The History says
+  /// so; by a device that was still new here when this was read, or on the word of one, it says so in red,
+  /// until "Got it".
+  void _deviceRemoved(DeviceRemovalNotice notice) {
+    if (!notice.selfRemoved &&
+        (notice.signerPending || notice.toldBy?.flagged == true)) {
+      final removal = DeviceLogDeparted(
+        pub: notice.pub,
+        label: notice.label,
+        kind: notice.kind,
+        machineId: '',
+        fingerprint: notice.fingerprint,
+        addedAt: 0,
+        removedAt: notice.at,
+        removedBy: notice.signer,
+        removedByLabel: notice.signerLabel,
+        selfRemoved: false,
+        toldBy: notice.toldBy,
+      );
+      unawaited(
+        _removalsByNew.add(_computerId, removal).then((_) => _devicesChanged()),
+      );
+    }
+    _devicesChanged();
   }
 
-  void dismissDeviceRemoval(String pub) {
-    deviceRemovals.removeWhere((n) => n.pub == pub);
-    notifyListeners();
+  /// "Got it" on a removal by a new device.
+  Future<void> dismissDeviceRemoval(String pub) async {
+    await _removalsByNew.close(_computerId, pub);
+    _devicesChanged();
   }
 
   /// This app's key was removed from the account: its identity is spent, and it signs out. The
@@ -12075,30 +11814,79 @@ class AppNotifier extends ChangeNotifier {
   bool get accountDevicesReadable => _deviceLog != null || _pool != null;
 
   /// The account's devices, from whichever end verified the log. Null when it cannot be read.
-  ///
-  /// [onListed] hears the banner's devices the moment the listing is read — before the last-seen
-  /// request, which the backend can delay — so the list marks as seen only what was shown with it.
-  Future<AccountDevices?> loadDevices({
-    void Function(List<String> banner)? onListed,
-  }) async {
-    if (_deviceLog case final log?) {
-      final listing = AccountDevices.fromListing(await log.list());
-      onListed?.call([for (final d in newDevices) d.pub]);
-      return listing.withLastSeen(await api.deviceKeysSeen());
+  Future<AccountDevices?> loadDevices() async {
+    final asked = {
+      for (final MapEntry(:key, :value) in _removalsAsked.entries)
+        if (value == null) key,
+    };
+    final list = _deviceLog == null
+        ? AccountDevices.fromDaemon(await api.daemonDevices())
+        : AccountDevices.fromListing(await _deviceLog!.list())
+              .withLastSeen(await api.deviceKeysSeen());
+    if (list != null) {
+      for (final pub in asked) {
+        if (_removalsAsked.containsKey(pub)) _removalsAsked[pub] ??= list.head;
+      }
     }
-    final raw = await api.daemonDevices();
-    onListed?.call([for (final d in newDevices) d.pub]);
-    return AccountDevices.fromDaemon(raw);
+    return list;
   }
 
-  /// Take [pub] out of the account on every device. Null when done, else why not.
-  Future<String?> removeDevice(String pub) async {
+  /// Whether the list says [pub] left before anyone looked. Seeing one that is still on the account would
+  /// take its New off.
+  Future<bool> _left(String pub) async {
+    final log = _deviceLog;
+    final departed = log != null
+        ? (await log.list()).departed
+        : DeviceLogDeparted.listFromJson(
+            (await api.daemonDevices().catchError((_) => null))?['departed'],
+          );
+    return departed.any((d) => d.pub == pub);
+  }
+
+  /// What [removeDevice] answers when it was asked for and nobody said it is done: it may be yet.
+  static const removalUnconfirmed = 'UNCONFIRMED';
+
+  /// The devices whose removal is not confirmed yet, by key, and the list's head as first read since:
+  /// null until then.
+  var _removalsAsked = <String, DevLogHead?>{};
+
+  /// The computers among them, by machine id: a list that has lost the key can't say whose it was.
+  var computersAsked = <String, String>{};
+
+  /// Whether the removal of [pub] is not confirmed yet, as [list] has it. One that waits can be taken only
+  /// as the list's next change: with any other on it, it is over. Off the list, it is done, unless the
+  /// list is frozen, which proves nothing.
+  bool removalAsked(String pub, AccountDevices? list) {
+    if (!_removalsAsked.containsKey(pub)) return false;
+    if (list == null) return true;
+    if (!list.devices.any((d) => d.pub == pub)) {
+      return list.frozenReason != null;
+    }
+    final since = _removalsAsked[pub];
+    return since == null || since == list.head;
+  }
+
+  /// Take [pub] out of the account on every device, the key of [machineId] when it is a computer's. Null
+  /// when done, else why not.
+  Future<String?> removeDevice(String pub, {String machineId = ''}) async {
+    // This account's, also when the answer comes after a sign-out.
+    final asked = _removalsAsked, computers = computersAsked;
     final error = _deviceLog != null
         ? await _deviceLog!.remove(pub)
         : await api.daemonRemoveDevice(pub);
-    if (error == null) newDevices.removeWhere((d) => d.pub == pub);
-    devicesRevision++;
-    notifyListeners();
+    if (error == removalUnconfirmed) {
+      asked[pub] = null;
+      if (machineId.isNotEmpty) computers[machineId] = pub;
+    } else if (error != 'UNAVAILABLE') {
+      // One that asked nobody says nothing of an earlier one.
+      asked.remove(pub);
+    }
+    // One that was new did not leave before anyone looked.
+    if (error == null && await _left(pub)) {
+      await dismissDeparted(pub);
+    } else {
+      _devicesChanged();
+    }
     return error;
   }
 
@@ -12603,7 +12391,7 @@ class AppNotifier extends ChangeNotifier {
     if (signedIn) {
       // The first boot's read may have found nothing to say yet (or been dropped); read again —
       // until one has succeeded.
-      if (!_pendingBootReadDone) unawaited(_syncPendingDevices());
+      if (!_deviceListStateRead) unawaited(_syncDeviceListState());
     }
     try {
       if (!await refreshMachines() || !_authWorkCurrent(revision)) return;
@@ -13783,6 +13571,7 @@ class AppNotifier extends ChangeNotifier {
     machine.terminalPasteFileAvailable = false;
     machine.mediaPreviewAvailable = false;
     machine.messageOutcomeAvailable = false;
+    machine.marksPutsAvailable = false;
   }
 
   /// Whether the app has already opened a terminal on its own.
@@ -14146,6 +13935,8 @@ class AppNotifier extends ChangeNotifier {
           features is Map && features['messageOutcome'] == true;
       machine.terminalNoTakeoverAvailable =
           features is Map && features['noTakeover'] == true;
+      machine.marksPutsAvailable =
+          features is Map && features['marksPuts'] == true;
     } catch (_) {
       if (!_machineDiscoveryCurrent(machine, revision, discoveryRevision)) {
         return;
@@ -14158,6 +13949,7 @@ class AppNotifier extends ChangeNotifier {
       machine.terminalPasteFileAvailable = false;
       machine.mediaPreviewAvailable = false;
       machine.messageOutcomeAvailable = false;
+      machine.marksPutsAvailable = false;
     }
     if (!_machineDiscoveryCurrent(machine, revision, discoveryRevision)) return;
     if (machine.agentLoadStatus != AgentLoadStatus.loading &&
@@ -14167,6 +13959,15 @@ class AppNotifier extends ChangeNotifier {
       _autoPickFirstAgent();
       notifyListeners();
     }
+  }
+
+  /// What a session of this app's own panes is given: where its messages are kept, and whether its computer reads the
+  /// app's marks on what it puts in the agent's box (#6217), asked at each put as the answer can come later.
+  void _fitSession(TerminalSession terminal) {
+    terminal
+      ..sent = sentMessages
+      ..marksPutsAvailable = () =>
+          machineStates[terminal.machineId]?.marksPutsAvailable ?? false;
   }
 
   List<Agent> _agentSnapshot(
@@ -21037,7 +20838,7 @@ class AppNotifier extends ChangeNotifier {
     // follows what they type. Keyed on the taker alone, so the owner's app
     // never asks who the harness is shared with (#5035).
     terminal.keepWatchingAfterTakeover = (by) => by?.kind == 'guest';
-    terminal.sent = sentMessages;
+    _fitSession(terminal);
     pane.session = terminal;
     // What came back while no pane showed this agent.
     if (sentMessages.needsBox(pane.machineId, agent.id)) {
@@ -24170,7 +23971,7 @@ class AppNotifier extends ChangeNotifier {
         if (_deviceLog case final log?) {
           unawaited(log.refresh());
         } else {
-          unawaited(_syncPendingDevices());
+          unawaited(_syncDeviceListState());
         }
         devicesRevision++;
         notifyListeners();
@@ -24179,34 +23980,28 @@ class AppNotifier extends ChangeNotifier {
         // Only this computer's own daemon says this (see [_isOwnDaemonMachine]).
         if (_isOwnDaemonMachine(machineId)) {
           if (DeviceRemovalNotice.fromJson(payload) case final notice?)
-            _announceRemoval(notice);
+            _deviceRemoved(notice);
         }
         break;
       case 'device_conflict':
         // A hint: the conflict itself is re-read from the daemon's listing, never taken from the frame.
         if (_isOwnDaemonMachine(machineId)) {
-          devicesRevision++;
-          unawaited(_syncPendingDevices());
+          _devicesChanged();
         }
         break;
       case 'device_key_added':
         // Only this computer's own daemon says this (a viewer build has no daemon, and a machine's
-        // frame must not be able to raise a notice here).
+        // frame must not be able to say one here).
         if (_isOwnDaemonMachine(machineId)) {
           final pub = payload['pub'],
               label = payload['label'],
               kind = payload['kind'];
           if (pub is String && kind is String) {
-            final fp = payload['fingerprint'];
-            _announceDevice(
-              NewDeviceNotice(
-                pub: pub,
-                label: label is String ? label : '',
-                kind: kind,
-                frameFingerprint: fp is String ? fp : null,
-              ),
-            );
-            unawaited(_syncPendingDevices());
+            _deviceJoined((
+              pub: pub,
+              label: label is String ? label : '',
+              kind: kind,
+            ));
           }
         }
         break;
@@ -24752,7 +24547,7 @@ class AppNotifier extends ChangeNotifier {
       machineId: session.machineId,
       agentId: session.agentId,
     )..session = session;
-    session.sent = sentMessages;
+    _fitSession(session);
     panes.add(pane);
     focusedPaneId = pane.id;
     session.addListener(_onSessionChanged);
@@ -24769,7 +24564,7 @@ class AppNotifier extends ChangeNotifier {
   void clearDeviceNoticeStateForTest() => _clearDeviceNoticeState();
 
   @visibleForTesting
-  bool get pendingBootReadDoneForTest => _pendingBootReadDone;
+  bool get deviceListStateReadForTest => _deviceListStateRead;
 
   /// Local discovery having found this computer's own daemon, which serves [machineId].
   @visibleForTesting
@@ -24832,7 +24627,6 @@ class AppNotifier extends ChangeNotifier {
     setupDownloads.dispose();
     experimentalFeatures.dispose();
     deviceHosts.dispose();
-    _sessionLocked.dispose();
     deviceAppOffer.dispose();
     viewer?.auth.dispose();
     _deviceVisit?.dispose();
@@ -24920,6 +24714,7 @@ final appStateProvider = Provider<AppNotifier>((ref) {
     paneLayoutStore: PaneLayoutStore(),
     workspaceEnabled: () =>
         !kIsWeb || ViewerLocation.workspaceAllowed(Uri.base),
+    sharesOnly: kIsWeb,
   );
   app.bootstrap();
   return app;

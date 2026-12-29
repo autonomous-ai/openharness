@@ -150,8 +150,8 @@ export class CodexAppThreads {
     try { return statSync(this.home).isDirectory() } catch { return false }
   }
 
-  /** Thread metadata only. Live needs the directory, never a title, sidebar or transcript. */
-  recent(): { ok: true; kept: Kept[]; skipped: number } | Failed {
+  /** The threads, or a failed read of its kind when either file could not be read as it is now. Never throws. */
+  async read(): Promise<CodexAppRead> {
     try {
       const rows = this.query()
       if ('ok' in rows) return rows
@@ -165,18 +165,6 @@ export class CodexAppThreads {
         }
         kept.push({ id, cwd, at: time(row.recency_at_ms) || time(row.updated_at_ms) })
       }
-      return { ok: true, kept, skipped }
-    } catch (error) {
-      return failed(errorKind(error))
-    }
-  }
-
-  /** The threads, or a failed read of its kind when either file could not be read as it is now. Never throws. */
-  async read(): Promise<CodexAppRead> {
-    try {
-      const recent = this.recent()
-      if (!recent.ok) return recent
-      const { kept, skipped } = recent
       const projects = this.readProjects(kept.map((thread) => thread.id))
       if ('ok' in projects) return projects
       this.projects = projects
@@ -192,7 +180,7 @@ export class CodexAppThreads {
           name: observedTitle(names.get(id)) ?? (basename(cwd) || 'codex'),
           inProject: projects.places.has(id),
         })),
-        rows: kept.length + skipped,
+        rows: rows.length,
         skipped,
       }
     } catch (error) {

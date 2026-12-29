@@ -1,6 +1,6 @@
-/** The dial's wall clock: the computer's time, its offset from UTC and its hour cycle, for a dial that says `clock`. No
- *  board shows the time: the Pro's Pets take the date for their holiday look (#5141), the round dial takes it for its
- *  seasonal look (#5142), and the Max takes the frame and ignores it. */
+/** The dial's wall clock: the computer's time, its offset from UTC and its hour cycle, for a dial that says `clock`:
+ *  the Pro shows it on its rest screen (#5465), the Max takes the frame and ignores it, and a round dial asks for it only
+ *  on firmware from before #6330. */
 // A type, not an interface: only a type is a frame the session's send takes, with its index signature.
 export type ClockFrame = { t: 'clock'; epochS: number; offsetMin: number; h24: boolean }
 

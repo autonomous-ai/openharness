@@ -4188,6 +4188,25 @@ describe('request sources', () => {
     await socket.stop()
     vi.restoreAllMocks()
   })
+
+  // #6162: a message's pictures are paths the gateway checked and kept, set by it alone on the frame it hands the core. A window on
+  // this computer names none.
+  it('hands on a message\'s pictures from the gateway, and never a window\'s', async () => {
+    const socket = relaySocket('token')
+    const pictures = ['/kept/picture-a.png']
+    const handed: Array<Record<string, unknown>> = []
+    socket.messageProvider = (payload) => { handed.push(payload) }
+    socket.registerLocalClient('local:app', { sendFrame: () => true, sendBinary: () => true })
+    socket.handleLocalFrame('local:app', { type: 'message', payload: { agentId: 'a1', content: 'hi', pictures } })
+    await vi.waitFor(() => expect(handed).toHaveLength(1))
+    expect(handed[0]?.pictures).toBeUndefined()
+    announce(socket, 'conn-1', { role: 'web' })
+    await socket.fromGateway.frame('conn-1', { type: 'message', payload: { agentId: 'a1', content: 'hi', pictures } }, 'relay', 'web')
+    await vi.waitFor(() => expect(handed).toHaveLength(2))
+    expect(handed[1]).toEqual({ agentId: 'a1', content: 'hi', pictures })
+    await socket.unregisterLocalClient('local:app')
+    await socket.stop()
+  })
 })
 
 describe('machines_changed relay', () => {
@@ -4541,6 +4560,18 @@ describe('relay down-frames are default-deny: sealed, or the backend\'s own', ()
     expect(core.terminals.open).not.toHaveBeenCalled()
   })
 
+  // A Stop from a phone is the app's, from a second phone too (#6252): either lets the person's next message take the place of
+  // the words it put back.
+  it('tells the Stop of each paired phone it is an app\'s', async () => {
+    const { socket, dispatch } = harness()
+    const cancelled: string[] = []
+    bindCancelRequest(socket, async (target, source) => { cancelled.push(`${target} ${source}`); return true })
+    vi.spyOn(gatewayOf(socket).e2ee, 'sessionRole').mockReturnValue('web')
+    await dispatch(sealedDown(socket, 'web-1', 'cancel', { agentId: 'a1' }).frame, 'web-1')
+    await dispatch(sealedDown(socket, 'web-2', 'cancel', { agentId: 'a1' }).frame, 'web-2')
+    await vi.waitFor(() => expect(cancelled).toEqual(['a1 app', 'a1 app']))
+  })
+
   // Launch flags run as the owner: only the owner's own app may send them (core/agents/launches.ts decides from this).
   it.each(['agent_restart', 'agent_resume'])('tells the launch provider whether a %s came from the owner\'s own app, never a device or an agent\'s own CLI', async type => {
     const { socket, dispatch } = harness()
@@ -4670,9 +4701,9 @@ describe('relay down-frames are default-deny: sealed, or the backend\'s own', ()
     socket.registerLocalClient('local:app', { sendFrame: () => true, sendBinary: () => true })
     await dispatch({ type: 'message', payload: { content: 'hi', agentId: 'a1' } }, 'local:app', 'local')
     // With what became of it, for its measurement.
-    expect(onMessage).toHaveBeenCalledWith('a1', 'hi', expect.any(Function), undefined)
+    expect(onMessage).toHaveBeenCalledWith('a1', 'hi', expect.any(Function), undefined, null)
     await dispatch({ type: 'message', payload: { content: 'task in A', agentId: 'a1', tabId: 'swarm-a' } }, 'local:app', 'local')
-    expect(onMessage).toHaveBeenLastCalledWith('a1', 'task in A', expect.any(Function), undefined)
+    expect(onMessage).toHaveBeenLastCalledWith('a1', 'task in A', expect.any(Function), undefined, null)
   })
 })
 
@@ -4739,6 +4770,33 @@ describe('a window on this computer attaching', () => {
     expect(told.mock.calls).toEqual([['local:window', true], ['local:tui', true]])
     for (const connId of ['local:window', 'local:tool', 'local:tui']) await socket.unregisterLocalClient(connId)
     expect(told.mock.calls.slice(2)).toEqual([['local:window', false], ['local:tui', false]])
+    await socket.stop()
+  })
+})
+
+// #6217: a message from an app goes with that app's own puts, so it names who sent it as a stream names who put: the
+// identity a paired app proved, this computer's Desktop, or nobody for a `harness` tool, whose puts mark nothing.
+describe('a message\'s sender', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('a message names its sender: the paired identity, this computer\'s Desktop, or none for a tool', async () => {
+    const socket = relaySocket('fixture')
+    const handed: unknown[] = []
+    socket.messageProvider = (_payload, _receipt, client) => { handed.push(client) }
+    const sink = { sendFrame: () => true, sendBinary: () => true }
+    socket.registerLocalClient('local:window', sink)
+    socket.registerLocalClient('local:tool', sink, { tool: true })
+    vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockImplementation((connId) => connId === 'phone-1')
+    vi.spyOn(gatewayOf(socket).e2ee, 'sessionRole').mockReturnValue('web')
+    announce(socket, 'phone-1', { identity: 'identity-a' })
+    const message = { agentId: 'a1', content: 'hello', marksPuts: true }
+    await dispatchDown(socket, { type: 'message', payload: message }, 'local:window')
+    await dispatchDown(socket, { type: 'message', payload: message }, 'local:tool')
+    await dispatchDown(socket, sealedDown(socket, 'phone-1', 'message', message).frame, 'phone-1')
+    expect(handed).toEqual(['local', null, 'identity-a'])
+    expect(['local:window', 'local:tool', 'phone-1', 'local:gone', 'phone-gone'].map((connId) => socket.clientKey(connId)))
+      .toEqual(['local', null, 'identity-a', null, null])
+    for (const connId of ['local:window', 'local:tool']) await socket.unregisterLocalClient(connId)
     await socket.stop()
   })
 })

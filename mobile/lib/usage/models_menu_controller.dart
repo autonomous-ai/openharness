@@ -6,7 +6,6 @@ import 'package:harness_mobile/widgets/engine_identity.dart';
 
 import 'usage_accounts.dart';
 import 'usage_controller.dart';
-import 'usage_pressure.dart';
 import 'usage_window.dart';
 
 /// Subscription readings for the model sheet's own first row. Opening the

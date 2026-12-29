@@ -9,7 +9,7 @@ import { getCachedAppAgent, setCachedAppAgent } from './appTargetCache.js'
 import { getAppInstance, getMeshEndpoint, setMeshEndpoint } from './bus.js'
 import { INSTANCE_ID, MESH_PORT, MESH_ENDPOINT } from './instance.js'
 import { onResponseClose, tunnelHttp, tunnelWs } from './appTunnel.js'
-import { keepErrorListener } from './wsServer.js'
+import { KEEP_ALIVE_MS, keepErrorListener } from './wsServer.js'
 import { logger } from '../utils/logger.js'
 import { ensureMachineReady, MachineWakeError } from './machineLifecycle.js'
 
@@ -157,6 +157,7 @@ function handleAppUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, al
 /** Start the dedicated public app-proxy on PORT_APP_PROXY. Returns the server for shutdown. */
 export function startSubdomainProxy(): http.Server {
   const server = http.createServer((req, res) => handleAppRequest(req, res, true))
+  server.keepAliveTimeout = KEEP_ALIVE_MS
   server.on('upgrade', (req, socket, head) => handleAppUpgrade(req, socket, head, true))
   server.listen(env.PORT_APP_PROXY, '0.0.0.0', () => {
     logger.info(`backend subdomain app-proxy listening on ${env.PORT_APP_PROXY}`, { suffix: env.APP_DOMAIN_SUFFIX })

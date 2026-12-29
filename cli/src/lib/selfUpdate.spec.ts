@@ -173,6 +173,33 @@ describe('startSelfUpdater', () => {
     })
   }
 
+  // #6367: while a voice message is open the checked build is kept, and nothing on disk changes.
+  it('keeps the checked build while holdStage holds it, asked last and under the lock, then stages it without a second download', async () => {
+    serveUpdate()
+    const served = vi.fn(globalThis.fetch)
+    vi.stubGlobal('fetch', served)
+    const dir = tempDir()
+    const events: string[] = []
+    let held = 3
+    const staged = new Promise<void>((resolve) => {
+      const poller = startSelfUpdater({
+        currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
+        withLock: async (fn) => { events.push('lock'); try { return await fn() } finally { events.push('unlock') } },
+        holdStage: (version) => {
+          events.push(`hold? ${version}`)
+          expect(existsSync(join(dir, 'cli.js'))).toBe(false)
+          return held-- > 0
+        },
+        beforeStage: async () => { events.push('host'); return null },
+        onStaged: (version) => { events.push(`staged ${version}`); poller.stop(); resolve() },
+      })
+    })
+    await staged
+    await vi.waitFor(() => expect(events.at(-1)).toBe('unlock'))
+    expect(events).toEqual([...Array(3).fill(['lock', 'hold? 9.9.9', 'unlock']).flat(), 'lock', 'hold? 9.9.9', 'host', 'staged 9.9.9', 'unlock'])
+    expect(served.mock.calls.filter(([url]) => String(url).endsWith('/cli.js'))).toHaveLength(1)
+  })
+
   it('swaps the bytes and awaits onStaged inside ONE withLock section', async () => {
     serveUpdate()
     const dir = tempDir()

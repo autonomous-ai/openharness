@@ -537,6 +537,189 @@ describe('E2eeManager revoke', () => {
     } finally { warn.mockRestore() }
   })
 
+  it('a pairing by code is dated as it is made, and an earlier entry of the group does not date it back', async () => {
+    const h = machine()
+    const pub = C.b64e((await fullPair(h, 'cd')).identity.pub)
+    const [{ pairedAt }] = h.mgr.pairedPeers()
+    h.mgr.trustPeer({ pub, kind: 'viewer', label: 'phone' }, pairedAt - 9)
+    expect(h.mgr.pairedPeers()).toEqual([expect.objectContaining({ label: 'phone', pairedAt, linkedAt: pairedAt })])
+  })
+
+  describe('while paired.json cannot be written', () => {
+    const file = () => join(process.env.ADAPTER_DATA_DIR as string, 'e2e', 'paired.json')
+    /** A folder with something in it stands where the file is, so no write can take its place. */
+    const blocked = (): (() => void) => {
+      const text = readFileSync(file(), 'utf8')
+      rmSync(file())
+      mkdirSync(join(file(), 'in the way'), { recursive: true })
+      return () => { rmSync(file(), { recursive: true }); writeFileSync(file(), text, { mode: 0o600 }) }
+    }
+    const saved = () => (JSON.parse(readFileSync(file(), 'utf8')) as Array<{ identityPub: string }>).map((p) => p.identityPub)
+    const ways: Array<[string, (h: ReturnType<typeof machine>, pub: string) => unknown]> = [
+      ['the person unpairs it', (h, pub) => h.mgr.revoke(C.fingerprint(C.b64d(pub)))],
+      ['the group takes it out', (h, pub) => h.mgr.untrustPeer(pub)],
+      ['the person unpairs it from the app', (h, pub) => h.mgr.revokeFromTrustedWeb('app', { selector: C.fingerprint(C.b64d(pub)) })],
+      ['the person unpairs them all', (h) => h.mgr.revokeAll()],
+    ]
+
+    it.each(ways)('a device’s session ends all the same as %s, and once more does it for good', async (_name, takeOut) => {
+      const byPerson = takeOut !== ways[1][1]
+      const unpaired: string[] = []
+      const h = machine({ onUnpaired: (pub) => { unpaired.push(pub) } })
+      const web = await fullPair(h, 'cw')
+      const pub = C.b64e(web.identity.pub)
+      const epoch = h.mgr.wrapUp({ type: 'text_delta', payload: { content: 'x' } })
+      const restore = blocked()
+      try {
+        expect(() => takeOut(h, pub)).toThrow()
+        expect(h.mgr.hasSession('cw')).toBe(false)
+        expect((h.lastFor('cw', 'e2e_denied')!.payload as Record<string, unknown>).reason).toBe('revoked')
+        const next = h.mgr.wrapUp({ type: 'text_delta', payload: { content: 'x' } })
+        expect((next.payload as import('./core.js').WrappedPayload).__e2e.epoch).not.toBe((epoch.payload as import('./core.js').WrappedPayload).__e2e.epoch)
+        h.mgr.handleFrame('cw2', web.hello())
+        expect(h.mgr.hasSession('cw2')).toBe(false)
+        expect(unpaired).toEqual(byPerson ? [pub] : [])
+      } finally { restore() }
+      expect(saved()).toEqual([pub])
+      takeOut(h, pub)
+      expect(saved()).toEqual([])
+      expect(unpaired).toEqual(byPerson ? [pub, pub] : [])
+      expect(h.mgr.revoke(C.fingerprint(C.b64d(pub)))).toEqual({ ok: false, error: 'NOT_FOUND' })
+    })
+
+    it('one taken out goes from the file by itself, a minute after that can be written', async () => {
+      const h = machine()
+      const pub = C.b64e((await fullPair(h, 'cm')).identity.pub)
+      vi.useFakeTimers()
+      const said = vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        const restore = blocked()
+        try {
+          expect(() => h.mgr.untrustPeer(pub)).toThrow()
+          vi.advanceTimersByTime(3 * 60_000)
+        } finally { restore() }
+        expect(saved()).toEqual([pub])
+        vi.advanceTimersByTime(60_000)
+        expect(saved()).toEqual([])
+        expect(vi.getTimerCount()).toBe(0)
+        expect(said.mock.calls.flat().filter((line) => String(line).includes('device taken out'))).toHaveLength(2) // not saved, saved
+      } finally { vi.useRealTimers(); said.mockRestore() }
+    })
+
+    it('the ones all taken out go from the file by themselves, by one timer, and so does the next one', async () => {
+      const h = machine()
+      const pubs = [C.b64e((await fullPair(h, 'c1')).identity.pub), C.b64e((await fullPair(h, 'c2')).identity.pub)]
+      vi.useFakeTimers()
+      const said = vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        let restore = blocked()
+        try {
+          expect(() => h.mgr.revokeAll()).toThrow()
+          expect(vi.getTimerCount()).toBe(1)
+          expect(() => h.mgr.untrustPeer(pubs[0])).toThrow()
+          expect(vi.getTimerCount()).toBe(1)
+        } finally { restore() }
+        vi.advanceTimersByTime(60_000)
+        expect(saved()).toEqual([])
+        h.mgr.trustPeer({ pub: pubs[1], kind: 'viewer', label: 'phone' })
+        restore = blocked()
+        try { expect(() => h.mgr.untrustPeer(pubs[1])).toThrow() } finally { restore() }
+        vi.advanceTimersByTime(60_000)
+        expect(saved()).toEqual([])
+      } finally { vi.useRealTimers(); said.mockRestore() }
+    })
+
+    it('one taken out is not in the file its account leaves behind, nor kept out of the next account', async () => {
+      const h = machine()
+      const pub = C.b64e((await fullPair(h, 'ca')).identity.pub)
+      const theirs = readFileSync(file(), 'utf8')
+      const restore = blocked()
+      try {
+        expect(() => h.mgr.untrustPeer(pub)).toThrow()
+        expect(h.mgr.finishUnpairing()).toBe(false)
+      } finally { restore() }
+      expect(h.mgr.finishUnpairing()).toBe(true)
+      expect(saved()).toEqual([])
+      writeFileSync(file(), theirs, { mode: 0o600 })
+      h.mgr.reloadPaired()
+      expect(h.mgr.pairedPeers()).toHaveLength(1)
+    })
+
+    it('a file that cannot be read is not tried again each minute', () => {
+      const torn = tearPaired()
+      const h = machine()
+      vi.useFakeTimers()
+      try {
+        expect(() => h.mgr.revokeAll()).toThrow()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally { vi.useRealTimers(); rmSync(torn) }
+    })
+
+    it('a file read again while it cannot be read is not written over, and the one taken out goes once it can', async () => {
+      const h = machine()
+      const [gone, stays] = [C.b64e((await fullPair(h, 'c1')).identity.pub), C.b64e((await fullPair(h, 'c2')).identity.pub)]
+      const restore = blocked()
+      try { expect(() => h.mgr.untrustPeer(gone)).toThrow() } finally { restore() }
+      const text = readFileSync(file(), 'utf8')
+      writeFileSync(file(), TORN_PAIRED)
+      h.mgr.reloadPaired()
+      expect(h.mgr.finishUnpairing()).toBe(false)
+      expect(readFileSync(file(), 'utf8')).toBe(TORN_PAIRED)
+      writeFileSync(file(), text)
+      expect(h.mgr.finishUnpairing()).toBe(true)
+      expect(saved()).toEqual([stays])
+    })
+
+    it('what waits is written as it stops, and not tried again after: the file is the next one’s', async () => {
+      const h = machine()
+      const [first, second] = [C.b64e((await fullPair(h, 'c1')).identity.pub), C.b64e((await fullPair(h, 'c2')).identity.pub)]
+      vi.useFakeTimers()
+      const restore = blocked()
+      try {
+        expect(() => h.mgr.untrustPeer(first)).toThrow()
+        h.mgr.stop()
+        expect(vi.getTimerCount()).toBe(0)
+        expect(() => h.mgr.untrustPeer(second)).toThrow()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally { restore(); vi.useRealTimers() }
+      expect(saved()).toEqual([first, second])
+      h.mgr.stop()
+      expect(saved()).toEqual([])
+    })
+
+    it('one taken out gets no session by another’s word while the file cannot be written', async () => {
+      const h = machine()
+      const web = await fullPair(h, 'cg')
+      const pub = C.b64e(web.identity.pub)
+      const restore = blocked()
+      try {
+        expect(() => h.mgr.untrustPeer(pub)).toThrow()
+        expect(() => h.mgr.trustPeer({ pub, kind: 'viewer', label: 'phone' })).toThrow()
+        h.mgr.handleFrame('cg2', web.hello())
+        expect(h.mgr.hasSession('cg2')).toBe(false)
+      } finally { restore() }
+    })
+
+    it('one taken out stays out as the file is read again, and is back by a pairing', async () => {
+      const h = machine()
+      const pub = C.b64e((await fullPair(h, 'cr')).identity.pub)
+      const restore = blocked()
+      try {
+        expect(() => h.mgr.untrustPeer(pub)).toThrow()
+        // Paired again, it is one device, saved or not.
+        expect(() => h.mgr.trustPeer({ pub, kind: 'viewer', label: 'phone' })).toThrow()
+        expect(() => h.mgr.revoke(C.fingerprint(C.b64d(pub)))).toThrow() // found, not one of two
+      } finally { restore() }
+      h.mgr.reloadPaired()
+      expect(h.mgr.pairedPeers()).toEqual([])
+      h.mgr.trustPeer({ pub, kind: 'viewer', label: 'phone' })
+      expect(saved()).toEqual([pub])
+      expect(h.mgr.pairedPeers()).toHaveLength(1)
+      h.mgr.reloadPaired()
+      expect(h.mgr.pairedPeers()).toHaveLength(1)
+    })
+  })
+
   it('a reconnect hello from a revoked identity is answered with e2e_denied (unpaired)', async () => {
     const h = machine()
     const web = await fullPair(h, 'cr')

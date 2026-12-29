@@ -35,6 +35,8 @@ import 'package:harness/connectors/connectors_controller.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/engine_availability.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/measurement/product_measurement.dart';
+import 'package:harness/measurement/setup_usage_choice.dart';
 import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/settings/experimental_features.dart';
@@ -43,8 +45,6 @@ import 'package:harness/settings/sections/accounts/account_row.dart'
     show MoveProgress;
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
-import 'package:harness/settings/sections/chief_ask.dart';
-import 'package:harness/settings/sections/chief_section.dart';
 import 'package:harness/settings/sections/connectors_section.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/devices/device_app.dart';
@@ -59,7 +59,6 @@ import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/shared/theme/status_line_style.dart';
 import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
-import 'package:harness/state/chief_settings.dart';
 import 'package:harness/state/clone_pane.dart';
 import 'package:harness/state/close_children.dart';
 import 'package:harness/state/new_harness.dart';
@@ -71,12 +70,14 @@ import 'package:harness/state/pending_question.dart';
 import 'package:harness/state/sent_message_words.dart';
 import 'package:harness/state/swarm_search.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/state/account_devices.dart' show DeviceConflict;
 import 'package:harness/state/workspace_pane_account.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/usage/usage_account_key.dart';
+import 'package:harness/viewer/device_history.dart';
 import 'package:harness/widgets/about_tim_dialog.dart';
 import 'package:harness/widgets/clone_pane_view.dart';
 import 'package:harness/widgets/close_children_dialog.dart';
@@ -87,7 +88,10 @@ import 'package:harness/widgets/desktop_prompt_surface.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/terminal_composer.dart';
+import 'package:harness/widgets/account_device_history.dart';
 import 'package:harness/widgets/device_app_band.dart';
+import 'package:harness/widgets/machine_picker_extras.dart'
+    show DeviceConflictLine;
 import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/widgets/pane_grid.dart';
@@ -103,7 +107,9 @@ import 'package:harness/ws/ws_conn.dart';
 import 'package:harness/widgets/pane_header_text_button.dart';
 
 import 'support/device_app.dart';
+import 'support/devices_app.dart';
 import 'support/fake_browser_view.dart';
+import 'support/memory_key_value_store.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -325,6 +331,49 @@ Future<Future<void> Function()> _show(
     await offer(DeviceAppOfferState.failed, DeviceAppInstallStep.open),
     await offer(DeviceAppOfferState.notRunning),
   ];
+  // Device history's rows: removed by a new device, left before anyone looked, both, and a plain one.
+  DevLogHistoryRow historyRow(
+    int seq,
+    String op,
+    String label, {
+    String? by,
+    bool left = false,
+  }) => DevLogHistoryRow(
+    seq: seq,
+    op: op,
+    pub: label,
+    kind: 'viewer',
+    machineId: '',
+    label: label,
+    fingerprint: 'AAAA·BBBB·CCCC·DDDD',
+    previousLabel: null,
+    by: by == null
+        ? null
+        : DevLogHistoryBy(
+            pub: by,
+            label: by,
+            fingerprint: 'E2FB·0DF5·5FD8·E6C7',
+          ),
+    at: DateTime(2026, 12, 26, 14, 5).millisecondsSinceEpoch,
+    thisDevice: false,
+    afterJoin: true,
+    pending: left,
+    active: false,
+    whileFrozen: false,
+  );
+  final historyRows = [
+    historyRow(8, 'removed', 'iPad', by: 'Pixel'),
+    historyRow(7, 'signedOut', 'Old phone', left: true),
+    historyRow(6, 'removed', 'Work Mac', by: 'Pixel', left: true),
+    historyRow(5, 'removed', 'Tablet', by: 'MacBook'),
+  ];
+  final deviceHistoryApp = FakeDevicesApp()
+    ..history = DeviceLogHistory(
+      complete: true,
+      rows: historyRows,
+      red: {historyRows[0], historyRows[2]},
+    );
+  addTearDown(deviceHistoryApp.dispose);
   // A long question of an agent with a long name, a dialog and an account at its
   // limit, then a failed result and a finished one, unread: the inbox's header
   // offers Mark read before its ×.
@@ -583,10 +632,19 @@ Future<Future<void> Function()> _show(
     folder: '/work',
   )..useDesktopChoices(true);
   addTearDown(accountPicker.dispose);
+  // This computer's usage sharing, on, before sign-in.
+  final usage = ProductMeasurement(
+    surface: 'desktop',
+    automatic: false,
+    setupStorage: MemoryKeyValueStore(),
+    sendSetup: (_) async => {},
+  );
+  addTearDown(usage.dispose);
+  await usage.setupChoiceReady;
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 21200);
+  tester.view.physicalSize = const Size(760, 23200);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -599,6 +657,7 @@ Future<Future<void> Function()> _show(
           browserApp: browserApp,
           deviceAppBands: deviceAppBands,
           deviceAppRows: deviceAppRows,
+          deviceHistoryApp: deviceHistoryApp,
           paneApp: paneApp,
           wideApp: wideApp,
           inboxApp: inboxApp,
@@ -613,6 +672,7 @@ Future<Future<void> Function()> _show(
           accountsApp: accountsApp,
           signIns: signIns,
           accountPicker: accountPicker,
+          usage: usage,
         ),
       ),
     ),
@@ -630,6 +690,14 @@ Future<Future<void> Function()> _show(
   // A click opens the Account list.
   await tester.tap(find.byKey(const ValueKey('new-harness-field-profile')));
   await tester.pump();
+  await tester.pump();
+  // The second usage row's fields, opened.
+  await tester.tap(
+    find.descendant(
+      of: find.byKey(const ValueKey('gallery-usage-open')),
+      matching: find.text('See what’s shared'),
+    ),
+  );
   await tester.pump();
   // The link takes the composer's message as Enter is pressed, then falls; a
   // key typed in the pane meanwhile is not sent.
@@ -978,6 +1046,7 @@ class _Gallery extends StatelessWidget {
     required this.browserApp,
     required this.deviceAppBands,
     required this.deviceAppRows,
+    required this.deviceHistoryApp,
     required this.paneApp,
     required this.wideApp,
     required this.inboxApp,
@@ -992,6 +1061,7 @@ class _Gallery extends StatelessWidget {
     required this.accountsApp,
     required this.signIns,
     required this.accountPicker,
+    required this.usage,
   });
 
   /// Where Browser settings reads Faye's.
@@ -1002,6 +1072,9 @@ class _Gallery extends StatelessWidget {
 
   /// The offers its Devices rows draw: offered, installing, failed, not opened, not running.
   final List<DeviceAppOffer> deviceAppRows;
+
+  /// The account whose Device history has something to look at.
+  final AppNotifier deviceHistoryApp;
 
   /// Four harnesses in the quad layout, whose pane area overflows its box
   /// both ways.
@@ -1044,6 +1117,9 @@ class _Gallery extends StatelessWidget {
 
   /// New Harness with its Codex Account list open.
   final NewHarnessController accountPicker;
+
+  /// Whether this computer shares usage, before sign-in.
+  final ProductMeasurement usage;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
@@ -1169,18 +1245,20 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'pane-model',
-            'A pane header\'s model (#6271): Claude Code and Codex with their effort, a local model by its name, and a narrow header without the effort',
+            'A pane header\'s model (#6271): Claude Code and Codex with their effort, a local model by its name, and a narrow header without the effort, then the family alone',
             [
               Wrap(
                 spacing: 16,
                 runSpacing: 8,
                 children: [
-                  for (final (text, short, width)
-                      in <(String, String?, double)>[
-                        ('Opus 5.6 · High', 'Opus 5.6', 200),
-                        ('GPT-6.2 Sol · High', 'GPT-6.2 Sol', 200),
-                        ('Qwen-35B', null, 200),
-                        ('Opus 5.6 · High', 'Opus 5.6', 90),
+                  for (final (text, shorter, width)
+                      in <(String, List<String>, double)>[
+                        ('Opus 5.6 · High', ['Opus 5.6', 'Opus'], 200),
+                        ('GPT-6.2 Sol · High', ['GPT-6.2 Sol', 'GPT-6.2'], 200),
+                        ('Qwen-35B', [], 200),
+                        ('Opus 5.6 · High', ['Opus 5.6', 'Opus'], 90),
+                        ('GPT-6.2 Sol · High', ['GPT-6.2 Sol', 'GPT-6.2'], 90),
+                        ('Opus 5.6 · High', ['Opus 5.6', 'Opus'], 64),
                       ])
                     // As tall as a pane header.
                     SizedBox(
@@ -1190,7 +1268,7 @@ class _Gallery extends StatelessWidget {
                         alignment: Alignment.centerLeft,
                         child: PaneHeaderTextButton(
                           text: text,
-                          shortText: short,
+                          shorter: shorter,
                           label: 'Model: $text',
                           onPressed: () {},
                         ),
@@ -1263,6 +1341,34 @@ class _Gallery extends StatelessWidget {
                       platform: TargetPlatform.linux,
                     ),
                   ),
+                ],
+              ),
+            ],
+          ),
+          section(
+            'device-history',
+            'Device history: removed by a new device, left before anyone looked, both, and a plain row',
+            [AccountDeviceHistory(app: deviceHistoryApp)],
+          ),
+          section(
+            'device-conflict',
+            'Machines, another key holds this computer\'s id: added after this computer joined, and before',
+            [
+              Column(
+                children: [
+                  for (final afterJoin in [true, false])
+                    SizedBox(
+                      width: 720,
+                      child: DeviceConflictLine(
+                        conflict: DeviceConflict(
+                          pub: 'holder',
+                          label: 'Old install',
+                          fingerprint: 'E2FB·0DF5·5FD8·E6C7',
+                          addedAt: DateTime(2026),
+                          afterJoin: afterJoin,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ],
@@ -1722,9 +1828,11 @@ class _Gallery extends StatelessWidget {
                 'couldn\'t check, in its Mac\'s words; the sign-in panel\'s '
                 'steps; Remove held by an agent that can\'t go to System default now, '
                 'and what a removal left in its folder; '
-                'the status bar\'s subscriptions, each account\'s percent, and the menu a click '
-                'opens; the account of the focused pane in its context, at '
-                'its limit, and narrow',
+                'the status bar\'s subscriptions, each account\'s percent with the MacBook Pro\'s too, '
+                'one person\'s two accounts as one, and the tooltips of one also on the MacBook Pro and '
+                'of one there alone; the menu a click opens, with one signed out here but in on the '
+                'MacBook Pro; the account of the focused pane in its '
+                'context, at its limit, and narrow',
             [
               ListenableBuilder(
                 listenable: accountsApp.accounts,
@@ -1771,7 +1879,7 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'footer',
-            'The footer: every Claude account\'s percent and Codex\'s on the '
+            'The footer: every Claude account\'s percent of both computers and Codex\'s on the '
                 'left, the focused pane\'s account before its computer on the '
                 'right; then narrow',
             [
@@ -1868,41 +1976,15 @@ class _Gallery extends StatelessWidget {
             ],
           ),
           section(
-            'chief',
-            'Ask Chief, modes, personal preferences and recent decisions',
+            'usage-sharing',
+            'Share product usage data: closed, then with what is shared open',
             [
-              SizedBox(
-                width: 620,
-                child: ChiefAsk(
-                  onAsk: (_) async => 'Orchard needs a test fixture.',
+              for (final state in const ['closed', 'open'])
+                Padding(
+                  key: ValueKey('gallery-usage-$state'),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SetupUsageChoice(measurement: usage),
                 ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: 620,
-                child: ChiefControls(
-                  settings: const ChiefSettings(
-                    revision: 7,
-                    modes: {
-                      ChiefCategory.alerts: ChiefMode.ask,
-                      ChiefCategory.followups: ChiefMode.recommend,
-                      ChiefCategory.replies: ChiefMode.act,
-                      ChiefCategory.testHelp: ChiefMode.ask,
-                    },
-                    preferences: [
-                      (id: 'summary', text: 'Keep summaries short.'),
-                    ],
-                    history: [
-                      (
-                        id: 'tests',
-                        text: 'Wait for the tests before following up.',
-                      ),
-                      (id: 'later', text: 'Save the update for tomorrow.'),
-                    ],
-                  ),
-                  onChange: (_) {},
-                ),
-              ),
             ],
           ),
         ],
@@ -2101,6 +2183,10 @@ class _AccountsElements extends StatelessWidget {
   /// The status bar's ink.
   final Color foreground;
 
+  /// What the status bar says of the subscriptions.
+  WorkspaceSubscriptionUsage get _usage =>
+      WorkspaceSubscriptionUsage.of(app.accounts, const [], DateTime.now());
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2189,16 +2275,25 @@ class _AccountsElements extends StatelessWidget {
         child: SizedBox(
           width: WorkspaceAccountsMenu.width,
           child: WorkspaceSubscriptionStrip(
-            usage: WorkspaceSubscriptionUsage.of(
-              app.accounts,
-              const [],
-              DateTime.now(),
-            ),
+            usage: _usage,
             foreground: foreground,
             surface: grid.AppTheme.palette.value.workspace,
             onOpen: (_, _) {},
           ),
         ),
+      ),
+      const SizedBox(height: 8),
+      // Work's tooltip, one person's two accounts, also on the MacBook Pro; and +1's, Studio, there alone.
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final each in [
+            ..._usage.accounts.first.others.take(1),
+            ..._usage.accounts.first.unshown.take(1),
+          ])
+            _HeldTooltip(each.tooltip),
+        ],
       ),
       const SizedBox(height: 8),
       // A ribbon theme paints its words itself, not as text the gallery leaves out, so only the plain one is drawn.
@@ -2239,6 +2334,25 @@ class _AccountsElements extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// A tooltip held open, as it is drawn: without its shadow, which a test draws as a black frame.
+class _HeldTooltip extends StatelessWidget {
+  const _HeldTooltip(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).tooltipTheme;
+    return Container(
+      padding: theme.padding,
+      decoration: (theme.decoration! as BoxDecoration).copyWith(
+        boxShadow: const [],
+      ),
+      child: Text(text, style: theme.textStyle),
+    );
+  }
 }
 
 /// Remove… as it stays open after a refusal (account_menu.dart `showRemoveAccount`): its line in red under the text,
@@ -2591,11 +2705,44 @@ class _AccountsDaemon extends WsConn {
           ],
         },
       ],
+      // The MacBook Pro: Work, read there an hour before, as its System default; Lab, signed out here; and Studio, signed
+      // in there alone.
+      if (type.startsWith('accounts_') && machineId == 'm2')
+        {
+          'engine': 'claude',
+          'newAgents': 'w2',
+          'accounts': [
+            _account(
+              'w2',
+              key: 'work-grace',
+              email: 'grace',
+              used: 58,
+              read: const Duration(hours: 1),
+            ),
+            _account(
+              'lab2',
+              key: 'lab-',
+              number: 2,
+              name: 'Lab',
+              email: 'lin',
+              used: 23,
+            ),
+            _account(
+              'studio',
+              key: 'studio',
+              number: 5,
+              name: 'Studio',
+              email: 'joan',
+              used: 37,
+            ),
+          ],
+        },
     ],
   };
 
   static Map<String, dynamic> _account(
     String id, {
+    String? key,
     int? number,
     String? name,
     String? email,
@@ -2615,7 +2762,7 @@ class _AccountsDaemon extends WsConn {
         .millisecondsSinceEpoch;
     return {
       'id': id,
-      'key': '$id-${email ?? ''}',
+      'key': key ?? '$id-${email ?? ''}',
       'number': number,
       'name': name,
       'email': email == null ? null : '$email@example.invalid',

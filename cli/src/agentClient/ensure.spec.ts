@@ -135,15 +135,6 @@ describe('harness ensure (#4393)', () => {
     expect(h.made[0]).toEqual(['openclaw', '/srv/lamp', '--name', 'lamp', '--program-token-file', token, '--local', '/state', '--json'])
   })
 
-  it('passes a model when creating a Codex session and keeps the same running conversation on the next call', async () => {
-    const h = harness(new FakeDaemon())
-    const argv = args(['--model', 'qwen/qwen4-35b-a3b'], 'codex')
-    expect(await ensureCommand(argv, h.deps)).toBe(0)
-    expect(h.made).toEqual([['codex', '--name', 'lamp', '--program-token-file', token, '--model', 'qwen/qwen4-35b-a3b', '--json']])
-    expect(await ensureCommand(argv, h.deps)).toBe(0)
-    expect(h.made).toHaveLength(1)
-  })
-
   it('answers with the live one its token owns, and starts nothing', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('a1', { name: 'Light control' })]

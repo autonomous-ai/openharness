@@ -11,7 +11,7 @@ import 'dart:typed_data';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart'
-    show ValueListenable, mapEquals, setEquals;
+    show ValueListenable, defaultTargetPlatform, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, PipelineOwner, RenderProxyBox;
@@ -28,9 +28,7 @@ import '../core/project_folder.dart' show ProjectFolderRequest;
 import '../clipboard/native_clipboard.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/appearance_prefs_store.dart';
-// `hide TerminalKey`: this file's own shortcut-label class, unused here, collides with xterm's
-// `TerminalKey` (needed for the local image-drop Ctrl+V nudge — see `_dropImage`).
-import '../shortcuts/app_shortcuts.dart' hide TerminalKey;
+import '../shortcuts/app_shortcuts.dart';
 import '../state/account_devices.dart' show registerRefusalSentence;
 import '../state/app_state.dart';
 import '../state/desk_sync.dart' show deskMaxArrangedTiles;
@@ -58,7 +56,8 @@ import 'cloud_chat_pane.dart';
 import 'harness_join_guide_screen.dart';
 import 'link_machine_screen.dart';
 import 'new_agent_dialog.dart';
-import 'new_device_notice.dart' show DeviceListReviewLine, showDeviceListReview;
+import 'device_list_review.dart'
+    show DeviceListReviewLine, showDeviceListReview;
 import 'delete_agent_dialog.dart';
 import 'restart_agent_action.dart';
 import 'terminal_panel.dart';
@@ -2213,7 +2212,15 @@ class _PaneCell extends StatelessWidget {
       child: Listener(
         // The same press selects the pane and reaches its terminal or viewer.
         behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => notifier.focusPane(pane.id),
+        onPointerDown: (_) {
+          notifier.focusPane(pane.id);
+          // The keys typed right behind the click are this pane's: Linux may hand them on before
+          // Flutter's microtask would move the focus, and macOS keeps letters on their way by the
+          // click's time as it moves (#6298). Windows hands on a key only once the last is typed.
+          if (defaultTargetPlatform != TargetPlatform.windows) {
+            FocusManager.instance.applyFocusChangesIfNeeded();
+          }
+        },
         child: ValueListenableBuilder<PaneDragRef?>(
           valueListenable: paneDragging,
           builder: (context, inFlight, child) => PaneSplitEdges(
@@ -2773,6 +2780,9 @@ class _PaneContent extends StatelessWidget {
       final sharingEnded = machine == null
           ? notifier.sharingEnded(pane.machineId)
           : null;
+      final removed = machine == null
+          ? notifier.machineRemovedLine(pane.machineId)
+          : null;
       if (sharedWaiting != null) {
         // Another account's harness, restored before this window knows its
         // machine: who it waits for, never "isn't available" (seam 3).
@@ -2796,6 +2806,13 @@ class _PaneContent extends StatelessWidget {
               notifier.closePane(pane.id, swarmId: tab?.id).ignore(),
           banner: true,
         );
+      } else if (removed != null) {
+        notice = terminalNotice(
+          label: 'Removed',
+          icon: AppIcons.unlink,
+          detail: removed,
+          banner: true,
+        );
       } else if (machine == null) {
         notice = terminalNotice(
           label: 'Unavailable',
@@ -2809,31 +2826,39 @@ class _PaneContent extends StatelessWidget {
         // may be why it asks: the band says so, beside the password.
         final review =
             notifier.deviceListNeedsReview || notifier.deviceListTooMany;
+        final full = machine.noRoom;
+        final ask = full
+            ? 'Remove ones you no longer use.'
+            : machine.linkAskLine;
         notice = terminalNotice(
-          label: 'Link required',
+          label: full ? 'Too many devices' : 'Link required',
           icon: AppIcons.unlink,
           detail: review
               ? [
-                  '${machine.machine.displayName} needs linking.',
+                  ask ?? '${machine.machine.displayName} needs linking.',
                   if (notifier.deviceListNeedsReview)
                     'Your device list needs a review.',
-                  if (notifier.deviceListTooMany)
+                  if (notifier.deviceListTooMany && !full)
                     registerRefusalSentence('TOO_MANY'),
                 ].join(' ')
-              : '${machine.machine.displayName} needs linking. Retained output is read only.',
+              : ask ??
+                    '${machine.machine.displayName} needs linking. Retained output is read only.',
           // A tile still showing its last screen gets the same way out as an
           // empty one — the band's button asks for the remote password.
-          actionLabel: 'Link…',
-          onAction: () => showLinkMachineScreenDialog(
-            context,
-            notifier,
-            pane.machineId,
-          ).ignore(),
-          secondaryLabel: review ? 'Machines' : null,
-          onSecondary: review
+          // Where the account has no room for the machine, a password makes none.
+          actionLabel: full ? 'Machines' : 'Link…',
+          onAction: () => full
+              ? showDeviceListReview(context, notifier)
+              : showLinkMachineScreenDialog(
+                  context,
+                  notifier,
+                  pane.machineId,
+                ).ignore(),
+          secondaryLabel: review && !full ? 'Machines' : null,
+          onSecondary: review && !full
               ? () => showDeviceListReview(context, notifier)
               : null,
-          banner: review,
+          banner: review || ask != null,
         );
       } else if (reach != null) {
         notice = terminalNotice(
@@ -3055,7 +3080,7 @@ class _PaneContent extends StatelessWidget {
             ? 'Waiting for this machine to answer…'
             : stale
             ? 'Could not confirm this machine’s status. Retry to reconnect.'
-            : 'This machine isn’t available. Check that it’s still linked to your account.',
+            : notifier.machineRemovedLine(pane.machineId) ?? 'This machine isn’t available. Check that it’s still linked to your account.',
         onClose: single && !swarmMode ? null : close,
         busy: waiting || retrying,
         actionLabel: waiting ? null : 'Retry',
@@ -3063,25 +3088,31 @@ class _PaneContent extends StatelessWidget {
       );
     }
     if (needsLink) {
+      final full = machine.noRoom;
       return _PaneStatus(
         activity: activityMark,
         title: title,
         icon: AppIcons.unlink,
         message:
+            machine.linkAskLine ??
             '${machine.machine.displayName} is not linked to this computer yet. '
-            'Link it with the remote password set on that machine.',
+                'Link it with the remote password set on that machine.',
         onClose: single && !swarmMode ? null : close,
         // The way out, where the dead end was: the same card the Machines
         // panel's Connect row opens, asking for that machine's remote
         // password. It closes itself the moment the link lands, and this tile
         // goes back to attaching.
-        actionLabel: 'Link…',
-        onAction: () => showLinkMachineScreenDialog(
-          context,
-          notifier,
-          pane.machineId,
-        ).ignore(),
-        footer: DeviceListReviewLine(notifier: notifier, center: true),
+        actionLabel: full ? 'Machines' : 'Link…',
+        onAction: () => full
+            ? showDeviceListReview(context, notifier)
+            : showLinkMachineScreenDialog(
+                context,
+                notifier,
+                pane.machineId,
+              ).ignore(),
+        footer: full
+            ? null
+            : DeviceListReviewLine(notifier: notifier, center: true),
       );
     }
     if (reach != null) {
@@ -3491,7 +3522,8 @@ class _PaneFileDropState extends State<PaneFileDrop> {
         _toast('Could not set the clipboard on this machine');
         return;
       }
-      session.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+      // Ctrl+V, as the terminal sends it, but the app's put and not a person's key (#6217).
+      session.appInput(const [0x16]);
       return;
     }
 
@@ -3503,7 +3535,7 @@ class _PaneFileDropState extends State<PaneFileDrop> {
       _toast(tooLargeToSend(item.name, terminalLocalImagePasteMaxPayloadBytes));
       return;
     }
-    await session.pasteImage(png);
+    await session.pasteImage(png, app: true);
   }
 
   Future<void> _dropFile(
@@ -3521,8 +3553,10 @@ class _PaneFileDropState extends State<PaneFileDrop> {
       return;
     }
     // Local pane: the file already has a valid path on this same machine — nothing to transfer.
+    // Each path is followed by a space, as New Agent's files are: what comes after it stands apart, so the agent reads
+    // the path whole (#6217). Both asked for at once, so nothing typed gets between them.
     if (reach.local) {
-      await session.pasteText(item.path);
+      await Future.wait([session.appPaste(item.path), session.appPaste(' ')]);
       return;
     }
     // A folder has no single-file byte content to transfer to a remote machine — out of scope.
@@ -3546,7 +3580,9 @@ class _PaneFileDropState extends State<PaneFileDrop> {
       _toast(tooLargeToSend(item.name, terminalLocalPasteFileMaxPayloadBytes));
       return;
     }
-    await session.pasteFile(item.name, bytes);
+    if (await session.pasteFile(item.name, bytes, app: true)) {
+      await session.appPaste(' ');
+    }
   }
 }
 

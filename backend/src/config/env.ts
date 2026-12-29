@@ -226,6 +226,10 @@ const envSchema = z.object({
   // Empty: no marks are written. Set it only after the apps describing the marks have shipped.
   PRODUCT_USAGE_SUBJECT_KEY: z.string().refine(v => v === '' || v.length >= 32, 'must be at least 32 characters').default(''),
 
+  // Keeps a dial's use by account (lib/accountUsage.ts, #6375). Off: nothing is written, not even an account's start day, and
+  // computers stop sending. On unless set: any value but 'true' turns it off.
+  ACCOUNT_USAGE_ON: z.string().default('true').transform((v) => v === 'true'),
+
   // Comma-separated emails granted role=admin on first creation.
   ADMIN_EMAILS: z.string().default(''),
   // A Slack incoming webhook told when reports hide a Hub publication or comment (lib/communityReports.ts).

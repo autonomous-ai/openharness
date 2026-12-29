@@ -10,6 +10,7 @@ import type { StopPolicy, SubmissionPolicy } from '../facets/submission.js'
  */
 export const policy: SubmissionPolicy = {
   typesWhileBusy: true,
+  pictures: { quote: path => `'${path.replaceAll("'", "'\\''")}'` },
   verifyMs: 1_500,
   busyInput: { mode: 'native_input', steeringSince: [0, 106] },
   // A No or an Esc to its approval ends the turn and puts a message typed into it back in the box, unsent: measured with

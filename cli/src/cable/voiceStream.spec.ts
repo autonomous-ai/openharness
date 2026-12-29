@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'ws'
 
+import { spoken } from './__fixtures__/voiceClips.js'
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
 import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, VoiceStream } from './voiceStream.js'
@@ -100,7 +101,7 @@ async function setup(options: { lang?: string; rate?: number; refusals?: number[
   }))
   const lines: string[] = []
   const stream = new VoiceStream({
-    rate: options.rate ?? 16_000, lang: options.lang ?? 'en', timer, now: () => clock, transcribe,
+    rate: options.rate ?? 16_000, lang: options.lang ?? 'en', againByMs: 55_000, timer, now: () => clock, transcribe,
     dial: { url: options.dialUrl ?? `${backend.url}?lang=${options.lang ?? 'en'}&sr=16000&autonomousEnv=prod`, token: tokens },
     log: (line) => lines.push(line),
   })
@@ -475,6 +476,26 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=quiet$/)])
   })
 
+  // The stream had it as it came already: the raised one is a new request, the unraised one only to the fallback (#5340).
+  it.each([false, true])('a quiet voice raised and still with no words, a fallback offered: %s', async (offered) => {
+    const word = spoken('a sentence with pauses', { rms: 700, room: 110 })
+    const { stream, peer, push, calls } = await setup()
+    const p = await peer()
+    p.ready()
+    push(word)
+    const finished = stream.finish()
+    await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+    p.say({ type: 'done', text: '', ms: 100 })
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]!.pcm.equals(word)).toBe(false)
+    calls[0]!.resolve('', offered)
+    await expect(finished).resolves.toBe('')
+    expect(stream.level()).toMatchObject({ heard: false, speech: true })
+    expect(stream.again(10_000) !== undefined).toBe(offered)
+    expect(calls.slice(1).map(call => [call.pcm.equals(word), call.fallback])).toEqual(offered ? [[true, true]] : [])
+    stream.abort()
+  })
+
   it.each([
     ['a silent take', hum(2, 0), ''],
     ['a minute of the room', room(64), ''],
@@ -631,7 +652,7 @@ describe('VoiceStream: when the stream fails', () => {
     const calls: Buffer[] = []
     const lines: string[] = []
     const stream = new VoiceStream({
-      rate: 16_000, lang: 'en', timer: realTimer, transcribe: async (pcm) => { calls.push(pcm); return { transcript: 'words', fallback: false } },
+      rate: 16_000, lang: 'en', timer: realTimer, againByMs: 55_000, transcribe: async (pcm) => { calls.push(pcm); return { transcript: 'words', fallback: false } },
       dial: { url: backend.url, token: async () => 'not a token\n' }, log: (line) => lines.push(line),
     })
     onTestFinished(() => stream.abort())
@@ -686,6 +707,150 @@ describe('VoiceStream: when the stream fails', () => {
     await expect(finished).rejects.toMatchObject({ name: 'AbortError' })
     await vi.waitFor(() => expect(p.types()).toEqual(['finalize', 'close']))
     expect(calls).toEqual([])
+  })
+})
+
+describe('VoiceStream: a rest that comes back empty after confirmed words (#6306)', () => {
+  /** Ten seconds, the first two confirmed, the stream gone; `rest` is what comes after them. Stopped, its upload answered
+   *  with no words. */
+  async function emptyRest(options: { rest?: Buffer; offered?: boolean; uploadMs?: number; lang?: string } = {}) {
+    const t = await setup({ lang: options.lang })
+    const p = await t.peer()
+    const rest = options.rest ?? hum(8, 3000)
+    p.ready()
+    t.push(Buffer.concat([hum(2, 3000), rest]))
+    p.partial('open the door', true, 0, 2)
+    p.say({ type: 'error', code: 'UPSTREAM_FAILED' })
+    await vi.waitFor(() => expect(p.types()).toEqual(['close']))
+    const finished = t.stream.finish()
+    expect(t.calls).toHaveLength(1)
+    t.tick(options.uploadMs ?? 1_000)
+    t.calls[0]!.resolve('', options.offered ?? true)
+    return { ...t, finished, rest }
+  }
+  const asked = (calls: Call[]) => vi.waitFor(() => expect(calls).toHaveLength(2))
+
+  it('goes once to the fallback, as it was recorded, and its words join the confirmed ones', async () => {
+    const { stream, finished, calls, rest, lines } = await emptyRest()
+    await asked(calls)
+    expect(calls[1]!.fallback).toBe(true)
+    expect(calls[1]!.pcm).toEqual(rest)
+    calls[1]!.resolve(' and close it ')
+    await expect(finished).resolves.toBe('open the door and close it')
+    // One second ask a turn, whoever asks.
+    expect(stream.again(10_000)).toBeUndefined()
+    expect(calls).toHaveLength(2)
+    stream.abort()
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=again kind=UPSTREAM_FAILED$/)])
+    expect(lines).toContain('cable: voice rest again · transcript=12')
+    expect(lines.join('\n')).not.toContain('door')
+  })
+
+  it('joins with no space in Japanese', async () => {
+    const { finished, calls } = await emptyRest({ lang: 'ja' })
+    await asked(calls)
+    calls[1]!.resolve('閉めて')
+    await expect(finished).resolves.toBe('open the door閉めて')
+  })
+
+  it('with speech the gate misses, short words between pauses, is asked again too (#6372)', async () => {
+    const { stream, finished, calls, rest } = await emptyRest({ rest: spoken('a sentence with pauses', { rms: 2400, room: 110 }) })
+    await asked(calls)
+    expect(stream.level()).toMatchObject({ heard: false, speech: true })
+    expect(calls[1]!.fallback).toBe(true)
+    expect(calls[1]!.pcm).toEqual(rest)
+    calls[1]!.resolve('and close it')
+    await expect(finished).resolves.toBe('open the door and close it')
+    expect(calls).toHaveLength(2)
+  })
+
+  it('with nobody speaking in it is not asked again', async () => {
+    const { finished, calls } = await emptyRest({ rest: room(3) })
+    await expect(finished).resolves.toBe('open the door')
+    expect(calls).toHaveLength(1)
+  })
+
+  it('that finds no words, or fails, leaves the confirmed words', async () => {
+    const none = await emptyRest()
+    await asked(none.calls)
+    none.calls[1]!.resolve('')
+    await expect(none.finished).resolves.toBe('open the door')
+    expect(none.calls).toHaveLength(2)
+    const failed = await emptyRest()
+    await asked(failed.calls)
+    failed.calls[1]!.reject(new Error('boom secret'))
+    await expect(failed.finished).resolves.toBe('open the door')
+    expect(failed.lines).toContain('cable: voice rest again · failed')
+    expect(failed.lines.join('\n')).not.toContain('secret')
+  })
+
+  it('that went up as it came, with no fallback offered, is not asked again: it would be the same request', async () => {
+    const { finished, calls } = await emptyRest({ offered: false })
+    await expect(finished).resolves.toBe('open the door')
+    expect(calls).toHaveLength(1)
+  })
+
+  it('is asked again after a takeover that comes after the stop too', async () => {
+    const { stream, peer, push, calls, heard, fire } = await setup()
+    const p = await peer()
+    p.ready()
+    push(hum(10, 3000))
+    p.partial('open the door', true, 0, 2)
+    await heard(1)
+    const finished = stream.finish()
+    fire(2_500)
+    calls[0]!.resolve('', true)
+    await asked(calls)
+    calls[1]!.resolve('and close it')
+    await expect(finished).resolves.toBe('open the door and close it')
+  })
+
+  it('over 60 s, sent in parts, is not asked again', async () => {
+    const { stream, peer, push, calls } = await setup()
+    const p = await peer()
+    p.ready()
+    push(hum(72, 3000))
+    p.partial('open the door', true, 0, 2)
+    p.say({ type: 'error', code: 'UPSTREAM_FAILED' })
+    await vi.waitFor(() => expect(p.types()).toEqual(['close']))
+    const finished = stream.finish()
+    calls[0]!.resolve('', true)
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+    calls[1]!.resolve('', true)
+    await expect(finished).resolves.toBe('open the door')
+    expect(calls.map((c) => c.fallback)).toEqual([false, false])
+  })
+
+  it('has 15 s, then the confirmed words go', async () => {
+    const { finished, calls, fire } = await emptyRest()
+    await asked(calls)
+    fire(15_000)
+    await expect(finished).resolves.toBe('open the door')
+    expect(calls[1]!.signal.aborted).toBe(true)
+  })
+
+  it('has only what is left of the 55 s from the stop, and is not asked past them', async () => {
+    const late = await emptyRest({ uploadMs: 48_000 })
+    await asked(late.calls)
+    late.fire(7_000)
+    await expect(late.finished).resolves.toBe('open the door')
+    const over = await emptyRest({ uploadMs: 55_000 })
+    await expect(over.finished).resolves.toBe('open the door')
+    expect(over.calls).toHaveLength(1)
+  })
+
+  it('is called off by an abort, and answers nothing', async () => {
+    const { stream, finished, calls, lines } = await emptyRest()
+    await asked(calls)
+    stream.abort()
+    await expect(finished).rejects.toMatchObject({ name: 'AbortError' })
+    expect(calls[1]!.signal.aborted).toBe(true)
+    await vi.waitFor(() => expect(lines).toContain('cable: voice rest again · aborted'))
+    // Gone before the empty answer is read: nothing more is asked.
+    const early = await emptyRest()
+    early.stream.abort()
+    await expect(early.finished).rejects.toMatchObject({ name: 'AbortError' })
+    expect(early.calls).toHaveLength(1)
   })
 })
 

@@ -18,6 +18,7 @@ import { CableSession } from '../cable/cableSession.js'
 import { localOffsetMin } from '../cable/dialClock.js'
 import { MENU_LINES, limitMenu, menuCard } from '../cable/limitMenu.js'
 import { DialLog } from '../cable/dialLog.js'
+import { ACCOUNT_CHOICE_READ_MS, AccountUsageFile } from '../cable/accountUsage.js'
 import type { VoiceEnd } from '../cable/dialUsage.js'
 import { DIAL_USAGE_WRITE_MS, DialUsageFile } from '../cable/dialUsageFile.js'
 import { line, RAN } from '../cable/hosts/__fixtures__/approvedCommandLines.js'
@@ -59,12 +60,12 @@ import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
 import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
-import { RING_SETTLE_MS } from '../cable/ringCounts.js'
+import { RINGS_KEPT, RING_SETTLE_MS } from '../cable/ringCounts.js'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { newestWrite, SUBAGENT_TIMEOUT_MS } from '../engines/kit/runningSubagents.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
-import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
+import { ACCOUNT_USAGE_CHOICE_FILE, ACCOUNT_USAGE_FILE, DIAL_FILE_METRICS, DIAL_USAGE_FILE, type AccountUsageDay } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type Asker, type CoreApi, type CorePorts, type DevicesPort, type TurnDelivery } from '../core/api.js'
 import { deviceErrorText } from '../core/cardText.js'
@@ -94,6 +95,7 @@ import * as engineHomes from '../lib/engineHomes.js'
 import { claudeProjectsRoots, codexHomeRoots } from '../lib/engineHomes.js'
 import { CLAUDE_TRUST_PROMPT, CODEX_TRUST_PROMPT } from '../lib/__fixtures__/takeoverScreens.js'
 import { externalReadFailed } from '../lib/sessionSearch/evidence.js'
+import { SYSTEM_BOOT_SOURCES } from '../lib/bootId.js'
 import { OpenSessions } from '../lib/sessionSearch/external.js'
 import type { ExternalProvider, ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import type { TierInput } from '../lib/notifyTier.js'
@@ -161,8 +163,6 @@ vi.mock('../cable/ringCounts.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
 // adoption stays in the module for as long as it is loaded.
 vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
-// A service started with a fictional owner must never open the developer's live Chief.
-vi.mock('../cable/chief.js', async real => ({ ...await real<typeof import('../cable/chief.js')>(), chiefProvision: () => undefined }))
 vi.mock('../cable/cableHost.js', async (real) => {
   const actual = await real<typeof import('../cable/cableHost.js')>()
   return {
@@ -225,6 +225,9 @@ vi.mock('../cable/cableFleet.js', async (real) => {
     wants = true
     connected = true
     get isConnected() { return this.connected }
+    /** The dial whose input a spec says is handled now. */
+    handled: string | undefined
+    dialNow() { return this.handled }
     wantsStats() { return this.wants }
     apps = true
     wantsApps() { return this.apps }
@@ -1359,8 +1362,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(handlers.chiefTrace).toMatchObject({ maxBytes:64, perSecond:2 })
-    expect(Object.keys(handlers)).toEqual(['chiefTrace', 'chiefSignal', 'front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)
@@ -1656,7 +1658,8 @@ describe('the dial\'s host, wired to the core', () => {
     await w.listModels!('a1')
     await w.forkAgent!('a1')
     expect(core.turns.send).toHaveBeenCalledWith('a1', 'hello')
-    expect(core.turns.stop).toHaveBeenCalledWith('a1')
+    // The USB dial's Stop, the person's own (#6252).
+    expect(core.turns.stop).toHaveBeenCalledWith('a1', 'device')
     expect(core.questions.answer).toHaveBeenCalledWith('a1', 'r1', { q: 'Coffee' })
     expect(core.questions.answerReviewed).toHaveBeenCalledWith({ agentId: 'a1' })
     expect(core.turns.recent).toHaveBeenCalledWith('a1', 3)
@@ -9599,6 +9602,18 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
     port.observed({ ...hook('turn-stop'), sessionId: 'sess-2', hostHints: {} })
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
     expect(calls('turnDone')).toEqual([[id], [other]])
+  })
+
+  // A dial back mid-turn lists it anew: the turn may have been counted before the dial went (#6375).
+  it('a herdr agent first listed at work is no turn counted by account, its next one is', async () => {
+    const turns = vi.spyOn(AccountUsageFile.prototype, 'turn')
+    const { live, status } = withHerdr()
+    await live([listing({ agent_status: 'working' })])
+    await listed()
+    expect(turns).not.toHaveBeenCalled()
+    status('done')
+    status('working')
+    expect(turns).toHaveBeenCalledTimes(1)
   })
 
   it('a herdr agent mid-turn is reminded', async () => {
@@ -19559,10 +19574,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
       it('a Clarify, on, that nobody rang after answers no notice', async () => {
         const { port, listener } = attached()
+        const pressed = vi.spyOn(AccountUsageFile.prototype, 'count')
         const poll = polls(port)
         const id = ring(listener, ASK)
         expect(await host().clarify(id)).toEqual({ ok: true, agentId: ID })
         expect(await poll).toEqual({ text: clarify(id, ASK) })
+        expect(pressed.mock.calls.filter(([, name]) => name.startsWith('press_'))).toEqual([[undefined, 'press_clarify']])
         const counts = await counted(port)
         expect(moved(counts)).toEqual(['dial_used_installation_days', 'dial_notice_waiting_claude_clarified', 'dial_wait_none'])
       })
@@ -20128,6 +20145,19 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await vi.advanceTimersByTimeAsync(MINUTE)
         expect(keys()).toEqual(['q:h1'])
       })
+  })
+
+  it('says in a file that a dial\'s voice message is open, for the updater, and clears it (#6367)', async () => {
+    const file = join(dataDir, 'voice-open.json')
+    writeFileSync(file, JSON.stringify({ pid: 1, until: Date.now() + 60_000 }))
+    const { port } = devices({ core: bound() })
+    await eventually(() => expect(existsSync(file), 'left by an earlier process').toBe(false))
+    const dial = {}
+    seen.host.voiceOpen!(dial, 60_000)
+    await eventually(() => expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ pid: process.pid }))
+    seen.host.voiceOpen!(dial, 0)
+    await eventually(() => expect(existsSync(file)).toBe(false))
+    await port.stop()
   })
 
   // Which Harness pane request rang on which dial, in dial-rang.json beside dial-needs.json (cable/dialRangFile.ts), so a
@@ -21299,6 +21329,103 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
   })
 })
 
+describe('an agent in CTerm (#6259)', () => {
+  const SESSION = '5A1B2C3D-0000-4000-8000-00000000000A'
+  const BUNDLE = 'net.doubletapsoftware.cterm'
+  const ID = observedAgentId('claude', 'sess-1')
+  const onMac = { ...orca, platform: 'darwin' as const }
+  const link: [string, string[], number] = ['/usr/bin/open', ['-b', BUNDLE, `cterm://session/${SESSION}`], 10_000]
+  const forward: [string, string[], number] = ['/usr/bin/open', ['-b', BUNDLE], 10_000]
+  const host = () => seen.dial as unknown as DaemonCableHost
+  /** The devices with a dial on the cable and one hooked agent, in the terminal those hints name. */
+  const hooked = async (hostHints: Record<string, string>, apps: typeof onMac = onMac) => {
+    const { port } = start({ orca: apps, tty: async () => undefined, faults: ['fleet'] })
+    port.observed({ engine: 'claude', sessionId: 'sess-1', event: 'session-start', cwd: '/work/api', callerPid: 4242,
+      transcriptPath: '/t/sess-1.jsonl', hostHints })
+    seen.host.watching!(true)
+    port.swarms(null)
+    await vi.advanceTimersByTimeAsync(0)
+    return { port }
+  }
+  /** What a tap or a rest opened, less the scan's reads of the processes. */
+  const opens = () => orcaRuns.filter(([file]) => file === '/usr/bin/open')
+  beforeEach(() => { vi.useFakeTimers() })
+
+  it("is on CTerm's page, and its tap is one open of its tab's link", async () => {
+    await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    expect(host().hostOf(ID)).toBe('cterm')
+    expect(host().appOf(ID)).toBe('cterm')
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([link])
+  })
+
+  it('a tap whose link fails brings CTerm forward', async () => {
+    const failing = { ...onMac, run: async (file: string, args: string[], timeoutMs: number) => {
+      orcaRuns.push([file, args, timeoutMs])
+      return { code: args.length === 3 ? 1 : 0, stdout: '' }
+    } }
+    await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION }, failing)
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([link, forward])
+  })
+
+  it('a rest shows its tab with CTerm in front, and nothing with another app in front', async () => {
+    await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    host().front('cterm')
+    expect(host().swipeSwitches(ID)).toBe(true)
+    host().swipeEnded(ID, 'rest')
+    await eventually(() => expect(logs).toContain('[device] swipe · ok'))
+    expect(opens()).toEqual([link])
+    host().front('ghostty')
+    expect(host().swipeSwitches(ID)).toBe(false)
+  })
+
+  // An older CTerm, or a value that is no UUID: the agent keeps its page, and no link is ever made of it.
+  it.each([undefined, 'x', `${SESSION}/../x`, `${SESSION}?run=ls`])('with the session %j a tap only brings CTerm forward', async (session) => {
+    await hooked({ TERM_PROGRAM: 'CTerm', ...(session !== undefined && { CTERM_SESSION: session }) })
+    expect(host().appOf(ID)).toBe('cterm')
+    host().front('cterm')
+    expect(host().swipeSwitches(ID)).toBe(false)
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([forward])
+  })
+
+  it('a process list that fails leaves the hook\'s tab open to a tap, and keeps no place', async () => {
+    readers.listProcesses.mockRejectedValue(new Error('EAGAIN'))
+    readers.lists = 100
+    onTestFinished(() => { readers.lists = 0 })
+    const { port } = await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([link])
+    await port.stop()
+    expect(existsSync(join(dataDir, 'dial-places.json'))).toBe(false)
+  })
+
+  // Its process's start counts from the boot on Linux, so the boot is read too: another boot's process is not this one.
+  it.each([
+    ['its tab, in the same boot', () => 'boot-1\n', [link]],
+    ['no tab, with no boot to read', () => { throw new Error('ENOENT') }, []],
+  ])('after a restart and before its next hook, a tap opens %s (#6332)', async (_what, boot, opened) => {
+    vi.spyOn(SYSTEM_BOOT_SOURCES, 'linuxBootId').mockImplementation(boot)
+    readers.listProcesses.mockResolvedValue([{ pid: 4242, ppid: 4000, executable: 'claude', args: 'claude', generation: 'linux:77' }])
+    readers.lists = 100
+    onTestFinished(() => { readers.lists = 0 })
+    const { port } = await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    await vi.advanceTimersByTimeAsync(61_000)
+    await port.stop()
+    recorded('idle')
+    readers.rows.set('sess-1', { cwd: '/work/api', transcriptPath: '/t/sess-1.jsonl' })
+    const next = start({ orca: onMac, tty: async () => undefined, faults: ['fleet'] })
+    seen.host.watching!(true)
+    next.port.swarms(null)
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await host().listAgentSnapshot()).agents.map(({ id }) => id)).toContain(ID)
+    await host().openAgent(ID)
+    expect(opens()).toEqual(opened)
+  })
+})
+
 describe('cmux\'s agents, from cmux\'s own stores (docs/plans/2026-11-17-dial-cmux-design.md)', () => {
   // cmux prints its ids in upper case; a store or a link may hold lower.
   const W = '5A1B2C3D-0000-4000-8000-00000000000A'
@@ -22423,6 +22550,152 @@ describe("opencode's sessions, over its local server (docs/plans/2026-11-17-dial
       '[opencode] closed · ended', '[opencode] retry · 1']))
     const secrets = ['ses_secret1', 'per_secret2', 'Nebula', 'secret-folder', 'secret tests']
     expect(logs.filter((line) => secrets.some((secret) => line.includes(secret)))).toEqual([])
+  })
+})
+
+describe("CTerm's sleeping agents (#6331)", () => {
+  /** CTerm's folder in the suite's throwaway home, never the person's own. */
+  const FOLDER = join(homedir(), 'Library', 'Application Support', 'CTerm')
+  const SESSION = '0b7c2f4e-8a1d-4c3b-9e5f-6a7b8c9d0e1f'
+  const ID = observedAgentId('claude', SESSION)
+  const TERMINAL = 'A1B2C3D4-E5F6-4A7B-8C9D-0E1F2A3B4C5D'
+  /** The observed source drops an ended session 10 s after its end. */
+  const ENDED_MS = 11_000
+  const link = (what: string): [string, string[], number] => ['/usr/bin/open', ['-b', 'net.doubletapsoftware.cterm', `cterm://${what}`], 10_000]
+  const hook = (event: ObservedHookEvent['event']): ObservedHookEvent => ({
+    engine: 'claude', sessionId: SESSION, event, cwd: '/work/api', callerPid: 4242, transcriptPath: `/t/${SESSION}.jsonl`,
+    hostHints: { TERM_PROGRAM: 'CTerm', CTERM_SESSION: TERMINAL },
+  })
+  const host = () => seen.dial as unknown as DaemonCableHost
+  const listed = async () => (await host().listAgentSnapshot({ apps: true })).agents.map(({ id, name, caps }) => ({ id, name, caps }))
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  const watched = () => watchedFolders.calls.filter(([folders]) => (folders as string[])[0] === FOLDER)
+  /** CTerm writes its file with these agents asleep, or removes it with none, and the folder's watch tells it. */
+  const asleep = async (agents?: Record<string, string>) => {
+    if (agents) writeFileSync(join(FOLDER, 'sleeping.json'), JSON.stringify(agents))
+    else rmSync(join(FOLDER, 'sleeping.json'), { force: true })
+    for (const [, changed] of watched().slice(-1)) (changed as (file?: string) => void)('sleeping.json')
+    await wait(0)
+  }
+  /** Every card and turn the dials were told. */
+  const cards = () => ['turnStarted', 'turnDone', 'turnError', 'summary'].flatMap(calls)
+  const withCterm = (platform: 'darwin' | 'linux' | 'win32' = 'darwin') => {
+    const run = async (file: string, args: string[], timeoutMs: number) => { orcaRuns.push([file, args, timeoutMs]); return { code: 0, stdout: '' } }
+    const listener = fakeListener()
+    const started = start({ faults: ['fleet'], listen: listener.listen, orca: { ...orca, platform, run }, now: () => Date.now(),
+      tty: async () => undefined, claudeAppStore: emptyClaudeStore })
+    return { ...started, listener, live: async () => { seen.host.watching!(true); started.port.swarms(null); await wait(0) } }
+  }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    mkdirSync(FOLDER, { recursive: true })
+  })
+  afterEach(() => rmSync(FOLDER, { recursive: true, force: true }))
+
+  it("with a dial attached each is on CTerm's page with no voice; detached, its watch closes and nothing is listed", async () => {
+    const { live } = withCterm()
+    await asleep({ alpha: SESSION })
+    expect(watched()).toEqual([])
+    await live()
+    expect(await listed()).toEqual([{ id: ID, name: 'alpha', caps: 'sf' }])
+    expect(host().hostOf(ID)).toBe('cterm')
+    expect(host().appOf(ID)).toBe('cterm')
+    expect(host().voiceRefusal(ID)).toBe('Asleep. Wake it in CTerm.')
+    expect(watched()).toHaveLength(1)
+    seen.host.watching!(false)
+    expect(await listed()).toEqual([])
+    expect(watchedFolders.stopped).toBe(watchedFolders.calls.length)
+  })
+
+  it("a tap, and a rest with CTerm in front, open its conversation's link alone; a rest with another app in front opens nothing", async () => {
+    const { live, listener } = withCterm()
+    await asleep({ alpha: SESSION })
+    await live()
+    await listed()
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(orcaRuns).toEqual([link(`conversation/${SESSION}`)])
+    orcaRuns.length = 0
+    expect(host().swipeSwitches(ID)).toBe(false)
+    expect(listener.front('cterm')).toBeUndefined()
+    await wait(FRONT_SETTLE_MS)
+    expect(host().swipeSwitches(ID)).toBe(true)
+    host().swipeEnded(ID, 'rest')
+    await wait(0)
+    expect(orcaRuns).toEqual([link(`conversation/${SESSION}`)])
+  })
+
+  it('falling asleep and waking keep one row, its id and its name, tell no card, and give the tap back to its terminal', async () => {
+    const { port, live } = withCterm()
+    await live()
+    port.observed({ ...hook('session-start'), title: 'Fix the build' })
+    await wait(0)
+    const awake = await listed()
+    expect(awake.map(({ id, name }) => [id, name])).toEqual([[ID, 'Fix the build']])
+    // As the real CTerm 1.4.6: its file first, then the process ends.
+    await asleep({ alpha: SESSION })
+    port.observed(hook('session-end'))
+    for (const ms of [0, ENDED_MS, 60_000]) {
+      await wait(ms)
+      expect((await listed()).map(({ id, name }) => [id, name]), `${ms}`).toEqual([[ID, 'Fix the build']])
+    }
+    expect(host().voiceRefusal(ID)).toBe('Asleep. Wake it in CTerm.')
+    // It wakes: out of the file, and its first hook later.
+    await asleep()
+    await wait(5_000)
+    expect((await listed()).map(({ id, name }) => [id, name])).toEqual([[ID, 'Fix the build']])
+    port.observed({ ...hook('session-start'), title: 'Fix the build' })
+    await wait(60_000)
+    expect(await listed()).toEqual(awake)
+    await host().openAgent(ID)
+    expect(orcaRuns.at(-1)).toEqual(link(`session/${TERMINAL}`))
+    expect(cards()).toEqual([])
+    // The same look sees a turn of it.
+    port.observed(hook('turn-start'))
+    await wait(0)
+    expect(cards()).not.toEqual([])
+  })
+
+  // macOS rebuilds the process's folder watches as an agent's transcript is let go, and CTerm's write just then is told
+  // to none of them (folderWatch.ts LIVE_MS).
+  it("an agent falls asleep in one row though the folder's watch never tells the file", async () => {
+    const { port, live } = withCterm()
+    await live()
+    port.observed({ ...hook('session-start'), title: 'Fix the build' })
+    await wait(0)
+    writeFileSync(join(FOLDER, 'sleeping.json'), JSON.stringify({ alpha: SESSION }))
+    port.observed(hook('session-end'))
+    for (const ms of [0, 1_500, ENDED_MS, 60_000]) {
+      await wait(ms)
+      expect(await listed(), `${ms}`).toEqual([{ id: ID, name: 'Fix the build', caps: 'sf' }])
+    }
+  })
+
+  it('a turn done and told once is not told again as its agent sleeps and wakes', async () => {
+    const { port, live } = withCterm()
+    await live()
+    port.observed(hook('turn-start'))
+    await wait(0)
+    port.observed(hook('turn-stop'))
+    await wait(STOP_HOOK_GRACE_MS)
+    expect(calls('turnDone')).toHaveLength(1)
+    const told = cards().length
+    await asleep({ alpha: SESSION })
+    port.observed(hook('session-end'))
+    await wait(1_000)
+    expect((await listed()).map(({ id, caps }) => [id, caps])).toEqual([[ID, 'sf']])
+    await asleep()
+    port.observed(hook('session-start'))
+    await wait(60_000)
+    expect((await listed()).map(({ id }) => id)).toEqual([ID])
+    expect(cards()).toHaveLength(told)
+  })
+
+  it.each(['linux', 'win32'] as const)('on %s there is no such source: the folder is not watched and its file not read', async (platform) => {
+    const { live } = withCterm(platform)
+    await asleep({ alpha: SESSION })
+    await live()
+    expect(watched()).toEqual([])
+    expect(await listed()).toEqual([])
   })
 })
 
@@ -25846,6 +26119,25 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     expect([runs('agent --help'), runs('agent list --json'), runs('worktree list --json')]).toEqual([1, 2, 0])
   })
 
+  it("a chat of Orca's that CTerm's file names stays Orca's (#6331)", async () => {
+    const folder = join(homedir(), 'Library', 'Application Support', 'CTerm')
+    mkdirSync(folder, { recursive: true })
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+    const session = '0b7c2f4e-8a1d-4c3b-9e5f-6a7b8c9d0e1f'
+    writeFileSync(join(folder, 'sleeping.json'), JSON.stringify({ alpha: session }))
+    const { port, settle } = await withChats({ platform: 'darwin', agents: [chat(1)] })
+    seen.host.watching!(true)
+    await settled()
+    port.observed({ ...inChat(1), sessionId: session })
+    await settled()
+    await settle('orca')
+    port.observed({ ...inChat(1, 'session-end'), sessionId: session })
+    await settled()
+    const id = observedAgentId('claude', session)
+    expect(await ring()).toEqual([id])
+    expect([host().appOf(id), await orcaCount()]).toEqual(['orca', 1])
+  })
+
   it('no dial, no read: a detach stops the source and empties its rows', async () => {
     const { port, listener, settle } = await withChats()
     // Every push of decided 3 with no dial attached: Orca settling in front, a worktree from the plugin, a chat's hook.
@@ -26853,10 +27145,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
   }
   /** Harness agents h1-h3, each with the engine session the core bound to it, and the listener a notice comes through.
    *  The devices' clock is the faked wall clock: a notice an agent a minute. */
-  const withNotices = ({ account, ...over }: Parameters<typeof start>[0] & { account?: Partial<CoreApi['account']> } = {}) => {
+  const withNotices = ({ account, machine, ...over }: Parameters<typeof start>[0] & { account?: Partial<CoreApi['account']>; machine?: string } = {}) => {
     const listener = fakeListener()
     const sessions = ['h1', 'h2', 'h3'].map((agentId) => ({ agentId, registeredAt: 1, engine: 'claude', sessionId: `s-${agentId}` }))
-    const core = fakeCore({ dataDir, account, agents: { advertised: vi.fn(() => sessions as RegisteredSession[]) } })
+    const core = fakeCore({ dataDir, account, ...(machine && { machine: { id: () => machine } }), agents: { advertised: vi.fn(() => sessions as RegisteredSession[]) } })
     return { ...start({ core, faults: ['fleet'], listen: listener.listen, now: () => Date.now(), ...over }), listener }
   }
   const notice = (listener: ReturnType<typeof fakeListener>, agentId: string, text: string) =>
@@ -26883,6 +27175,238 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         dial_active_installation_days: 1, dial_funnel_connected_installation_days: 1, dial_first_attach_installations: 1,
       },
     ])
+  })
+
+  describe('by account (#6375)', () => {
+    const accountFile = () => join(dataDir, ACCOUNT_USAGE_FILE)
+    const choose = () => writeFileSync(join(dataDir, ACCOUNT_USAGE_CHOICE_FILE), JSON.stringify({ version: 1, machineId: 'rec-1', startDay: '2020-01-01' }))
+    const PRO = { id: 'usb-1', mac: '02:00:00:00:00:01', board: 'pro', fw: '0.1.62', attached: true }
+    /** Agents the core has and the devices' list gets at its next read. */
+    const late: RegisteredSession[] = []
+    const settle = () => new Promise((resolve) => { setImmediate(resolve) })
+    const desk = () => {
+      let at = 0
+      const agents = [{ agentId: 'h1', registeredAt: 1, engine: 'claude' }, { agentId: 'g1', registeredAt: 2, engine: 'claude', guest: 'acct-2' }] as RegisteredSession[]
+      const made = start({ faults: ['fleet'], core: fakeCore({ dataDir, machine: { id: () => 'rec-1' }, agents: {
+        advertised: vi.fn(() => agents), byAgent: vi.fn((id: string) => agents.find((a) => a.agentId === id)),
+      } }), now: () => at, refresh: async () => { agents.push(...late.splice(0)) } })
+      // Past the moment a dial that comes is told what is still open, which rings nothing.
+      const plug = () => { seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true); at += 10_000 }
+      const unplug = () => { seen.dial.onDialStatus({ ...PRO, attached: false, devices: [{ ...PRO, attached: false }] }); seen.host.watching!(false) }
+      return { ...made, plug, unplug }
+    }
+    const on = async (run: () => unknown) => {
+      const cable = seen.cable as unknown as { handled?: string }
+      cable.handled = PRO.id
+      await run()
+      cable.handled = undefined
+    }
+    const day = async (port: DevicesPort) => {
+      await port.stop()
+      const { accounts } = JSON.parse(readFileSync(accountFile(), 'utf8')) as { accounts: Record<string, { days: Record<string, AccountUsageDay> }> }
+      return Object.values(accounts['rec-1'].days)[0]
+    }
+    const asks = (port: DevicesPort, agentId: string, requestId: string, permission?: object) => port.card({ type: 'commander_question', agentId, payload: {
+      requestId, questions: [{ key: 'q', q: 'Go?', options: ['Yes', 'No, stop'] }], ...(permission && { permission }) } })
+
+    it('counts nothing with no choice made', async () => {
+      const { port, plug } = desk()
+      plug(); turnTo('h1')
+      await port.stop()
+      expect(existsSync(accountFile())).toBe(false)
+    })
+
+    it('counts the dial\'s day: its board, release, use, answers and presses', async () => {
+      choose()
+      const { port, plug } = desk()
+      plug()
+      await on(() => turnTo('h1'))
+      asks(port, 'h1', 'r1', { command: 'npm test', whole: true })
+      await on(() => host().answer('h1', 'r1', { q: 'Yes' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r1' } })
+      asks(port, 'h1', 'r2', {})
+      await on(() => host().answer('h1', 'r2', { q: 'No, stop' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r2' } })
+      // A question that is no permission: answered, neither allowed nor denied.
+      asks(port, 'h1', 'r3')
+      await on(() => host().answer('h1', 'r3', { q: 'Yes' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r3' } })
+      const { dials, system } = await day(port)
+      expect(system).toBe({ darwin: 'macos', linux: 'linux', win32: 'windows' }[process.platform as string])
+      expect(Object.values(dials)).toEqual([{ board: 'pro', firmware: '0.1.62', counts: {
+        connected: 1, used: 1, rings: 3, answered_dial_under_30s: 3, press_allow: 1, press_deny: 1,
+      } }])
+    })
+
+    it('a dial plugged in before the counting began is connected that day, with nobody touching it', async () => {
+      const { port } = start({ core: fakeCore({ dataDir, machine: { id: () => 'rec-1' } }), refresh: async () => {} })
+      seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true)
+      // The agents are read again before each list the dial shows, once a second.
+      const list = seen.fleet!.deps.refresh!
+      await list()
+      choose()
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + ACCOUNT_CHOICE_READ_MS)
+      onTestFinished(() => { clock.mockRestore() })
+      await list()
+      expect(Object.values((await day(port)).dials)).toEqual([{ board: 'pro', firmware: '0.1.62', counts: { connected: 1 } }])
+    })
+
+    it('counts this computer\'s turns with a dial or none, never a guest\'s', async () => {
+      choose()
+      writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [] })
+      const { port } = desk()
+      const turn = (agentId: string, unstreamed?: boolean) => port.card({ type: 'commander_event', agentId, payload: { kind: 'turn_started', ...(unstreamed && { unstreamed }) } })
+      turn('h1', true); turn('g1', true); turn('h1')
+      port.observed(hook('turn-start'))
+      await settle()
+      expect(await day(port)).toMatchObject({ turns: 3, dials: {} })
+    })
+
+    it('counts a listed agent\'s turn at once under a dial, and one with no list to read again', async () => {
+      choose()
+      writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [] })
+      const { port, plug } = desk()
+      const turn = (to: DevicesPort) => to.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started', unstreamed: true } })
+      plug(); turn(port)
+      expect(await day(port)).toMatchObject({ turns: 1 })
+      const { port: alone } = start({ faults: ['fleet'], core: fakeCore({ dataDir, machine: { id: () => 'rec-1' },
+        agents: { byAgent: vi.fn(() => ({ agentId: 'h1', registeredAt: 1, engine: 'claude' }) as RegisteredSession) } }) })
+      turn(alone)
+      await settle()
+      expect(await day(alone)).toMatchObject({ turns: 2 })
+    })
+
+    it('a system it has no name for is other', async () => {
+      choose()
+      const real = process.platform
+      Object.defineProperty(process, 'platform', { value: 'freebsd', configurable: true })
+      onTestFinished(() => { Object.defineProperty(process, 'platform', { value: real, configurable: true }) })
+      const { port, plug } = desk()
+      plug()
+      expect((await day(port)).system).toBe('other')
+    })
+
+    it('keeps the newest permissions alone: the oldest\'s answer is neither allowed nor denied', async () => {
+      choose()
+      const { port, plug } = desk()
+      plug()
+      asks(port, 'h1', 'r1', {})
+      for (let i = 0; i < RINGS_KEPT; i++) asks(port, `x${i}`, 'r1', {})
+      await on(() => host().answer('h1', 'r1', { q: 'Yes' }))
+      const [{ counts }] = Object.values((await day(port)).dials)
+      expect(counts).toMatchObject({ used: 1 })
+      expect(counts).not.toHaveProperty('press_allow')
+    })
+
+    it('a turn of an agent not listed yet waits for the list, which says whose it is', async () => {
+      choose()
+      writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [] })
+      const { port } = desk()
+      late.push(...[{ agentId: 'g2', registeredAt: 3, engine: 'claude', guest: 'acct-2' }, { agentId: 'h2', registeredAt: 4, engine: 'claude' }] as RegisteredSession[])
+      for (const agentId of ['g2', 'h2', 'nobody']) port.card({ type: 'commander_event', agentId, payload: { kind: 'turn_started', unstreamed: true } })
+      await settle()
+      expect(await day(port)).toMatchObject({ turns: 1 })
+    })
+
+    it('a question open as the dial comes back is no second ring, and a guest\'s is never counted', async () => {
+      choose()
+      const { port, plug, unplug } = desk()
+      plug()
+      asks(port, 'h1', 'r1'); asks(port, 'g1', 'r9', {})
+      unplug(); plug()
+      asks(port, 'h1', 'r1')
+      const guests = seen.host.needRows!().find(({ agentId }) => agentId === 'g1')!
+      await on(() => host().answer('g1', 'r9', { q: 'Yes' }))
+      await on(() => { expect(seen.host.needsIgnore!(guests.id, 'pane')).toBe(true) })
+      await on(() => host().answer('h1', 'r1', { q: 'Yes' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r1' } })
+      expect(Object.values((await day(port)).dials)[0].counts).toEqual({ connected: 1, disconnects: 1, used: 1, rings: 1, answered_dial_under_30s: 1 })
+    })
+
+    it('a card open as the dial comes back is answered on it by its tap', async () => {
+      choose()
+      const { port, listener } = withNotices({ machine: 'rec-1' })
+      const plug = () => { seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true) }
+      plug()
+      notice(listener, 'h1', 'Ship it?')
+      const [id] = listed(listener, 's-h1')
+      seen.dial.onDialStatus({ ...PRO, attached: false, devices: [{ ...PRO, attached: false }] }); seen.host.watching!(false)
+      plug()
+      await on(() => seen.host.tapped!('h1', id))
+      expect(Object.values((await day(port)).dials)[0].counts).toMatchObject({ rings: 1, answered_dial_under_30s: 1 })
+    })
+
+    it('a question first told as a dialog rang as that dialog, once, and has its answer', async () => {
+      choose()
+      const { port, plug } = desk()
+      ;(seen.cable as unknown as { needs: boolean }).needs = true
+      plug()
+      const dialog = () => port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'r1', questions: [], dialog: 'draft' } })
+      dialog(); dialog()
+      asks(port, 'h1', 'r1')
+      await on(() => host().answer('h1', 'r1', { q: 'Yes' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r1' } })
+      expect(Object.values((await day(port)).dials)[0].counts).toMatchObject({ rings: 1, answered_dial_under_30s: 1 })
+    })
+
+    // The core tells every open question again as a dial comes: one that never rang is no ring then either.
+    it('a queued question that took its first\'s row is no ring as the dial comes back', async () => {
+      choose()
+      const { port, plug, unplug } = desk()
+      ;(seen.cable as unknown as { needs: boolean }).needs = true
+      const queued = (requestId: string) => port.card({ type: 'commander_question', agentId: 'h1', payload: {
+        requestId, questions: [{ key: 'q', q: 'Go?', options: ['Yes', 'No, stop'] }], queued: true } })
+      plug()
+      queued('r1'); queued('r2')
+      unplug(); plug()
+      queued('r2')
+      expect(Object.values((await day(port)).dials)[0].counts.rings).toBe(1)
+    })
+
+    it('a question that rang before counting began is no ring as the dial comes back', async () => {
+      const { port, plug, unplug } = desk()
+      ;(seen.cable as unknown as { needs: boolean }).needs = true
+      plug()
+      asks(port, 'h1', 'r1')
+      choose()
+      vi.setSystemTime(Date.now() + 60_000)
+      unplug(); plug()
+      asks(port, 'h1', 'r1')
+      expect(Object.values((await day(port)).dials)[0].counts).toEqual({ connected: 1, disconnects: 1 })
+    })
+
+    it.each([['before the dial came', true], ['under the dial', false]])('the usage-limit menu, open %s, rings only as it rang', async (_, before) => {
+      choose()
+      const { port, plug } = desk()
+      ;(seen.cable as unknown as { needs: boolean }).needs = true
+      const menu = () => port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'm1', questions: [{ key: 'What do you want to do?',
+        q: 'What do you want to do?', multi: false, options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }] } })
+      if (before) menu()
+      plug()
+      menu()
+      expect(Object.values((await day(port)).dials)[0].counts.rings).toBe(before ? undefined : 1)
+    })
+
+    it('a refusal in an engine\'s own words is denied', async () => {
+      choose()
+      const { port, plug } = desk()
+      plug()
+      port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'r1', questions: [{ key: 'q', q: 'Go?', options: ['Allow', 'Reject'] }], permission: {} } })
+      await on(() => host().answer('h1', 'r1', { q: 'Reject' }))
+      expect(Object.values((await day(port)).dials)[0].counts).toMatchObject({ press_deny: 1 })
+    })
+
+    it('counts a row the dial cleared, once', async () => {
+      choose()
+      const { port, listener } = withNotices({ machine: 'rec-1' })
+      seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true)
+      notice(listener, 'h1', 'Ship it?')
+      const [id] = listed(listener, 's-h1')
+      await on(() => { expect(seen.host.needsIgnore!(id, 'card')).toBe(true) })
+      await on(() => { expect(seen.host.needsIgnore!(id, 'card')).toBe(false) })
+      expect(Object.values((await day(port)).dials)[0].counts).toMatchObject({ press_dismiss: 1, rings: 1, answered_none: 1 })
+    })
   })
 
   it('a computer that had a dial before this file spends no first use', async () => {
@@ -33291,46 +33815,6 @@ describe('the cards between computers of one account', () => {
     seen.fleet!.answers.machineOf = ((agentId: string) => agentId === 'h1' ? 'machine-1' : B) as never
     return { ...started, sessions }
   }
-
-  it.each([true,false])('checks the first view of a woken Chief service before opening the watch (arrives %s)', async arrives => {
-    let id = ''
-    const core = fakeCore({dataDir,machine:{id:()=>id},account:{machines:vi.fn(async()=>listed),signedIn:()=>!!id}})
-    const {requests} = start({core,refresh:async()=>{ if(arrives) id='machine-1' },
-      peers:{ get:key=>key===B?{machineId:B,pub:'pub',label:'Studio',linkedAt:1}:null }})
-    const ask = {id:'chief',patch:{chief:{op:'observe',watch:'6b07d07b-c84e-43ff-95ac-0027f92799de'}}}
-    expect(await requests.harness_device_settings(ask,from(B),never)).toMatchObject(arrives ? {ok:true} : {error:'NOT_READY'})
-  })
-  it('reads the machine list on a cold remote Chief request from a linked computer', async () => {
-    const core = fakeCore({dataDir, account:{machines:vi.fn(async () => listed)}})
-    const { requests } = start({core, peers:{ get:id => id === B ? {machineId:id,pub:'pub',label:'Studio',linkedAt:1} : null }})
-    const ask = {id:'chief',patch:{chief:{op:'observe',watch:'3d42160f-7f62-49c7-98d4-01f110ba7409'}}}
-    expect(await requests.harness_device_settings(ask, from(B), never)).toMatchObject({ok:true,events:[]})
-    expect(core.account.machines).toHaveBeenCalled()
-  })
-
-  it('shares Chief changes only with a linked account computer and only for a matching session', async () => {
-    const listener = fakeListener()
-    const { requests, core, sessions } = await linked({listen:listener.listen})
-    const watch = '165e6ca7-508b-49b0-8622-b5ad88b62cb1'
-    const observe = (who:Asker, after?:number) => requests.harness_device_settings(
-      { id:'chief', patch:{chief:{op:'observe',watch,after}} }, who, never)
-    for (const who of [from(C), {...from(B),accountOwner:false}, {...from(B),owner:false}])
-      expect(await observe(who)).toMatchObject({error:'OWNER_REQUIRED'})
-    expect(await observe(from(B))).toEqual({ok:true, after:0, events:[]})
-    const handler = listener.given[0].handlers.chiefSignal as ListenerHandler
-    const row = {agent:'h1',engine:'claude',session:'s-h1',kind:'progress',text:'Reviewing the frames.',at:99,id:'note'}
-    const send = () => handler.handle({type:'chiefSignal',events:[
-      row, {...row, session:'gone', id:'old'}, {...row, engine:'codex', id:'other'}, {...row, agent:'gone', id:'unknown'},
-      {...row, kind:'purge', id:'removed', session:'gone'},
-    ]}, new AbortController().signal)
-    sessions[0].active = true
-    send()
-    expect(await observe(from(B),0)).toEqual({ok:true, after:2, events:[row,{...row,kind:'purge',id:'removed',session:'gone'}]})
-    seen.host!.chiefChanged!()
-    vi.mocked(core.account.signedIn).mockReturnValue(false)
-    send()
-    expect(await observe(from(B),2)).toEqual({error:'CHIEF_UNAVAILABLE'})
-  })
 
   it('refuses notice frames from this computer, a guest, a device, another account and an unlinked machine', async () => {
     const { requests } = await linked()

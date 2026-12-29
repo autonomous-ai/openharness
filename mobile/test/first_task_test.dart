@@ -2,11 +2,14 @@
 // long it may be. Both are the CLI's to decide, so both are read back from its source here — the
 // desktop's `test/first_task_test.dart`, for the phone's copy. Hermes takes a first task there and
 // was missing here, so New dropped its task without a word.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/first_task.dart';
 import 'package:harness_mobile/core/project_folder.dart';
+import 'package:harness_mobile/terminal/terminal_binary.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/widgets/engine_identity.dart';
 
 void main() {
@@ -139,4 +142,49 @@ void main() {
       'A first message can be 2000 characters; this is 2001.',
     );
   });
+
+  // The keys that empty the prompt for a first task are the app's own, not a person's draft: a computer that reads the
+  // marks lets the task go in with them (#6217). An older one gets them as typing, as before.
+  for (final marks in [true, false]) {
+    test(
+      "the first task's clear keys are the app's${marks ? '' : ': an older computer'}",
+      () async {
+        final keys = <TerminalBinaryFrame>[];
+        final messages = <Map<String, dynamic>>[];
+        final session =
+            TerminalSession(
+                machineId: 'm',
+                agentId: 'a',
+                agentName: 'a',
+                engineId: 'claude',
+                send: (type, payload) async {
+                  if (type == 'message') messages.add(payload);
+                  return true;
+                },
+                sendBinary: (frame) async {
+                  keys.add(frame);
+                  return true;
+                },
+                marksPutsAvailable: () => marks,
+              )
+              ..status = TerminalSessionStatus.controlling
+              ..streamId = 'stream';
+        addTearDown(session.dispose);
+        session.terminal.write('❯ Explain this project to me');
+
+        expect(await session.sendFirstTask('make a page'), isTrue);
+
+        expect(
+          {for (final frame in keys) frame.kind},
+          {marks ? TerminalBinaryKind.appInput : TerminalBinaryKind.input},
+        );
+        expect(
+          utf8.decode([for (final frame in keys) ...frame.bytes]),
+          matches(RegExp('^\x0b+\x15+\$')),
+        );
+        expect(messages.single['content'], 'make a page');
+        expect(messages.single['marksPuts'], marks ? isTrue : isNull);
+      },
+    );
+  }
 }

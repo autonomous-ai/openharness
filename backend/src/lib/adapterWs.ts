@@ -6,7 +6,7 @@
  * plays for a docker node:
  *   - down:{machineId} (client chat/RPC)  → forwarded to the adapter socket
  *   - adapter `up` frames (normalized claude events + `<x>_result` RPC replies) → publishUp(machineId)
- *   - presence key machine:{machineId}:mgr = 'remote' while connected → drives web node_status
+ *   - presence key machine:{machineId}:mgr = 'remote:<connection>' while connected → drives web node_status
  *
  * Auth: the first WebSocket subprotocol is the user's SSO access token. The stable `computer` query
  * parameter selects (or creates) that user's Remote machine; a managed machine never gains a second
@@ -28,12 +28,12 @@ import { PROCESS_ID } from './registry.js'
 import { guardedSend, guardedSendJson } from './wsSend.js'
 import { trackSocket } from './wsAttribution.js'
 import { attachNodeRole, PRESENCE_TTL_SEC } from './nodeRole.js'
-import { machineConnectChanges, presenceStateFromRow, presenceTracker, presenceWriteDue, recordTurnStarted, touchClientOnlineDay, touchMachineOnlineDay, touchUserOnlineDay, TUI_SURFACES, type ClientSurface, type MachineConnectChanges, type PresenceWriteState } from './dailyTracking.js'
+import { machineConnectChanges, presenceTracker, recordTurnStarted, touchClientOnlineDay, touchMachineOnlineDay, touchUserOnlineDay, TUI_SURFACES, type ClientSurface, type MachineConnectChanges } from './dailyTracking.js'
+import { firstToWrite, written } from './writeOnce.js'
 import { countryCodeFromHeaders } from './clientGeo.js'
 import { recordCreatedAgent, recordDeletedAgent } from './agentTracker.js'
 import type { Frame, UpBusMsg } from './tunnel.js'
 import { logger } from '../utils/logger.js'
-import { utcDayKey } from '../types/analytics.js'
 import { machineBillingAllowsDataPlane } from './billingState.js'
 import { normalizeComputerId } from './deviceAuth.js'
 import { sanitizeClientVersion } from './clientVersion.js'
@@ -53,7 +53,7 @@ import {
   terminalFrameBytes,
   TerminalRateGuard,
 } from './terminalRelay.js'
-import { decodeTerminalHop, TerminalBinaryKind, TerminalHopDirection } from './terminalBinary.js'
+import { decodeTerminalHop, TERMINAL_BINARY_MACHINE_KINDS, TerminalBinaryKind, TerminalHopDirection } from './terminalBinary.js'
 import {
   isEncryptedP2pFrame,
   P2P_SIGNAL_MAX_BYTES,
@@ -73,6 +73,9 @@ const wss = createWss(WS_LIMITS.adapter, { echoFirstProtocol: true })
 // machineId → the current adapter socket. One writer per machineId: down:{machineId} must have exactly
 // one consumer, so a reconnecting adapter supersedes its predecessor (same as attachNode does).
 const owners = new Map<string, WebSocket>()
+/** machineId → what ends the one node role that runs for it here (nodeRole.ts `release`): a replaced socket's until the newer
+ *  one's runs. */
+const roles = new Map<string, () => void>()
 
 /** Frames the adapter sends us. `up.frame` is opaque (ServerEvents / `<x>_result` replies /
  *  commander_event device cards). Eligibility is per-frame: web defaults true, commander defaults
@@ -87,15 +90,13 @@ type AdapterFrame =
 const APP_ENGINES = new Set(['cursor'])
 const APP_STATES = new Set(['open', 'closed', 'missing'])
 
-// How often an OPEN adapter socket refreshes `machines.lastSeenAt`. Rides the node role's existing 15s
-// heartbeat (plus every app ping) rather than a timer of its own — this is just the floor between two
-// Mongo writes, so a machine that is up all day costs ~300 updates, not ~6000. The floor starts from the row's own
-// stamp, so a connect stamps only when that is due too (#2676); a close at most once a minute (MACHINE_CLOSE_FLOOR_MS).
-const MACHINE_PRESENCE_WRITE_MS = 5 * 60_000
-// A close stamps the exact "offline since", unless the row was stamped less than this ago: a looping adapter reconnects every
-// few seconds, and each close rewrote the row (task #3119, Ken's prod scan of 11-05: `Machine.update` by adapter-ws slow 31
-// times at peak). Offline since is then at most this early.
-const MACHINE_CLOSE_FLOOR_MS = 60_000
+// How often a connected computer's `machines.lastSeenAt` is stamped, whichever of its connections writes it, and how long
+// before that a close may stamp the exact "offline since" again: a looping adapter reconnects every few seconds, and each
+// close rewrote the row (task #3119, Ken's prod scan of 11-05: `Machine.update` by adapter-ws slow 31 times at peak).
+// The database lets a stamp through `clocksMs` sooner than its key: two processes' clocks differ, and one that was refused for
+// that would cost the computer the whole time until the next key.
+const STAMP = { key: 'machine-seen', everySec: 5 * 60, clocksMs: 30_000 }
+const CLOSE_STAMP = { key: 'machine-closed', everySec: 60, clocksMs: 10_000 }
 
 // Daily presence of the PERSON (`user_daily_presence`): the daemon reports its own loopback clients —
 // `open` the moment a desktop window attaches, `ping` on its 15s app-ping tick while one stays, at
@@ -226,8 +227,9 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
   const { machineId, userId, name: currentName } = machine
   // A different computer was already rejected at the upgrade (denyBusy), so this only closes our OWN
   // stale local socket on a same-computer reconnect landing on this worker.
-  owners.get(machineId)?.close(4000, 'superseded')
+  const replaced = owners.get(machineId)
   owners.set(machineId, ws)
+  replaced?.close(4000, 'superseded')
   const send = (obj: unknown): boolean => guardedSendJson(ws, obj, 'must', { machineId, kind: 'adapter' })
   // Its connect and disconnect lines (lib/wsAttribution.ts): 227 adapter reconnects in 45 minutes in prod (2026-10-28)
   // could not be explained without the close codes.
@@ -301,36 +303,45 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
     .catch(() => null))?.gridName ?? null
   send({ t: 'down', connId: '', frame: { type: 'machine_meta', payload: { name: currentName?.trim() || seededName, gridName } } })
 
-  // The machine's last-seen stamp (plus the fleet's connect total), mirroring the user/device variants in
-  // webWs/deviceWs. The guard only advances on a SUCCESSFUL write, so a transient DB failure is retried on the next
-  // heartbeat instead of being silently skipped until the interval elapses again. Heartbeats also
-  // skip while a write is still in flight: `onHeartbeat` fires from two 15s sources (node role
-  // interval + app ping), and before the connect write lands `presenceWriteDue` would say "due" —
-  // without this a slow Mongo gets a second concurrent upsert precisely when it is already slow.
-  // The floor starts from the row's own stamp, not from this socket: a reconnect a minute after the last stamp neither
-  // stamps on connect nor on its first heartbeat (#2676). A close stamps the "offline since" unless the row was stamped less
-  // than MACHINE_CLOSE_FLOOR_MS ago.
-  const lastMachinePresence: PresenceWriteState = presenceStateFromRow(machine.lastSeenAt)
-  let machinePresenceInFlight = false
-  // The connect's changed facts until a write carries them: a failed connect write is retried by the next heartbeat.
+  // The machine's last-seen stamp (plus the fleet's connect total). A computer has several connections, here and on the other
+  // process, and each asks on its heartbeats: one of them writes (lib/writeOnce.ts). It asks only once the stamp it knows of is
+  // due: the row's own as the upgrade read it, so a reconnect a minute after the last stamp asks for nothing (#2676), then
+  // the last one written here. Never sooner because the UTC day turned: every connected computer would then stamp at once.
+  let stampedAt = machine.lastSeenAt?.getTime() ?? 0
+  let writing = false
+  // The connect's changed facts until a write has carried them, and when they may be tried again after one that failed.
   let pendingChanges: MachineConnectChanges = {}
-  const touchMachinePresence = (kind: 'connect' | 'heartbeat' | 'close', changes?: MachineConnectChanges): void => {
-    const now = new Date()
+  let changesAfter = 0
+  const touchMachinePresence = (kind: 'connect' | 'heartbeat' | 'close', changes?: MachineConnectChanges, now = new Date()): void => {
+    if (kind === 'heartbeat' && writing) return // two 15 s sources: the node role's interval and the app's ping
     if (changes) pendingChanges = changes
-    const carried = pendingChanges
-    const due = kind === 'close' ? presenceWriteDue(lastMachinePresence, now, MACHINE_CLOSE_FLOOR_MS)
-      : presenceWriteDue(lastMachinePresence, now, MACHINE_PRESENCE_WRITE_MS)
-    if (kind === 'heartbeat' && machinePresenceInFlight) return
-    if (kind !== 'connect' && !due && !Object.keys(carried).length) return
-    const stamp = due
-    machinePresenceInFlight = true
-    touchMachineOnlineDay(userId, machineId, now, { isNewConnection: kind === 'connect', countryCode, changes: carried, stamp })
-      .then(() => {
-        if (pendingChanges === carried) pendingChanges = {}
-        if (stamp) { lastMachinePresence.dayKey = utcDayKey(now); lastMachinePresence.wroteAt = now.getTime() }
+    const carried = pendingChanges, floor = kind === 'close' ? CLOSE_STAMP : STAMP
+    const owed = Object.keys(carried).length > 0 && now.getTime() >= changesAfter
+    const due = now.getTime() - stampedAt >= floor.everySec * 1000
+    if (kind !== 'connect' && !owed && !due) return
+    writing = true
+    let stamp = false // whether this connection took the key
+    const write = async (): Promise<void> => {
+      stamp = due && await firstToWrite(`${floor.key}:${machineId}`, floor.everySec)
+      if (kind !== 'connect' && !owed && !stamp) return
+      const seen = await touchMachineOnlineDay(userId, machineId, now, { isNewConnection: kind === 'connect', countryCode,
+        ...(owed ? { changes: carried, ...(kind === 'connect' ? {} : { foundIn: machine }) } : {}), ...(stamp ? { stampAfterMs: floor.everySec * 1000 - floor.clocksMs } : {}) })
+      if (owed && pendingChanges === carried) pendingChanges = {}
+      if (!stamp || !seen) return
+      stampedAt = seen.getTime()
+      // Not due: the row has a younger stamp, a close's or one whose key Redis lost. The next is due five minutes after that one.
+      const left = Math.ceil((stampedAt - now.getTime()) / 1000) + floor.everySec
+      if (left < floor.everySec) await written(`${floor.key}:${machineId}`, Math.max(1, left))
+    }
+    write()
+      .catch((err) => {
+        // Nobody tries again for five to six minutes, drawn at random: computers whose writes failed together come apart.
+        const wait = Math.ceil(STAMP.everySec * (1 + Math.random() / 5))
+        changesAfter = Date.now() + wait * 1000
+        if (stamp && kind !== 'close') void written(`${STAMP.key}:${machineId}`, wait)
+        logger.warn('machine presence tracking failed', { machineId, kind, error: String(err) })
       })
-      .catch((err) => logger.warn('machine presence tracking failed', { machineId, kind, error: String(err) }))
-      .finally(() => { machinePresenceInFlight = false })
+      .finally(() => { writing = false })
   }
   // Same shape for the person behind the app: `open` bypasses the interval the way `connect` does
   // above, `ping` is rate-floored. `userId` is the machine's owner — the only person a desktop app
@@ -365,6 +376,7 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
   const role = await attachNodeRole({
     machineId,
     owner: 'remote',
+    isCurrent: () => owners.get(machineId) === ws && ws.readyState === WebSocket.OPEN,
     offlineReason: 'remote computer offline',
     deliver: (msg) => {
       if (ws.readyState !== WebSocket.OPEN) return
@@ -387,9 +399,16 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
       if (computerId) void claimMachineOwner(machineId, computerId, PRESENCE_TTL_SEC) // renew the one-computer claim
       // Same tick renews the app-state key, so it shares presence's TTL and can never outlive it.
       if (appState) void setMachineAppState(machineId, appState.engine, appState.state, PRESENCE_TTL_SEC)
-      touchMachinePresence('heartbeat') // throttled inside — see MACHINE_PRESENCE_WRITE_MS
+      touchMachinePresence('heartbeat') // throttled inside — see STAMP
     },
   })
+  // A replaced connection's timer and subscription end now that this one's run, so the machine stays online between the two,
+  // and not only when its socket has closed: that takes 30 s when its computer is gone.
+  if (owners.get(machineId) === ws) {
+    roles.get(machineId)?.()
+    roles.set(machineId, role.release)
+  } else if (owners.has(machineId)) role.release() // replaced while it was being attached: the newer one speaks for the machine
+  else void role.detach() // and the newer one has closed since: the machine is offline
   touchMachinePresence('connect', connectChanges)
   const terminalDownUnsub = await subscribeTerminalDown(machineId, (packet) => {
     // Terminal input toward the adapter is 'must': dropping keystrokes is not recoverable client-side.
@@ -424,9 +443,7 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
         routes.hop(Buffer.from(raw as Buffer), hop.connId)
         return
       }
-      if (!hop || hop.direction !== TerminalHopDirection.up
-        || (hop.kind !== TerminalBinaryKind.output && hop.kind !== TerminalBinaryKind.keyframe
-          && hop.kind !== TerminalBinaryKind.sync)
+      if (!hop || hop.direction !== TerminalHopDirection.up || !TERMINAL_BINARY_MACHINE_KINDS.has(hop.kind)
         || !terminalRate.allow(
           hop.kind === TerminalBinaryKind.output
             ? 'terminal_output'
@@ -610,17 +627,22 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
     routes.close()
     terminalDownUnsub()
     accountPushesUnsub()
-    // Only the CURRENT owner tears the role down — a superseded socket must not mark the fresh
-    // connection offline. A superseded socket still releases its own liveness tracking above.
+    // Only the CURRENT owner takes the machine offline — a superseded socket must not do that to the fresh
+    // connection. Its own role ends once the newer one's runs (roles above).
     if (owners.get(machineId) === ws) {
       owners.delete(machineId)
-      void role.detach()
-      if (computerId) void releaseMachineOwner(machineId, computerId) // free the claim (compare-and-delete)
-      // Drop the app claim with the socket. role.detach() already publishes node_status{online:false},
-      // and every row builder omits the app keys when offline, so the device converges on that frame;
-      // this delete is what stops a reconnect from briefly re-reading the dead value.
-      void clearMachineAppState(machineId)
-      touchMachinePresence('close') // lastSeenAt at disconnect, floored (MACHINE_CLOSE_FLOOR_MS); a superseded socket must not stamp it
+      roles.delete(machineId)
+      const closedAt = new Date()
+      void role.detach().then((last) => {
+        // Not the last: a newer connection, on another process or here since, speaks for the computer.
+        if (!last || owners.has(machineId)) return
+        if (computerId) void releaseMachineOwner(machineId, computerId) // free the claim (compare-and-delete)
+        // Drop the app claim with the socket. role.detach() already publishes node_status{online:false},
+        // and every row builder omits the app keys when offline, so the device converges on that frame;
+        // this delete is what stops a reconnect from briefly re-reading the dead value.
+        void clearMachineAppState(machineId)
+        touchMachinePresence('close', undefined, closedAt) // lastSeenAt at disconnect, floored (CLOSE_STAMP); a replaced socket must not stamp it
+      })
     }
   }
   ws.on('close', cleanup)

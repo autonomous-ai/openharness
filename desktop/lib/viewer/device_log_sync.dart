@@ -10,12 +10,7 @@ import 'group_sync.dart';
 import 'viewer_key_store.dart';
 
 export 'device_history.dart'
-    show
-        DeviceDepartedCopy,
-        DeviceLogDeparted,
-        DeviceRemovalCopy,
-        DeviceRemovalNotice,
-        historySentence;
+    show DeviceLogDeparted, DeviceRemovalNotice, historySentence;
 
 /// The account's device key log, on a device with no harness CLI — the viewer's half of
 /// cli/src/lib/e2ee/deviceLogSyncer.ts.
@@ -259,6 +254,9 @@ const _departedKept = 32;
 /// read of that account yet, the backend has had the time to pick when it says so.
 const _resetWindowMs = 10 * 60 * 1000;
 const _appendAttempts = 5;
+
+/// How long a removal nobody answered for waits for the list.
+const _confirmIn = Duration(seconds: 5);
 const _pages = 20;
 
 /// The page cap while a log is first read ([_File.joining]) or reviewed ([ViewerDeviceLog.rebaseline]):
@@ -309,6 +307,7 @@ class DeviceLogListing {
     this.baselineSeen = true,
     this.departed = const [],
     this.registerError,
+    this.head,
   });
 
   static const empty = DeviceLogListing(
@@ -319,6 +318,9 @@ class DeviceLogListing {
 
   final List<DeviceLogRow> members;
   final DeviceLogFreeze? frozen;
+
+  /// The last change of the list; null when there is none here.
+  final DevLogHead? head;
 
   /// Machines whose own copy of the log is frozen, as their last `group_sync` said.
   final List<String> frozenPeers;
@@ -1558,8 +1560,34 @@ class ViewerDeviceLog {
     effects.changed = true;
   }
 
+  /// Read the log as it is from now on: a read already on its way may have fetched before, so it is
+  /// waited for, then the log is read again.
+  Future<void> _readAnew() async {
+    final earlier = _refreshing;
+    await refresh();
+    if (earlier != null) await refresh();
+  }
+
+  /// Whether [pub] is off the list of [acct], as read now and verified here. False when no read came in
+  /// time, and for a frozen list.
+  Future<bool> _isOff(String pub, String acct) async {
+    await _readAnew().timeout(_confirmIn, onTimeout: () {});
+    final file = await _read();
+    return file.state?.acct == acct && await _provesOff(file, pub);
+  }
+
+  /// Whether [file] proves that [pub] is off the list: this sign-in's, and verified. A removal taken while
+  /// it was frozen has its signature alone, and proves nothing after the freeze either.
+  Future<bool> _provesOff(_File file, String pub) async =>
+      file.frozen == null &&
+      file.state != null &&
+      file.state!.active[pub] == null &&
+      !file.looseRemoved.any((e) => e.pub == pub) &&
+      await _ownsFile(file);
+
   /// Remove a device from the account, signed by this app. It stops being trusted here at once.
-  /// Null when done, else why not.
+  /// Null when done, else why not. `UNCONFIRMED`: the backend was asked and did not answer, and the list
+  /// read since does not say it is done. It may be yet.
   Future<String?> remove(String pub) async {
     _removing.add(pub);
     try {
@@ -1577,7 +1605,11 @@ class ViewerDeviceLog {
       final state = file.state;
       if (state == null) return 'UNAVAILABLE';
       final target = state.active[pub];
-      if (target == null) return 'NOT_IN_LOG';
+      // Off the list already: done, whichever device's entry did it.
+      if (target == null) {
+        if (!state.removed.contains(pub)) return 'NOT_IN_LOG';
+        return await _provesOff(file, pub) ? null : 'UNCONFIRMED';
+      }
       if (state.active[selfPub] == null) return 'NOT_ACTIVE';
       await _drop(target);
       final entry = await signDevLogEntry(
@@ -1594,7 +1626,11 @@ class ViewerDeviceLog {
         identity,
       );
       final answer = await append(entry);
-      if (answer == null) return 'UNAVAILABLE';
+      if (answer == null) {
+        // Signing out waits for no list: nobody is told.
+        if (pub == selfPub) return 'UNCONFIRMED';
+        return await _isOff(pub, state.acct) ? null : 'UNCONFIRMED';
+      }
       if (answer.error == null) {
         await refresh();
         return null;
@@ -2085,6 +2121,7 @@ class ViewerDeviceLog {
     final joinedSeq = file.joinedSeq ?? 0;
     final pre = file.preLog.toSet();
     return DeviceLogListing(
+      head: file.state?.head,
       members: [
         for (final m in members)
           DeviceLogRow(

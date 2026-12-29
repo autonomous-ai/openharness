@@ -25,7 +25,7 @@ class AppMenuRowMetrics {
       padding.vertical +
       2;
 
-  /// Height with one [AppMenuItem.detail] line, before optional wrapping.
+  /// What a row with a [AppMenuItem.detail] line lays out at instead.
   ///
   /// [extent] plus the second line's own box — [noteSize] × 1.25, rounded up
   /// the same way a line box rounds, plus the 2px that separates the two lines.
@@ -82,7 +82,6 @@ class AppMenuItem extends StatefulWidget {
     this.selected = false,
     this.note,
     this.detail,
-    this.wrapDetail = false,
     this.leading,
     this.trailing,
     this.focusNode,
@@ -135,9 +134,6 @@ class AppMenuItem extends StatefulWidget {
   /// It makes the row taller, which is why a caller that has to SIZE a panel
   /// asks [AppMenuRowMetrics.detailExtent] rather than [AppMenuRowMetrics.extent].
   final String? detail;
-
-  /// The full explanation is needed before choosing, even in a narrow menu.
-  final bool wrapDetail;
 
   /// A subject's mark, such as its agent logo. Replaces [icon] in the fixed
   /// leading slot. The trailing check never displaces this identity.
@@ -349,10 +345,8 @@ class _AppMenuItemState extends State<AppMenuItem> {
                               const SizedBox(height: 2),
                               Text(
                                 detail,
-                                maxLines: widget.wrapDetail ? null : 1,
-                                overflow: widget.wrapDetail
-                                    ? TextOverflow.clip
-                                    : TextOverflow.ellipsis,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: AppType.caption(
                                   color: active
                                       ? AppDesktop.selectionDetail

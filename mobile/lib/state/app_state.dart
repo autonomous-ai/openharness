@@ -98,9 +98,10 @@ import 'session_content_search.dart';
 import 'waiting_messages_store.dart';
 import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
-import '../usage/usage_summary.dart';
+import '../usage/usage_controller.dart';
 import '../phone/phone_name_store.dart';
 import '../phone/phone_status.dart' show PhoneActivity, phoneActivityOf;
+import '../phone/agent_voices.dart';
 import '../phone/voice_input_controller.dart';
 import '../phone/voice_stream.dart';
 import '../viewer/device_log.dart';
@@ -399,14 +400,22 @@ class MachineState {
   /// hand. Null otherwise ([AppNotifier] `_awaitMachineKey`).
   DateTime? keyAwaitedSince;
 
+  /// What its page says over the ways to link it, while it [needsLink]; null where nothing is known.
+  LinkAsk? linkAsk;
+
+  /// It was taken out of the account while this phone was linked to it: its agents are gone from here.
+  bool takenOut = false;
+
   /// How long a machine with no key in the log is shown as connecting before its password form.
   static const keyAwaitLimit = Duration(minutes: 3);
 
   /// Refused only because its key is not in the log yet, and not for long: the screen says it is
   /// connecting, never "locked" (owner, 2026-11-03: Intern 3, set up from this very phone, sat on
   /// Unlock with a QR and a password it never needed, while its slow Wi-Fi kept its key out).
-  bool get awaitingKey =>
-      needsLink &&
+  bool get awaitingKey => needsLink && linkAsk == null && _keyMayCome;
+
+  /// The log is still read for its key: one taken out can come back with a new one.
+  bool get _keyMayCome =>
       keyAwaitedSince != null &&
       DateTime.now().difference(keyAwaitedSince!) < keyAwaitLimit;
 
@@ -482,10 +491,13 @@ class MachineState {
   // takes the terminal over like any other open. So nothing may be opened AHEAD of a person on a
   // machine that does not say this — see [AppNotifier.warmAgentPane].
   bool terminalNoTakeoverAvailable = false;
-  // Whether this machine's CLI says a chat may only watch its terminal (`chatWatches`, #6210): it takes a message, an
+  // Whether this machine's CLI says a chat may only watch its terminal (`watchingChat`, #6210): it takes a message, an
   // answer and a cancel from a stream that watches. Without it a chat takes the terminal, as before. See
-  // [AppNotifier.chatWatches].
-  bool chatWatchesAvailable = false;
+  // [AppNotifier.watchingChat].
+  bool watchingChatAvailable = false;
+  // Whether this machine's CLI reads the app's marks on what it puts in an agent's box itself (#6217) — see
+  // [TerminalSession.marksPutsAvailable]. False: nothing is marked, and no message says `marksPuts`.
+  bool marksPutsAvailable = false;
   // Which engines this machine actually has, as this machine answered it. Kept
   // on MachineState rather than globally because that is the whole point: two
   // machines on one account hold different engines, and the Docker rig holds
@@ -587,6 +599,18 @@ const kAgentsListPayload = {'includeStopped': true};
 /// does not. The dial turning, a reconnect, a desk another screen wrote, a
 /// push: all automatic.
 enum AttachIntent { person, automatic, takeControl }
+
+/// A computer the person linked, while the list has another key for it.
+String otherKeyLine(String name) =>
+    'Another key holds $name’s place on your account.';
+
+/// A computer that waits for its link.
+String setUpAgainLine(String name) =>
+    '$name was set up again. Link it again to open it.';
+
+/// A removal nobody answered for: it may be done yet, so it is never told as failed.
+String removalAskedLine(String name) =>
+    'Asked to remove $name. Not confirmed yet.';
 
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
@@ -849,6 +873,9 @@ class AppNotifier extends ChangeNotifier {
     _forgetSharesChangeMinutes();
     // And every window carrying one: its connection is this account's.
     unawaited(_sharedAgents.closeAll());
+    // What was said goes with the session that ends, or with the one a sign-in replaces.
+    agentVoices.clear();
+    VoiceInputController.forgetKeptTakes();
     return ++_authRevision;
   }
 
@@ -2544,8 +2571,7 @@ class AppNotifier extends ChangeNotifier {
     agentNotices.reset();
     _accounts?.reset();
     _automaticSwitch?.reset();
-    // The Settings row's usage figure was this account's — see [lastUsageRead].
-    lastUsageRead.value = null;
+    _forgetOlderUsage();
     expandedMachines.clear();
     selectedMachineId = null;
     // ⚠️ The saved session goes too. The socket that said so (a refresh refused, 4403) is the only
@@ -2812,6 +2838,10 @@ class AppNotifier extends ChangeNotifier {
   /// Everything a sign-out does, whoever asked for it. [reason] is what the welcome screen says
   /// ([signedOutReason]): null when the person chose it.
   Future<void> _endSession({String? reason}) async {
+    // First, before anything is waited for: what this person said is not sent once they sign out, and its audio goes with
+    // the session (#5723, design §1).
+    agentVoices.clear();
+    VoiceInputController.forgetKeptTakes();
     // Chosen by the person, the sign-out is itself a step's end ("Not you? Sign out"): end the steps
     // it abandons, then send what is queued while the session can still send it — the queue goes
     // with the account.
@@ -2837,12 +2867,9 @@ class AppNotifier extends ChangeNotifier {
     // sign-in code: held for the sign-in it asked for, not the one after this.
     pendingPairing = null;
     pendingComputerSignIn = null;
-    // A take's kept audio is this person's voice: it goes with the session (#5723, design §1).
-    VoiceInputController.forgetKeptTakes();
-    // The Settings row's usage figure was this account's — see [lastUsageRead]. Here, before the
-    // awaits below: a sign-in started meanwhile ends this early, and must not inherit the figure.
-    lastUsageRead.value = null;
-    // Nor the messages, which that sign-in reads from the phone's disk.
+    // What this account's computers said of their usage goes here, before the awaits below: a sign-in started meanwhile
+    // ends this early, and must not inherit it. The messages too, which that sign-in reads from the phone's disk.
+    _forgetOlderUsage();
     sentMessages.clear();
     _closedHistory.clear();
     // Best-effort and fire-and-forget: local state is cleared below regardless, but the saved
@@ -2883,13 +2910,16 @@ class AppNotifier extends ChangeNotifier {
     _keptScreenStore?.clear();
     sessionPreviews.clear();
     chatConversations.clear();
-    // Again: the terminals took their time to close, and one may have been sent meanwhile.
+    // Again: the terminals took their time to close, and one may have been sent, or said, meanwhile.
     sentMessages.clear();
+    agentVoices.clear();
     _modelChoices.clear();
     _commands.clear();
     agentNotices.reset();
     _accounts?.reset();
     _automaticSwitch?.reset();
+    // Again: a page still open may have asked for it while the terminals closed.
+    _forgetOlderUsage();
     // The account's device notices go with it: the next sign-in may be another account's, and what
     // is still pending comes back from its own log once it registers.
     _clearDeviceNotices();
@@ -2909,6 +2939,8 @@ class AppNotifier extends ChangeNotifier {
   void _clearDeviceNotices() {
     _pendingSyncGen++;
     newDevices.clear();
+    _removalsAsked.clear();
+    _closedHere.clear();
     _deviceListFrozen = false;
     _deviceListTooMany = false;
   }
@@ -2950,17 +2982,18 @@ class AppNotifier extends ChangeNotifier {
     // A machine the account's device key log names may simply not have read it yet: read it again;
     // a machine it pins is dialled again as soon as it lands.
     if (_deviceLog case final log?) unawaited(log.refresh());
-    _markNeedsLink(machine);
+    _markNeedsLink(machine, reason);
   }
 
-  void _markNeedsLink(MachineState machine) {
+  void _markNeedsLink(MachineState machine, String reason) {
     // The relay found no linked trust for this machine: it waits for this phone's password form (or
     // a scanned code), which reconnects when it lands. Nothing is polled — the desktop retries every
     // few seconds for a `harness link connect` run elsewhere, which a phone's links never come from.
     machine.needsLink = true;
     machine.agentLoadStatus = AgentLoadStatus.needsLink;
     launchMeasurement?.waiting(LaunchWait.locked);
-    unawaited(_awaitMachineKey(machine));
+    machine.linkAsk = null;
+    unawaited(_awaitMachineKey(machine, reason));
     // …unless the log already vouches for it and this phone's key is new to it: then the machine
     // has only not read that key yet — see [_redialOnceVouched].
     unawaited(_redialOnceVouched(machine.machine.machineId));
@@ -3039,9 +3072,21 @@ class AppNotifier extends ChangeNotifier {
         _endTrustSettle(machineId);
         final machine = machineStates[machineId]!
           ..connectionStatus = ConnectionStatus.disconnected;
-        _markNeedsLink(machine);
+        _markNeedsLink(machine, reason);
         return;
       }
+      // Taken out, or only the person's link lets its new key in: nothing to wait for.
+      if (await _linkAskOf(machineId) case final ask?) {
+        if (!current()) return;
+        appLog.info('link', '$short refused ($reason): ${ask.name}');
+        _trustRounds[machineId] = _trustSettleRounds;
+        _endTrustSettle(machineId);
+        final machine = machineStates[machineId]!
+          ..connectionStatus = ConnectionStatus.disconnected;
+        _markNeedsLink(machine, reason);
+        return;
+      }
+      if (!current()) return;
       if (registration == DeviceLogRegistration.registered) {
         appLog.info(
           'link',
@@ -3114,14 +3159,108 @@ class AppNotifier extends ChangeNotifier {
   /// log is read again until the key lands ([_redialNewlyTrusted] dials it then) or
   /// [MachineState.keyAwaitLimit] runs out. A machine whose key the log holds refused this phone
   /// for another reason: its password form, as before.
-  Future<void> _awaitMachineKey(MachineState machine) async {
+  Future<void> _awaitMachineKey(MachineState machine, String reason) async {
     final machineId = machine.machine.machineId;
-    if (_deviceLog == null || await _holdsMachineKey(machineId)) return;
+    if (await _askFromLog(machine)) return;
+    final held = await _holdsMachineKey(machineId);
+    if (held && reason != 'NO_PEER_LINK' && machine.needsLink && !_disposed) {
+      machine.linkAsk = LinkAsk.refused;
+      notifyListeners();
+    }
+    if (_deviceLog == null || held) return;
     if (_disposed || !machine.needsLink) return;
     // Kept across refusals: the wait is from the first, not reset by every redial.
     machine.keyAwaitedSince ??= DateTime.now();
     _armKeyWatch();
     notifyListeners();
+  }
+
+  Future<LinkAsk?> _linkAskOf(String machineId) async {
+    try {
+      final log = _deviceLog;
+      if (log == null) return null;
+      return await log.linkAsk(machineId) ??
+          (await log.hasRoom(machineId) ? null : LinkAsk.noRoom);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Has [machine]'s page say what the log says of it ([ViewerDeviceLog.linkAsk]); false when that is
+  /// nothing.
+  Future<bool> _askFromLog(MachineState machine) async {
+    final ask = await _linkAskOf(machine.machine.machineId);
+    if (_disposed || !machine.needsLink) return false;
+    if (ask == null) {
+      if (machine.linkAsk == LinkAsk.noRoom) {
+        machine.linkAsk = null;
+        notifyListeners();
+      }
+      return false;
+    }
+    _setLinkAsk(machine, ask);
+    notifyListeners();
+    return true;
+  }
+
+  void _setLinkAsk(MachineState machine, LinkAsk ask) {
+    if (ask == LinkAsk.removed) {
+      if (machine.linkAsk != ask) machine.keyAwaitedSince = DateTime.now();
+      _armKeyWatch();
+    } else {
+      machine.keyAwaitedSince = null;
+    }
+    machine.linkAsk = ask;
+  }
+
+  /// Says that a computer was removed, over whichever page is up (`phone/phone_shell.dart`).
+  void Function(String line)? onMachineRemoved;
+
+  /// The computers whose line a removal made here closed, by the key it takes out, until the account
+  /// has it ([removeDevice]).
+  final Map<String, MachineState> _closedHere = {};
+
+  /// [machineId] left the account and its key is trusted here no more: its line ends at once, and
+  /// what is open on it with it. The line's session was made with that key, so nothing else ends it.
+  void _machineTakenOut(String machineId, {required String? removing}) {
+    final machine = machineStates[machineId];
+    if (_disposed || machine == null) return;
+    final open = !machine.needsLink;
+    // Flagged before its socket goes, as [unlinkMachine] does.
+    machine
+      ..takenOut = true
+      ..needsLink = true
+      ..agentLoadStatus = AgentLoadStatus.needsLink;
+    if (removing == null) _setLinkAsk(machine, LinkAsk.removed);
+    _forgetTrustSettle(machineId);
+    unawaited(
+      connectionForTest?.call(machineId).close() ??
+          _pool?.closeMachine(machineId),
+    );
+    _sharedAgents.computerGone(machineId);
+    _markSessionsUnreachable(
+      machine,
+      removing == null ? _removedLine(machine) : 'This phone is no longer linked. Enter the password again to reconnect.',
+    );
+    notifyListeners();
+    if (!open) return;
+    if (removing == null) {
+      onMachineRemoved?.call(_removedLine(machine));
+    } else {
+      _closedHere[removing] = machine;
+    }
+  }
+
+  static String _removedLine(MachineState machine) =>
+      '${machine.machine.displayName} was removed from your account.';
+
+  void _sayClosedHere(String pub, {required bool removed}) {
+    final machine = _closedHere.remove(pub);
+    if (machine == null || !removed) return;
+    if (machine.needsLink && machine.linkAsk == null) {
+      _setLinkAsk(machine, LinkAsk.removed);
+    }
+    onMachineRemoved?.call(_removedLine(machine));
   }
 
   /// Starts [_keyWatch] unless it runs already — or the app is in a pocket, where nobody is looking
@@ -3139,7 +3278,7 @@ class AppNotifier extends ChangeNotifier {
         state.keyAwaitedSince = null;
         continue;
       }
-      if (state.awaitingKey) waiting = true;
+      if (state._keyMayCome) waiting = true;
     }
     if (waiting) {
       unawaited(_deviceLog?.refresh());
@@ -3256,6 +3395,8 @@ class AppNotifier extends ChangeNotifier {
       launchMeasurement?.ready();
       _refreshDeviceLogAfterReconnect();
       machine.needsLink = false;
+      machine.linkAsk = null;
+      machine.takenOut = false;
       machine.keyAwaitedSince = null;
       // Let in: a later refusal is a new story ([_redialOnceVouched], [_settleTrust]).
       _vouchedRedials.remove(machineId);
@@ -3492,6 +3633,7 @@ class AppNotifier extends ChangeNotifier {
       if (visible.contains(id)) return false;
       _accounts?.machineGone(id);
       sentMessages.machineGone(id);
+      agentVoices.machineGone(id);
       return true;
     });
     // One that left while the app was closed has no state here to go.
@@ -3602,6 +3744,7 @@ class AppNotifier extends ChangeNotifier {
       for (final SharedHarness(:agentId) in shares) {
         if (_sharedGrant(machineId, agentId) == null) {
           sentMessages.agentGone(machineId, agentId);
+          agentVoices.agentGone(machineId, agentId);
         }
       }
     }
@@ -3827,8 +3970,9 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   static const staleProbesBeforeRedial = 2;
 
-  /// The clock the agent list's tick, the silence watch, the question of a return ([_proveLine]), [sentMessages] and an
-  /// agent page's Interrupt read: a field only so a test under a fake clock moves it.
+  /// The clock the agent list's tick, the silence watch, the question of a return ([_proveLine]), [sentMessages], an
+  /// agent page's Interrupt, [olderUsage]'s minute read, [accounts]' minute and the Settings Accounts row's value read: a
+  /// field only so a test under a fake clock moves it.
   DateTime Function() syncClock = DateTime.now;
 
   /// Per machine, the silence watch's look ([_checkSilence]), on its agent-list timer's lifetime.
@@ -4178,7 +4322,7 @@ class AppNotifier extends ChangeNotifier {
         label: phoneClientDescriptor().name,
       );
       finish(result.error == null ? ProductOutcome.ok : ProductOutcome.failed);
-      if (result.error != null) return result.error;
+      if (result.error case final error?) return _linkRefused(machineId, error);
       final targetId = result.linkedMachineId ?? machineId;
       final state = machineStates[targetId];
       // Already in by another way meanwhile — see [_keepsOpenConnection]: nothing to redial.
@@ -4214,22 +4358,23 @@ class AppNotifier extends ChangeNotifier {
 
   /// Computers this phone was waiting for when they joined the account — the onboarding's "On your
   /// computer, go to" — and so already named on its screen ("MacBook Pro is ready."). One of them being
-  /// new is what the person just did: confirmed as theirs ([welcomeMachine]). Cleared with the session.
+  /// new is what the person just did: seen on this phone ([welcomeMachine]), and only here, as nobody said
+  /// "It's mine". Cleared with the session.
   final Set<String> welcomedMachines = {};
 
   /// [machineId] joined while this phone waited for it: see [welcomedMachines]. One the log already
-  /// announced is confirmed too, which its own list says.
+  /// announced is seen too, which its own list says.
   void welcomeMachine(String machineId) {
-    if (welcomedMachines.add(machineId)) unawaited(_confirmWelcomed(machineId));
+    if (welcomedMachines.add(machineId)) unawaited(_seeWelcomed(machineId));
   }
 
-  Future<void> _confirmWelcomed(String machineId) async {
+  Future<void> _seeWelcomed(String machineId) async {
     for (final r in (await deviceListing()).members) {
       if (r.pending &&
           r.member.kind == 'machine' &&
           r.member.machineId == machineId &&
           welcomedMachines.contains(machineId)) {
-        dismissNewDevice(r.member.pub);
+        unawaited(_dismissInLog(pubs: [r.member.pub]));
       }
     }
   }
@@ -4302,10 +4447,13 @@ class AppNotifier extends ChangeNotifier {
       fetchAcks: (since) => api.deviceAcks(since),
       postAck: (ack) => api.postDeviceAck(ack),
       label: () => phoneClientDescriptor().name,
-      // The computer the onboarding was waiting for: the person is looking at its name already.
-      onAnnounce: (m) {
-        if (m.kind == 'machine' && welcomedMachines.contains(m.machineId)) {
-          dismissNewDevice(m.pub);
+      // The computer the onboarding was waiting for: the person is looking at its name already. Not
+      // one that comes back with another key later.
+      onAnnounce: (m, {required back}) {
+        if (!back &&
+            m.kind == 'machine' &&
+            welcomedMachines.contains(m.machineId)) {
+          unawaited(_dismissInLog(pubs: [m.pub]));
         }
       },
       onSignedOut: () async {
@@ -4322,6 +4470,7 @@ class AppNotifier extends ChangeNotifier {
         unawaited(_redialNewlyTrusted());
         if (!_disposed) notifyListeners();
       },
+      onTakenOut: _machineTakenOut,
     );
     final links = peerLinks;
     if (links is DirectLink) links.deviceLog = log;
@@ -4492,7 +4641,7 @@ class AppNotifier extends ChangeNotifier {
       [for (final m in next) m.pub],
       [for (final m in newDevices) m.pub],
     );
-    if (same && !frozenChanged) return;
+    if (!_settleAsked(listing) && same && !frozenChanged) return;
     newDevices
       ..clear()
       ..addAll(next);
@@ -4505,7 +4654,10 @@ class AppNotifier extends ChangeNotifier {
     for (final state in [...machineStates.values]) {
       final machineId = state.machine.machineId;
       if (!state.needsLink && !_trustSettling.contains(machineId)) continue;
-      if (!await _holdsMachineKey(machineId)) continue;
+      if (!await _holdsMachineKey(machineId)) {
+        if (state.needsLink) await _askFromLog(state);
+        continue;
+      }
       if (_trustWakes[machineId] case final wake? when !wake.isCompleted) {
         wake.complete();
         continue;
@@ -4567,15 +4719,57 @@ class AppNotifier extends ChangeNotifier {
       await _deviceLog?.history() ??
       const DeviceLogHistory(rows: [], complete: false);
 
-  /// Take [pub] out of the account on every device. Null when done, else why not.
-  Future<String?> removeDevice(String pub) async {
+  /// The removals asked for here that nobody answered for, by key, each with its computer's id ('' for
+  /// an app), until the list settles them ([_settleAsked]).
+  final Map<String, String> _removalsAsked = {};
+
+  /// Whether [machineId]'s removal was asked for and is not confirmed yet.
+  bool machineRemovalAsked(String machineId) =>
+      _removalsAsked.containsValue(machineId);
+
+  /// What the list as read now says of [_removalsAsked]: off it, the device was removed; still on it
+  /// and no longer waiting, it was refused or can't be taken any more.
+  bool _settleAsked(DeviceLogListing listing) {
+    if (_removalsAsked.isEmpty) return false;
+    final rows = {for (final r in listing.members) r.member.pub: r};
+    var settled = false;
+    for (final pub in [..._removalsAsked.keys]) {
+      final row = rows[pub];
+      if (row == null ? !listing.off.contains(pub) : row.unconfirmed) continue;
+      _removalsAsked.remove(pub);
+      _sayClosedHere(pub, removed: row == null);
+      settled = true;
+    }
+    return settled;
+  }
+
+  /// Take [pub] out of the account on every device. Null when done, else why not: `UNCONFIRMED` when it
+  /// was asked for and may be done yet ([removalAskedLine]).
+  /// [machineId]: the computer it is the key of; '' for an app.
+  Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     final log = _deviceLog;
+    final revision = _authRevision;
     final error = log == null ? 'UNAVAILABLE' : await log.remove(pub);
+    // Signed out meanwhile: nothing of it is the next account's.
+    if (revision != _authRevision) return error;
+    if (error == 'UNCONFIRMED') {
+      await _removalAsked(pub, machineId);
+    } else {
+      _removalsAsked.remove(pub);
+      _sayClosedHere(pub, removed: error == null);
+    }
     // One that was new did not leave before anyone looked: the person took it out.
     if (error == null) await dismissDeparted(pub);
     devicesRevision++;
     notifyListeners();
     return error;
+  }
+
+  Future<void> _removalAsked(String pub, String machineId) async {
+    _removalsAsked[pub] = machineId;
+    try {
+      _settleAsked(await deviceListing());
+    } catch (_) {}
   }
 
   /// A code scanned from a desktop app's "Add phone" QR, held across sign-in: once its machine shows
@@ -4701,7 +4895,7 @@ class AppNotifier extends ChangeNotifier {
         displayName: machineStates[machineId]?.machine.displayName,
       );
       finish(result.error == null ? ProductOutcome.ok : ProductOutcome.failed);
-      if (result.error != null) return result.error;
+      if (result.error case final error?) return _linkRefused(machineId, error);
       final state = machineStates[result.linkedMachineId ?? machineId];
       if (state != null && !_keepsOpenConnection(state)) {
         state.needsLink = false;
@@ -4718,6 +4912,17 @@ class AppNotifier extends ChangeNotifier {
     } finally {
       finish(ProductOutcome.unknown);
     }
+  }
+
+  /// [error], said by a link. No room on the account is the computer's page's to say, whatever it said
+  /// before, till the log changes ([_askFromLog]).
+  String _linkRefused(String machineId, String error) {
+    final machine = machineStates[machineId];
+    if (error == tooManyDevices && machine != null && machine.needsLink) {
+      _setLinkAsk(machine, LinkAsk.noRoom);
+      notifyListeners();
+    }
+    return error;
   }
 
   /// Whether a machine just linked (by password or code) is already connected — let in meanwhile
@@ -4825,6 +5030,12 @@ class AppNotifier extends ChangeNotifier {
   Future<String?> unlinkMachine(String machineId) async {
     final error = await peerLinks.unlink(machineId);
     if (error != null) return error;
+    // One fewer: there may be room for a computer whose page says there is none.
+    for (final state in [...machineStates.values]) {
+      if (state.needsLink && state.linkAsk == LinkAsk.noRoom) {
+        await _askFromLog(state);
+      }
+    }
     await refreshLinkedMachines();
     final machine = machineStates[machineId];
     if (machine == null) return null;
@@ -6344,8 +6555,10 @@ class AppNotifier extends ChangeNotifier {
         features is Map && features['projectFolder'] == true;
     machine.terminalNoTakeoverAvailable =
         features is Map && features['noTakeover'] == true;
-    machine.chatWatchesAvailable =
-        features is Map && features['chatWatches'] == true;
+    machine.watchingChatAvailable =
+        features is Map && features['watchingChat'] == true;
+    machine.marksPutsAvailable =
+        features is Map && features['marksPuts'] == true;
   }
 
   Future<void> _readTerminalCapabilities(
@@ -6380,7 +6593,8 @@ class AppNotifier extends ChangeNotifier {
       machine.messageOutcomeAvailable = false;
       machine.projectFolderAvailable = false;
       machine.terminalNoTakeoverAvailable = false;
-      machine.chatWatchesAvailable = false;
+      machine.watchingChatAvailable = false;
+      machine.marksPutsAvailable = false;
     }
     if (!_machineWorkCurrent(machine, revision)) return;
     if (machine.agentLoadStatus != AgentLoadStatus.loading &&
@@ -6474,6 +6688,7 @@ class AppNotifier extends ChangeNotifier {
     )) {
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
       sentMessages.agentGone(machine.machine.machineId, old.id);
+      agentVoices.agentGone(machine.machine.machineId, old.id);
       // Gone from its machine's list: its kept screen is a terminal nobody can open again.
       _keptScreenStore?.remove('${machine.machine.machineId}/${old.id}');
     }
@@ -6538,6 +6753,7 @@ class AppNotifier extends ChangeNotifier {
     agentWorking: (machineId, agentId) =>
         stateOf(machineId)?.processingAgentIds.contains(agentId) ?? false,
     computers: () => accountsMachines.map((each) => each.machine.machineId),
+    now: () => syncClock(),
     agentName: (machineId, agentId) =>
         stateOf(machineId)?.agents
             .where((each) => each.id == agentId)
@@ -7262,9 +7478,75 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Set by the open Usage page: a machine's turn ended, so its accounts spent
-  /// some of their allowance.
+  /// Set while [olderUsage] asks ([openOlderUsage]): a machine's turn ended, so its accounts spent some of their
+  /// allowance.
   void Function(String machineId)? onTurnEnded;
+
+  UsageController? _olderUsage;
+
+  /// What is open that shows [olderUsage]: Settings, Accounts.
+  final _olderUsageOpen = <Object>{};
+
+  /// What the person's own computers whose Harness is from before accounts say their accounts used (`usage_read`): no
+  /// accounts service is there to say it (#6278). One for Settings and Accounts, so going from one to the other asks
+  /// nothing twice; it asks only while one of them is in front ([openOlderUsage]), each computer once a minute at most.
+  UsageController get olderUsage => _olderUsage ??= UsageController(
+    readMachine: readMachineUsage,
+    machineIds: () => _beforeAccounts(usageMachineIds),
+    machineIdsKept: () => _beforeAccounts(usageMachineIdsKept),
+    now: () => syncClock(),
+  )..addListener(notifyListeners);
+
+  /// Of [ids], the person's own computers whose Harness is from before accounts. Never one shared with them.
+  Iterable<String> _beforeAccounts(Iterable<String> ids) {
+    final own = {for (final each in accountsMachines) each.machine.machineId};
+    return ids.where(
+      (id) =>
+          own.contains(id) &&
+          accounts.statusOf(id) == AccountsStatus.unsupported,
+    );
+  }
+
+  /// [form] came in front: [olderUsage] asks its computers, and again as a turn ends on one, until every form that shows
+  /// it is gone or in a pocket ([closeOlderUsage]).
+  void openOlderUsage(Object form) {
+    if (!_olderUsageOpen.add(form) || _olderUsageOpen.length > 1) return;
+    final created = _olderUsage == null;
+    final usage = olderUsage;
+    onTurnEnded = usage.turnEnded;
+    // A computer found to be from before accounts is asked as its list says so.
+    addListener(usage.machinesChanged);
+    // After the frame that opened it: a computer no longer kept is forgotten at once, and a redraw asked for inside a
+    // build is refused.
+    scheduleMicrotask(() {
+      if (!identical(_olderUsage, usage) || _olderUsageOpen.isEmpty) return;
+      created ? unawaited(usage.refresh()) : usage.resume();
+    });
+  }
+
+  void closeOlderUsage(Object form) {
+    if (!_olderUsageOpen.remove(form) || _olderUsageOpen.isNotEmpty) return;
+    final usage = _olderUsage;
+    if (usage == null) return;
+    _unhook(usage);
+    usage.pause();
+  }
+
+  void _unhook(UsageController usage) {
+    if (onTurnEnded == usage.turnEnded) onTurnEnded = null;
+    removeListener(usage.machinesChanged);
+  }
+
+  /// The person signed out: what their computers said goes, and what is open asks the next account's only once it opens
+  /// again.
+  void _forgetOlderUsage() {
+    final usage = _olderUsage;
+    _olderUsage = null;
+    _olderUsageOpen.clear();
+    if (usage == null) return;
+    _unhook(usage);
+    usage.dispose();
+  }
 
   /// Media uses the existing machine-scoped, encrypted file RPC. It is never
   /// queued for a disconnected machine or resolved against this app's cwd.
@@ -8496,8 +8778,8 @@ class AppNotifier extends ChangeNotifier {
   /// device log: the computer's key stayed in Your devices, and every other device of the account
   /// went on trusting it. The confirmation that leads here says both.
   ///
-  /// A sign-out that fails stops before the record is touched, so the next press does the whole of
-  /// it again. A record that fails after the sign-out worked says so, and the next press finds no
+  /// A sign-out that fails, or is not confirmed yet, stops before the record is touched, so the next
+  /// press does the whole of it again. A record that fails after the sign-out worked says so, and the next press finds no
   /// key left to sign out and deletes only the record. A computer the log has no key for — an
   /// account or a computer from before the log, one already signed out, a log this phone could not
   /// read — loses its record alone, as before the log existed: removing it is never held up for good.
@@ -8523,22 +8805,25 @@ class AppNotifier extends ChangeNotifier {
     final revision = _authRevision;
     final name =
         machineStates[machineId]?.machine.displayName ?? 'This computer';
-    final device = await _machineDeviceKey(machineId);
+    // Asked for already, and off a list that does not prove it: asked again, never taken for done.
+    final asked = _removalsAsked.entries
+        .where((e) => e.value == machineId)
+        .firstOrNull
+        ?.key;
+    final pub = (await _machineDeviceKey(machineId))?.pub ?? asked;
     // Signed out, or into another account, while the log was read: nothing here is theirs.
     if (!_authWorkCurrent(revision)) return null;
-    if (device != null) {
+    if (pub != null) {
       String? failure;
       try {
-        failure = await removeDevice(device.pub);
+        failure = await removeDevice(pub, machineId: machineId);
       } catch (_) {
         failure = 'UNREACHABLE';
       }
       // Signed out meanwhile: a DELETE now would go out under whoever is signed in next, and a
       // failure is no longer anyone's to read.
       if (!_authWorkCurrent(revision)) return null;
-      // Gone from the log already — another device signed it out after this phone read the log:
-      // what this step was for is done.
-      if (failure == 'NOT_IN_LOG') failure = null;
+      if (failure == 'UNCONFIRMED') return removalAskedLine(name);
       if (failure != null) {
         return 'Couldn’t sign $name out ($failure). Try again.';
       }
@@ -8549,7 +8834,7 @@ class AppNotifier extends ChangeNotifier {
       await api.deleteMachine(machineId: machineId);
     } catch (error) {
       final reason = describeApiError(error);
-      return device == null
+      return pub == null
           ? 'Could not remove it: $reason'
           : '$name is signed out, but its machine record could not be deleted: $reason';
     }
@@ -8574,6 +8859,7 @@ class AppNotifier extends ChangeNotifier {
     machineStates.remove(machineId);
     _accounts?.machineGone(machineId);
     sentMessages.machineGone(machineId);
+    agentVoices.machineGone(machineId);
     machines.removeWhere((m) => m.machineId == machineId);
     _retuneDeafPoll();
     expandedMachines.remove(machineId);
@@ -11096,12 +11382,12 @@ class AppNotifier extends ChangeNotifier {
     await addAgentToSwarm(machineId, agentId, intent: intent);
   }
 
-  /// Whether [agentId]'s chat only watches its terminal (#6210): its computer says `chatWatches`, the agent is this
+  /// Whether [agentId]'s chat only watches its terminal (#6210): its computer says `watchingChat`, the agent is this
   /// account's and shows as chat here, and its session is no guest's. Its opens then ask to watch ([_armOpen]), so whoever
   /// works at the computer keeps its keys and its size; only a person's own take takes it.
-  bool chatWatches(String machineId, String agentId) {
+  bool watchingChat(String machineId, String agentId) {
     final machine = stateOf(machineId);
-    if (machine == null || !machine.chatWatchesAvailable) return false;
+    if (machine == null || !machine.watchingChatAvailable) return false;
     if (isSharedMachine(machineId)) return false;
     if (!chatViewStore.showsChat(machineId, agentId)) return false;
     if (!showsAsChat(
@@ -11113,10 +11399,10 @@ class AppNotifier extends ChangeNotifier {
     return session == null || (!session.guest && !session.readOnly);
   }
 
-  /// Lets go of [agentId]'s terminal where its chat only watches ([chatWatches]): its stream is opened again as a
+  /// Lets go of [agentId]'s terminal where its chat only watches ([watchingChat]): its stream is opened again as a
   /// watcher. The one way a chat lets go; nothing where it doesn't watch.
   Future<void> watchChat(String machineId, String agentId) async {
-    if (!chatWatches(machineId, agentId)) return;
+    if (!watchingChat(machineId, agentId)) return;
     final pane = paneOfAgent(machineId, agentId);
     if (pane == null) return;
     await _openPaneFor(pane, AttachIntent.person);
@@ -11147,6 +11433,53 @@ class AppNotifier extends ChangeNotifier {
   /// Whether a row holds [agentId]'s terminal, or is taking it ([rowStarted]).
   bool rowsOnTerminal(String machineId, String agentId) =>
       _rowsOnTerminal.containsKey((machineId, agentId));
+
+  /// Voice input for each agent, kept past its page while something said there is in hand.
+  final agentVoices = AgentVoices();
+
+  /// Sends [text], said on [agentId]'s page before that page went, as Chat does: its computer types the message, and says
+  /// what became of it ([SentMessages.outcome]). It holds one for a question or a dialog; a draft left in the prompt it
+  /// waits for where the computer reads the app's marks (#6217), as with the page open, and types it after on an older
+  /// one. No terminal is opened or taken. False, with the words left to the sender, where the agent asks
+  /// something or has ended by now, or where the computer could not say that it was refused.
+  Future<bool> sendOffScreen(
+    String machineId,
+    String agentId,
+    String text, {
+    required String engine,
+  }) async {
+    final machine = stateOf(machineId);
+    final agent = machine?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull;
+    if (machine == null ||
+        agent == null ||
+        !agent.terminalAvailable ||
+        // Its pane is a terminal once it ended, or another agent's.
+        engine.isNotEmpty && agent.engine != engine ||
+        isSharedMachine(machineId) ||
+        !machine.messageOutcomeAvailable ||
+        machine.waitsForPerson(agent)) {
+      return false;
+    }
+    final session = paneOfAgent(machineId, agentId)?.session;
+    // The first session's task still in its prompt is replaced, as on the page, or nothing goes.
+    if (session != null &&
+        (session.acceptsMessages || session.typedTask != null)) {
+      return session.typedTaskLeft
+          ? session.sendFirstTask(text)
+          : session.sendComposerText(text, engine: engine);
+    }
+    return sendMessage(
+      (type, payload) => _sendTerminalFrame(machineId, type, payload),
+      sentMessages,
+      machineId,
+      agentId,
+      text,
+      engine: engine,
+      marksPuts: machine.marksPutsAvailable,
+    );
+  }
 
   /// Take [agentId]'s terminal for this phone as a person arriving on its page does, and move
   /// nothing else: the take [selectAgent] makes for [AttachIntent.person], without its focus.
@@ -11190,7 +11523,7 @@ class AppNotifier extends ChangeNotifier {
     final agentId = pane.agentId;
     if (intent != AttachIntent.takeControl &&
         agentId != null &&
-        chatWatches(pane.machineId, agentId)) {
+        watchingChat(pane.machineId, agentId)) {
       if (rowsOnTerminal(pane.machineId, agentId)) return;
       await _watchPane(pane, terminal, intent);
       return;
@@ -11269,7 +11602,7 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// [pane]'s [terminal] opened again as a watcher, for a chat that only watches ([chatWatches]); nothing where it
+  /// [pane]'s [terminal] opened again as a watcher, for a chat that only watches ([watchingChat]); nothing where it
   /// watches already, or its stream is on its way to.
   Future<void> _watchPane(
     TerminalPane pane,
@@ -11294,12 +11627,12 @@ class AppNotifier extends ChangeNotifier {
     AttachIntent intent,
   ) {
     // Decided at each open: a person's take is the one open a chat that only watches may take on, and a chat that may no
-    // longer watch ([chatWatches]: its computer stopped saying so, its agent shows as its terminal) opens as before.
+    // longer watch ([watchingChat]: its computer stopped saying so, its agent shows as its terminal) opens as before.
     // Left raised, such an open still asked to watch, and a message went from it onto a computer that types a message
     // into a half-typed prompt (#6210).
     final watches =
         intent != AttachIntent.takeControl &&
-        chatWatches(machineId, terminal.agentId);
+        watchingChat(machineId, terminal.agentId);
     terminal.watchOnly = watches;
     // Another account's agent: an arrival, and the app, only watch, as the Desktop's shared pane
     // (`takeover: false`). Only a person's take takes ([_openSharedPaneFor]).
@@ -11617,6 +11950,8 @@ class AppNotifier extends ChangeNotifier {
       send: (type, payload) =>
           _sendTerminalFrame(pane.machineId, type, payload),
       sendBinary: (frame) => _sendTerminalBinary(pane.machineId, frame),
+      marksPutsAvailable: () =>
+          machineStates[pane.machineId]?.marksPutsAvailable ?? false,
       // What tells the open watchdog a SLOW machine from a gone one — see
       // [TerminalSession.lastHeardFromMachine]. Read off the connection the pane
       // already has, never one built for the asking.
@@ -13017,6 +13352,7 @@ class AppNotifier extends ChangeNotifier {
           // A stopped one's text waits for it to be resumed.
           if (payload['retained'] != true) {
             sentMessages.agentGone(machineId, agentId);
+            agentVoices.agentGone(machineId, agentId);
           }
         }
         // ⚠️ **`retained` is a stop, not a deletion — the desktop's rule.** The
@@ -13574,7 +13910,7 @@ class AppNotifier extends ChangeNotifier {
   /// When the app last went into the background ([handleAppPaused]); null while it is in front.
   DateTime? _pausedAt;
 
-  /// A chat that only watches its terminal ([chatWatches]) and holds it for a row's keys, or is taking it for one
+  /// A chat that only watches its terminal ([watchingChat]) and holds it for a row's keys, or is taking it for one
   /// (`TerminalPage._withTerminal`), lets go as the app goes into a pocket (#6210): a phone frozen in a pocket would
   /// keep it from whoever works at the computer until the row's end, which only the way back runs. So it lets go with
   /// the row still on it ([rowsOnTerminal]), as no other open does.
@@ -13585,7 +13921,7 @@ class AppNotifier extends ChangeNotifier {
         session.watchOnly ||
         session.watching ||
         !session.holdsTerminal ||
-        !chatWatches(pane.machineId, agentId)) {
+        !watchingChat(pane.machineId, agentId)) {
       return;
     }
     appLog.info('chat', 'app paused — terminal let go');
@@ -14007,9 +14343,11 @@ class AppNotifier extends ChangeNotifier {
     }
     sessionPreviews.dispose();
     sentMessages.dispose();
+    agentVoices.dispose();
     agentNotices.dispose();
     _accounts?.dispose();
     _automaticSwitch?.dispose();
+    _olderUsage?.dispose();
     for (final (follow, _) in _cloneFollows.values) {
       follow.dispose();
     }

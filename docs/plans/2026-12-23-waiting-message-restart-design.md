@@ -88,8 +88,9 @@ back are joined to the next message with or without a restart, as their sender w
   agent. The cost: if Harness's words really are still there after a day, the next message is joined to them.
 
 **While it stands after a restart** and the box isn't empty, the next message waits, as it does today behind words
-Harness isn't sure of, and its sender is told: "Your message waits: Claude Code's prompt still holds an earlier one.
-Press Enter in its terminal to send that one, or clear it there." It goes on by itself once the box is empty. This
+Harness isn't sure of, and its sender is told: "Waiting: words are still in Claude Code's prompt. Clear them there, or
+send them if they are whole." Never to press Enter: Harness doesn't know they are a whole message (#6162 review). It goes on
+by itself once the box is empty. This
 replaces the refusal in my sketch: waiting is what the core already does without a restart. A teammate's message
 already waits for an empty box.
 

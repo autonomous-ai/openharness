@@ -194,15 +194,14 @@ class AccountsController extends ChangeNotifier {
                   if (each.key == account.key) ?each.usage,
         ]);
 
-  /// The accounts' page came in front: every computer is read.
+  /// The accounts' page came in front: every computer is read whose list is older than [_namesKept]. Settings, which
+  /// opens it, has just read them (#6278).
   void open() {
     _isOpen = true;
     for (final computer in _lists.values) {
       computer.changeRefused = null;
     }
-    for (final id in _computers()) {
-      unawaited(_readList(id));
-    }
+    _computers().forEach(_readUnlessKept);
   }
 
   /// The page is gone, or the app is in a pocket: nothing more is asked for it.
@@ -215,14 +214,19 @@ class AccountsController extends ChangeNotifier {
     return _readList(machineId);
   }
 
-  /// How old a list may be for Find, All harnesses and an agent's page: they open often, and a computer reads its
-  /// sign-ins and usage for each list.
+  /// How old a list may be for Settings, the accounts' page, Find, All harnesses and an agent's page: they open often,
+  /// and a computer reads its sign-ins and usage for each list.
   static const _namesKept = Duration(minutes: 1);
 
-  /// [form] is Find or All harnesses, which name the accounts of [machineId]'s agents, or the page of one, whose menu
-  /// does: a list read within [_namesKept] names them as it is. A reconnect while it is open reads, as for every form.
+  /// [form] is Settings, whose Accounts row says what is used of [machineId]'s accounts, Find or All harnesses, which
+  /// name the accounts of its agents, or the page of one, whose menu does: a list read within [_namesKept] is taken as
+  /// it is. A reconnect while it is open reads, as for every form.
   void openForNames(Object form, String machineId) {
     _forms[form] = machineId;
+    _readUnlessKept(machineId);
+  }
+
+  void _readUnlessKept(String machineId) {
     final readAt = _lists[machineId]?.readAt;
     if (readAt != null && _now().difference(readAt) < _namesKept) return;
     unawaited(_readList(machineId));

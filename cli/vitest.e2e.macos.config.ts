@@ -11,6 +11,7 @@ import config from './vitest.e2e.config.js'
 export const MACOS_E2E_FILES = [
   'e2e/sandbox.e2e.ts',
   'e2e/deviceCmux.e2e.ts',
+  'e2e/deviceCterm.e2e.ts',
   'e2e/dialTerminalFollow.e2e.ts',
   'e2e/dialTerminalVoice.e2e.ts',
   'e2e/dialTmuxTerminal.e2e.ts',

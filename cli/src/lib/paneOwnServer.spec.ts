@@ -19,6 +19,8 @@ import { killServer } from '../testing/spawnedRuns.js'
 import { resolveBinaryOnPath } from './binaryOnPath.js'
 import { CloseAgentService } from './closeAgentService.js'
 import { createAndRegisterPane } from './createAgentPane.js'
+// One that ended and that tmux has not collected yet is over, as it is to a stop (#6307).
+import { processAlive as runs } from './daemonState.js'
 import { checkSessionRuntime, lookupPaneEngineProcess } from './paneEngineProcess.js'
 import { onPaneServer, paneServers } from './paneServers.js'
 import { processRows } from './processTable.js'
@@ -109,7 +111,6 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane is reached only on its own
   const pidIn = async (pane: string) => Number(await tmux.run('display-message', '-p', '-t', pane, '#{pane_pid}'))
   /** A read of the process list that was under way when [pid] started does not have it. */
   const processOf = (pid: number) => vi.waitFor(async () => processIdentityOf((await processRows())!.find((row) => row.pid === pid)!))
-  const runs = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 
   /** An agent whose pane runs its engine, confirmed; a plain terminal has none. */
   async function agent(engine: AgentEngine = 'claude'): Promise<RegisteredSession> {
@@ -523,15 +524,9 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane is reached only on its own
     it('is the screen as drawn', async () => {
       const row = await agent(), other = await agent()
       const server = paneServers.of(row.agentId, row.runtimes[0]!)!
-      // Registration can finish before the program prints. Wait for its first
-      // line and each echo from cat before the terminal echoes the next input.
-      let screen = 'OURS'
+      for (const line of ['123:456', server, 'another tmux server']) await tmux.run('send-keys', '-t', row.tmuxPane, line, 'Enter')
+      const screen = ['OURS', '123:456', '123:456', server, server, 'another tmux server', 'another tmux server'].join('\n')
       await shown(row, screen)
-      for (const line of ['123:456', server, 'another tmux server']) {
-        await tmux.run('send-keys', '-t', row.tmuxPane, line, 'Enter')
-        screen += '\n' + line + '\n' + line
-        await shown(row, screen)
-      }
       await shown(other, 'OURS')
       expect(await screens([row])).toEqual([screen])
       expect(await screens([row, other])).toEqual([screen, 'OURS'])

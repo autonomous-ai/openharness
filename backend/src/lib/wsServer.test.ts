@@ -3,7 +3,7 @@ import net from 'node:net'
 import { once } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import { createWss, RELEASE_UPGRADE_SLOT, type SlotSocket } from './wsServer.js'
+import { createWss, drainServers, KEEP_ALIVE_MS, RELEASE_UPGRADE_SLOT, type SlotSocket } from './wsServer.js'
 
 describe('createWss upgrade-slot release', () => {
   const release = vi.fn()
@@ -49,5 +49,30 @@ describe('createWss upgrade-slot release', () => {
     await once(socket.resume(), 'close')
     expect(accepted).not.toHaveBeenCalled()
     expect(release).not.toHaveBeenCalled()
+  })
+})
+
+describe('drainServers', () => {
+  it('ends the connection of a request each server answered while it closes, however long idle ones are kept', async () => {
+    const closing = await Promise.all([1, 2].map(async () => {
+      let answer = (): void => {}
+      let server!: http.Server
+      const asked = new Promise<void>((resolve) => {
+        server = http.createServer((_req, res) => { answer = () => res.end('ok'); resolve() })
+      })
+      server.keepAliveTimeout = KEEP_ALIVE_MS
+      await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+      const client = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1')
+      const answered = new Promise((resolve) => { client.once('data', resolve) })
+      const ended = new Promise((resolve) => { client.once('close', resolve) })
+      client.write('GET / HTTP/1.1\r\nHost: x\r\n\r\n')
+      await asked
+      const closed = new Promise((resolve) => { server.close(resolve) })
+      answer()
+      await answered
+      return { server, over: Promise.all([closed, ended]) }
+    }))
+    await drainServers(closing.map(({ server }) => server), 0)
+    await Promise.all(closing.map(({ over }) => over))
   })
 })

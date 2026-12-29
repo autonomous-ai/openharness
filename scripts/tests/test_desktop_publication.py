@@ -1,4 +1,5 @@
 """Execute the real publisher/upload commands against a disposable object store."""
+import hashlib
 import importlib.util
 import json
 import re
@@ -17,6 +18,13 @@ ROOT, FixtureSigner, artifact_upload_script, make_parts = (
     fixture.ROOT, fixture.FixtureSigner, fixture.artifact_upload_script, fixture.make_parts)
 
 URI = "gs://fixture-bucket/harness/desktop/metadata.json"
+ADDRESS = "https://fixture.invalid/1.2.2"
+NAMES = {
+    "tim-macos": "Tim-macos.zip", "tim-macos-dmg": "Tim-macos.dmg", "tim-macos-arm64": "Tim-macos-arm64.zip",
+    "tim-macos-arm64-dmg": "Tim-macos-arm64.dmg", "tim-linux-x64": "Tim-linux-x64.AppImage",
+    "tim-linux-arm64": "Tim-linux-arm64.AppImage", "tim-windows-x64": "Tim-windows-x64.zip",
+    "tim-windows-arm64": "Tim-windows-arm64.zip", "tim-windows-installer": "Tim-install.exe",
+}
 GCLOUD = f"#!{sys.executable} -I\n" + r'''import json, os, sys
 from pathlib import Path
 path = Path(os.environ['FAKE_CLOUD_STATE'])
@@ -80,7 +88,7 @@ class DesktopPublicationTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.parts = self.root / "parts"
-        self.entries = make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer)
+        self.entries = make_parts(self.parts, "1.2.2", ADDRESS, self.signer)
         bindir = self.root / "bin"
         bindir.mkdir()
         client = bindir / "gcloud"
@@ -98,10 +106,21 @@ class DesktopPublicationTests(unittest.TestCase):
     def state(self):
         return json.loads(self.state_path.read_text())
 
+    def recorded(self, **change):
+        """What the jobs recorded: each part's own sum, a dot after each character, but for change's names."""
+        entries = {}
+        for path in self.parts.glob("*.json"):
+            entries.update(json.loads(path.read_text()))
+        sums = {name: "".join(f"{character}." for character in entries[key]["sha256"])
+                for key, name in NAMES.items() if key in entries}
+        return " ".join(f"{name}={sum}" for name, sum in {**sums, **change}.items() if sum is not None)
+
     def run_publisher(self, version="1.2.2", flags=(), env=None):
+        """The publisher, given the parts' own sums as recorded unless env says otherwise."""
         result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/publish-desktop-manifest.py"),
-                                 version, URI, "--parts", str(self.parts), *flags],
-                                env=dict(self.env, **(env or {})), capture_output=True, text=True, timeout=15)
+                                 version, URI, "--parts", str(self.parts), "--address", ADDRESS, *flags],
+                                env={**self.env, "FILES_SHA256": self.recorded(), **(env or {})}, capture_output=True,
+                                text=True, timeout=15)
         return result, self.state()
 
     def seed_live(self, live):
@@ -139,7 +158,7 @@ class DesktopPublicationTests(unittest.TestCase):
                            ("linux-x64.json", dict(json.loads((self.parts / "linux-x64.json").read_text()),
                                                    **{"desktop-linux-x64": self.entries["tim-linux-x64"]}))):
             with self.subTest(name=name):
-                make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer)
+                make_parts(self.parts, "1.2.2", ADDRESS, self.signer)
                 (self.parts / name).write_text(json.dumps(part))
                 result, state = self.run_publisher()
                 self.assertNotEqual(result.returncode, 0)
@@ -154,7 +173,7 @@ class DesktopPublicationTests(unittest.TestCase):
         written, after = parts[1].split("\n", 1)
         self.assertIn('"desktop-linux-x64"', written)
         case = after.split("PASS:", 1)[0]
-        self.assertIn('must_reject(lambda: publisher.publish(uri, "0.0.4", parts))', case)
+        self.assertIn('must_reject(lambda: publisher.publish(uri, "0.0.4", parts, recorded, never))', case)
         self.assertIn("assert publisher.read_live(uri) == (live, generation)", case)
 
     def test_the_bridges_flags_are_gone(self):
@@ -190,6 +209,175 @@ class DesktopPublicationTests(unittest.TestCase):
         self.assertIn("--if-generation-match=7", writes[0])
         self.assertEqual(state["objects"][URI]["generation"], 8)
 
+    # The manifest names only files a job recorded (#6365).
+    AGAIN = "nothing was published: start a new run; a release goes out as the next version"
+
+    def assert_not_published(self, recorded, *says):
+        result, state = self.run_publisher(env={"FILES_SHA256": recorded})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for text in (*says, self.AGAIN):
+            self.assertIn(text, result.stderr)
+        # Before the live manifest is even read.
+        self.assertEqual(state.get("calls", []), [])
+
+    def test_a_part_that_differs_from_what_its_job_recorded_is_not_published(self):
+        recorded = self.recorded()
+        for name, keys in fixture.publisher.PARTS.items():
+            for key in sorted(keys):
+                with self.subTest(part=name, key=key):
+                    make_parts(self.parts, "1.2.2", ADDRESS, self.signer)
+                    part = json.loads((self.parts / name).read_text())
+                    part[key]["sha256"] = hashlib.sha256(b"another file").hexdigest()
+                    (self.parts / name).write_text(json.dumps(part))
+                    self.assert_not_published(recorded, f"{NAMES[key]} is not the file its job recorded",
+                                              part[key]["sha256"])
+
+    def test_a_missing_sum_names_the_job_that_owed_it_and_what_to_do(self):
+        windows = "sign-windows (build-windows while Windows signing is off)"
+        for name in NAMES.values():
+            job = "build-macos" if "macos" in name else "sign-linux" if "linux" in name else windows
+            for sum in (None, ""):
+                with self.subTest(name=name, sum=sum):
+                    self.assert_not_published(self.recorded(**{name: sum}), f"{job} handed on no sha256 of {name}")
+        self.installer(built="1.2.1")
+        self.assert_not_published(self.recorded(**{"Tim-install.exe": None}),
+                                  "windows-installer handed on no sha256 of Tim-install.exe")
+
+    def test_no_sums_at_all_are_refused_for_a_build_and_for_a_reused_candidate(self):
+        for recorded in ("", " \n "):
+            with self.subTest(recorded=recorded):
+                self.assert_not_published(recorded, "no job handed on a sha256: not the ones that made the files, "
+                                          "nor preflight for a reused candidate")
+
+    def test_recorded_sums_have_one_form_and_name_each_file_once(self):
+        name = "Tim-linux-x64.AppImage"
+        plain = self.entries["tim-linux-x64"]["sha256"]
+        right = "".join(f"{character}." for character in plain)
+        for sum in (plain, right[:-1], right + "0.", right.upper(), plain[:32] + right[64:]):
+            with self.subTest(sum=sum):
+                self.assert_not_published(self.recorded(**{name: sum}), f"{name} is not the file its job recorded")
+        extra = "the recorded sums do not name each file once"
+        self.assert_not_published(f"{self.recorded()} {name}={right}", extra)
+        self.assert_not_published(self.recorded(**{"Tim-other.zip": right}), extra)
+
+    def test_the_order_the_sums_come_in_does_not_matter(self):
+        result, _ = self.run_publisher(env={"FILES_SHA256": "\n".join(reversed(self.recorded().split()))})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    # promote and every upload write a file's address from the two values publish is given (#6365).
+    def test_a_file_at_another_address_is_not_published(self):
+        for keys in fixture.publisher.PARTS.values():
+            for key in sorted(keys):
+                right = self.entries[key]["url"]
+                self.assertEqual(right, f"{ADDRESS}/{NAMES[key]}")
+                other = next(entry["url"] for entry in self.entries.values() if entry["url"] != right)
+                for url in (right.replace("1.2.2", "1.2.1"), right.replace("fixture.invalid", "example.com"), right + "?generation=7",
+                            right + "/", right.replace("https", "HTTPS"), other):
+                    entries = {**self.entries, key: dict(self.entries[key], url=url)}
+                    with self.subTest(key=key, url=url), self.assertRaises(ValueError) as refused:
+                        fixture.publisher.require_address(entries, ADDRESS)
+                    for text in (f"{NAMES[key]} is not at the address of this release", repr(url), right, self.AGAIN):
+                        self.assertIn(text, str(refused.exception))
+        self.installer(url=f"{ADDRESS}/Tim-other.exe")
+        self.assert_not_published(self.recorded(), "Tim-install.exe is not at the address of this release")
+
+    def test_no_address_or_another_one_publishes_nothing(self):
+        for address in ("", "/", "https://fixture.invalid/1.2.3", ADDRESS + "/"):
+            with self.subTest(address=address):
+                result, state = self.run_publisher(flags=("--address", address))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("is not at the address of this release", result.stderr)
+                self.assertEqual(state.get("calls", []), [])
+        result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/publish-desktop-manifest.py"), "1.2.2", URI, "--parts",
+                                 str(self.parts)], env=self.env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("publication requires --parts and --address", result.stderr)
+
+    # Every Tim-install.exe the releases made carries our signature, so the signature cannot say which one is the last:
+    # a file an earlier release built goes out again only when it is exactly the live entry's (#6348).
+    def installer(self, **change):
+        """This release's installer part, changed: None takes a field out."""
+        path = self.parts / "windows-x64.json"
+        part = json.loads(path.read_text())
+        entry = dict(part["tim-windows-installer"], **change)
+        part["tim-windows-installer"] = {key: value for key, value in entry.items() if value is not None}
+        path.write_text(json.dumps(part))
+
+    def live_installer(self, **change):
+        live = json.loads(self.state()["objects"][URI]["data"])
+        entry = dict(live["tim-windows-installer"], **change)
+        live["tim-windows-installer"] = {key: value for key, value in entry.items() if value is not None}
+        self.seed_live(live)
+
+    def test_the_last_installer_and_a_new_one_are_published(self):
+        size, digest = 549152, "3" * 64
+        for case, live, part in (
+                ("the last one, built by the last release", dict(built=None), dict(built="1.2.1")),
+                ("the last one, kept before", dict(built="1.1.9"), dict(built="1.1.9")),
+                ("a new one", dict(built="1.1.9"), dict(built="1.2.2", size=7, sha256="4" * 64))):
+            with self.subTest(case=case):
+                self.seed()
+                make_parts(self.parts, "1.2.2", ADDRESS, self.signer)
+                self.live_installer(size=size, sha256=digest, **live)
+                self.installer(**{"size": size, "sha256": digest, **part})
+                result, state = self.run_publisher()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                published = json.loads(state["objects"][URI]["data"])["tim-windows-installer"]
+                self.assertEqual((published["version"], published["built"]), ("1.2.2", part["built"]))
+
+    def test_an_older_installer_of_ours_is_refused(self):
+        size, digest = 549152, "3" * 64
+        for case, live, part, why in (
+                ("an older file", dict(built="1.1.9"), dict(built="1.1.8", sha256="4" * 64, size=7), "sha256"),
+                ("an older file under the last one's version", dict(built="1.1.9"), dict(sha256="4" * 64), "sha256"),
+                ("another size", dict(built="1.1.9"), dict(size=7), "size"),
+                ("another built version", dict(built="1.1.9"), dict(built="1.1.8"), "built"),
+                ("against a live entry without built", dict(built=None), dict(built="1.1.9"), "built")):
+            with self.subTest(case=case):
+                self.seed()
+                make_parts(self.parts, "1.2.2", ADDRESS, self.signer)
+                self.live_installer(size=size, sha256=digest, **live)
+                self.installer(**{"size": size, "sha256": digest, "built": "1.1.9", **part})
+                result, state = self.run_publisher()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("tim-windows-installer", result.stderr)
+                self.assertIn(why, result.stderr)
+                self.assertEqual(state["objects"][URI]["generation"], 7)
+
+    def test_a_kept_installer_needs_a_live_one(self):
+        live = json.loads(self.state()["objects"][URI]["data"])
+        for entry in (None, "an entry"):
+            with self.subTest(entry=entry):
+                self.seed_live({**{key: value for key, value in live.items() if key != "tim-windows-installer"},
+                                **({"tim-windows-installer": entry} if entry else {})})
+                self.installer(built="1.2.1")
+                result, state = self.run_publisher()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("tim-windows-installer", result.stderr)
+                self.assertEqual(state["objects"][URI]["generation"], 7)
+
+    def test_an_installer_part_says_which_release_built_it(self):
+        for built in (None, "", "1.2", "v1.2.1", "1.2.3", 7):
+            with self.subTest(built=built):
+                make_parts(self.parts, "1.2.2", ADDRESS, self.signer)
+                self.installer(built=built)
+                result, state = self.run_publisher()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertRegex(result.stderr, "tim-windows-installer: .*built")
+                self.assertEqual(state["objects"][URI]["generation"], 7)
+
+    def test_another_manifest_than_the_live_one_takes_a_kept_installer(self):
+        # A dry run's manifest is not the one the file was kept from: it starts empty, or holds an older release.
+        for there in (False, True):
+            with self.subTest(there=there):
+                self.seed()
+                if not there:
+                    self.state_path.write_text(json.dumps({"objects": {}}))
+                self.installer(built="1.1.9")
+                result, state = self.run_publisher(flags=("--allow-initialize",))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(state["objects"][URI]["data"])["tim-windows-installer"]["built"], "1.1.9")
+
     def test_duplicate_and_superseded_versions_fail_in_preflight_and_publication(self):
         for live_version in ("1.2.2", "1.2.3", "1.10.0"):
             for flags in ((), ("--check-only",)):
@@ -219,7 +407,7 @@ class DesktopPublicationTests(unittest.TestCase):
         for change in ("missing", "extra", "wrong-platform", "old-shape", "mixed-version", "bad-hash", "bad-size", "no-signature"):
             with self.subTest(change=change):
                 self.seed()
-                make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer)
+                make_parts(self.parts, "1.2.2", ADDRESS, self.signer)
                 path = self.parts / "linux-arm64.json"
                 part = json.loads(path.read_text())
                 if change == "missing":

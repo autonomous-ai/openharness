@@ -277,7 +277,7 @@ void pro_app_focus(const char *id)
     xTaskNotifyGive(s_render);
     ESP_LOGI(TAG, "focus followed");
 }
-// The shared hello asks for the clock, which the Pro's Pets reads for its holiday look; the Max shows no date, so drops it.
+// The shared hello asks for the clock, which the Pro's rest screen shows; the Max shows no time, so drops it.
 void pro_app_wall(uint32_t epoch_s, int offset_min) { (void)epoch_s; (void)offset_min; }
 // The Max says `wake` and `glass` in the hello it shares with the Pro (#5553) and ignores their frames, as it does
 // `clock`.

@@ -87,11 +87,12 @@ export function assertLocalOnly(env: NodeJS.ProcessEnv, backend: FakeBackend): v
   }
 }
 
-/** Sign a daemon in, as `harness login` leaves a computer: a session for its machine on this account. */
-export async function signIn(daemon: IsolatedDaemon, machine: FakeMachine): Promise<void> {
+/** Sign a daemon in, as `harness login` leaves a computer: a session for its machine on this account. `epoch`: which sign-in
+ *  it is, for a test that signs in more than once. */
+export async function signIn(daemon: IsolatedDaemon, machine: FakeMachine, epoch = 'e2e'): Promise<void> {
   await writeFile(join(daemon.root, 'auth', 'session.json'), JSON.stringify({
     version: 1, accessToken: machine.token, autonomousEnv: 'prod', computerId: machine.computerId,
-    machineId: machine.machineId, expiresAt: Date.now() + 30 * 24 * 3600_000, updatedAt: Date.now(), signInEpoch: 'e2e',
+    machineId: machine.machineId, expiresAt: Date.now() + 30 * 24 * 3600_000, updatedAt: Date.now(), signInEpoch: epoch,
   }), { mode: 0o600 })
 }
 

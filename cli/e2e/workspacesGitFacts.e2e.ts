@@ -165,6 +165,9 @@ describe.skipIf(process.platform === 'win32')('the git facts on agents\' frames'
     const client = await LocalClient.connect(d)
     const cwd = repository(d, 'kept')
     const agent = await create(client, cwd)
+    // The facts are read again as the agent's conversation is bound, the old ones taken back first
+    // (services/workspaceFrames.ts `schedule`): a turn first, so what the edge host said last is the facts.
+    await client.turn(agent.id, 'before the edge host goes')
     await until('the frame to show main', async () => (await row(client, agent.id))?.project?.branch === 'main' || null, 60_000, 250)
     process.kill(edgePid(d)!, 'SIGKILL')
     await until('the core to see workspaces go', () => d.log().includes('[services] workspaces disconnected') || null, 30_000, 100)

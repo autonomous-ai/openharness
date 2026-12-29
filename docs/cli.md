@@ -19,7 +19,7 @@ works the same on a headless Linux server; the app is not required on a machine,
 | `harness status` · `harness version` · `harness update [--force]` | Running, pid, machine id, session count · version · update now. |
 | `harness dsh list` · `harness dsh update <owner/name>` | Installed harness package versions and available updates · update one package while preserving its workspaces. |
 | `harness hooks hermes` | For a Hermes `config.yaml` that has its own `hooks:`, which Harness leaves alone and its log names this command for: the entries to add by hand under that mapping and `terminal.client_env_passthrough`, under each config's path. The port is the running daemon's; the rest is built from this shell's environment (`HERMES_HOME`, the data folder, the other engines' homes, the managed Node), so a daemon started with another environment installs other entries. Prints nothing when no Hermes home has a config; another engine, or none, exits 1. |
-| `harness machines [list] [--json]` · `harness machines delete <id>` | This account's machines · remove another machine (never this one). |
+| `harness machines [list] [--json]` · `harness machines delete <id>` | This account's machines · remove another machine (never this one): its key off the account's list, then the machine. Needs Harness running here. |
 | `harness machines engines <machine> [--engine E]… [--json]` | Asks that machine now, over the machine link, which engines it has (`engines_probe`, answered there): one JSON line per engine with `machineId`, `engine`, `installed` (`true` or `null`), `signedIn` (claude and codex only, else `null`), `installable` and `firstPrompt` (whether its Harness can start that engine with a first prompt; `null` from an older Harness). `null` means unknown, never "not there": the probe reads a missing command, a timed-out login shell and a failed spawn alike, so only a failed start says an engine is missing. `--engine` narrows the probe to the engines named, so the answer comes sooner. For a device that hands work to its person's machines (#1788). |
 | `harness pair <code>` · `harness pairings` · `harness unpair <#\|fp\|--all>` | Pair a browser with the code the web client shows; list; unpair. |
 | `harness pair <verb> [--json]` · `harness pair talk <words…>` · `harness pair mcp` | Your paired daemon's control interface (below): read every harness on every machine; talk to the daemon. |
@@ -272,10 +272,6 @@ harness new codex --machine mini ~/code/auth  codex, on the machine called mini,
 harness new codex my-game                     codex, in a new project ~/harnesses/my-game
 harness new --plan --prompt "fix the flaky login test"
 ```
-
-Use `harness new codex --model org/model` to pick a model on the configured provider for one session.
-The model name does not switch providers or change Codex defaults. `harness ensure` accepts the same
-`--model` when creating a conversation. A live or resumed conversation keeps its existing model.
 
 Words may come in any order: a path looks like a path, the first other word is the agent and a
 second names a new project. `--machine <name>` picks the machine (id, name, or an unambiguous start
@@ -742,15 +738,16 @@ confirm a device; instead every device shows you each one it did not know before
 `harness devices` is this machine's view, the same one Machines shows in the app (Computers, and
 Phones & apps).
 
-- **New.** A device added after this machine joined the account is flagged `new` (an OS notification
-  in the apps) and stays flagged across restarts until you confirm it on one of your trusted devices,
-  or review it on each. Confirming is "It's mine" in the apps, or `harness devices dismiss <#|fp>`
+- **New.** A device added after this machine joined the account is flagged `new`
+  and stays flagged across restarts until you confirm it on one of your trusted devices,
+  or review it here. Confirming is "It's mine" in the apps, or `harness devices dismiss <#|fp>`
   here: it marks that device seen here and tells your other devices, which stop flagging it and show
   where it was confirmed (`harness devices show`: `confirmed on <device>`). Each device checks that
   confirmation itself: it counts only when signed by a device that device already trusts — not one
   that is itself new, suspended or removed there — and it never lifts a suspension. Reviewing
-  (`harness devices dismiss` with no device, or opening Your devices on the Desktop) marks every one seen
-  on that device only.
+  (`harness devices dismiss` with no device) marks every one seen on this machine only.
+  A computer that was set up again and waits for its link stays `new` whatever is dismissed: remove
+  it (`harness machines delete <machineId>`) and sign in on it again. It comes back as a new computer.
 - **Already on your account.** The first time a device reads the log it announces nothing; the apps
   show the devices that were already there once, until you press Got it.
 - **Joined and left before you looked.** A new device that was removed before you saw it stays listed,
@@ -781,7 +778,8 @@ still running is an older version: `harness stop && harness start`.
 ## The dial on Linux
 
 **Starts at login.** The installer leaves a login entry, `~/.config/autostart/harnessd.desktop` (under
-`$XDG_CONFIG_HOME` when that is an absolute path), which runs `harness start` each time you log in. Turn it off where
+`$XDG_CONFIG_HOME` when that is an absolute path), which runs `harness start` each time you log in; not before, so a
+computer that restarts by itself waits for you to sign in. Turn it off in Harness Device's menu (Start at login) or where
 your desktop keeps login items (GNOME's Startup Applications, KDE's Autostart); a later install leaves it off. GNOME,
 KDE Plasma, XFCE, Cinnamon, MATE and LXQt run it; sway and Hyprland run it only with `dex` or `uwsm`. A server with
 no desktop session never runs it: use `harness service install`. `harness uninstall` removes the entry when it is

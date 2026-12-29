@@ -76,7 +76,7 @@ describe('a model and effort', () => {
     expect(deps.registry.setLaunchModel).toHaveBeenLastCalledWith('a1', { model: 'opus', effort: null }, expect.any(Object))
     const codex = setup({}, row({ engine: 'codex' }))
     await codex.ask({ agentId: 'a1', selectedModel: 'runtime-v1:s1:codex:gpt-6@high' })
-    expect(codex.deps.registry.setLaunchModel).toHaveBeenCalledWith('a1', { model: 'gpt-6', effort: 'high' }, expect.any(Object))
+    expect(codex.deps.registry.setLaunchModel).toHaveBeenCalledWith('a1', null, expect.any(Object))
     // A pick the wire cannot read was the controller's to judge; nothing is recorded for it.
     const unread = setup()
     await unread.ask({ agentId: 'a1', selectedModel: 'runtime-v1:x' })

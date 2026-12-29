@@ -33,8 +33,10 @@ import { transcribe, MAX_PCM, normalizeLang } from './stt.js'
 import { clampSampleRate } from './deepgramListen.js'
 import { reserveVoice, releaseVoice } from './voiceBudget.js'
 import { prisma } from './prisma.js'
+import { inStampLane } from './stampLane.js'
 import { computerDeviceId, deviceService } from '../services/index.js'
-import { presenceWriteDue, touchDeviceOnlineDay, type PresenceWriteState } from './dailyTracking.js'
+import { presenceWriteDue, touchDeviceOnlineDay, writeSeen, type PresenceWriteState } from './dailyTracking.js'
+import { firstToWrite } from './writeOnce.js'
 import { countryCodeFromHeaders } from './clientGeo.js'
 import { utcDayKey } from '../types/analytics.js'
 import { agentLimit, recordCreatedAgent } from './agentTracker.js'
@@ -87,7 +89,7 @@ const wss = createWss(WS_LIMITS.device, { echoFirstProtocol: true })
 // Presence refresh must beat the key TTL (45s in bus.setDevicePresence) with margin.
 const DEVICE_PRESENCE_REFRESH_MS = 15_000
 // Daily device presence (`user_daily_device_presence`): how often an OPEN device socket refreshes its
-// row's `lastSeenAt`. Same value and same reasoning as MACHINE_PRESENCE_WRITE_MS in adapterWs.ts —
+// row's `lastSeenAt`. Same value and same reasoning as STAMP in adapterWs.ts —
 // this rides the 15s presence tick above, so the constant is only the floor between two Mongo writes
 // and a device that is up all day costs ~300 upserts, not ~6000. Connect and close always write.
 const DEVICE_PRESENCE_WRITE_MS = 5 * 60_000
@@ -990,7 +992,9 @@ function relay(device: WebSocket, opts: RelayOpts): void {
         // 'unknown' (Redis unreachable) still writes these two: we watched this socket until now, so
         // the timestamp is honest, and a goodbye lost to an outage cannot be recovered later.
         touchDevicePresence(id, 'close', seenAt)
-        void prisma.deviceBinding.update({ where: { deviceId: id }, data: { lastSeenAt: seenAt } })
+        // At most once a minute: a dial that loses its Wi-Fi again and again closes every few seconds.
+        void firstToWrite(`dial-closed:${id}`, 60)
+          .then((first) => first ? inStampLane(() => writeSeen('device_bindings', { deviceId: id }, seenAt, { stampAfterMs: 0 })) : undefined)
           .catch(() => { /* best effort */ })
         // The offline PUSH is different: it is only justified by a clear we actually observed. On
         // 'unknown' the device may well be online, and watchDevices re-reads liveness on its own.

@@ -1,6 +1,7 @@
+import 'dart:convert';
+
 import '../core/relative_time.dart';
-import '../e2ee/bytes.dart';
-import '../e2ee/keys.dart' as keys;
+import '../e2ee/keys.dart' show fingerprint;
 import '../viewer/device_log.dart';
 import '../viewer/device_log_sync.dart';
 
@@ -20,6 +21,8 @@ class AccountDevice {
     this.seq,
     this.pending = false,
     this.suspended = false,
+    this.waits,
+    this.otherKey = false,
     this.confirmedOn,
   });
 
@@ -47,6 +50,18 @@ class AccountDevice {
   /// Not trusted here after a fork, until the list is reviewed.
   final bool suspended;
 
+  /// A computer set up again, which waits for the person's link here. Null when the daemon predates the
+  /// field: [AppNotifier.waitsForLink] then goes by why its link is asked for.
+  final bool? waits;
+
+  /// The person linked it with another key than this one.
+  final bool otherKey;
+
+  /// Why it waits, when it does ([AppNotifier.waitsForLink]).
+  String waitsSentence(String name) => otherKey
+      ? 'Another key holds $name’s place on your account.'
+      : LinkAsk.setUpAgain.sentence(name);
+
   /// What the device that said "It's mine" for it was called, when another of the person's devices
   /// confirmed it while it was new here ('' when it had no name); null when none did.
   final String? confirmedOn;
@@ -65,6 +80,8 @@ class AccountDevice {
     seq: seq,
     pending: pending,
     suspended: suspended,
+    waits: waits,
+    otherKey: otherKey,
     confirmedOn: confirmedOn,
   );
 
@@ -87,12 +104,14 @@ class AccountDevice {
       label: label,
       kind: kind,
       machineId: machineId is String ? machineId : '',
-      addedAt: DateTime.fromMillisecondsSinceEpoch(addedAt),
+      addedAt: signedTime(addedAt),
       fingerprint: fp,
       self: self == true,
       seq: raw['seq'] is int ? raw['seq'] as int : null,
       pending: raw['pending'] == true,
       suspended: raw['suspended'] == true,
+      waits: raw['waits'] is bool ? raw['waits'] as bool : null,
+      otherKey: raw['otherKey'] == true,
       // A daemon that predates "It's mine" for the account sends none.
       confirmedOn: confirmed is Map && confirmed['label'] is String
           ? confirmed['label'] as String
@@ -105,7 +124,7 @@ class AccountDevice {
     label: row.member.label,
     kind: row.member.kind,
     machineId: row.member.machineId,
-    addedAt: DateTime.fromMillisecondsSinceEpoch(row.member.addedAt),
+    addedAt: signedTime(row.member.addedAt),
     fingerprint: row.fingerprint,
     self: row.self,
     seq: row.member.seq,
@@ -146,10 +165,44 @@ class DeviceConflict {
       pub: pub,
       label: label is String ? label : '',
       fingerprint: fp,
-      addedAt: DateTime.fromMillisecondsSinceEpoch(addedAt),
+      addedAt: signedTime(addedAt),
       afterJoin: raw['afterJoin'] == true,
     );
   }
+}
+
+/// What Machines says of [conflict].
+String deviceConflictSentence(DeviceConflict conflict) {
+  final label = conflict.label.trim();
+  final holder =
+      '${label.isEmpty ? 'A device' : label} · ${conflict.fingerprint}';
+  return conflict.afterJoin
+      ? 'Another key took this computer’s place on your account after it joined: $holder. '
+            'If you did not set up Harness here again, remove that key from another device now.'
+      : 'This computer is held by another key on your account: $holder. If that was an earlier '
+            'install of this computer, remove it from another device: this computer '
+            'joins on its own once it is gone.';
+}
+
+/// Why a machine asks for its link, as this computer's daemon says it in the reason of the close that asks.
+enum LinkAsk {
+  removed('MACHINE_REMOVED'),
+  setUpAgain('MACHINE_SET_UP_AGAIN'),
+  tooMany('TOO_MANY');
+
+  const LinkAsk(this.reason);
+  final String reason;
+
+  /// Null for a reason that says no more than that it asks, as an older daemon's does.
+  static LinkAsk? of(String reason) =>
+      values.where((ask) => ask.reason == reason).firstOrNull;
+
+  String sentence(String name) => switch (this) {
+    removed => '$name was removed from your account.',
+    setUpAgain => '$name was set up again. Link it again to open it.',
+    tooMany =>
+      'Your account has too many devices. Remove ones you no longer use.',
+  };
 }
 
 /// What the Devices list says when the backend refused this device a place on the account ([code]).
@@ -161,6 +214,7 @@ String registerRefusalSentence(String code) => code == 'TOO_MANY'
 class AccountDevices {
   const AccountDevices({
     required this.devices,
+    this.head,
     this.frozenReason,
     this.frozenPeers = const [],
     this.pending = const [],
@@ -169,11 +223,14 @@ class AccountDevices {
     this.baselineKeys,
     this.conflict,
     this.historyAvailable = true,
-    this.departed = const [],
     this.registerError,
+    this.ownCode,
   });
 
   final List<AccountDevice> devices;
+
+  /// The last change of the list; null when it could not be read, or a daemon does not send it.
+  final DevLogHead? head;
 
   /// Set when this end's copy of the log is FROZEN: the backend served a list that does not match
   /// what was verified before (`fork`, `rollback` or `invalid`). No device is added until someone
@@ -195,12 +252,11 @@ class AccountDevices {
   final bool baselineSeen;
   final DeviceConflict? conflict;
 
+  /// The code of this computer's own key, on the list or not; null when its daemon doesn't say.
+  final String? ownCode;
+
   /// Whether the history can be read from here: false for a daemon that predates it.
   final bool historyAvailable;
-
-  /// Keys that joined and left before anyone looked, as this listing read them: the list is not where
-  /// they are cleared (their own "Got it" is), so opening it must not mark them seen.
-  final List<String> departed;
 
   /// Why the backend last refused this end a place in the log (`TOO_MANY`, …); null when it did not,
   /// or the daemon predates the field.
@@ -251,17 +307,13 @@ class AccountDevices {
     return null;
   }
 
-  /// The rows under the "This device" card: the new devices (those in [newPubs]) first, newest first,
+  /// The rows under the "This device" card: the new devices first, newest first,
   /// then the rest by last activity. Ties keep log order — `List.sort` is not stable, so the index breaks them.
-  List<AccountDevice> listed(Set<String> newPubs) {
+  List<AccountDevice> listed() {
     final rows = [
       for (var i = 0; i < devices.length; i++)
         if (!devices[i].self)
-          (
-            index: i,
-            device: devices[i],
-            isNew: newPubs.contains(devices[i].pub),
-          ),
+          (index: i, device: devices[i], isNew: devices[i].pending),
     ];
     rows.sort((a, b) {
       if (a.isNew != b.isNew) return a.isNew ? -1 : 1;
@@ -292,12 +344,9 @@ class AccountDevices {
   AccountDevices withLastSeen(Map<String, int> seen) => AccountDevices(
     devices: [
       for (final d in devices)
-        d.withLastSeen(
-          seen[d.pub] == null
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(seen[d.pub]!),
-        ),
+        d.withLastSeen(seen[d.pub] == null ? null : signedTime(seen[d.pub]!)),
     ],
+    head: head,
     frozenReason: frozenReason,
     frozenPeers: frozenPeers,
     pending: pending,
@@ -306,8 +355,8 @@ class AccountDevices {
     baselineKeys: baselineKeys,
     conflict: conflict,
     historyAvailable: historyAvailable,
-    departed: departed,
     registerError: registerError,
+    ownCode: ownCode,
   );
 
   static AccountDevices? fromDaemon(Map<String, dynamic>? raw) {
@@ -323,6 +372,7 @@ class AccountDevices {
                 .whereType<AccountDevice>()
                 .toList()
           : const [],
+      head: DevLogHead.fromJson(raw['head']),
       frozenReason: frozen is Map && frozen['reason'] is String
           ? frozen['reason'] as String
           : null,
@@ -342,24 +392,31 @@ class AccountDevices {
           : null,
       conflict: DeviceConflict.fromJson(raw['conflict']),
       historyAvailable: pending is List,
-      departed: [
-        for (final d in DeviceLogDeparted.listFromJson(raw['departed'])) d.pub,
-      ],
       registerError: raw['registerError'] is String
           ? raw['registerError'] as String
           : null,
+      ownCode: _codeOf(raw['self']),
     ).withLastSeen(parseLastSeen(raw['lastSeen']));
+  }
+
+  static String? _codeOf(Object? pub) {
+    if (pub is! String || pub.isEmpty) return null;
+    try {
+      return fingerprint(base64Decode(pub));
+    } on FormatException {
+      return null;
+    }
   }
 
   static AccountDevices fromListing(DeviceLogListing listing) => AccountDevices(
     devices: listing.members.map(AccountDevice.fromRow).toList(),
+    head: listing.head,
     frozenReason: listing.frozen?.reason,
     frozenPeers: listing.frozenPeers,
     pending: listing.pending,
     joinedSeq: listing.joinedSeq,
     baselineSeen: listing.baselineSeen,
     baselineKeys: listing.baseline,
-    departed: [for (final d in listing.departed) d.pub],
     registerError: listing.registerError,
   );
 }
@@ -434,53 +491,8 @@ class DevicesRebaseline {
         );
 }
 
-/// A device that joined the account and this end had never trusted: "New device: X".
-class NewDeviceNotice {
-  const NewDeviceNotice({
-    required this.pub,
-    required this.label,
-    required this.kind,
-    this.frameFingerprint,
-    this.suspended = false,
-  });
-
-  final String pub;
-  final String label;
-  final String kind;
-
-  /// A fork's suspension is on it (this app does not trust it until the list is reviewed): the banner's
-  /// "It's mine" cannot settle it, so it opens the device instead.
-  final bool suspended;
-
-  /// The key code the `device_key_added` frame carried, when it did.
-  final String? frameFingerprint;
-
-  /// The key code to compare on the device itself: the frame's, else worked out from the key.
-  String get fingerprint {
-    final fromFrame = frameFingerprint;
-    if (fromFrame != null && fromFrame.isNotEmpty) return fromFrame;
-    try {
-      return keys.fingerprint(b64d(pub));
-    } catch (_) {
-      return '';
-    }
-  }
-
-  String get sentence {
-    final name = label.isEmpty ? 'A device' : label;
-    return kind == 'machine'
-        ? '$name joined your account and can reach your machines.'
-        : '$name signed in to your account and can reach your machines.';
-  }
-
-  static NewDeviceNotice fromMember(DevLogMember m, {bool suspended = false}) =>
-      NewDeviceNotice(
-        pub: m.pub,
-        label: m.label,
-        kind: m.kind,
-        suspended: suspended,
-      );
-}
+/// A device as it joins the account. [kind] is `machine` or `viewer`.
+typedef DeviceJoin = ({String pub, String label, String kind});
 
 /// `{pub: ms}` as the backend answers `GET /api/device-keys/seen`; anything else is dropped.
 Map<String, int> parseLastSeen(Object? raw) => {
@@ -489,6 +501,9 @@ Map<String, int> parseLastSeen(Object? raw) => {
       if (e.key is String && e.value is int) e.key as String: e.value as int,
 };
 
+/// What a device's row says in place of when it was active, while its removal is not confirmed yet.
+const removalAskedRow = 'Removal not confirmed yet';
+
 /// The line under a device's name in the list: `Computer · active now`, `App · last active 2 days ago`.
 /// With [sameName] — another device goes by the same name — it ends in the first group of the key code,
 /// the one thing that tells the two apart without putting the whole code in the row.
@@ -496,13 +511,12 @@ String deviceDetailLine(
   AccountDevice d, {
   required DateTime now,
   required bool sameName,
+  bool asked = false,
 }) {
   final what = d.isMachine ? 'Computer' : 'App';
-  final when = activityPhrase(
-    lastSeen: d.lastSeen,
-    addedAt: d.addedAt,
-    now: now,
-  );
+  final when = asked
+      ? removalAskedRow
+      : activityPhrase(lastSeen: d.lastSeen, addedAt: d.addedAt, now: now);
   final tail = sameName && d.fingerprint.isNotEmpty
       ? ' · ${d.fingerprint.split('·').first}…'
       : '';

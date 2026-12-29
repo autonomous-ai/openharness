@@ -19,6 +19,9 @@ export const enum TerminalBinaryKind {
   pasteFile = 7,
   // An agent browser stream's bytes: VNC up, the viewer's keys, pointer and clipboard down.
   browser = 8,
+  // What an app puts in an agent's box itself, a paste and keys, told apart from a person's on the machine (#6217).
+  appPaste = 9,
+  appInput = 10,
 }
 
 export const enum TerminalHopDirection {
@@ -39,6 +42,16 @@ export const TERMINAL_BINARY_CLIENT_UP_KINDS: ReadonlySet<TerminalBinaryKind> = 
   TerminalBinaryKind.imagePaste,
   TerminalBinaryKind.pasteFile,
   TerminalBinaryKind.browser,
+  TerminalBinaryKind.appPaste,
+  TerminalBinaryKind.appInput,
+])
+
+/** Kinds a machine may send toward its clients (`adapterWs.ts`), besides the agent browser's own: the screen and its
+ *  sync. A client's kinds never come from a machine. */
+export const TERMINAL_BINARY_MACHINE_KINDS: ReadonlySet<TerminalBinaryKind> = new Set([
+  TerminalBinaryKind.output,
+  TerminalBinaryKind.keyframe,
+  TerminalBinaryKind.sync,
 ])
 
 const CLIENT_MAGIC = Buffer.from('HTRM')
@@ -61,7 +74,8 @@ export function parseTerminalClientFrame(raw: Uint8Array): { kind: TerminalBinar
     || (bytes[5] !== TerminalBinaryKind.input && bytes[5] !== TerminalBinaryKind.output
       && bytes[5] !== TerminalBinaryKind.keyframe && bytes[5] !== TerminalBinaryKind.sync
       && bytes[5] !== TerminalBinaryKind.paste && bytes[5] !== TerminalBinaryKind.imagePaste
-      && bytes[5] !== TerminalBinaryKind.pasteFile && bytes[5] !== TerminalBinaryKind.browser)
+      && bytes[5] !== TerminalBinaryKind.pasteFile && bytes[5] !== TerminalBinaryKind.browser
+      && bytes[5] !== TerminalBinaryKind.appPaste && bytes[5] !== TerminalBinaryKind.appInput)
     || bytes[7] !== 0) return null
   const ciphertextLength = bytes.readUInt32BE(16)
   if (ciphertextLength < 16 || ciphertextLength !== bytes.length - TERMINAL_BINARY_HEADER_BYTES) return null

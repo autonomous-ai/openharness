@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { Prisma } from '@prisma/client'
+import { saveChoice } from './saveChoice.js'
 import { prisma } from './prisma.js'
 
 /** The account's experiments. `agent_messages_hide_summary` is stored inverted, like none of the others: every
@@ -41,16 +41,9 @@ export async function readExperimentalSettings(userId: string) {
 export async function setExperimentalSetting(userId: string, feature: ExperimentalFeature, enabled: boolean) {
   const id = experimentalSettingsId(userId)
   const field = FIELDS[feature]
-  const data = { [field]: enabled, revision: { increment: 1 } }
   const off = Object.fromEntries(Object.values(FIELDS).map((column) => [column, false])) as Record<(typeof FIELDS)[ExperimentalFeature], false>
-  let row
-  try {
-    row = await prisma.experimentalSettings.upsert({ where: { id },
-      create: { id, userId, ...off, [field]: enabled, revision: 1 },
-      update: data })
-  } catch (error) {
-    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
-    row = await prisma.experimentalSettings.update({ where: { id }, data })
-  }
+  const row = await saveChoice((tx) => tx.experimentalSettings.upsert({ where: { id },
+    create: { id, userId, ...off, [field]: enabled, revision: 1 },
+    update: { [field]: enabled, revision: { increment: 1 } } }))
   return snapshot(row)
 }

@@ -21,8 +21,8 @@ class _HandshakenConn extends PagerConn {
 }
 
 /// A Retry's words go to the agent on screen at the tap, whatever is on screen when they come back
-/// (#5734): swiped to another agent meanwhile, they still go to the first; that one's page gone,
-/// they are held, as a failed send's are.
+/// (#5734): swiped to another agent meanwhile, or that one's page gone, they still go to the first; the agent itself
+/// gone, they are held, as a failed send's are.
 void main() {
   late AppNotifier app;
   late VoiceInputController voice;
@@ -66,14 +66,14 @@ void main() {
     }
   }
 
-  /// The pager on `a`, with a take there kept offline and its Retry held open.
-  Future<void> retryPendingOnA(WidgetTester tester) async {
+  /// The pager on `a`, with a take there whose upload just failed offline.
+  Future<void> failOnA(WidgetTester tester) async {
     sent = {};
     conn = _HandshakenConn();
     app = pagerApp(conn);
     addTearDown(app.dispose);
     // Eight agents, so that three pages on, `a` is out of the pager's reach on both sides.
-    final state = app.stateOf('m')!;
+    final state = app.stateOf('m')!..messageOutcomeAvailable = true;
     final first = state.agents.first;
     state.agents = [
       ...state.agents,
@@ -123,7 +123,14 @@ void main() {
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
+  }
+
+  /// The pager on `a`, with a take there kept offline and its Retry held open.
+  Future<void> retryPendingOnA(WidgetTester tester) async {
+    await failOnA(tester);
+    await tester.pump(allTries);
     expect(voice.kept?.why, VoiceKeptWhy.offline);
+    final mic = find.byKey(const ValueKey('voice-mic')).hitTestable();
 
     batch
       ..error = null
@@ -174,6 +181,29 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('swiped to another agent while a take is tried again by itself: '
+      'the mic there is busy, and the words go to the agent it was spoken to, '
+      'once', (tester) async {
+    await failOnA(tester);
+    expect(voice.tryingAgain, isTrue);
+    batch
+      ..error = null
+      ..pending = Completer<String>();
+    await swipeTo(tester, 'b');
+    await tester.tap(find.byKey(const ValueKey('voice-mic')).hitTestable());
+    await tester.pump(const Duration(seconds: 2));
+    expect(recorder.starts, 1);
+    expect(batch.calls, hasLength(2));
+
+    batch.pending!.complete('gửi cho a');
+    await settle(tester);
+
+    expect(sent['a'], ['gửi cho a']);
+    expect(sent['b'], isNull);
+    await tester.pump(allTries);
+    expect(sent['a'], hasLength(1));
+  });
+
   /// After a swipe to `d`: `a`'s page is not built.
   void expectAPageGone() => expect(
     find.byWidgetPredicate(
@@ -200,11 +230,10 @@ void main() {
       if (type == 'message') (payload['agentId'], payload['content']),
   ];
 
-  void expectHeld() {
+  void expectSentByComputer() {
     expect(sent, isEmpty);
-    expect(messagesById(), isEmpty);
-    expect(voice.transcript, 'gửi cho a');
-    expect(voice.notice, VoiceNotice.notSent);
+    expect(messagesById(), [('a', 'gửi cho a')]);
+    expect(voice.transcript, isEmpty);
   }
 
   testWidgets('its page no longer built, its terminal open here and free: '
@@ -225,7 +254,7 @@ void main() {
   });
 
   testWidgets('its page no longer built, the Desktop holding its terminal: '
-      'held, not sent', (tester) async {
+      'its computer types the words, and no terminal is taken', (tester) async {
     await retryPendingOnA(tester);
     await swipeTo(tester, 'd');
     await aOpen(free: false);
@@ -233,12 +262,12 @@ void main() {
     batch.pending!.complete('gửi cho a');
     await settle(tester);
 
-    expectHeld();
+    expectSentByComputer();
     await tester.pump(const Duration(seconds: 6));
   });
 
-  testWidgets('its page and its terminal both gone: who holds it cannot be '
-      'known, so held, not sent', (tester) async {
+  testWidgets('its page and its terminal both gone: its computer types the '
+      'words', (tester) async {
     await retryPendingOnA(tester);
     await swipeTo(tester, 'd');
     expectAPageGone();
@@ -247,7 +276,7 @@ void main() {
     batch.pending!.complete('gửi cho a');
     await settle(tester);
 
-    expectHeld();
+    expectSentByComputer();
     await tester.pump(const Duration(seconds: 6));
   });
 
@@ -290,6 +319,7 @@ void main() {
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
+    await tester.pump(allTries);
     batch
       ..error = null
       ..pending = Completer<String>();

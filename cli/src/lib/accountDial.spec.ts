@@ -88,7 +88,7 @@ describe('the account\'s machines', () => {
 
   it('says why a dial host holds no pin here, from the device log and the trust group alone (#5597)', () => {
     const trust = (over: Partial<TrustRead> = {}): TrustRead =>
-      ({ frozen: false, members: [{ pub: 'k-studio', machineId: 'studio' }], suspended: [], blocked: [], removed: [], ...over })
+      ({ frozen: false, members: [{ pub: 'k-studio', machineId: 'studio' }], suspended: [], blocked: [], removed: [], otherKey: [], ...over })
     // Not in the log this computer verified, or in it and not adopted yet: both sign in and come online, and it is.
     expect(notLinkedReason('studio', null)).toBe('not_yet')
     expect(notLinkedReason('air', trust())).toBe('not_yet')
@@ -100,6 +100,7 @@ describe('the account\'s machines', () => {
     expect(notLinkedReason('studio', trust({ blocked: ['k-studio'] }))).toBe('unpaired')
     // Taken out of the group: its next sign-in adds it again, newer than the removal (trustGroup.remove).
     expect(notLinkedReason('studio', trust({ removed: ['k-studio'] }))).toBe('removed')
+    expect(notLinkedReason('studio', trust({ otherKey: ['k-studio'] }))).toBe('set_up_again')
   })
 
   it('reads the device log and the trust group this computer keeps, and none it cannot read', () => {
@@ -109,8 +110,13 @@ describe('the account\'s machines', () => {
     const member = { pub: PUB, kind: 'machine' as const, machineId: 'studio', label: 'Mac Studio', addedAt: 1, seq: 1 }
     store.write({ ...store.read(), state: { ...emptyDevLogState('acct'), active: { [PUB]: member } } })
     new TrustGroupStore().block(PUB)
-    expect(readTrust()).toEqual({ frozen: false, members: [{ pub: PUB, machineId: 'studio' }], suspended: [], blocked: [PUB], removed: [] })
+    expect(readTrust()).toEqual({ frozen: false, members: [{ pub: PUB, machineId: 'studio' }], suspended: [], blocked: [PUB], removed: [], otherKey: [] })
     expect(notLinkedReason('studio', readTrust())).toBe('unpaired')
+    new TrustGroupStore().unblock(PUB)
+    expect(notLinkedReason('studio', readTrust())).toBe('not_yet')
+    new MachinePeerStore().pin('studio', 'the key it had', 'Mac Studio')
+    new MachinePeerStore().unlink('studio')
+    expect(notLinkedReason('studio', readTrust())).toBe('set_up_again')
   })
 
   it('names the dial hosts this computer holds no pin for, and says so only when no dial can be reached (#5597)', () => {
@@ -120,7 +126,7 @@ describe('the account\'s machines', () => {
     const air = machine('air', { name: 'MacBook Air', dial: true })
     const pinned = (id: string) => id === 'pro'
     write([machine('here', { local: true }), studio, machine('plain'), machine('pro', { name: 'MacBook Pro', dial: true })])
-    const reasons = { studio: 'not_yet', air: 'not_yet' } as Record<string, 'not_yet' | 'frozen' | 'suspended' | 'removed' | 'unpaired'>
+    const reasons = { studio: 'not_yet', air: 'not_yet' } as Record<string, 'not_yet' | 'frozen' | 'suspended' | 'removed' | 'unpaired' | 'set_up_again'>
     const why = (id: string) => reasons[id]
     expect(readAccountDials(dir, pinned, why)).toEqual({ hosts: [{ machineId: 'pro', name: 'MacBook Pro' }], unlinked: [{ machineId: 'studio', name: 'Mac Studio', reason: 'not_yet' }], here: false })
     // A dial it can reach: nothing to say.
@@ -141,6 +147,8 @@ describe('the account\'s machines', () => {
     ].join('\n'))
     reasons.studio = 'removed'
     expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air were removed from your devices; sign in on each again to add them back')
+    reasons.studio = 'set_up_again'
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toContain('no dial: Mac Studio was set up again; link it again with harness link connect studio')
     reasons.studio = 'unpaired'
     reasons.air = 'unpaired'
     expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air were unpaired here; link each again with harness link connect <its id>')

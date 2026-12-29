@@ -10,11 +10,11 @@ run-name: Harness Device ${{ inputs.publish && 'release' || 'candidate' }} ${{ i
 # identity, and is signed in `sign-windows`, which compiles and installs nothing: the Tauri CLI it runs comes from
 # `tauri-cli-windows`, where no app code runs, and the Windows sums publish checks are taken there too. The signing
 # action signs the exes there, and Tauri's sign command signs the installers, their uninstallers and the plugin DLLs
-# inside the bundle. A job that runs the build's code can still replace another job's artifact, so the CLI's sha256 and
-# the sums' reach the jobs that take them as job outputs, which only the job that made them can set. Only
-# `sign-windows` and `publish` may mint an OIDC token, and neither runs the build's code. Which credential each token
-# gets is the identity providers' to decide: Azure's federated credential trusts the `release` environment, which only
-# `sign-windows` is in; GCP's workload identity provider must refuse that environment's subject.
+# inside the bundle. Each job takes only the files the job before it recorded: the sha256 of the CLI, of each exe and of
+# each part's sums travel as job outputs, which only the job that made them can set. Only `sign-windows` and `publish`
+# may mint an OIDC token, and neither runs the build's code. Which credential each token gets is the identity providers'
+# to decide: Azure's federated credential trusts the `release` environment, which only `sign-windows` is in; GCP's
+# workload identity provider must refuse that environment's subject.
 
 on:
   workflow_dispatch:
@@ -95,6 +95,8 @@ jobs:
     runs-on: macos-15
     # The Tauri CLI's install takes about 8 minutes, then two notarizations: the app by Tauri, the dmg below.
     timeout-minutes: 60
+    outputs:
+      sums: ${{ steps.sums.outputs.sha256 }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -188,9 +190,15 @@ jobs:
           PUBKEY="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"])' device-app/src-tauri/tauri.conf.json)"
           bash device-app/scripts/release-check.sh "$RUNNER_TEMP/out" "$VERSION" "$PUBKEY" --notarized
 
-      # `publish` refuses files that differ from these, so what it uploads is what was checked here.
-      - name: Record the checksums
-        run: python3 device-app/scripts/device-manifest.py sums --dir "$RUNNER_TEMP/out" --out "$RUNNER_TEMP/out/sums.json"
+      # `publish` refuses files that differ from these, and sums whose sha256 is not this job's output, a dot after each
+      # character, so what it uploads is what was checked here.
+      - id: sums
+        name: Record the checksums
+        run: |
+          set -euo pipefail
+          python3 device-app/scripts/device-manifest.py sums --dir "$RUNNER_TEMP/out" --out "$RUNNER_TEMP/out/sums.json"
+          sum="$(shasum -a 256 <"$RUNNER_TEMP/out/sums.json" | cut -d' ' -f1 | sed 's/./&./g')"
+          echo "sha256=$sum" >>"$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -228,7 +236,8 @@ jobs:
       - name: Install the Tauri CLI
         run: bash device-app/scripts/release-setup.sh tauri-cli
 
-      # Its sha256 goes on as this job's output: sign-windows runs the CLI only if the artifact still holds this one.
+      # Its sha256 goes on as this job's output: sign-windows runs the CLI only if the artifact still holds this one. A dot
+      # follows each character of a sum in an output: GitHub may drop an output.
       - id: take
         name: Take the Tauri CLI
         shell: pwsh
@@ -236,7 +245,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Path tauri | Out-Null
           Copy-Item -LiteralPath (Get-Command cargo-tauri).Source -Destination tauri
-          $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath tauri/cargo-tauri.exe).Hash.ToLowerInvariant()
+          $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath tauri/cargo-tauri.exe).Hash.ToLowerInvariant() -replace '.', '$0.'
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "sha256=$sum"
 
       - uses: actions/upload-artifact@v4
@@ -259,6 +268,10 @@ jobs:
         include:
           - { arch: x64, target: x86_64-pc-windows-msvc }
           - { arch: arm64, target: aarch64-pc-windows-msvc }
+    # The legs share the job's outputs: each leg gives its own name only.
+    outputs:
+      x64: ${{ matrix.arch == 'x64' && steps.take.outputs.x64 || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.take.outputs.arm64 || '' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       DEVICE_TARGET: ${{ matrix.target }}
@@ -290,13 +303,17 @@ jobs:
       - name: Compile
         run: bash device-app/scripts/release-build.sh compile "$VERSION"
 
-      # In a folder of its own, so the artifact holds the exe and none of the folders above it.
-      - name: Take the exe
+      # In a folder of its own, so the artifact holds the exe and none of the folders above it. Its sha256 goes on as
+      # tauri-cli-windows's does: sign-windows signs the exe only if the artifact still holds this one.
+      - id: take
+        name: Take the exe
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Path unsigned | Out-Null
           Copy-Item -LiteralPath "device-app/src-tauri/target/$env:DEVICE_TARGET/release/harness-device.exe" -Destination unsigned
+          $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath unsigned/harness-device.exe).Hash.ToLowerInvariant() -replace '.', '$0.'
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "${{ matrix.arch }}=$sum"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -335,31 +352,50 @@ jobs:
             /.github/actions/windows-signing/
           sparse-checkout-cone-mode: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: device-windows-*-unsigned
           path: unsigned
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tauri-cli-windows
           path: tauri
 
       # The CLI's folder goes on PATH only when it holds tauri-cli-windows's CLI alone: any other program there would
-      # run in place of one the steps below name. Each exe goes in a folder of its own: they share a name, and the
-      # signing action signs every unsigned program under the folder it is given.
+      # run in place of one the steps below name. Each exe is the one build-windows recorded, alone in its artifact, and
+      # goes in a folder of its own: they share a name, and the signing action signs every unsigned program under the
+      # folder it is given.
       - name: Take the Tauri CLI and the exes
         env:
           TAURI_CLI_SHA256: ${{ needs.tauri-cli-windows.outputs.sha256 }}
+          X64_SHA256: ${{ needs.build-windows.outputs.x64 }}
+          ARM64_SHA256: ${{ needs.build-windows.outputs.arm64 }}
         run: |
           set -euo pipefail
-          # Only the hash: Git Bash's sha256sum marks its input binary, "<hash> *-".
-          sum="$(sha256sum <tauri/cargo-tauri.exe)"
-          if [[ "$(ls -A tauri)" != cargo-tauri.exe || -z "$TAURI_CLI_SHA256" ||
-            "${sum%% *}" != "$TAURI_CLI_SHA256" ]]; then
-            echo "::error::The tauri-cli-windows artifact is not the Tauri CLI that job made"
+          if [[ -z "$TAURI_CLI_SHA256" ]]; then
+            echo "::error::tauri-cli-windows handed on no sha256 of the Tauri CLI: rerun the job tauri-cli-windows; the jobs after it follow"
             exit 1
           fi
+          # Only the hash: Git Bash's sha256sum marks its input binary, "<hash> *-".
+          if [[ "$(ls -A tauri)" != cargo-tauri.exe || ! "$TAURI_CLI_SHA256" =~ ^([0-9a-f]\.){64}$ ||
+            "$(sha256sum <tauri/cargo-tauri.exe | cut -d' ' -f1)" != "${TAURI_CLI_SHA256//./}" ]]; then
+            echo "::error::The tauri-cli-windows artifact is not the Tauri CLI that job made: Re-run all jobs"
+            exit 1
+          fi
+          for pair in "x64:$X64_SHA256" "arm64:$ARM64_SHA256"; do
+            arch="${pair%%:*}" recorded="${pair#*:}"
+            folder="unsigned/device-windows-$arch-unsigned"
+            if [[ -z "$recorded" ]]; then
+              echo "::error::build-windows handed on no sha256 of the $arch exe; nothing was signed: Re-run all jobs"
+              exit 1
+            fi
+            if [[ "$(ls -A "$folder")" != harness-device.exe || ! "$recorded" =~ ^([0-9a-f]\.){64}$ ||
+              "$(sha256sum <"$folder/harness-device.exe" | cut -d' ' -f1)" != "${recorded//./}" ]]; then
+              echo "::error::The $arch artifact is not the exe build-windows recorded; nothing was signed: Re-run all jobs"
+              exit 1
+            fi
+          done
           mkdir sign
           cygpath -w "$PWD/tauri" >>"$GITHUB_PATH"
           for arch in x64 arm64; do
@@ -413,14 +449,14 @@ jobs:
         run: bash device-app/scripts/release-build.sh sign-update "$VERSION" out
 
       # Here, as the files are made: `publish` refuses files that differ from these, and sums whose sha256 is not this
-      # job's output. Windows runners have python, not python3.
+      # job's output, a dot after each character. Windows runners have python, not python3.
       - id: sums
         name: Record the checksums
         run: |
           set -euo pipefail
           python device-app/scripts/device-manifest.py sums --dir out --part windows --out out/sums.json
-          sum="$(sha256sum <out/sums.json)"
-          echo "sha256=${sum%% *}" >>"$GITHUB_OUTPUT"
+          sum="$(sha256sum <out/sums.json | cut -d' ' -f1 | sed 's/./&./g')"
+          echo "sha256=$sum" >>"$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -457,7 +493,7 @@ jobs:
       - name: Install minisign
         run: bash device-app/scripts/release-setup.sh minisign
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: harness-device-${{ needs.version.outputs.version }}-windows
           path: out
@@ -483,6 +519,10 @@ jobs:
           # so each arch builds on its own host, on the oldest Ubuntu Desktop supports.
           - { runner: ubuntu-22.04, arch: x64 }
           - { runner: ubuntu-22.04-arm, arch: arm64 }
+    # The legs share the job's outputs: each leg gives its own name only.
+    outputs:
+      x64: ${{ matrix.arch == 'x64' && steps.sums.outputs.x64 || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.sums.outputs.arm64 || '' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
@@ -529,8 +569,14 @@ jobs:
           PUBKEY="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"])' device-app/src-tauri/tauri.conf.json)"
           bash device-app/scripts/release-check.sh "$RUNNER_TEMP/out" "$VERSION" "$PUBKEY"
 
-      - name: Record the checksums
-        run: python3 device-app/scripts/device-manifest.py sums --dir "$RUNNER_TEMP/out" --part "linux-$ARCH" --out "$RUNNER_TEMP/out/sums.json"
+      # As on macOS.
+      - id: sums
+        name: Record the checksums
+        run: |
+          set -euo pipefail
+          python3 device-app/scripts/device-manifest.py sums --dir "$RUNNER_TEMP/out" --part "linux-$ARCH" --out "$RUNNER_TEMP/out/sums.json"
+          sum="$(sha256sum <"$RUNNER_TEMP/out/sums.json" | cut -d' ' -f1 | sed 's/./&./g')"
+          echo "$ARCH=$sum" >>"$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -554,7 +600,10 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       PLATFORMS: ${{ inputs.platforms }}
+      MACOS_SUMS: ${{ needs.build.outputs.sums }}
       WINDOWS_SUMS: ${{ needs.sign-windows.outputs.sums }}
+      LINUX_X64_SUMS: ${{ needs.build-linux.outputs.x64 }}
+      LINUX_ARM64_SUMS: ${{ needs.build-linux.outputs.arm64 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -564,35 +613,58 @@ jobs:
             /website/scripts/device-install.sh
           sparse-checkout-cone-mode: false
 
-      # Each build's artifact in a folder of its own: each job recorded the sums of its own part.
-      - uses: actions/download-artifact@v4
+      # Each build's artifact in a folder of its own: each job recorded the sums of its own part. macOS's by its name:
+      # where platforms is macos it is the only one, and the only match of a pattern gets no folder of its own.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: harness-device-${{ needs.version.outputs.version }}*
+          name: harness-device-${{ needs.version.outputs.version }}
+          path: parts/harness-device-${{ needs.version.outputs.version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.platforms == 'all'
+        with:
+          pattern: harness-device-${{ needs.version.outputs.version }}-*
           path: parts
 
       - name: Check the files are the ones each build checked
         run: |
           set -euo pipefail
-          parts=(macos)
+          # Each part, the job that recorded its sums, and what that job handed on.
+          parts=("macos:build:$MACOS_SUMS")
           if [[ "$PLATFORMS" == all ]]; then
-            parts+=(windows linux-x64 linux-arm64)
+            parts+=("windows:sign-windows:$WINDOWS_SUMS" "linux-x64:build-linux:$LINUX_X64_SUMS"
+              "linux-arm64:build-linux:$LINUX_ARM64_SUMS")
           fi
-          mkdir out
-          for part in "${parts[@]}"; do
+          folders=()
+          for entry in "${parts[@]}"; do
+            part="${entry%%:*}" sum="${entry##*:}"
+            job="${entry#*:}" job="${job%%:*}"
             # The macOS artifact keeps the name it had before Windows and Linux.
             folder="parts/harness-device-$VERSION"
             if [[ "$part" != macos ]]; then
               folder+="-$part"
             fi
-            # A job that ran the build's code could have replaced sign-windows's artifact: its sums must be the ones
-            # that job's output names.
-            if [[ "$part" == windows && "$(sha256sum <"$folder/sums.json")" != "$WINDOWS_SUMS  -" ]]; then
-              echo "::error::The Windows artifact's sums are not the ones sign-windows recorded"
+            # The artifact's sums are the ones that job's output names, then its files are the ones the sums name.
+            if [[ -z "$sum" ]]; then
+              echo "::error::$job handed on no sha256 of the $part sums: Re-run all jobs"
               exit 1
             fi
-            python3 device-app/scripts/device-manifest.py sums --dir "$folder" --part "$part" --check "$folder/sums.json"
+            if [[ ! "$sum" =~ ^([0-9a-f]\.){64}$ || "$(sha256sum <"$folder/sums.json")" != "${sum//./}  -" ]]; then
+              echo "::error::The $part artifact's sums are not the ones $job recorded: Re-run all jobs"
+              exit 1
+            fi
+            if ! python3 device-app/scripts/device-manifest.py sums --dir "$folder" --part "$part" --check "$folder/sums.json"; then
+              echo "::error::The $part artifact's files are not the ones $job recorded: Re-run all jobs"
+              exit 1
+            fi
+            folders+=("$folder")
+          done
+          # Each part brings only its own files: all are checked before the first move, and rmdir stops the release when
+          # `mv -n` left a file whose name is taken.
+          mkdir out
+          for folder in "${folders[@]}"; do
             rm "$folder/sums.json"
-            mv "$folder"/* out/
+            mv -n "$folder"/* out/
+            rmdir "$folder"
           done
 
       - name: Take the release notes from the tag

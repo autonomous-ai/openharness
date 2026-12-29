@@ -335,7 +335,7 @@ void main() {
     expect(n.toJson(), _json(_removedFrame)['payload']);
   });
 
-  test('a desktop build turns the daemon’s payloads into its banner, bands and history', () async {
+  test('a desktop build reads the daemon’s payloads into its list and history', () async {
     final app = AppNotifier(
       config: AppConfig.dev,
       authSession: AuthSession(),
@@ -347,31 +347,22 @@ void main() {
     app.machines = [_machine];
     app.machineStates['m'] = MachineState(_machine);
     app.ownDaemonMachineIdForTest('m');
-    await app.handleEventForTest('m', {
-      'type': 'device_keys_changed',
-      'payload': <String, dynamic>{},
-    });
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices.map((d) => (d.pub, d.label, d.fingerprint)), [
-      (_phone, 'Phone', 'B62E·867F·A2F3·3AFE'),
-    ]);
+    final devices = (await app.loadDevices())!;
+    expect(
+      [
+        for (final d in devices.devices)
+          if (d.pending) (d.pub, d.label, d.fingerprint),
+      ],
+      [(_phone, 'Phone', 'B62E·867F·A2F3·3AFE')],
+    );
 
     await app.handleEventForTest('m', _json(_removedFrame));
-    expect(app.deviceRemovals.single.red, isTrue);
-    expect(
-      app.deviceRemovals.single.sentence,
-      startsWith(
-        'box2 was removed from your account by a new device you haven’t looked at (Phone · ',
-      ),
-    );
+    final red = (await app.loadDeviceHistory())!.red.single;
+    expect((red.op, red.pub, red.by?.pub), ('removed', _box2, _phone));
 
     // The frame is a hint; the daemon's listing is what says who holds the id.
     api.conflicted = true;
     await app.handleEventForTest('m', _json(_conflictFrame));
-    await Future<void>.delayed(Duration.zero);
-    expect(app.deviceConflict?.pub, _holder);
-
-    final history = (await app.loadDeviceHistory())!;
-    expect(history.rows.first.op, 'removed');
+    expect((await app.loadDevices())!.conflict?.pub, _holder);
   });
 }

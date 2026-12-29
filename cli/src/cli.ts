@@ -110,9 +110,10 @@ import { newerPtyForUpdate } from './lib/windows/ptyUpdateCommand.js'
 import { runUpdateSteps } from './lib/updateCommand.js'
 import { PTY_PROTOCOL } from './lib/ptyHost/protocol.js'
 import { runAutonomousDeviceCommand } from './lib/autonomous-device/command.js'
-import { E2eeStore, identitySpent, peekIdentityPub, REMOTE_PASSWORD_NOT_DELETED } from './lib/e2ee/store.js'
+import { E2eeStore, identitySpent, linkedByPerson, peekIdentityPub, REMOTE_PASSWORD_NOT_DELETED } from './lib/e2ee/store.js'
 import { deleteHeld, errnoOf, SecretNotDeleted } from './lib/deleteSecretFile.js'
-import { confirmsRemoval, deviceRegistration, deviceStatusValue, formatDeviceDetail, formatDeviceHistory, formatDeviceList, logOrder, removeConfirmation } from './lib/e2ee/deviceDisplay.js'
+import type { DevLogToldBy } from './lib/e2ee/deviceHistory.js'
+import { confirmsRemoval, deviceRegistration, deviceStatusValue, formatDeviceDetail, formatDeviceHistory, formatDeviceList, logOrder, removeConfirmation, waitsForLink } from './lib/e2ee/deviceDisplay.js'
 import { b64e } from './lib/e2ee/core.js'
 import { MachinePeerStore } from './lib/e2ee/machinePeers.js'
 import { connectWithPassword, type PwConnectProgress } from './lib/e2ee/relayClient.js'
@@ -407,6 +408,15 @@ function thisDeviceFingerprint(create: boolean): string | null {
   } catch { return null }
 }
 
+/** Whether the account's device list, as last read here, names this machine's key: on it, or removed. */
+function listKnowsThisDevice(): boolean {
+  try {
+    const pub = peekIdentityPub()
+    const { state } = new DeviceLogStore().read()
+    return !!pub && !!state && (!!state.active[pub] || state.removed.includes(pub))
+  } catch { return false }
+}
+
 /** `harness auth status --json` — one JSON line, always exit 0; logged-out is a valid answer, not a
  *  process failure. Reuses AuthSessionManager.accessToken() (not a raw file read) so a session that's
  *  on-disk-but-about-to-expire gets refreshed here rather than reporting loggedIn:true and 401ing on
@@ -552,8 +562,9 @@ async function loginCommand(
   const succeed = async (alreadySignedIn: boolean, email?: string): Promise<SignInOutcome> => {
     if (opts.chained) return { signedIn: true, alreadySignedIn }
     // The key code is what the person compares on their other devices, so it is said at the moment the
-    // machine joins them. Left out when it cannot be computed: the line is then exactly what it was.
-    const fp = thisDeviceFingerprint(true)
+    // machine joins them. Left out when it cannot be computed: the line is then exactly what it was. So it is for a key
+    // the list knows already, which this sign-in may replace (lib/e2ee/ownKeys.ts): its code would match nothing.
+    const fp = !alreadySignedIn && listKnowsThisDevice() ? null : thisDeviceFingerprint(true)
     const device = fp ? ` · ${fp}` : ''
     if (json) emit(alreadySignedIn ? { type: 'result', status: 'success', alreadySignedIn: true, ...(fp ? { fingerprint: fp } : {}) } : { type: 'result', status: 'success', ...(email ? { email } : {}), ...(fp ? { fingerprint: fp } : {}) })
     else {
@@ -2291,6 +2302,7 @@ function humanizeLinkError(error: string, machine: string, retryAt?: number): st
     SELECT_FAILED: `Could not find machine ${machine}, or it isn't reachable right now. Check the id and that it has run \`harness start\`.`,
     PAIR_FAILED: `Linking failed on ${machine}'s side. Try again; if it persists, check its status there with \`harness status\`.`,
     PROTOCOL_ERROR: 'Something unexpected happened during the handshake. Try again; if it persists, update harness on both machines.',
+    TOO_MANY: 'Your account has too many devices. Remove ones you no longer use.',
     CONNECTION_ERROR: 'Could not reach the relay. Check your network connection and try again.',
   }
   return messages[error] ?? `Linking failed (${error}). Try again; if it persists, check both machines are on the latest harness version.`
@@ -2357,6 +2369,9 @@ async function linkMachineWithPassword(
 ): Promise<{ ok: true; fingerprint: string; mutual: boolean } | { ok: false; error: string; message: string; retryAt?: number }> {
   const session = readAuthSession()
   if (!session) return { ok: false, error: 'NOT_SIGNED_IN', message: 'Not signed in. Run: harness login' }
+  const store = new E2eeStore()
+  store.init()
+  if (!roomToLink(machineId, store)) return { ok: false, error: 'TOO_MANY', message: humanizeLinkError('TOO_MANY', machineId) }
   const auth = new AuthSessionManager(backendHttpBase())
   let accessToken: string
   try {
@@ -2365,8 +2380,6 @@ async function linkMachineWithPassword(
     const detail = err instanceof Error ? err.message : String(err)
     return { ok: false, error: 'AUTH_FAILED', message: `Could not refresh this computer's SSO session (${detail}). Run: harness login` }
   }
-  const store = new E2eeStore()
-  store.init()
   const result = await connectWithPassword({
     targetMachineId: machineId,
     password,
@@ -2379,10 +2392,22 @@ async function linkMachineWithPassword(
   })
   if (!result.ok) return { ok: false, error: result.error, message: humanizeLinkError(result.error, displayName || machineId, result.retryAt), retryAt: result.retryAt }
   const label = displayName || machineId
-  new MachinePeerStore().pin(machineId, b64e(result.peerPub), label, Date.now())
+  const peerPub = b64e(result.peerPub)
+  new MachinePeerStore().pin(machineId, peerPub, label, new TrustGroupStore().linkStamp(peerPub))
   const mutual = result.mutual && !!session.machineId
   if (mutual) await trustLinkedMachine({ pub: b64e(result.peerPub), machineId, kind: 'machine', label })
   return { ok: true, fingerprint: result.fingerprint, mutual }
+}
+
+/** Whether the account's device list and this computer have room for one more. Yes while either cannot be read: the link
+ *  itself then says so. */
+function roomToLink(machineId: string, store: E2eeStore): boolean {
+  try {
+    const active = new DeviceLogStore().read().state?.active ?? {}
+    return new MachinePeerStore().keys(linkedByPerson(store.list())).roomFor(machineId, Object.values(active))
+  } catch {
+    return true
+  }
 }
 
 /** Trust a just-linked machine as a client of THIS one. The running daemon holds paired.json in memory
@@ -2483,31 +2508,49 @@ async function groupCommand(sub: string | undefined, arg: string | undefined, js
 }
 
 
+/** The running Harness's answer on the device list; with none running, that is said and the command ends. */
+async function deviceCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+  try {
+    const { res, json } = await daemonCall(method, path, body)
+    return { status: res.status, json }
+  } catch (error) {
+    console.error(`\n  ✗ ${daemonUnreachableText((error as { cause?: unknown }).cause ?? error)}\n`)
+    process.exit(1)
+  }
+}
+
+/** Take a device's key off the list. Ends the command, saying why (then `after`), unless the list has taken it. */
+async function removeDeviceKey(target: { pub: string; label: string }, after = ''): Promise<void> {
+  const { status, json: out } = await deviceCall('POST', '/api/devices/remove', { pub: target.pub })
+  if (status === 200) return
+  // REFUSED's detail is the backend's code, shown only when the device log lists it; any other detail is the daemon's
+  // code for one of the device log's own lines (an unreadable devlog.json, and what to do about it). No word the
+  // daemon sent is shown (#5366).
+  const detail = out.error === 'REFUSED' ? knownCode(DEVLOG_REFUSALS, out.detail, 'REFUSED')
+    : typeof out.detail === 'string' && Object.hasOwn(DEVLOG_LINES, out.detail) ? lineOf(DEVLOG_LINES, out.detail as DevLogLineKind) : ''
+  // No answer in time, to the gateway or to the core: it may be done, so it is never told as failed.
+  const unanswered = out.error === 'UNCONFIRMED' || out.error === 'GATEWAY_UNAVAILABLE'
+  console.error(`${unanswered ? `\n  ⚠ Asked to remove ${target.label}, not confirmed yet. Check the list: harness devices list`
+    : `\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail && detail ? ` (${detail})` : ''}`}${after && `\n    ${after}`}\n`)
+  process.exit(1)
+}
+
 /** `harness devices list|show|remove|history|dismiss|rebaseline` — the account's device key log, as this machine verified it. */
 async function devicesCommand(sub: string | undefined, arg: string | undefined, flags: string[]): Promise<void> {
   const json = flags.includes('--json')
-  const call = async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> => {
-    try {
-      const { res, json: out } = await daemonCall(method, path, body)
-      return { status: res.status, json: out }
-    } catch (error) {
-      console.error(`\n  ✗ ${daemonUnreachableText((error as { cause?: unknown }).cause ?? error)}\n`)
-      process.exit(1)
-    }
-  }
   /** A route an older running daemon does not have answers 404: it needs restarting onto this version. */
   const needsNewerDaemon = (status: number): void => {
     if (status !== 404) return
     console.error('\n  ✗ This needs a newer Harness running here. Restart it: harness stop && harness start\n')
     process.exit(1)
   }
-  type Row = { pub: string; label: string; kind: string; machineId: string; addedAt: number; fingerprint: string; self: boolean; seq?: number; firstSeen?: number; pending?: boolean; suspended?: boolean }
+  type Row = { pub: string; label: string; kind: string; machineId: string; addedAt: number; fingerprint: string; self: boolean; seq?: number; firstSeen?: number; pending?: boolean; suspended?: boolean; otherKey?: boolean }
   const listing = async (): Promise<{
     members: Row[]; frozen: { reason: string } | null; frozenPeers: string[]; lastSeen?: Record<string, number>
     pending?: string[]; suspended?: string[]; conflict?: { pub: string; label: string; fingerprint: string; addedAt: number; afterJoin: boolean } | null
-    departed?: Array<{ pub: string; label: string; fingerprint: string; removedBy: string; removedByLabel: string; selfRemoved: boolean }>
+    departed?: Array<{ pub: string; label: string; fingerprint: string; removedBy: string; removedByLabel: string; selfRemoved: boolean; toldBy?: DevLogToldBy }>
   }> => {
-    const { status, json: out } = await call('GET', '/api/devices')
+    const { status, json: out } = await deviceCall('GET', '/api/devices')
     if (status !== 200) { console.error('\n  ✗ The device list is not available (is this machine signed in?).\n'); process.exit(1) }
     return out as never
   }
@@ -2572,18 +2615,12 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
       const answer = await askLine(`\n  Remove "${target.label || '(no name)'}"  ${target.fingerprint}?  It is signed out and its key is spent. [y/N] `)
       if (!confirmsRemoval(answer)) { console.log('\n  Cancelled — nothing removed.\n'); process.exit(0) }
     }
-    const { status, json: out } = await call('POST', '/api/devices/remove', { pub: target.pub })
-    // REFUSED's detail is the backend's code, shown only when the device log lists it; any other detail is the daemon's
-    // code for one of the device log's own lines (an unreadable devlog.json, and what to do about it). No word the
-    // daemon sent is shown (#5366).
-    const detail = out.error === 'REFUSED' ? knownCode(DEVLOG_REFUSALS, out.detail, 'REFUSED')
-      : typeof out.detail === 'string' && Object.hasOwn(DEVLOG_LINES, out.detail) ? lineOf(DEVLOG_LINES, out.detail as DevLogLineKind) : ''
-    if (status !== 200) { console.error(`\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail && detail ? ` (${detail})` : ''}\n`); process.exit(1) }
+    await removeDeviceKey(target)
     console.log(`\n  ✓ Removed ${target.label}. Every device stops trusting it; it is signed out.\n`)
     process.exit(0)
   }
   if (sub === 'history') {
-    const { status, json: out } = await call('GET', '/api/devices/history')
+    const { status, json: out } = await deviceCall('GET', '/api/devices/history')
     needsNewerDaemon(status)
     if (status !== 200) { console.error('\n  ✗ The device history is not available (is this machine signed in?).\n'); process.exit(1) }
     if (json) { console.log(JSON.stringify(out)); process.exit(0) }
@@ -2591,7 +2628,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     process.exit(0)
   }
   if (sub === 'dismiss') {
-    let target: { pub: string; label: string } | null = null
+    let target: { pub: string; label: string; machineId?: string; otherKey?: boolean } | null = null
     if (arg) {
       const out = await listing()
       // A key that joined and left before anyone looked is no longer in the list: named by its key code.
@@ -2602,11 +2639,15 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     }
     // One device named is "It's mine" for it: the account's other devices are told too, and stop showing
     // it as new. Every device at once is only "seen here" — nobody vouched for each one.
-    const { status, json: out } = await call('POST', '/api/devices/dismiss', target ? { pub: target.pub, confirm: true } : {})
+    const { status, json: out } = await deviceCall('POST', '/api/devices/dismiss', target ? { pub: target.pub, confirm: true } : {})
     needsNewerDaemon(status)
-    if (status !== 200) { console.error(`\n  ✗ Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).\n`); process.exit(1) }
+    if (status !== 200) {
+      console.error(`\n  ✗ ${target?.machineId && out.error === 'WAITS_FOR_LINK' ? waitsForLink({ ...target, machineId: target.machineId }) : `Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).`}\n`)
+      process.exit(1)
+    }
     const name = target?.label || '(no name)'
     console.log(!target ? '\n  ✓ Marked every device as seen.\n'
+      : target.machineId && out.waits === true ? `\n  ✓ Trusted again. ${waitsForLink({ ...target, machineId: target.machineId })}\n`
       : out.shared === true ? `\n  ✓ Marked ${name} as yours, here and on your other devices.\n`
         : `\n  ✓ Marked ${name} as seen.\n`)
     process.exit(0)
@@ -2618,7 +2659,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     // The backend serves another account's list under this sign-in: a review does not switch accounts.
     const otherAccount = (s: number, body: unknown): boolean => s === 409 && (body as { error?: unknown } | null)?.error === 'OTHER_ACCOUNT'
     const OTHER_ACCOUNT = '\n  ✗ The device list now belongs to a different account than the one you signed in with. Sign in again (harness login) to switch accounts.\n'
-    const { status, json: out } = await call('POST', '/api/devices/rebaseline', { confirm: false })
+    const { status, json: out } = await deviceCall('POST', '/api/devices/rebaseline', { confirm: false })
     if (otherAccount(status, out)) { console.error(OTHER_ACCOUNT); process.exit(1) }
     if (status !== 200) { console.error('\n  ✗ Could not read a valid device list from the backend.\n'); process.exit(1) }
     const r = out as { head?: { seq: number; hash: string }; added: Row[]; removed: Row[] }
@@ -2631,7 +2672,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
       console.log('\n  Only if every device listed is yours: harness devices rebaseline --yes\n')
       process.exit(0)
     }
-    const done = await call('POST', '/api/devices/rebaseline', { confirm: true, ...(r.head ? { head: r.head } : {}) })
+    const done = await deviceCall('POST', '/api/devices/rebaseline', { confirm: true, ...(r.head ? { head: r.head } : {}) })
     if (otherAccount(done.status, done.json)) { console.error(OTHER_ACCOUNT); process.exit(1) }
     if (done.status === 409) { console.error('\n  ✗ The device list changed while you were reviewing it. Run it again.\n'); process.exit(1) }
     if (done.status !== 200) { console.error('\n  ✗ Could not read a valid device list from the backend.\n'); process.exit(1) }
@@ -2784,7 +2825,24 @@ async function machinesDeleteCommand(id: string | undefined, assumeYes: boolean)
       process.exit(1)
     }
   }
-  await requestJson('DELETE', `/api/machines/${target.machineId}`, undefined, headers)
+  // Its key first: once the record is gone, nothing here names that computer to take its key off the list by.
+  const { status, json: list } = await deviceCall('GET', '/api/devices')
+  // No head: not read yet, so its key may be on it.
+  if (status !== 200 || !list.head) {
+    console.error('\n  ✗ The device list is not available yet. Nothing was deleted. Try again.\n')
+    process.exitCode = 1
+    return
+  }
+  for (const key of (list.members as Array<{ pub: string; label: string; kind: string; machineId: string }>)) {
+    if (key.kind === 'machine' && key.machineId === target.machineId) await removeDeviceKey({ pub: key.pub, label: machineLabel(target) }, 'Still in your machines. Try again.')
+  }
+  try {
+    await requestJson('DELETE', `/api/machines/${target.machineId}`, undefined, headers)
+  } catch (error) {
+    console.error(`\n  ✗ ${machineLabel(target)} is signed out, but still in your machines (${error instanceof Error ? error.message : 'no answer'}). Try again.\n`)
+    process.exitCode = 1
+    return
+  }
   console.log(`\n  ✓ Deleted ${target.machineId.slice(0, 8)} (${machineLabel(target)}).`)
   console.log('    If that computer is running the daemon it signs out and stops on its own.\n')
   process.exit(0)

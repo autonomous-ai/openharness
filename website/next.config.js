@@ -61,12 +61,16 @@ module.exports = {
       })),
       // The home page and the device guide moved to autonomous.ai's Meet Harness page (owner, 2026-11-21);
       // temporary, so it can change again and no browser keeps it. Next passes the query (a QR's utm_*) on.
-      // A viewer link (/?viewer=1) stays on the web app: see the '/' rewrite below.
+      // A viewer link (/?viewer=1) gets a page of its own: see the '/' rewrite below.
       { source: '/', missing: [{ type: 'query', key: 'viewer' }], destination: 'https://www.autonomous.ai/meet-harness', permanent: false },
       // The guide page only: its /device/download-* routes and the /device/install.sh rewrite stay here.
       { source: '/device', destination: 'https://www.autonomous.ai/meet-harness', permanent: false },
       // Old /web links follow the home page, query and all; temporary, so no browser keeps it.
       { source: '/web', destination: '/', permanent: false },
+      // The web app opens shared links only (the rewrites below): its own page, and the copy each release's folder
+      // holds, go home. The files beside them stay, for the shared page.
+      ...['/harness-web', '/harness-web/index.html', '/harness-web/releases/:path*/index.html'].map((source) => (
+        { source, destination: '/', permanent: false })),
       { source: '/install', destination: '/download', permanent: true },
       // The Harness Device guide replaced the desktop download page (owner, 2026-11-20); /desktop/download/* stays.
       // Still to /device, which sends it on: browsers keep this permanent hop, so it never names an outside URL.
@@ -95,7 +99,7 @@ module.exports = {
   compress: true,
   // Performance optimizations
   poweredByHeader: false,
-  // The workspace is the Flutter app; this host also serves the public /hub community,
+  // A shared link (/s/:id) is the Flutter app; this host also serves the public /hub community,
   // install and download pages, and installer redirects. Flutter's base
   // href places its assets under /harness-web/ without changing the visible URL.
   async rewrites() {
@@ -116,13 +120,13 @@ module.exports = {
         // the CDN's headers, its content type among them, pass through. release-device.yml uploads
         // scripts/device-install.sh there with every release that carries Linux.
         { source: '/device/install.sh', destination: 'https://cdn.autonomous.ai/harness/device/install.sh' },
-        // `hn view` links open the web app's viewer at /?viewer=1 (tui/src/viewer.rs).
-        { source: '/', has: [{ type: 'query', key: 'viewer' }], destination: '/harness-web/index.html' },
+        // Installed `hn` builds still print viewer links, /?viewer=1 (tui/src/viewer.rs): one plain HTML file says
+        // where to go. Not a redirect, which would hand the link's machine and harness ids to another site.
+        { source: '/', has: [{ type: 'query', key: 'viewer' }], destination: '/moved/index.html' },
         { source: '/s/:id', destination: '/harness-web/index.html' },
         { source: '/auth/callback', destination: '/harness-web/index.html' },
         // Local website previews use the SSO service's native loopback callback.
         { source: '/callback', destination: '/harness-web/index.html' },
-        { source: '/harness-web', destination: '/harness-web/index.html' },
         // Plain HTML/CSS; served as a file without a React or Flutter runtime.
         { source: '/os', destination: '/os/index.html' },
         // Harness for agents: one plain HTML file (no script, inline style) for agents that fetch it.
@@ -209,7 +213,7 @@ module.exports = {
           { key: 'Content-Type', value: PRECOMPRESSED_TYPES[ext] },
         ],
       }))),
-      ...['/', '/s/:id', '/auth/callback', '/callback', '/harness-web', '/harness-web/index.html', '/harness-web/release.json'].map((source) => ({
+      ...['/', '/s/:id', '/auth/callback', '/callback', '/harness-web/release.json'].map((source) => ({
         source,
         headers: [
           { key: 'Cache-Control', value: 'no-store' },

@@ -150,6 +150,8 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     let firstAudioAt: number | undefined
     let openMs: number | undefined, firstPartialMs: number | undefined, finalizeMs: number | undefined
     let chars: number | undefined
+    /** The first answer to the finalize was short of the audio, so the rest was waited for (deepgramLive.ts). */
+    let flushed: true | undefined
     let partials = 0
     let phase: 'opening' | 'streaming' | 'finalizing' | 'ended' = 'opening'
     let idle: NodeJS.Timeout | undefined
@@ -167,7 +169,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     // The one line a stream, once it is settled: numbers, its outcome and its code. Never the text.
     const logLine = (outcome: Outcome, code: StreamCode | undefined, unpaidMs: number) => logger.info('voice-stream', {
       user: userId, model: DEEPGRAM_LIVE_MODEL, lang, audioMs: Math.round(audioMs()), openMs,
-      firstPartialMs, partials, finalizeMs, chars, outcome, unpaidMs, ...(code ? { code } : {}),
+      firstPartialMs, partials, finalizeMs, chars, outcome, unpaidMs, ...(flushed ? { flushed } : {}), ...(code ? { code } : {}),
     })
     /** Ends the stream's work and settles what it pays, once whichever way it ends. False when it had already ended. */
     const stop = (outcome: Outcome, code?: StreamCode, whole?: LiveDone): boolean => {
@@ -289,6 +291,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         if (phase === 'ended') return
         finalizeMs = done.ms
         chars = done.text.length
+        flushed = done.flushed
         if (!stop(done.partial ? 'partial' : 'done', undefined, done.partial ? undefined : done)) return
         send({ type: 'done', text: done.text, ms: done.ms, ...(done.partial ? { partial: true } : {}) })
         ws.close(1000)

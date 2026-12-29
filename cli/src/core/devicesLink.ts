@@ -131,7 +131,8 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     usageFresh: async ({ agentId }) => ({ usage: await core.usageFresh?.(text(agentId)) ?? null }),
     recent: async ({ agentId, n }) => ({ turns: await core.turns.recent(text(agentId), typeof n === 'number' ? n : 3) }),
     asks: async ({ agentId }) => ({ asks: await core.turns.asks(text(agentId)) }),
-    stop: async ({ agentId }) => ({ ok: await core.turns.stop(text(agentId)) }),
+    // The devices' Stops are the dials' presses (#6252).
+    stop: async ({ agentId }) => ({ ok: await core.turns.stop(text(agentId), 'device') }),
     answerReviewed: async ({ answer }) => ({ ok: await core.questions.answerReviewed(answer as ReviewedAnswer) }),
     openQuestion: async ({ agentId }) => ({ open: await core.questions.open(text(agentId)) }),
     models: async ({ agentId }) => ({ models: await core.agents.runtimeModels(text(agentId)) }),

@@ -109,7 +109,7 @@ const LOCAL_ONLY_COMMANDS = new Set([
 ])
 
 /** A whole prompt that is one of LOCAL_ONLY_COMMANDS, typed plainly: `/compact`, `/model opus`. */
-function isLocalOnlyCommandLine(text: string): boolean {
+export function isLocalOnlyCommandLine(text: string): boolean {
   const name = /^\/([A-Za-z][\w-]*)(?:\s|$)/.exec(text.trim())?.[1]
   return name !== undefined && LOCAL_ONLY_COMMANDS.has(name.toLowerCase())
 }

@@ -499,6 +499,16 @@ class ApiClient {
 
   // -- voice (backend only: the viewer's own SSO session signs it) --
 
+  /// A take's upload with no byte moving for this long is given up. The system takes up to about 1 MB ahead of the
+  /// network, so a slow upload that moves shows in jumps: at 200 kbit/s it was silent for up to 16 s, longer on a
+  /// slower link.
+  static const uploadStall = Duration(seconds: 60);
+
+  /// The longest a take's upload may run while it moves: the backend ends a request at 5 minutes.
+  static const uploadLimit = Duration(minutes: 4, seconds: 30);
+
+  static const _stalled = 'stalled';
+
   /// The words in one WAV recording, in [lang] — `POST /api/voice/stt`, the
   /// endpoint the dial's recordings reach through the CLI, called here with the
   /// token this viewer already holds.
@@ -509,12 +519,16 @@ class ApiClient {
   /// The answer's `fallback` says the backend offers a second transcriber for this clip; with
   /// [fallback] the clip goes to that one first (`fallback=1`). [cancel] stops the upload, and
   /// the backend's work on it, once nobody waits for the words.
+  ///
+  /// The upload ends when no byte moves for [uploadStall] (a send timeout, which may pass), and
+  /// after [uploadLimit] of moving ([VoiceUploadSlowException]).
   Future<({String transcript, bool fallback})> transcribeVoice(
     Uint8List wav, {
     required String lang,
     bool fallback = false,
     CancelToken? cancel,
   }) async {
+    if (cancel?.cancelError case final calledOff?) throw calledOff;
     final body = multipartFileBody(
       field: 'file',
       filename: 'voice.wav',
@@ -522,22 +536,68 @@ class ApiClient {
       file: wav,
       boundary: 'harness-${DateTime.now().microsecondsSinceEpoch}',
     );
-    final res = await _dio.post(
-      '/api/voice/stt',
-      queryParameters: {'lang': lang, if (fallback) 'fallback': '1'},
-      data: body.bytes,
-      cancelToken: cancel,
-      options: Options(
-        contentType: body.contentType,
-        // A take can run five minutes — megabytes on a phone connection — and
-        // the backend waits on the transcription provider before it answers.
-        // The second transcriber gets 90 s on a five-minute clip before the
-        // backend falls through to the first, so that call waits longer.
-        sendTimeout: const Duration(minutes: 2),
-        receiveTimeout: Duration(minutes: fallback ? 3 : 2),
-      ),
+    // The backend waits on the transcription provider before it answers. The second transcriber
+    // gets 90 s on a five-minute clip before the backend falls through to the first, so that call
+    // waits longer.
+    final answerWait = Duration(minutes: fallback ? 3 : 2);
+    // A token of its own: the caller reads its own, cancelled, as the take called off.
+    final upload = CancelToken();
+    final calledOff = cancel?.whenCancel.asStream().listen(
+      (error) => upload.cancel(error.error),
     );
+    Timer? stall;
+    Timer? limit;
+    // A 401 sends the body again: its first bytes start both once more.
+    void moved(int sent, int total) {
+      stall?.cancel();
+      if (sent < total) {
+        limit ??= Timer(
+          uploadLimit,
+          () => upload.cancel(const VoiceUploadSlowException()),
+        );
+      } else {
+        limit?.cancel();
+        limit = null;
+      }
+      // The last bytes are handed over before they have left, and nothing tells when they do. Only
+      // this timer gets the answer's own wait then: the limit is on the upload, and has ended.
+      final wait = sent < total ? uploadStall : uploadStall + answerWait;
+      stall = Timer(wait, () => upload.cancel(_stalled));
+    }
+
+    final Response res;
+    try {
+      res = await _dio.post(
+        '/api/voice/stt',
+        queryParameters: {'lang': lang, if (fallback) 'fallback': '1'},
+        data: body.bytes,
+        cancelToken: upload,
+        onSendProgress: moved,
+        options: Options(
+          contentType: body.contentType,
+          receiveTimeout: answerWait,
+        ),
+      );
+    } on DioException catch (error) {
+      if (error.error case final VoiceUploadSlowException slow) throw slow;
+      if (!identical(error.error, _stalled)) rethrow;
+      throw DioException.sendTimeout(
+        timeout: uploadStall,
+        requestOptions: error.requestOptions,
+      );
+    } finally {
+      stall?.cancel();
+      limit?.cancel();
+      unawaited(calledOff?.cancel());
+    }
     if (res.statusCode == 429) throw _voiceLimit(res);
+    // A 401 that stood only because the refresh, or the second sending, failed on the way.
+    if (res.requestOptions.extra[BearerAuthInterceptor.retryErrorKey]
+        case final Object error) {
+      throw error is DioException
+          ? error
+          : DioException(requestOptions: res.requestOptions, error: error);
+    }
     final data = unwrapApiResponse(res) as Map<String, dynamic>;
     return (
       transcript: (data['transcript'] as String? ?? '').trim(),
@@ -585,6 +645,15 @@ class VoiceLimitException extends ApiException {
 
   final bool daily;
   final DateTime? resetAt;
+}
+
+/// A take's upload moved all along and still ran out of time ([ApiClient.uploadLimit]): sent again
+/// at once it would again.
+class VoiceUploadSlowException implements Exception {
+  const VoiceUploadSlowException();
+
+  @override
+  String toString() => 'the upload ran out of time';
 }
 
 /// Unwraps the backend's `{success, data, error}` envelope, which both legs

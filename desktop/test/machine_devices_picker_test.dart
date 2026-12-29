@@ -2,6 +2,8 @@
 // this computer's code, and a signed-in computer that has no machine record), then PHONES & APPS.
 // These moved here from Settings ▸ Your devices and Settings ▸ Profiles. The device list and every
 // write are canned (support/devices_app.dart), so nothing reaches a daemon.
+import 'dart:convert';
+
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +11,7 @@ import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/e2ee/keys.dart' show fingerprint;
 import 'package:harness/measurement/product_measurement.dart'
     show AddPhoneOpening;
 import 'package:harness/screens/swarm_screen.dart';
@@ -19,10 +22,12 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/machine_devices.dart';
 import 'package:harness/state/swarm_search.dart' show MachineSearchSection;
 import 'package:harness/viewer/device_history.dart';
+import 'package:harness/widgets/machine_picker_form.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/add_phone_dialog.dart' show AddPhoneDialog;
 import 'package:harness/widgets/machine_picker_extras.dart';
-import 'package:harness/widgets/new_device_notice.dart' show openMachines;
+import 'package:harness/widgets/device_list_review.dart'
+    show showDeviceListReview;
 
 import 'support/devices_app.dart';
 import 'support/resource_picker.dart';
@@ -34,6 +39,11 @@ const _remoteId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const _strayId = 'cccccccccccccccccccccccccccccccc';
 
 class _App extends FakeDevicesApp {
+  String? daemonId;
+
+  @override
+  String? get ownDaemonMachineId => daemonId ?? super.ownDaemonMachineId;
+
   final deletes = <String>[];
   String? deleteError;
 
@@ -247,6 +257,275 @@ void main() {
     expect(pill('Remove'), findsNothing);
   });
 
+  group('this computer, not on the account’s list', () {
+    const holderCode = '1111·2222·3333·4444';
+    final own = base64Encode(List.filled(32, 7));
+    AccountDevices listed({
+      required bool held,
+      bool told = true,
+      String? selfAt,
+    }) => AccountDevices.fromDaemon({
+      'self': own,
+      'members': [
+        if (held)
+          {
+            'pub': 'holder',
+            'label': 'Studio Mac',
+            'kind': 'machine',
+            'machineId': _localId,
+            'addedAt': 1,
+            'fingerprint': holderCode,
+            'self': false,
+            'pending': true,
+          },
+        if (selfAt != null)
+          {
+            'pub': own,
+            'label': 'Studio Mac',
+            'kind': 'machine',
+            'machineId': selfAt,
+            'addedAt': 1,
+            'fingerprint': fingerprint(base64Decode(own)),
+            'self': true,
+          },
+      ],
+      'pending': [if (held) 'holder'],
+      if (held && told)
+        'conflict': {
+          'pub': 'holder',
+          'label': 'Studio Mac',
+          'fingerprint': holderCode,
+          'addedAt': 1,
+          'afterJoin': false,
+        },
+    })!;
+
+    const heldLine =
+        'This device’s code. Another key holds its place on your account.';
+    for (final (name, list, local, daemon, line) in [
+      ('another key holds its place', listed(held: true), true, null, heldLine),
+      (
+        'another key holds its place, not connected yet',
+        listed(held: true),
+        false,
+        null,
+        heldLine,
+      ),
+      (
+        'another key in its place that the daemon has not told of',
+        listed(held: true, told: false),
+        false,
+        _localId,
+        'This device’s code. It isn’t on your account’s list.',
+      ),
+      ('no list yet', listed(held: false), true, null, 'This device’s code.'),
+      (
+        'its key listed under the id it had before, another in its place',
+        listed(held: true, told: false, selfAt: _strayId),
+        true,
+        null,
+        'This device’s code. Your other devices show the same code for it.',
+      ),
+    ]) {
+      testWidgets('$name: its row and page show its own code', (tester) async {
+        app.devices = list;
+        app.daemonId = daemon;
+        app.stateOf(_localId)!.localOnly = local;
+        final code = fingerprint(base64Decode(own));
+        await mount(tester);
+        await openPicker(tester);
+        final row = resourceSearch(tester).rows
+            .singleWhere((row) => row.title == 'Studio Mac');
+        expect(
+          row.detail,
+          contains('This computer · code ${code.split('·').first}…'),
+        );
+        expect(row.detail, isNot(contains('New')));
+        await selectResource(tester, 'machine:$_localId');
+        await tester.pumpAndSettle();
+        expect(find.text(code), findsOneWidget);
+        expect(find.text(holderCode), findsNothing);
+        expect(find.text(line), findsOneWidget);
+        // Nothing here vouches for the key that holds its place, or removes this computer.
+        expect(pill('It’s mine'), findsNothing);
+        expect(pill('Remove'), findsNothing);
+      });
+    }
+
+    testWidgets('the record it had before offers no Remove', (tester) async {
+      app.add(_strayId, 'Old record');
+      app.devices = listed(held: false, selfAt: _strayId);
+      app.daemonId = _localId;
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_strayId');
+      await tester.pumpAndSettle();
+      expect(pill('Remove'), findsNothing);
+    });
+
+    testWidgets('another computer keeps its own code', (tester) async {
+      app.devices = AccountDevices(
+        devices: [
+          _device(
+            'remote',
+            label: 'Build box',
+            kind: 'machine',
+            machineId: _remoteId,
+            fingerprint: holderCode,
+          ),
+        ],
+        ownCode: fingerprint(base64Decode(own)),
+      );
+      // The account's list gives it this computer's id by mistake; the daemon's own word counts.
+      app.daemonId = _localId;
+      app.stateOf(_remoteId)!.localOnly = true;
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_remoteId');
+      await tester.pumpAndSettle();
+      expect(find.text(holderCode), findsOneWidget);
+      expect(find.text(fingerprint(base64Decode(own))), findsNothing);
+    });
+  });
+
+  group('a computer set up again', () {
+    const line = 'Build box was set up again. Link it again to open it.';
+
+    /// The account's list as this computer's daemon sends it, [waits] null from one that predates it.
+    AccountDevices listed({
+      required bool? waits,
+      bool pending = true,
+      bool suspended = false,
+      bool otherKey = false,
+      String machineId = _remoteId,
+      String label = 'Build box',
+    }) => AccountDevices.fromDaemon({
+      'self': 'self',
+      'members': [
+        {
+          'pub': 'again',
+          'label': label,
+          'kind': 'machine',
+          'machineId': machineId,
+          'addedAt': 1,
+          'fingerprint': fakeFingerprint,
+          'self': false,
+          'pending': pending,
+          'suspended': suspended,
+          'waits': ?waits,
+          if (otherKey) 'otherKey': true,
+        },
+      ],
+      'pending': [if (pending) 'again'],
+    })!;
+
+    Future<void> open(WidgetTester tester, {String? row}) async {
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, row ?? 'machine:$_remoteId');
+      await tester.pumpAndSettle();
+    }
+
+    String detail(WidgetTester tester) =>
+        resourceSearch(tester).rows
+            .singleWhere((row) => row.title == 'Build box')
+            .detail;
+
+    for (final (name, machineId, row) in [
+      ('', _remoteId, 'machine:$_remoteId'),
+      (', with no machine record', _strayId, 'device:again'),
+    ]) {
+      testWidgets(
+        'waiting for its link$name: New, says so, no It’s mine; once in, It’s mine is there',
+        (tester) async {
+          if (machineId == _strayId) app.machineStates.remove(_remoteId);
+          app.devices = listed(waits: true, machineId: machineId);
+          await open(tester, row: row);
+          expect(detail(tester), contains('New'));
+          expect(find.text(line), findsOneWidget);
+          expect(pill('It’s mine'), findsNothing);
+          expect(pill('Remove'), findsOneWidget);
+
+          app.devices = listed(waits: false, machineId: machineId);
+          app.devicesRevision++;
+          app.notifyListeners();
+          await tester.pumpAndSettle();
+          expect(detail(tester), contains('New'));
+          expect(find.text(line), findsNothing);
+          await tester.tap(pill('It’s mine'));
+          await tester.pumpAndSettle();
+          expect(app.dismissCalls, [('again', false)]);
+          expect(detail(tester), isNot(contains('New')));
+        },
+      );
+    }
+
+    testWidgets('one with no name is not called this computer', (tester) async {
+      app.devices = listed(waits: true, label: ' ');
+      await open(tester);
+      expect(
+        find.text('Unnamed device was set up again. Link it again to open it.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('linked with another key: New, says so, no It’s mine', (
+      tester,
+    ) async {
+      app.devices = listed(waits: true, otherKey: true);
+      await open(tester);
+      expect(detail(tester), contains('New'));
+      expect(
+        find.text('Another key holds Build box’s place on your account.'),
+        findsOneWidget,
+      );
+      expect(find.text(line), findsNothing);
+      expect(pill('It’s mine'), findsNothing);
+      expect(pill('Remove'), findsOneWidget);
+    });
+
+    testWidgets('an older daemon says it by its link alone: the same page', (
+      tester,
+    ) async {
+      app.devices = listed(waits: null, pending: false);
+      app.stateOf(_remoteId)!
+        ..needsLink = true
+        ..linkAsk = LinkAsk.setUpAgain;
+      await open(tester);
+      expect(detail(tester), contains('New'));
+      expect(find.text(line), findsOneWidget);
+      expect(pill('It’s mine'), findsNothing);
+    });
+
+    testWidgets('an older daemon that says nothing of it: as before', (
+      tester,
+    ) async {
+      app.devices = listed(waits: null);
+      await open(tester);
+      expect(find.text(line), findsNothing);
+      expect(pill('It’s mine'), findsOneWidget);
+    });
+
+    testWidgets('suspended as well: It’s mine lifts that, then it waits', (
+      tester,
+    ) async {
+      app.devices = listed(waits: false, suspended: true);
+      app.stateOf(_remoteId)!
+        ..needsLink = true
+        ..linkAsk = LinkAsk.setUpAgain;
+      await open(tester);
+      expect(detail(tester), contains('Suspended'));
+      await tester.tap(pill('It’s mine'));
+      expect(app.dismissCalls, [('again', true)]);
+      app.devices = listed(waits: true);
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(detail(tester), contains('New'));
+      expect(pill('It’s mine'), findsNothing);
+    });
+  });
+
   testWidgets('a phone: its facts and code; Remove signs it out after asking', (
     tester,
   ) async {
@@ -268,6 +547,48 @@ void main() {
       isFalse,
     );
   });
+
+  testWidgets(
+    'a computer that says why it asks for its link: so does its page, off too',
+    (tester) async {
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_remoteId');
+      await tester.pumpAndSettle();
+      const line = 'Build box was removed from your account.';
+      expect(find.text(line), findsNothing);
+      final machine = app.stateOf(_remoteId)!
+        ..needsLink = true
+        ..linkAsk = LinkAsk.removed;
+      for (final online in [true, false]) {
+        machine.nodeOnline = online;
+        app.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(find.text(line), findsOneWidget);
+      }
+    },
+  );
+
+  testWidgets(
+    'no room for a computer: Machines in its form goes back to the list',
+    (tester) async {
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_remoteId');
+      app.stateOf(_remoteId)!
+        ..needsLink = true
+        ..linkAsk = LinkAsk.tooMany;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      await tester.tap(pill('Connect'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MachinePickerForm), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('machine-form:Machines')));
+      await tester.pumpAndSettle();
+      expect(find.byType(MachinePickerForm), findsNothing);
+      expect(resourceScope('@'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'Remove on a computer signs it out AND deletes its machine record, and says so first',
@@ -345,23 +666,71 @@ void main() {
     expect(find.textContaining('Couldn’t sign Build box out'), findsOneWidget);
   });
 
-  testWidgets('a new phone offers It’s mine', (tester) async {
-    app.newDevices.add(
-      const NewDeviceNotice(pub: 'phone', label: 'Test iPhone', kind: 'viewer'),
-    );
-    await mount(tester);
-    await openPicker(tester);
-    final row = resourceSearch(tester).rows
-        .firstWhere((row) => row.devicePub == 'phone');
-    expect(row.detail, endsWith('New'));
-    await selectResource(tester, 'device:phone');
-    await tester.pumpAndSettle();
-    await tester.tap(pill('It’s mine'));
-    await tester.pumpAndSettle();
-    expect(app.dismissCalls, [('phone', false)]);
-    // Opening Machines was looking at the list: what was new is marked seen.
-    expect(app.seenPending, hasLength(1));
-  });
+  testWidgets(
+    'a computer’s removal not confirmed yet: said on the page and its row, its record kept',
+    (tester) async {
+      app.removeError = 'UNCONFIRMED';
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_remoteId');
+      await tester.pumpAndSettle();
+      await tester.tap(pill('Remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('machine-form:Remove')));
+      await tester.pumpAndSettle();
+      expect(app.removed, ['remote']);
+      expect(app.deletes, isEmpty);
+      expect(
+        find.text('Asked to remove Build box. Not confirmed yet.'),
+        findsWidgets,
+      );
+      expect(
+        resourceSearch(tester).rows
+            .firstWhere((row) => row.id == 'machine:$_remoteId')
+            .detail,
+        endsWith('Removal not confirmed yet'),
+      );
+      expect(pill('Remove'), findsOneWidget);
+
+      // Off a list that is no proof: a second Remove still leaves its record.
+      app.devices = AccountDevices(
+        devices: [
+          for (final d in app.devices!.devices)
+            if (d.pub != 'remote') d,
+        ],
+        frozenReason: 'fork',
+      );
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(
+        resourceSearch(tester).rows
+            .firstWhere((row) => row.id == 'machine:$_remoteId')
+            .detail,
+        endsWith('Removal not confirmed yet'),
+      );
+      await tester.tap(pill('Remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('machine-form:Remove')));
+      await tester.pumpAndSettle();
+      expect(app.deletes, isEmpty);
+      expect(
+        find.text('Asked to remove Build box. Not confirmed yet.'),
+        findsWidgets,
+      );
+
+      // Proved: the next one deletes it.
+      app.removalsAsked.clear();
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      await tester.tap(pill('Remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('machine-form:Delete')));
+      await tester.pumpAndSettle();
+      expect(app.deletes, [_remoteId]);
+    },
+  );
 
   testWidgets('History… opens the account’s device history', (tester) async {
     app.history = const DeviceLogHistory(rows: [], complete: true);
@@ -595,23 +964,13 @@ void main() {
     },
   );
 
-  testWidgets('a deep link opens Machines on that device', (tester) async {
+  testWidgets('the review line opens Machines over any dialog', (tester) async {
     await mount(tester);
     final context = tester.element(find.byType(SwarmScreen));
-    openMachines(context, app, devicePub: 'phone');
+    showDeviceListReview(context, app);
     await tester.pumpAndSettle();
     expect(resourceScope('@'), findsOneWidget);
-    expect(resourceSearch(tester).selected?.devicePub, 'phone');
     expect(app.machinesRequest, isNull);
-  });
-
-  testWidgets('a deep link to a computer selects its machine row', (
-    tester,
-  ) async {
-    await mount(tester);
-    app.requestMachines(devicePub: 'remote');
-    await tester.pumpAndSettle();
-    expect(resourceSearch(tester).selected?.id, 'machine:$_remoteId');
   });
 
   testWidgets('Add Phone’s way in selects the first phone', (tester) async {
@@ -676,18 +1035,6 @@ void main() {
     );
   });
 
-  test('a picker that opened on its own marks nothing seen', () async {
-    final devices = MachineDevices(app)..markSeen = false;
-    app.newDevices.add(
-      const NewDeviceNotice(pub: 'phone', label: 'Test iPhone', kind: 'viewer'),
-    );
-    devices.start();
-    await Future<void>.delayed(Duration.zero);
-    expect(devices.loaded, isTrue);
-    expect(app.seenPending, isEmpty);
-    devices.dispose();
-  });
-
   test('without a device list there are only machines', () async {
     app.loadError = StateError('daemon predates the list');
     final devices = MachineDevices(app)..start();
@@ -695,7 +1042,6 @@ void main() {
     expect(devices.loaded, isTrue);
     expect(devices.devices, isNull);
     expect(devices.rows({_localId}), isEmpty);
-    expect(app.seenPending, isEmpty);
     devices.dispose();
   });
 }

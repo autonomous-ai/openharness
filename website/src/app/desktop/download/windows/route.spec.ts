@@ -25,6 +25,12 @@ describe("GET /desktop/download/windows", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store, max-age=0");
   });
 
+  // A release that keeps the last installer names the one that built it (scripts/desktop-windows-installer.py).
+  it("passes over a field it does not know", async () => {
+    manifest({ "tim-windows-installer": { version: "1.3.4", url: ASSET, sha256: "x", size: 1, built: "1.3.1" } });
+    expect((await GET()).headers.get("Location")).toBe(ASSET);
+  });
+
   // The zips are what the app's updater and install.ps1 take; a browser gets the installer, never a zip.
   it("serves the installer, not either zip", async () => {
     manifest({

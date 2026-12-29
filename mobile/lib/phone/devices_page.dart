@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
 
 import 'device_detail_page.dart';
@@ -79,6 +80,10 @@ class _DevicesPageState extends State<DevicesPage> {
   /// [_error] is advice rather than a failure (amber, not red).
   bool _errorWarns = false;
 
+  /// The unused app whose removal is not confirmed yet, and the [_error] that says it, until the list
+  /// settles it.
+  ({String pub, String line})? _asked;
+
   /// "Already on your account" was dismissed on this visit, saved or not.
   bool _baselineHidden = false;
 
@@ -107,13 +112,35 @@ class _DevicesPageState extends State<DevicesPage> {
     final listing = await _app.deviceListing();
     // Read again, the list does not wait for the times, which the backend can take long over.
     if (!mounted || load != _loads) return;
-    if (_listing != null) setState(() => _listing = listing);
+    if (_listing != null) {
+      setState(() {
+        _listing = listing;
+        _settleAsked(listing);
+      });
+    }
     final seen = await _app.devicesLastSeen();
     if (!mounted || load != _loads) return;
     setState(() {
       _listing = listing;
       _seen = seen;
     });
+  }
+
+  void _settleAsked(DeviceLogListing listing) {
+    final asked = _asked;
+    if (asked == null) return;
+    final row = [
+      for (final r in listing.members)
+        if (r.member.pub == asked.pub) r,
+    ].firstOrNull;
+    if (row == null ? !listing.off.contains(asked.pub) : row.unconfirmed) {
+      return;
+    }
+    _asked = null;
+    // Something else said since stays.
+    if (_error != asked.line) return;
+    _error = null;
+    _errorWarns = false;
   }
 
   Future<void> _gotIt() async {
@@ -171,18 +198,35 @@ class _DevicesPageState extends State<DevicesPage> {
       _removingUnused = true;
       _error = null;
       _errorWarns = false;
+      _asked = null;
     });
     var failed = 0;
+    DevLogMember? asked;
     for (final row in rows) {
-      if (await _app.removeDevice(row.member.pub) != null) failed++;
+      final error = await _app.removeDevice(row.member.pub);
+      // Nobody answers: each one after it would only wait as long.
+      if (error == 'UNCONFIRMED') {
+        asked = row.member;
+        break;
+      }
+      if (error != null) failed++;
     }
     if (!mounted) return;
     setState(() {
       _removingUnused = false;
+      _error = null;
       _errorWarns = false;
-      _error = failed == 0
-          ? null
-          : 'Couldn’t remove $failed of them. Try again.';
+      if (failed > 0) {
+        _error = 'Couldn’t remove $failed of them. Try again.';
+      } else if (asked != null) {
+        final name = asked.label.trim();
+        final line = removalAskedLine(
+          name.isEmpty ? 'an unnamed device' : name,
+        );
+        _error = line;
+        _errorWarns = true;
+        _asked = (pub: asked.pub, line: line);
+      }
     });
   }
 

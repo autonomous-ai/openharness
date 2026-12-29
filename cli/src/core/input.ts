@@ -12,6 +12,7 @@
  * in. The two controllers' dependencies are built by `sessionInputDeps` and `deviceInputDeps`, each given
  * the other controller lazily: each one calls into the other.
  */
+import { isAbsolute } from 'node:path'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import type { WifiFeed } from './wifi.js'
 import type { CloudResult } from './api.js'
@@ -19,11 +20,13 @@ import { adaptSlashCommand } from '../lib/goalCommand.js'
 import { errorKind, sid } from '../lib/log.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
 import { ENGINES, isTerminalEngine, type AgentEngine } from '../engines/types.js'
+import { withPictures } from '../engines/kit/submission.js'
+import { writePictured } from '../lib/messagePictures.js'
 import { engineName } from '../lib/agentNames.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOLD_REFUSAL_TEXT, type MoveGate } from '../lib/hostMove/gate.js'
-import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, entersOf, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps, type Typing } from '../lib/sessionInput.js'
-import { isMessageHold, messageHoldText, messageStillWaitsText, messageWithheldText, passingHold } from '../lib/messageHolds.js'
+import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, boxEmpty, entersOf, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type BoxPuts, type MessageOutcome, type MessageReceipt, type PutsFrom, type Replace, type SessionInputDelivery, type SessionInputDeps, type StopSource, type Typing } from '../lib/sessionInput.js'
+import { isMessageHold, messageHoldText, messageStillWaitsText, messageWithheldText, passingHold, pictureNotTakenText } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
@@ -42,10 +45,14 @@ type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Re
 
 export interface InputDeps {
   readScreen: ScreenReader
+  /** The name the person knows this computer by, for why a message from an app waits for its box (#6217); null with none. */
+  computerName?: () => string | null
   /** The app's own Stop of an agent, as the person's goes (core/turns/cancel.ts): for a turn that showed after a Stop
-   *  pressed nothing (#6069), or, [ended], the end alone of one a Stop ended before its start was recorded (#6216). */
-  restop?: (sessionId: string, ended?: true) => void
-  /** Read what an engine's record has that is not delivered yet (Watcher.pollSession). */
+   *  pressed nothing (#6069), as the Stop it follows ([source], #6252), or, [ended], the end alone of one a Stop ended before its
+   *  start was recorded (#6216). */
+  restop?: (sessionId: string, source: StopSource, ended?: true) => void
+  /** Read what an engine's record has that is not delivered yet (Watcher.pollSession): a turn's record too, read before a
+   *  message takes the place of its prompt (lib/sessionInput.ts `backOf`, #6252). */
   drain?: (sessionId: string) => Promise<void>
   /** Whether an engine's record holds a turn of the session open (core/transcripts/normalizers.ts). */
   sessionTurnOpen?: (sessionId: string) => boolean
@@ -53,6 +60,8 @@ export interface InputDeps {
   submission: SubmissionReader
   resolve: (id: string) => RegisteredSession | undefined
   byAgent: (agentId: string) => RegisteredSession | undefined
+  /** Whether a terminal's keys, paste or upload are still on their way into [agentId]'s pane. */
+  writesUnderWay?: (agentId: string) => boolean
   terminal: Pick<TerminalControl, 'captureTerminal' | 'validateTerminal' | 'terminalGone' | 'submitTerminalAction' | 'keyTerminalAction' | 'pinTerminalControl' | 'terminalShell'>
   /** The turns delivered under a caller's own id (core/deliveries.ts): the Wi-Fi device's, Agent Messages', the orchestrator's. */
   deliveries: {
@@ -119,7 +128,7 @@ function leftInBox(deps: InputDeps): LeftInBox {
  * The pane is read right before the paste, by the caller that holds the pane's write lock, and nothing
  * is typed into a dialog, a menu or a view a message does not belong in (messageHold.ts): the reason
  * comes back instead, with nothing written. `hold` adds a caller's own check of the same reading (a
- * delivery from Agent Messages, which waits for a draft too). The pane is read again once the text is in, right before its
+ * delivery from Agent Messages and a person's message from an app, which wait for a draft too, #6217). The pane is read again once the text is in, right before its
  * Enter: a dialog opened in between (a long or multi-line paste waits up to 1.5 s for the engine to take
  * it, mid-turn) keeps the Enter from being pressed, which would answer it, and the text waits in the
  * composer, unsent, kept in [left] until it is finished or let go: nothing is typed behind it meanwhile (#5716).
@@ -127,10 +136,12 @@ function leftInBox(deps: InputDeps): LeftInBox {
  * nowhere else in this file, and input.spec.ts keeps it so. An engine whose policy says so names the key after that Enter
  * (`keyAfterEnter`), asked here alone too, in the message's own write (#6050). `going`, taken as the message was sent, says
  * whether no Stop came since: past one nothing is pasted, and no Enter goes in. `typing`: whoever asked for the
- * message may end it at any step, and is told each.
+ * message may end it at any step, and is told each. `replace`: a prompt a Stop put back, which the message takes the place of
+ * on an engine that can clear its box ([clearBack]).
  */
 export function messageWriter({ readScreen, submission, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction, keyTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen' | 'submission'>, left?: LeftInBox) {
-  return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null, going = left?.going(id), typing?: Typing): Promise<TerminalActionResult> => {
+  const clearBack = backClearer({ readScreen, submission, captureTerminal, keyTerminalAction })
+  return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null | Promise<string | null>, going = left?.going(id), typing?: Typing, replace?: Replace): Promise<TerminalActionResult> => {
     const session = resolve(id)
     if (!session) return terminalActionNotStarted('terminal agent is unavailable')
     const stopped = (): boolean => going?.() === false
@@ -154,14 +165,16 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
       const again = left.again(session.agentId, text)
       const before = await left.look(session.agentId, again && typing ? entersOf({ goes: typing.goes, at }) : undefined)
       // Not read at this look, the screen holds it as one not read below does: a delivery and the Device's wait for it.
-      if (before.end === 'waits') return terminalActionNotStarted((before.reason === 'screen_unreadable' && hold?.(session, null, null)) || before.reason)
+      if (before.end === 'waits') return terminalActionNotStarted((before.reason === 'screen_unreadable' && await hold?.(session, null, null)) || before.reason)
       if (before.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
       if (before.end === 'sent') return again ? before.result : terminalActionNotStarted(LEFT_IN_BOX)
     }
+    const cleared = replace ? await clearBack(id, session, replace, stopped) : null
+    if (cleared) return terminalActionNotStarted(cleared)
     const capture = await captureTerminal(id)
     const screen = await readScreen(session, capture)
-    if (!screen) return terminalActionNotStarted(hold?.(session, null, capture) ?? 'screen_unreadable')
-    const reason = hold?.(session, screen, capture) ?? screen.messageHold
+    if (!screen) return terminalActionNotStarted((await hold?.(session, null, capture)) ?? 'screen_unreadable')
+    const reason = (await hold?.(session, screen, capture)) ?? screen.messageHold
     if (reason) return terminalActionNotStarted(reason)
     promptTyped?.(session, capture, screen)
     const policy = submission.policy(session.engine)
@@ -169,7 +182,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     const asked = policy?.keyAfterEnter ? structuredClone(session) : null
     // The pane as it was before the paste: its box, read against this message, says whether it was empty (#6173).
     const typedOver = capture
-    const settled = async (): Promise<string | null> => {
+    const settled = async (expected = text): Promise<string | null> => {
       if (pasteComesAsKeys(session.engine)) {
         const landed = await pasteOnScreen(async () => {
           const now = await captureTerminal(id)
@@ -194,7 +207,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
         // alone, its Enter goes in as before, as with it drawn as its label or capped over a box its engine's code read empty
         // before the paste (a draft it caps reads as none on the screen); with anything else there it is a person's draft.
         if (before === 'draft_open' && capture !== null) {
-          const box = (await submission.read(read, capture, text))?.box
+          const box = (await submission.read(read, capture, expected))?.box
           if (box === 'own' || (box === 'maybe' && typedOver !== null && (await submission.read(session, typedOver, text))?.box === 'empty')) return null
         }
         // In another conversation since, the agent's screen is never read as typed again: [left] looks at it next (#5757).
@@ -245,10 +258,24 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
         console.warn(`[inject] ${sid(id)} next key failed · ${errorKind(error)}`)
       }
     }
+    // The one call in this file that types into a pane: a picture's path, a message's words, or the whole message.
+    const submit = (typed: string, beforeEnter: () => Promise<string | null>, allowed: () => boolean, step?: Typing['at']) =>
+      submitTerminalAction(id, typed, { beforeEnter, allowed, at: step })
     // A Stop is asked about last before the paste, and before the Enter: either would begin a turn behind it.
-    const result = await submitTerminalAction(id, listShut(text, policy?.opensList), { beforeEnter: async () => await settled() ?? (stopped() ? 'stopped' : null), allowed: () => !stopped() && typing?.goes() !== false, at })
+    const enter = async (expected?: string): Promise<string | null> => await settled(expected) ?? (stopped() ? 'stopped' : null)
+    const goes = (): boolean => !stopped() && typing?.goes() !== false
+    // A message's pictures (#6162) go in through this write's own call, keys, looks and guards (lib/messagePictures.ts);
+    // what it lends asks this write's Stop guard itself, whatever `allowed` the lib passes. Part of it left in the box is never sent.
+    const { result, part } = typing?.pictures ? await writePictured(typing.pictures, { text, typed: listShut(typing.pictures.words, policy?.opensList), settled: enter, goes, at,
+        submit: (typed, beforeEnter, allowed, step) => submit(typed, beforeEnter, () => allowed() && goes(), step),
+        quote: (path) => policy!.pictures!.quote(path), key: (key, allowed) => keyTerminalAction(id, key, () => allowed() && goes()),
+        look: async (prompt) => {
+          const now = await captureTerminal(id), read = launchBound(session, resolve(id))
+          const [shown, reading] = now === null ? [] : await Promise.all([readScreen(read, now), submission.read(read, now, prompt).catch(() => null)])
+          return { hold: shown?.messageHold ?? null, reading: reading ?? null }
+        } }) : { result: await submit(listShut(text, policy?.opensList), () => enter(), goes, at), part: undefined }
     if (stopped() && result.dispatch === 'not_started') return terminalActionNotStarted(STOPPED_FIRST)
-    if (enterWithheldReason(result)) left?.typed(launchBound(into ?? session, resolve(id)), text, { stopped: stopped() })
+    if (enterWithheldReason(result)) left?.typed(launchBound(into ?? session, resolve(id)), part ?? text, { stopped: stopped(), partial: part !== undefined })
     if (asked && result.dispatch === 'executed') await pressNext(asked)
     // What the box held goes with the message: its turn begins with those words (lib/sessionInput.ts `sentOver`).
     return result.state === 'succeeded' && policy && screen.pane.draft && capture !== null ? { ...result, over: capture } : result
@@ -265,6 +292,91 @@ function listShut(text: string, opens: RegExp | undefined): string {
   return opens.test(content) ? `${content} ` : text
 }
 
+/**
+ * Clears the prompt a Stop put back from [session]'s box (#6252), under the pane's lock the message's write holds: its engine's
+ * clear keys, each only right after a read of the box as exactly [replace]'s words with nothing open over it, within
+ * [NEXT_KEY_FRESH_MS] of that read and while [replace] still may. Then the box is read again until it is drawn empty, for
+ * [CLEARED_READS] reads at most. Null when the message goes on: the box empty, or nothing pressed, or a dialog open, which the
+ * message's own read then finds as for any draft or dialog. Else why it does not: [STOPPED_FIRST] for a Stop meanwhile, the
+ * pane's lease for a key typed meanwhile (asked again in a moment), [BOX_NOT_EMPTY] for what the box holds, which stays. Once
+ * looked at, [replace] is [used]. The log says which step stopped it, with no word of the box.
+ */
+function backClearer({ readScreen, submission, captureTerminal, keyTerminalAction }: Pick<InputDeps, 'readScreen' | 'submission'>
+  & Pick<InputDeps['terminal'], 'captureTerminal' | 'keyTerminalAction'>) {
+  return async (id: string, session: RegisteredSession, replace: Replace, stopped: () => boolean): Promise<string | null> => {
+    const { clearKeys: keys = [], clearKeyGapMs: gap = 0 } = submission.policy(session.engine) ?? {}
+    if (!keys.length) return null
+    /** The box as it reads now: `ours` only when it holds exactly the words, with nothing open over it. */
+    const look = async (): Promise<{ at: number, box: 'ours' | 'empty' | 'open' | 'other' | 'unread' }> => {
+      const capture = await captureTerminal(id)
+      const at = performance.now()
+      const screen = capture === null ? null : await readScreen(session, capture)
+      if (capture === null || !screen) return { at, box: 'unread' }
+      if (screen.messageHold !== null) return { at, box: 'open' }
+      const reading = await submission.read(session, capture, replace.text).catch(() => null)
+      const box = !reading || reading.box === 'unreadable' ? 'unread' : reading.box === 'empty' ? 'empty' : reading.exact === true ? 'ours' : 'other'
+      return { at, box }
+    }
+    const said = (line: string): void => { console.log(`[inject] ${sid(id)} ${line}`) }
+    /** What came between: a Stop, or a key on the computer. */
+    const since = (): 'stopped' | 'typed' | null => stopped() ? 'stopped' : replace.still() ? null : 'typed'
+    const refusal = (what: 'stopped' | 'typed' | null): string => what === 'stopped' ? STOPPED_FIRST : what === 'typed' ? TERMINAL_LEASE_REFUSED : BOX_NOT_EMPTY
+    let seen = await look()
+    if (seen.box !== 'ours') {
+      said(`not replaced · ${seen.box === 'open' ? 'dialog open' : seen.box === 'unread' ? 'box unread' : 'not exact'}`)
+      replace.used(false)
+      return null
+    }
+    let pressed = false
+    try {
+      for (const [i, key] of keys.entries()) {
+        if (i) {
+          await new Promise((settle) => setTimeout(settle, gap))
+          // Each key after the first on the box read again: one key leaves it as it was, a letter since is the person's, and
+          // a box drawn empty already is cleared (on Claude Code another Escape opens its rewind list).
+          seen = await look()
+          if (seen.box === 'empty') break
+          if (seen.box !== 'ours') {
+            said(`not replaced · ${seen.box === 'open' ? 'dialog open' : seen.box === 'unread' ? 'box unread' : 'box changed'} between keys`)
+            return seen.box === 'open' ? null : seen.box === 'unread' ? 'screen_unreadable' : BOX_NOT_EMPTY
+          }
+        }
+        // A known limit: a letter typed within about 12 ms after an Escape is lost, as the terminal reads the two as one key
+        // (Alt and the letter). Nothing here can see it.
+        const fresh = (): boolean => !stopped() && performance.now() - seen.at < NEXT_KEY_FRESH_MS && replace.still()
+        const { dispatch } = await keyTerminalAction(id, key, fresh)
+        if (dispatch === 'not_started' || dispatch === 'rejected') {
+          if (!pressed) return null
+          const what = since()
+          said(`not replaced · ${what ?? 'key refused'} between keys`)
+          return refusal(what)
+        }
+        pressed = true
+      }
+      // Drawn empty a while after its last key (2.1.358: still full 3 ms after, empty by 54 ms): read again until it is, while it
+      // still holds the words alone. Anything else there is the person's, and stops it at once.
+      let { box } = seen.box === 'ours' ? await look() : seen
+      for (let reads = 1; box === 'ours' && reads < CLEARED_READS; reads++) {
+        await new Promise((settle) => setTimeout(settle, CLEARED_READ_MS))
+        box = (await look()).box
+      }
+      // Gone from the box, the words are stopped for good: the messages they are of are told so.
+      if (box === 'empty') replace.cleared()
+      // A dialog open over it, Claude Code's rewind list say, the message's own read tells the person of, as of any
+      // (lib/messageHolds.ts). The box empty, the paste goes into it as read, nothing having come since.
+      const what = box === 'empty' ? since() : null
+      said(box === 'empty' && !what ? 'replaced · box empty'
+        : `not replaced · ${what ?? (box === 'open' ? 'dialog open' : box === 'unread' ? 'box unread' : 'box not empty')} after clear`)
+      return box === 'open' || (box === 'empty' && !what) ? null : box === 'unread' ? 'screen_unreadable' : refusal(what)
+    } finally {
+      if (pressed) replace.used(true)
+    }
+  }
+}
+
+/** How often, and how many times, the box is read for it drawn empty after its clear keys: at once, then every 25 ms to 0.5 s. */
+const CLEARED_READ_MS = 25
+const CLEARED_READS = 21
 /** How long the check before a message's Enter asks again after a read that says nothing: 3 s. */
 const ENTER_CHECK_TRIES = 12
 const ENTER_CHECK_RETRY_MS = 250
@@ -316,6 +428,31 @@ function deliveryHold(submission: SubmissionReader) {
   }
 }
 
+/**
+ * What holds a person's message from an app that marks its puts from the pane as read (#6217): what holds an OpenClaw's, then
+ * a draft read in the box, which the message would be typed into and sent with as one prompt (seen on real Claude Code, Codex
+ * and agy, 9 of 9), unless it is exactly the app's own words or the record of the app's marked puts lets it in ([box]
+ * `verdict`). Only a draft that was read, as a
+ * delivery's test reads one: a box that can't be read, a screen whose prompt row wasn't found (`team_waiting_idle`) and Claude
+ * Code's wait for its limit's reset send as before, the message typed into the box as it stands, and tell the record nothing.
+ * A prompt row read empty starts the record again ([box] `emptied`), read in this lock as nothing else is typed. It waits
+ * for an empty box (lib/sessionInput.ts), as a delivery does.
+ */
+function personHold(submission: SubmissionReader, box?: BoxPuts) {
+  return async (session: RegisteredSession, screen: ScreenReading | null, capture: string | null): Promise<string | null> => {
+    const openclaw = openclawHold(session, screen)
+    if (openclaw || capture === null || !screen || screen.messageHold) return openclaw
+    const draft = screen.pane.draft
+      || (submission.policy(session.engine)?.typesWhileBusy === true && screen.teamHold === 'team_waiting_draft')
+    // Empty only as a prompt row read so: not a pane whose prompt row wasn't found, nor a limit's wait.
+    if (!draft) { if (boxEmpty(screen)) box?.emptied(); return null }
+    // Exactly the app's own unsent or put-back words, read in this lock, whatever key put them back: nobody's draft, and the
+    // message goes in with them (#6217); one letter more or less is a draft. Or the app's own puts alone, as the record has them.
+    const reads = async (words: string): Promise<boolean> => (await submission.read(session, capture, words).catch(() => null))?.box === 'own'
+    return await box?.verdict(reads) ? null : BOX_NOT_EMPTY
+  }
+}
+
 /** What holds a typed delivery from the pane as read: the same draft and dialog checks as a person's own message. */
 function paneHold(screen: ScreenReading | null): string | null {
   return screen ? screen.teamHold : 'team_waiting_unavailable'
@@ -343,6 +480,7 @@ export function sessionInputDeps(
   const holdDelivery = deliveryHold(deps.submission)
   return {
     ...(deps.moveGate ? { moveGate: deps.moveGate } : {}),
+    ...(deps.computerName ? { computerName: deps.computerName } : {}),
     ...(firstTask ? {
       untypeFirstTask: (id: string, text: string) => firstTask.untype(id, text),
       retypeFirstTask: async (id: string, text: string) => await firstTask.retype(id) === text,
@@ -356,6 +494,7 @@ export function sessionInputDeps(
     ...(lastTurn ? { readLastPrompt: async (session: RegisteredSession) => (await lastTurn(session.sessionId))?.userMessage ?? null } : {}),
     readScreen: deps.readScreen,
     submission: deps.submission,
+    boxBusy: (agentId) => deps.writesUnderWay?.(agentId) === true || deps.moveGate?.holding(agentId) === true,
     restop: deps.restop,
     drain: deps.drain,
     recordOpen: deps.sessionTurnOpen,
@@ -374,11 +513,13 @@ export function sessionInputDeps(
     },
     validateRuntime: validateTerminal,
     terminalGone: terminal.terminalGone,
-    // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a person's message into
-    // the box as it stands, their own draft included; a delivery only into an empty box, read in the lock.
-    inject: (id, text, delivery, typing) => {
+    // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a delivery and a person's
+    // message from an app that marks its puts only into a box read empty in the lock, or holding only that app's puts (#4843,
+    // #6217); an agent's first task and an older app's message into the box as it stands.
+    inject: (id, text, holds, typing, box) => {
       const going = left.going(id)
-      return deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold, going, typing))
+      const hold = holds === 'delivery' ? holdDelivery : holds === 'person' ? personHold(deps.submission, box) : openclawHold
+      return deviceInput().legacyWrite(id, () => writeMessage(id, text, hold, going, typing, box?.replace))
     },
     // [allowed] is asked with the pane read, before it is waited for, and again last, right before the paste and its Enter.
     injectCommand: (id, line, allowed) => {
@@ -532,11 +673,21 @@ export function createInput(deps: InputDeps) {
   }
   const terminalMessages = createTerminalMessages(deps, { take: (id, receipt) => input.take(id, receipt), error: inputDeps.onError,
     alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write) })
-  /** [seen]: the engine a person's `message` frame says its sender saw there. No other words are typed into a plain Terminal. */
-  const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt, seen?: AgentEngine): void => {
+  /** [seen]: the engine a person's `message` frame says its sender saw there. No other words are typed into a plain Terminal.
+   *  [from]: the app that sent it, when it marks its own puts, or null for an app's message that marks none
+   *  (`createMessageRequest`); absent for the core's own words. [pictures]: the paths of the pictures it carries
+   *  ([checkedPictures]), which go before its words or none of it goes. */
+  const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt, seen?: AgentEngine,
+    from?: PutsFrom | null, pictures?: readonly string[] | null): void => {
     const record = resolve(id)
     const sessionId = record?.sessionId ?? id
     const engine = record?.engine ?? 'claude'
+    // Whole, or not at all: a guest's agent runs as another OS user, who cannot read the owner's kept files.
+    if (pictures !== undefined && (!pictures || record?.guest || !deps.submission.policy(engine)?.pictures)) {
+      console.warn(`[msg] ${sid(sessionId)} pictures refused · ${!pictures ? 'paths' : record?.guest ? 'guest' : 'engine'}`)
+      const words = pictures && !record?.guest ? pictureNotTakenText(engine) : NOT_DELIVERED
+      receipt?.('paste_failed', words); inputDeps.onError(sessionId, words); return
+    }
     // The backend prepends `/goal ` or `/loop ` without knowing the engine (on the routed path it has
     // not picked an agent yet when the mode is chosen). This is the one place that always knows, so the
     // per-engine adaptation happens here — an unknown slash command would otherwise land as a visible
@@ -549,7 +700,8 @@ export function createInput(deps: InputDeps) {
     if (log) console.log(`[msg] ${sid(sessionId)} recv · engine=${engine} · bytes=${Buffer.byteLength(adapted, 'utf8')}`)
     const target = record?.agentId ?? sessionId
     if (seen && isTerminalEngine(engine)) terminalMessages.send(target, adapted, seen, receipt)
-    else input.submit(target, adapted, deliveryId, receipt)
+    else if (pictures) input.submit(target, withPictures(pictures.length, adapted), deliveryId, receipt, from, { files: pictures, words: adapted })
+    else input.submit(target, adapted, deliveryId, receipt, from)
   }
   /** Tells the apps what became of the message [messageId] sent to [target], where `onError` tells them why it did not go. */
   const told = (target: string, messageId: unknown): TellOutcome => {
@@ -560,7 +712,7 @@ export function createInput(deps: InputDeps) {
         payload: { messageId, state, ...(words ? { message: words } : {}), ...(asked ? { question: open ? { id: open } : {} } : {}) } })
     }
   }
-  const messageRequest = createMessageRequest((id, content, receipt, seen) => submitAgent(id, content, undefined, receipt, seen), deps.typed, told)
+  const messageRequest = createMessageRequest((id, content, receipt, seen, from, pictures) => submitAgent(id, content, undefined, receipt, seen, from, pictures), deps.typed, told)
   /** What the daemon does first as it stops or restarts for an update: every message that waits is answered, an agent's and a
    *  Terminal's, and none is typed after (#6058). */
   const answerWaiting = async (): Promise<void> => {
@@ -571,8 +723,8 @@ export function createInput(deps: InputDeps) {
 }
 
 /** What an app is told of its message (#6057): `refused`, nothing of it was typed; `in_prompt`, typed, and still in the agent's
- *  own prompt; `unknown`, typed, and not seen taken. */
-export type OutcomeState = 'sent' | 'refused' | 'in_prompt' | 'unknown' | 'cancelled'
+ *  own prompt; `unknown`, typed, and not seen taken; `stopped`, after it was sent, its words a Stop put back cleared (#6252). */
+export type OutcomeState = 'sent' | 'refused' | 'in_prompt' | 'unknown' | 'cancelled' | 'stopped'
 /** `waiting` ends nothing: why it waits, told before its ending. [asked]: refused for an open permission or question, which the
  *  app is told by its id (`question`), so that the line goes when that one closes (#6124). */
 export type TellOutcome = (state: OutcomeState | 'waiting', words?: string, asked?: true) => void
@@ -615,6 +767,8 @@ export function createCloudMessage({ owns, deliver, take, told }: {
     if (!owns(target)) return false
     const receipt = take(target, outcomeReceipt(told(target, payload.messageId), payload.messageId))
     if (receipt === null) return true
+    // Its words alone would be half a message with pictures: it has no box to paste them into.
+    if (payload.pictures !== undefined) { receipt?.('paste_failed', NOT_DELIVERED); return true }
     const answer = deliver(target, typeof payload.content === 'string' ? payload.content : '')!
     if (receipt) void answer.then((result) => {
       if (result.ok) receipt('taken')
@@ -727,22 +881,35 @@ function createTerminalMessages(deps: InputDeps, { take, alone, error }: {
  *
  * Moved verbatim out of the socket's request switch (docs/design/2026-10-03-harnessd.md).
  */
-export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt, seen?: AgentEngine) => void, typed?: (id: string) => void,
-  told?: (target: string, messageId: unknown) => TellOutcome) {
-  // [usage]: what became of it, for the request's measurement (lib/sessionInput.ts `MessageReceipt`).
-  return (payload: Record<string, unknown>, usage?: MessageReceipt): void => {
-    const content = payload.content as string | undefined
+export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt, seen?: AgentEngine, from?: PutsFrom | null,
+  pictures?: readonly string[] | null) => void, typed?: (id: string) => void, told?: (target: string, messageId: unknown) => TellOutcome) {
+  // [usage]: what became of it, for the request's measurement (lib/sessionInput.ts `MessageReceipt`). [client]: its
+  // sender's key (backendSocket.ts `clientKey`).
+  return (payload: Record<string, unknown>, usage?: MessageReceipt, client: string | null = null): void => {
+    const content = (payload.content as string | undefined) ?? '', pictures = checkedPictures(payload.pictures)
     const target = (payload.agentId as string | undefined) || (payload.sessionId as string | undefined)
     const receipt = told ? outcomeReceipt(told(target ?? '', payload.messageId), payload.messageId, usage) : usage
-    if (!content || !target) { receipt?.('invalid'); return }
+    // Pictures alone are a whole message, their marks; bad ones are refused whole.
+    if ((!content && pictures === undefined) || !target) { receipt?.('invalid'); return }
     // A `message` frame is a person's: the windows' and the phone's composer. Agents and experiments deliver theirs
     // under a delivery id (`turns.deliver`), which never comes this way.
     typed?.(target)
+    // Only an app that marks its own puts is weighed against them (#6217); any other value is an older app's silence, null:
+    // an app's message all the same, counted as one (lib/sessionInput.ts `submit`).
+    const from = payload.marksPuts === true ? { client } : null
     // From the relay this is only reached sealed: text typed into an agent is never taken from the relay
     // in the clear.
-    submit(target, content, receipt, ENGINES.find((engine) => engine === payload.engine))
+    const seen = ENGINES.find((engine) => engine === payload.engine)
+    if (pictures !== undefined) submit(target, content, receipt, seen, from, pictures)
+    else submit(target, content, receipt, seen, from)
   }
 }
+
+/** A message's pictures: the paths the gateway checked and kept, which only it sends (backendSocket.ts drops a window's). Up to ten
+ *  absolute paths of 4 KB each with no control character; null for anything else there, which refuses the whole message. */
+const checkedPictures = (value: unknown): readonly string[] | null | undefined => value === undefined ? undefined
+  : Array.isArray(value) && value.length > 0 && value.length <= 10 && value.every((path) => typeof path === 'string' && isAbsolute(path)
+    && !/\p{Cc}/u.test(path) && Buffer.byteLength(path) <= 4096) ? value : null
 
 /** The most keys one request presses: the most one `harness keys` command sends. */
 const KEYS_PER_REQUEST = 16
@@ -784,6 +951,9 @@ export interface KeyRequestDeps {
   key(agentId: string, key: string): Promise<TerminalActionResult>
   /** The pane alone until [write] ends (`deviceInput.ts` `exclusiveWrite`), or null when it was not free by [until]. */
   alone<T>(agentId: string, until: number, write: () => Promise<T>): Promise<T | null>
+  /** Keys go into [agentId]'s box: no app's put, so an app's next message waits for what they typed
+   *  (`SessionInputController.personTyped`). */
+  typed(agentId: string): void
 }
 
 type KeyCode = 'INVALID_REQUEST' | 'AGENT_NOT_FOUND' | 'AGENT_CHANGED' | 'PANE_BUSY' | 'KEY_NOT_TAKEN'
@@ -816,7 +986,7 @@ const refused = (code: KeyCode): KeyAnswer => ({ ok: false, code, pressed: 0 })
  * the pane while a request presses (`createInput` `acquireTerminalControl`). A request waits for its pane until its
  * sender's deadline (`deadlineMs`, epoch ms) or KEYS_WAIT_MS, whichever is sooner, then is refused, nothing pressed.
  */
-export function createKeyRequest({ resolve, held, moveGate, key, alone }: KeyRequestDeps) {
+export function createKeyRequest({ resolve, held, moveGate, key, alone, typed }: KeyRequestDeps) {
   const line = paneLine()
   const pressAll = async (agentId: string, keys: string[], engine: string | undefined): Promise<[KeyAnswer, string?]> => {
     // The agent may have stopped, or another engine taken its pane, while this waited.
@@ -833,6 +1003,7 @@ export function createKeyRequest({ resolve, held, moveGate, key, alone }: KeyReq
         return [{ ok: false, code: 'KEY_NOT_TAKEN', pressed, key: name }, `after ${pressed} · moving`]
       }
       let why: string, possibly: boolean
+      if (pressed === 0) typed(agentId)
       try {
         const result = await key(agentId, name)
         if (result.state === 'succeeded') continue

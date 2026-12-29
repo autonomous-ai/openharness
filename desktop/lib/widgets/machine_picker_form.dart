@@ -8,6 +8,7 @@ import '../auth/cli_link.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
+import '../state/account_devices.dart' show LinkAsk;
 import '../state/app_state.dart';
 import '../terminal/terminal_text.dart';
 import '../terminal/terminal_theme.dart';
@@ -21,7 +22,8 @@ import 'link_another_machine_dialog.dart'
         kLinkServerLoginCommand,
         kLinkServerStartCommand,
         kLinkServerWindowsNote;
-import 'new_device_notice.dart' show DeviceListReviewLine;
+import 'device_list_review.dart'
+    show DeviceListReviewLine, showDeviceListReview;
 import 'terminal_text_action.dart';
 
 enum MachinePickerFormKind { connect, rename, password, delete, app, cli }
@@ -86,9 +88,13 @@ class MachinePickerFormState extends State<MachinePickerForm> {
   bool get _setup =>
       widget.kind == MachinePickerFormKind.app ||
       widget.kind == MachinePickerFormKind.cli;
+  bool get _noRoom =>
+      widget.kind == MachinePickerFormKind.connect &&
+      !_busy &&
+      machine?.noRoom == true;
   bool get _hasInput =>
       widget.kind == MachinePickerFormKind.rename ||
-      widget.kind == MachinePickerFormKind.connect ||
+      (widget.kind == MachinePickerFormKind.connect && !_noRoom) ||
       (_password && _editingPassword && !_clearConfirmation && !_loading);
   bool get _composing => [_value, _confirm].any(
     (controller) =>
@@ -96,9 +102,31 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         !controller.value.composing.isCollapsed,
   );
 
+  LinkAsk? _ask;
+
+  /// Why it asks for its link changed, and with it whether there is a password to give.
+  void _askChanged() {
+    final ask = machine?.linkAsk;
+    if (widget.kind != MachinePickerFormKind.connect || ask == _ask) return;
+    final held = _scope.hasFocus;
+    final sameFields = LinkAsk.tooMany != ask && LinkAsk.tooMany != _ask;
+    setState(() {
+      _ask = ask;
+      // What the last try was told is of the reason before; and no word stays half composed in a field that goes.
+      if (!_busy) _message = null;
+      _value.clearComposing();
+    });
+    if (!held || sameFields) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) focus();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    _ask = machine?.linkAsk;
+    app.addListener(_askChanged);
     if (widget.kind == MachinePickerFormKind.rename) {
       _value.text =
           app.pendingMachineName(widget.machineId!) ??
@@ -138,6 +166,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
 
   @override
   void dispose() {
+    app.removeListener(_askChanged);
     _scope.dispose();
     _input.dispose();
     _confirmation.dispose();
@@ -360,7 +389,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
     }
     setState(() {
       _busy = false;
-      _message = error;
+      _message = _noRoom ? null : error;
       _error = true;
     });
     if (_password && _passwordStatus == null) {
@@ -456,6 +485,19 @@ class MachinePickerFormState extends State<MachinePickerForm> {
           },
         ),
         (label: 'Cancel', run: close),
+      ];
+    }
+    if (_noRoom) {
+      return [
+        (
+          label: 'Machines',
+          run: () {
+            showDeviceListReview(context, app);
+            // Machines may be what this form stands in: back to its list.
+            close();
+          },
+        ),
+        (label: 'Close', run: close),
       ];
     }
     return [
@@ -765,6 +807,8 @@ class MachinePickerFormState extends State<MachinePickerForm> {
             line('Checking password…')
           else if (_password && !_editingPassword) ...[
             if (_passwordStatus != null) line('Password is set.'),
+          ] else if (_noRoom) ...[
+            Semantics(liveRegion: true, child: line(machine!.linkAskLine!)),
           ] else if (_hasInput) ...[
             if (widget.kind == MachinePickerFormKind.rename)
               line('Rename machine')
@@ -798,7 +842,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
             // for it: the devices list is the other way in, here as under every other password prompt.
             if (widget.kind != MachinePickerFormKind.rename && !_password) ...[
               gap,
-              DeviceListReviewLine(notifier: app),
+              DeviceListReviewLine(notifier: app, machine: machine),
             ],
           ],
           gap,

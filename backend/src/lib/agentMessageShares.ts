@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { prisma, machineAlive } from './prisma.js'
-import { upsertRacing } from './upsertRace.js'
+import { saveChoice, takenBack } from './saveChoice.js'
 
 /**
  * Shared tabs across accounts: the owner's signed roster, stored and never read; invitations by email; and who
@@ -97,12 +97,13 @@ export async function invite(input: { ownerUserId: string; ownerEmail: string; s
     prisma.agentMessageInvite.count({ where: { shareId: share.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } }),
   ])
   if (members + pending >= MAX_MEMBERS) return { error: 'TAB_FULL' as const }
-  const row = await upsertRacing(() => prisma.agentMessageInvite.upsert({
-    where: { shareId_email: { shareId: share.id, email } },
-    create: { id: randomUUID(), shareId: share.id, ownerUserId: input.ownerUserId, ownerMachineId: share.ownerMachineId,
-      email, autonomousEnv: input.autonomousEnv, expiresAt: input.expiresAt, acceptedAt: null, acceptedBy: null, revokedAt: null },
-    update: { expiresAt: input.expiresAt, revokedAt: null, acceptedAt: null, acceptedBy: null },
-  }))
+  const where = { shareId_email: { shareId: share.id, email } }, revoked = takenBack()
+  const row = await saveChoice(async tx => revoked(await tx.agentMessageInvite.findUnique({ where, select: { revokedAt: true } })) ? null
+    : tx.agentMessageInvite.upsert({ where,
+      create: { id: randomUUID(), shareId: share.id, ownerUserId: input.ownerUserId, ownerMachineId: share.ownerMachineId,
+        email, autonomousEnv: input.autonomousEnv, expiresAt: input.expiresAt, acceptedAt: null, acceptedBy: null, revokedAt: null },
+      update: { expiresAt: input.expiresAt, revokedAt: null, acceptedAt: null, acceptedBy: null } }))
+  if (!row) return { error: 'FORBIDDEN' as const }
   return { id: row.id }
 }
 
@@ -147,11 +148,21 @@ export async function accept(user: { sub: string; email: string; autonomousEnv: 
     acceptedAt: null, revokedAt: null } })
   if (!row || !await liveShare(row.shareId)) return { error: 'NOT_FOUND' as const }
   if (row.expiresAt <= now) return { error: 'EXPIRED' as const }
-  await prisma.agentMessageInvite.update({ where: { id: row.id }, data: { acceptedBy: user.sub, acceptedAt: now } })
   const id = memberId(row.shareId, user.sub)
-  await upsertRacing(() => prisma.agentMessageMember.upsert({ where: { id },
-    create: { id, shareId: row.shareId, userId: user.sub, email: row.email, inviteId: row.id, acceptedAt: now, removedAt: null },
-    update: { removedAt: null, inviteId: row.id, acceptedAt: now } }))
+  const joined = await saveChoice(async tx => {
+    const { count } = await tx.agentMessageInvite.updateMany({ where: { id: row.id, acceptedAt: null, revokedAt: null }, data: { acceptedBy: user.sub, acceptedAt: now } })
+    if (!count) return false
+    await tx.agentMessageMember.upsert({ where: { id },
+      create: { id, shareId: row.shareId, userId: user.sub, email: row.email, inviteId: row.id, acceptedAt: now, removedAt: null },
+      update: { removedAt: null, inviteId: row.id, acceptedAt: now } })
+    return true
+  })
+  if (!joined) return { error: 'NOT_FOUND' as const }
+  // Stopped meanwhile: stopSharing may have removed its members before this one was there.
+  if (!await liveShare(row.shareId)) {
+    await prisma.agentMessageMember.updateMany({ where: { shareId: row.shareId, userId: user.sub, acceptedAt: now, removedAt: null }, data: { removedAt: new Date() } })
+    return { error: 'NOT_FOUND' as const }
+  }
   return { sharedTabId: row.shareId }
 }
 
@@ -186,10 +197,13 @@ export async function stopSharing(ownerUserId: string, shareId: string): Promise
  */
 export async function moveShare(ownerUserId: string, shareId: string, machineId: string, autonomousEnv: string): Promise<{ sharedTabId: string } | { error: 'FORBIDDEN' | 'NOT_FOUND' }> {
   if (!await owned(ownerUserId, machineId, autonomousEnv)) return { error: 'FORBIDDEN' as const }
-  const { count } = await prisma.agentMessageShare.updateMany({ where: { id: shareId, ownerUserId, autonomousEnv, stoppedAt: null }, data: { ownerMachineId: machineId } })
-  if (!count) return { error: 'NOT_FOUND' as const }
-  // A waiting invitation names the computer the invitee is to expect the roster from.
-  await prisma.agentMessageInvite.updateMany({ where: { shareId, acceptedAt: null, revokedAt: null }, data: { ownerMachineId: machineId } })
+  const moved = await saveChoice(async tx => {
+    const { count } = await tx.agentMessageShare.updateMany({ where: { id: shareId, ownerUserId, autonomousEnv, stoppedAt: null }, data: { ownerMachineId: machineId } })
+    // A waiting invitation names the computer the invitee is to expect the roster from.
+    if (count) await tx.agentMessageInvite.updateMany({ where: { shareId, acceptedAt: null, revokedAt: null }, data: { ownerMachineId: machineId } })
+    return count > 0
+  })
+  if (!moved) return { error: 'NOT_FOUND' as const }
   return { sharedTabId: shareId }
 }
 

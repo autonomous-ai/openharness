@@ -52,33 +52,35 @@ def main():
             # A throwaway key signs the Linux fakes, and only this run's verify trusts it: the release key never leaves sign-linux.
             signer = FixtureSigner(root / "signer")
             for version in ("0.0.1", "0.0.3"):
-                entries = make_parts(parts, version, f"https://storage.googleapis.com/{bucket}/{prefix}/{version}", signer)
-                files = [str(parts / key) for key in entries]
+                address = f"https://storage.googleapis.com/{bucket}/{prefix}/{version}"
+                entries = make_parts(parts, version, address, signer)
+                files = [str(parts / publisher.FILES[key]) for key in entries]
                 publisher.manifests.gcloud("storage", "cp", *files, f"{base}/{version}/", "--if-generation-match=0")
-                publisher.publish(uri, version, parts, allow_initialize=True)
+                publisher.publish(uri, version, parts, publisher.recorded_line(entries), address, allow_initialize=True)
                 receipt = publisher.verification.verify(version, f"https://storage.googleapis.com/{bucket}/{prefix}/metadata.json",
                                                         public_key=signer.public_key)
                 assert receipt["status"] == "passed", receipt
                 print(f"PASS: publish and verify all {len(entries)} {version} fixtures", flush=True)
 
             live, generation = publisher.read_live(uri)
+            never = "https://fixture.invalid/never-uploaded"
             for version in ("0.0.2", "0.0.3"):
-                make_parts(parts, version, "https://fixture.invalid/never-uploaded", signer)
-                must_reject(lambda: publisher.publish(uri, version, parts))
+                recorded = publisher.recorded_line(make_parts(parts, version, never, signer))
+                must_reject(lambda: publisher.publish(uri, version, parts, recorded, never))
             assert publisher.read_live(uri) == (live, generation)
             print("PASS: late older and duplicate releases preserve the current version", flush=True)
 
             # The desktop-* keys stay frozen at the bridge release: a part naming one is refused before anything is read.
-            make_parts(parts, "0.0.4", "https://fixture.invalid/never-uploaded", signer)
+            recorded = publisher.recorded_line(make_parts(parts, "0.0.4", never, signer))
             (parts / "harness-linux-x64.json").write_text(json.dumps({"desktop-linux-x64": json.loads((parts / "linux-x64.json").read_text())["tim-linux-x64"]}))
-            must_reject(lambda: publisher.publish(uri, "0.0.4", parts))
+            must_reject(lambda: publisher.publish(uri, "0.0.4", parts, recorded, never))
             (parts / "harness-linux-x64.json").unlink()
             assert publisher.read_live(uri) == (live, generation)
             print("PASS: a desktop-* part is refused and the manifest stays as it was", flush=True)
 
-            make_parts(parts, "0.0.4", "https://fixture.invalid/never-uploaded", signer)
+            recorded = publisher.recorded_line(make_parts(parts, "0.0.4", never, signer))
             (parts / "linux-arm64.json").unlink()
-            must_reject(lambda: publisher.publish(uri, "0.0.4", parts))
+            must_reject(lambda: publisher.publish(uri, "0.0.4", parts, recorded, never))
             assert publisher.read_live(uri) == (live, generation)
             print("PASS: incomplete platform sets never change the manifest", flush=True)
 

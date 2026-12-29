@@ -4,15 +4,19 @@ import { createHmac } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { env } from '../config/env.js'
+import { saveChoice } from './saveChoice.js'
 import { prisma } from './prisma.js'
+import { firstToWrite, forgotten, written } from './writeOnce.js'
+import { inStampLane } from './stampLane.js'
 import { ensureIndex } from './db/indexes.js'
 import { PRODUCT_USAGE_DAYS, type ProductUsageChoice, type ProductUsageMetric, type ProductUsageReport } from '../types/productUsage.js'
 import type { DialRetiredMetric, DialUsageMetric } from '../types/dialUsage.js'
 import type { VoiceUsageMetric } from './voiceUsage.js'
-import { ACTIVITY_DAYS, type ActivitySurface } from '../types/productUsageActivity.js'
+import { ACTIVITY_DAYS, ACTIVITY_SURFACES, type ActivitySurface } from '../types/productUsageActivity.js'
 import { PRODUCT_USAGE_RECEIPT_DAYS, PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS } from '../types/productUsageReceipt.js'
 import { incrementUsageTotals, type UsageIncrement } from './productUsageWrite.js'
 import { createUsageBatch } from './productUsageBatch.js'
+import { deleteAccountUsage, eraseAccountUsage } from './accountUsageRows.js'
 import { createRelayTotals } from './productUsageRelay.js'
 
 const DAY = 86_400_000
@@ -29,12 +33,13 @@ export async function productUsageChoice(userId: string, db: Db = prisma): Promi
 
 export async function setProductUsageChoice(userId: string, enabled: boolean): Promise<ProductUsageChoice> {
   // Every explicit save advances the generation. A queue prepared before an off/on cycle is refused.
-  const choice = await prisma.productUsagePreference.upsert({
+  const choice = await saveChoice(tx => tx.productUsagePreference.upsert({
     where: { userId }, create: { userId, enabled, revision: 1 },
-    update: { enabled, revision: { increment: 1 } }, select: { enabled: true, revision: true },
-  })
+    // Off ends the counts by account too: on again, they start from a new day (lib/accountUsage.ts).
+    update: { enabled, revision: { increment: 1 }, ...enabled ? {} : { accountUsageFrom: null } }, select: { enabled: true, revision: true },
+  }))
   dropRelayChoice(userId)
-  if (!enabled) await deleteActivity(userId)
+  if (!enabled) await Promise.all([deleteActivity(userId), deleteAccountUsage(userId)])
   return choice
 }
 
@@ -322,60 +327,84 @@ export function activitySubject(userId: string, key: string): string {
   return createHmac('sha256', key).update(userId).digest('hex').slice(0, 32)
 }
 
-// This process's marks already written today: a person costs a few writes a day, not one per ping.
-const marked = new Set<string>()
-let markedDay = ''
-export function resetActivityMarksForTests(): void { marked.clear(); markedDay = '' }
+// One write per person, surface and day, whichever connection or process asks first (lib/writeOnce.ts): a person costs a few
+// writes a day, not one per ping. A mark that failed is tried again once this first time is over.
+const MARK_TRY_SEC = 5 * 60
+const markFact = (subject: string, day: string, mark: { surface?: ActivitySurface; worked?: boolean }): string =>
+  `mark:${subject}:${day}:${mark.surface ?? ''}:${mark.worked ? 'w' : ''}`
 let activityWarnedAt = 0
 
 /** Fire-and-forget from the relay touch points; never awaited by a socket, never throws. */
 export async function markActivity(userId: string, now: Date, mark: { surface?: ActivitySurface; worked?: boolean },
   key: string = env.PRODUCT_USAGE_SUBJECT_KEY): Promise<void> {
   if (!key || (!mark.surface && !mark.worked)) return
+  const dayUtc = new Date(Math.floor(now.getTime() / DAY) * DAY), subject = activitySubject(userId, key)
+  const fact = markFact(subject, dayUtc.toISOString().slice(0, 10), mark)
+  // Redis is asked outside the lane: a slow one must hold no stamp's place.
+  if (!(await firstToWrite(fact, MARK_TRY_SEC))) return
+  const outcome = await inStampLane(() => writeMark(userId, subject, dayUtc, mark, key))
+  if (outcome === 'written') await written(fact, Math.max(MARK_TRY_SEC, Math.ceil((dayUtc.getTime() + DAY - Date.now()) / 1000)))
+  // Sharing is off: the first mark after it is turned on must not wait for this key.
+  if (outcome === 'off') await forgotten([fact])
+}
+
+async function writeMark(userId: string, subject: string, dayUtc: Date, mark: { surface?: ActivitySurface; worked?: boolean },
+  key: string): Promise<'written' | 'off' | 'failed'> {
   try {
-    const dayUtc = new Date(Math.floor(now.getTime() / DAY) * DAY)
-    const day = dayUtc.toISOString().slice(0, 10)
-    if (day !== markedDay) { marked.clear(); markedDay = day }
-    const subject = activitySubject(userId, key)
-    const seen = `${subject}|${mark.surface ?? ''}|${mark.worked ? 'w' : ''}`
-    if (marked.has(seen)) return
-    if (!(await productUsageChoice(userId)).enabled) return
+    if (!(await productUsageChoice(userId)).enabled) return 'off'
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { createdAt: true, email: true } })
-    if (!user) return
-    const where = { subject_dayUtc: { subject, dayUtc } }
-    const update = { ...(mark.surface ? { surfaces: { push: mark.surface } } : {}), ...(mark.worked ? { worked: true } : {}) }
-    try {
-      await prisma.productUsageActivity.upsert({ where, update, create: {
-        subject, dayUtc, surfaces: mark.surface ? [mark.surface] : [], worked: mark.worked === true,
-        signupDay: new Date(Math.floor(user.createdAt.getTime() / DAY) * DAY),
-        staff: user.email.toLowerCase().endsWith(STAFF_EMAIL),
-        expiresAt: new Date(dayUtc.getTime() + ACTIVITY_DAYS * DAY),
-      } })
-    } catch (error) {
-      // Another server process inserted this person's first mark of the day first.
-      if ((error as { code?: string }).code !== 'P2002') throw error
-      await prisma.productUsageActivity.update({ where, data: update })
-    }
+    if (!user) return 'failed'
+    await writeActivity(subject, dayUtc, mark, user)
     // Sharing may have been turned off (and the marks deleted) while this write was in flight.
     if (!(await productUsageChoice(userId)).enabled) {
-      await prisma.productUsageActivity.deleteMany({ where: { subject } })
-      return
+      await deleteActivity(userId, key)
+      return 'off'
     }
-    marked.add(seen)
+    return 'written'
   } catch {
     if (Date.now() - activityWarnedAt >= 60_000) {
       activityWarnedAt = Date.now()
       console.warn('[product-usage] Some activity marks are unavailable.')
     }
+    return 'failed'
   }
 }
 
-/** Remove a person's marks at once, here and in this process's de-duplication. */
+/** A mark's command that reaches the database later than this is refused there. It was told to have failed long before (a
+ *  connection that went silent), and sharing may have been turned off and the marks deleted since. */
+const MARK_LATE_MS = 10_000
+
+/** One command, so a person's connections that open at the same moment make one row, with each surface once. */
+async function writeActivity(subject: string, dayUtc: Date, mark: { surface?: ActivitySurface; worked?: boolean },
+  user: { createdAt: Date; email: string }): Promise<void> {
+  const date = (ms: number) => ({ $date: new Date(ms).toISOString() })
+  // Too late, the database divides by zero: the one way an upsert can refuse by the time.
+  const inTime = { $divide: [0, { $cond: [{ $lt: ['$$NOW', date(Date.now() + MARK_LATE_MS)] }, 1, 0] }] }
+  const kept = (field: string, first: unknown) => ({ $ifNull: [`$${field}`, first] })
+  const command = {
+    update: 'product_usage_activity', maxTimeMS: 5_000,
+    updates: [{ q: { subject, dayUtc: date(dayUtc.getTime()) }, upsert: true, u: [{ $set: {
+      surfaces: { $setUnion: [kept('surfaces', []), mark.surface ? [mark.surface] : []] },
+      worked: mark.worked ? true : kept('worked', false),
+      signupDay: kept('signupDay', date(Math.floor(user.createdAt.getTime() / DAY) * DAY)),
+      staff: kept('staff', user.email.toLowerCase().endsWith(STAFF_EMAIL)),
+      expiresAt: { $add: [kept('expiresAt', date(dayUtc.getTime() + ACTIVITY_DAYS * DAY)), inTime] },
+    } }] }],
+  }
+  const run = async () => await prisma.$runCommandRaw(command as never) as { ok?: number; writeErrors?: Array<{ code?: number }>; writeConcernError?: unknown }
+  let answer = await run()
+  // Another process inserted this person's first mark of the day first: now there is a row to add to.
+  if (answer.writeErrors?.[0]?.code === 11000) answer = await run()
+  if (answer.ok !== 1 || answer.writeErrors?.length || answer.writeConcernError) throw new Error('activity mark not written')
+}
+
+/** Remove a person's marks at once, and what remembers that they were written. */
 export async function deleteActivity(userId: string, key: string = env.PRODUCT_USAGE_SUBJECT_KEY): Promise<void> {
   if (!key) return
   const subject = activitySubject(userId, key)
-  for (const seen of [...marked]) if (seen.startsWith(subject + '|')) marked.delete(seen)
   await prisma.productUsageActivity.deleteMany({ where: { subject } })
+  const day = new Date().toISOString().slice(0, 10)
+  await forgotten([...ACTIVITY_SURFACES.map(surface => markFact(subject, day, { surface })), markFact(subject, day, { worked: true })])
 }
 
 /** These were individual histories, not anonymous totals. The existing delete control must cover them. */
@@ -388,6 +417,7 @@ export async function deleteLegacyProductUsage(userId: string): Promise<void> {
     prisma.machineDailyPresence.deleteMany({ where: { userId } }),
     prisma.agentDailyPresence.deleteMany({ where: { userId } }),
     deleteActivity(userId),
+    eraseAccountUsage(userId),
   ])
 }
 

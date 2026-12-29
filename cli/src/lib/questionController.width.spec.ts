@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { QuestionView } from '../engines/facets/screen.js'
 import { besideRecord } from '../engines/kit/questionPane.js'
 import { screenFor } from '../engines/screens.js'
+import { screenReading } from '../engines/worker/screenProtocol.js'
 import { narrowed } from '../testing/paneShapes.js'
 import { AskQuestionController, QuestionWatcher } from './questionController.js'
 import type { RegisteredSession } from './registry.js'
@@ -163,19 +164,161 @@ describe('a card drawn anew before the first read after a change of size, and st
   })
 
   // tmux drops the top rows of a pane made lower, and its capture shows the normal screen's rows right over the rest.
-  it('cut at its top, under an earlier dialog\'s frame: the computer\'s', async () => {
+  const underOld = () => {
     const box = boxed(43, 'rm -rf ~/beds &&', 'touch made.txt', 'touch seeds.txt').trimEnd().split('\n')
     const own = box.slice(box.findIndex((line) => line === ' \u2502 touch made.txt'))
     const old = box.slice(box.findLastIndex((line) => /^\u2500+$/.test(line)), box.findIndex((line) => line.includes('rm -rf')))
     const pane = [...old, ...own, ''].join('\n')
     expect(read(pane)).toMatchObject({ whole: true, frame: 43, command: 'touch made.txt\ntouch seeds.txt' })
-    const now: State = { pane: EMPTY, cols: 100, edge: true }, t = daemon(now)
-    await t.after(POLL_MS)
-    Object.assign(now, { pane, cols: 43, rows: own.length })
+    return { pane, rows: own.length, all: own.length + old.length }
+  }
+  // Its last rows are a card's told whole before it: the records still say that one's call, or none.
+  it.each([['toolu_2'], [null]])('cut there, and drawn as the card open before it: the computer\'s, its call %s', async (call) => {
+    const { pane, rows } = underOld(), whole43 = boxed(43, 'touch made.txt', 'touch seeds.txt')
+    const now: State = { pane: whole43, cols: 43, rows: 40, edge: true, call }, t = daemon(now)
+    await t.after(POLL_MS * 2)
+    whole(t)
+    Object.assign(now, { pane, rows })
+    expect(await t.answer('Yes')).toMatchObject({ ok: false })
     await t.after(POLL_MS * 4)
     notWhole(t)
     expect(await t.answer('Yes')).toMatchObject({ ok: false })
     expect(t.apply).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+  it('cut at its top, under an earlier dialog\'s frame: the computer\'s', async () => {
+    const { pane, rows } = underOld()
+    const now: State = { pane: EMPTY, cols: 100, edge: true }, t = daemon(now)
+    await t.after(POLL_MS)
+    Object.assign(now, { pane, cols: 43, rows })
+    await t.after(POLL_MS * 4)
+    notWhole(t)
+    expect(await t.answer('Yes')).toMatchObject({ ok: false })
+    expect(t.apply).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  it.each([['its watch\'s first read finds it', true], ['it comes up later', false]])('the same in a pane as low all the while, and whole in one that holds all its rows: %s', async (_when, first) => {
+    const { pane, rows, all } = underOld()
+    for (const edge of [true, undefined] as const) {
+      const low: State = { pane: first ? pane : EMPTY, cols: 43, rows, edge, unread: first }, t = daemon(low)
+      await t.after(POLL_MS)
+      low.pane = pane
+      await t.after(POLL_MS * 4)
+      notWhole(t)
+      expect(await t.answer('Yes')).toMatchObject({ ok: false })
+      expect(t.apply).not.toHaveBeenCalled()
+      expect(await t.answer('No')).toEqual({ ok: true })
+      t.watcher.stopAll()
+      vi.useRealTimers()
+      const tall: State = { pane: first ? pane : EMPTY, cols: 43, rows: all, edge, unread: first }, held = daemon(tall)
+      await held.after(POLL_MS)
+      tall.pane = pane
+      await held.after(POLL_MS * 4)
+      whole(held)
+      held.watcher.stopAll()
+      vi.useRealTimers()
+    }
+  })
+
+  // On its normal screen Claude Code draws no more rows than the pane has, and says how many of the dialog's stand over them:
+  // `↑ 14 more lines`. A pane made lower leaves rows of the drawing before over it, not always all of them.
+  const low = (name: string) => screen('claude', `low-history-${name}`), normal = { alternate: false, edge: true } as const
+  const TALL: State = { pane: low('2.1.358-100x39'), cols: 100, rows: 39, ...normal }
+  const LOWERED = { pane: low('lowered-2.1.358-100x14'), rows: 14 }, EDITED = { pane: low('edit-lowered-2.1.358-100x12'), rows: 12 }
+  /** The card told last says it is the computer's, and only its No goes in from here. */
+  const computers = async (t: Daemon) => {
+    expect(free(t)).toEqual([expect.stringMatching(/^No\b/)])
+    expect(await t.answer('Yes')).toMatchObject({ ok: false })
+    expect(t.apply).not.toHaveBeenCalled()
+    expect(await t.answer('No')).toEqual({ ok: true })
+    t.watcher.stopAll()
+  }
+
+  it.each([['2.1.358-42x12', 42, 12], ['2.1.358-100x39', 100, 39]])('on the normal screen, as many rows over the pane as it says: whole, %s', async (name, cols, rows) => {
+    const now: State = { pane: EMPTY, cols, rows, ...normal }, t = daemon(now)
+    await t.after(POLL_MS)
+    now.pane = low(name)
+    await t.after(POLL_MS * 2)
+    whole(t)
+    expect(await t.answer('Yes')).toEqual({ ok: true })
+    t.watcher.stopAll()
+  })
+
+  it('there, told whole, its pane made lower and rows of it gone: the computer\'s', async () => {
+    const now = { ...TALL }, t = daemon(now)
+    await t.after(POLL_MS)
+    whole(t)
+    Object.assign(now, LOWERED)
+    expect(await t.answer('Yes')).toMatchObject({ ok: false })
+    await t.after(POLL_MS * 4)
+    notWhole(t)
+    await computers(t)
+  })
+
+  it.each([['a command', LOWERED], ['an edit', EDITED], ['more rows over the pane than it says', { ...LOWERED, pane: LOWERED.pane.replace('14 more', '6 more') }]])('there, found so by the first read: the computer\'s, %s', async (_what, state) => {
+    const t = daemon({ ...TALL, ...state, unread: true })
+    await t.after(POLL_MS * 4)
+    await computers(t)
+  })
+
+  it('there, its pane made lower before its first read: told all the same, the computer\'s', async () => {
+    const now: State = { ...TALL, pane: EMPTY }, t = daemon(now)
+    await t.after(POLL_MS)
+    Object.assign(now, LOWERED)
+    await t.after(POLL_MS * 2)
+    notWhole(t)
+    await computers(t)
+  })
+
+  // A narrower pane's drawing has more rows for the same words: as many as are said to be over it, and not all of them its own.
+  it('there, as many rows over the pane as it says, but of a drawing for another width: the computer\'s', async () => {
+    const rows = LOWERED.pane.split('\n'), top = rows.findLastIndex((row) => /^\u2500+$/.test(row)), rest = rows.findIndex((row) => row.includes('touch v9'))
+    const old = [...rows.slice(top, top + 5).map((row) => row.slice(0, 42)), ' \u2502 touch', ...[0, 1, 2, 3, 4, 5, 6, 7].map((n) => ` \u2502 touch v${n}.txt`)]
+    const pane = [...rows.slice(0, top), ...old, ...rows.slice(rest)].join('\n')
+    expect(read(pane)).toMatchObject({ whole: true, frame: 42, inPane: LOWERED.rows - 1 })
+    const t = daemon({ ...TALL, pane, rows: LOWERED.rows, unread: true })
+    await t.after(POLL_MS * 4)
+    await computers(t)
+  })
+
+  it('there, more of it under the pane too: counted by those over it all the same', () => {
+    expect(read(LOWERED.pane.replace(' tab to amend', ' \u2193 2 more lines\n tab to amend'))).toMatchObject({ inPane: 7 })
+    // More than there are rows at all: none is left for the pane, and the reading still goes to the core.
+    for (const count of ['1,014', '999999999']) {
+      const pane = LOWERED.pane.replace('14 more', `${count} more`)
+      expect(read(pane)).toMatchObject({ inPane: 0 })
+      expect(screenReading(screenFor('claude').inspect(pane))).toBe(true)
+    }
+    expect(read(TALL.pane)).not.toHaveProperty('inPane')
+  })
+
+  // Another version may say it in other words: how many rows are over the pane isn't known then.
+  it.each(['\u2191 14 lines above', '\u2191 14 more lines \u00b7 +2 more options', '\u2191 more', '\u2191 14 more lines\n \u2191 more', ' \u2191 14 above', '\u219114 more lines'])('there, rows over the pane said in words not known, %j: the computer\'s', async (words) => {
+    const pane = LOWERED.pane.replace('\u2191 14 more lines', words)
+    expect(pane).not.toBe(LOWERED.pane)
+    expect(read(pane)).toMatchObject({ inPane: 0 })
+    const t = daemon({ ...TALL, pane, rows: LOWERED.rows, unread: true })
+    await t.after(POLL_MS * 4)
+    await computers(t)
+  })
+
+  it('there, an arrow in the command\'s own rows says nothing of the pane', () => {
+    const pane = TALL.pane.replace('touch v5-3x31.txt', '\u2191 2 lines up')
+    expect(pane).not.toBe(TALL.pane)
+    expect(read(pane)).not.toHaveProperty('inPane')
+  })
+
+  it('there, read between the change and its last rows, which say so: told only as those stand', async () => {
+    const now = { ...TALL, pane: EMPTY }, t = daemon(now)
+    await t.after(POLL_MS)
+    Object.assign(now, LOWERED, { pane: LOWERED.pane.replace(/ \u2191 14 more lines\n/, '') })
+    await t.after(POLL_MS)
+    expect(t.cards()).toEqual([])
+    now.pane = LOWERED.pane
+    await t.after(POLL_MS * 4)
+    expect(t.cards()).toHaveLength(1)
+    notWhole(t)
     t.watcher.stopAll()
   })
 

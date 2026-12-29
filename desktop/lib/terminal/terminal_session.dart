@@ -119,6 +119,9 @@ class _ReadingPaste {
   /// Says that a line did not go, as this picture is still on its way.
   void Function()? kept;
 
+  /// Says that a key dropped it: as a picture once it is read, for then nothing else waits on its read.
+  void Function(bool picture)? told;
+
   /// Whether a message sent now takes a paste with it: no line ended since the last one.
   bool get attached {
     for (final one in waiting.reversed) {
@@ -215,6 +218,15 @@ class TerminalSession extends ChangeNotifier {
 
   /// What became of the messages sent from here; null for a harness somebody shared, whose agent isn't this app's.
   SentMessages? sent;
+
+  /// Whether this session's computer reads the app's marks on what it puts in the agent's box (`marksPuts` in its
+  /// `terminal_capabilities_result`, #6217): then the app's own puts go marked ([appPaste], [appInput], an upload with
+  /// `app`) and each message says `marksPuts`, so it goes in with them and waits for anyone else's. Read at each put, as
+  /// the computer's answer can come or change after the session is made. Elsewhere nothing is marked: an older computer
+  /// would drop the new kinds, and gets exactly what it got before.
+  bool Function() marksPutsAvailable = _readsNoMarks;
+
+  static bool _readsNoMarks() => false;
 
   /// A picture, a file or a paste is in the agent's own prompt since the last line went: the next message goes with it.
   bool _attached = false;
@@ -1379,6 +1391,8 @@ class TerminalSession extends ChangeNotifier {
           if (sent?.answers(machineId) ?? false) 'messageId': messageId,
           if (!kIsWeb && client?.kind == 'desktop')
             'usageIntent': 'interactive',
+          // This app's own puts are marked: the message may go in with them, and waits for anyone else's.
+          if (marksPutsAvailable()) 'marksPuts': true,
         }),
       );
     } finally {
@@ -1430,12 +1444,15 @@ class TerminalSession extends ChangeNotifier {
   /// shell would run half a command. Other systems have no such limit on the read, so nothing waits for it there.
   ///
   /// [uploading]: the picture on its way when this was asked for. The same one again is a held ⌘V, and goes once.
+  /// [dropped] is told once when Esc or Ctrl-C drops it, whether it was known to be a picture by then; not for a held ⌘V
+  /// of [uploading].
   Future<void> readPaste({
     required Future<Object?> Function() read,
     required FutureOr<bool> Function(Object? value) deliver,
     required void Function() refused,
     required void Function() kept,
     required void Function(PlatformException error, bool lost) unread,
+    void Function(bool picture)? dropped,
     Object? uploading,
   }) async {
     if (!acceptsInput) return;
@@ -1458,6 +1475,7 @@ class TerminalSession extends ChangeNotifier {
                 refused: refused,
                 kept: kept,
                 unread: unread,
+                dropped: dropped,
                 uploading: same,
               ),
             );
@@ -1466,7 +1484,8 @@ class TerminalSession extends ChangeNotifier {
       }
       return;
     }
-    final reading = _ReadingPaste();
+    // A held ⌘V of a picture that went is not told: its picture is through, and the same one again would not go.
+    final reading = _ReadingPaste()..told = uploading == null ? dropped : null;
     final holds = !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
     if (holds) _readingPaste = reading;
     try {
@@ -1556,6 +1575,18 @@ class TerminalSession extends ChangeNotifier {
   /// sends a message in Codex.
   static final _endsLine = RegExp('[\r\n\t\x04\x0f]');
 
+  /// Esc or Ctrl-C dropped [pastes]: said once, as a picture when one of them was known to be one.
+  static void _tellDropped(List<_ReadingPaste> pastes) {
+    void Function(bool picture)? tell;
+    var picture = false;
+    for (final paste in pastes) {
+      tell ??= paste.told;
+      paste.told = null;
+      picture |= paste.read.isCompleted;
+    }
+    tell?.call(picture);
+  }
+
   /// Ctrl-C and Esc, which never wait.
   static const _interrupts = {'\x03', '\x1b'};
 
@@ -1576,7 +1607,17 @@ class TerminalSession extends ChangeNotifier {
   ///
   /// The caller must check [MachineState.terminalPasteRawAvailable] first: an older CLI does not know
   /// this binary kind at all, so sending it there would silently go nowhere.
-  Future<bool> pasteText(String text) async {
+  Future<bool> pasteText(String text) =>
+      _pasteAs(text, TerminalBinaryKind.paste);
+
+  /// What the app pastes into the prompt itself (a dropped file's path, the space after a file it attached), not a
+  /// person. On a computer that reads marks ([marksPutsAvailable]) it is one [TerminalBinaryKind.appPaste] frame, so the
+  /// computer records it as this app's put (#6217). Elsewhere it is [pasteText], as before.
+  Future<bool> appPaste(String text) => marksPutsAvailable()
+      ? _pasteAs(text, TerminalBinaryKind.appPaste)
+      : pasteText(text);
+
+  Future<bool> _pasteAs(String text, TerminalBinaryKind kind) async {
     if (!acceptsInput) {
       _noteNotSent(text);
       return false;
@@ -1593,7 +1634,7 @@ class TerminalSession extends ChangeNotifier {
     }
     final generation = _generation;
     final frame = TerminalBinaryFrame(
-      kind: TerminalBinaryKind.paste,
+      kind: kind,
       streamId: currentStreamId,
       // Unused server-side (a paste is one self-contained unit, not part of the ordered keystroke
       // stream `input`'s seq guards) — kept at 0 rather than threading a second counter for a field
@@ -1625,13 +1666,17 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalImagePasteAvailable] first, same reason
   /// [pasteText] checks `terminalPasteRawAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
-  Future<bool> pasteImage(Uint8List pngBytes) async {
+  ///
+  /// [app]: the app puts it itself (a picture dropped on the pane, or pasted in the message line), not a person's paste
+  /// in the terminal: marked where the computer reads marks ([marksPutsAvailable]).
+  Future<bool> pasteImage(Uint8List pngBytes, {bool app = false}) async {
     if (pngBytes.isEmpty) return false;
     final pasted = await _uploadBytes(
       uploadKind: 'image',
       filename: null,
       bytes: pngBytes,
       binaryKind: TerminalBinaryKind.imagePaste,
+      app: app,
     );
     if (pasted) _attached = true;
     if (pasted) _endNotSent();
@@ -1652,7 +1697,13 @@ class TerminalSession extends ChangeNotifier {
   /// computer is the person's own, and a dropped file's name (`XFile.name`)
   /// is split on this host's separator alone, so a path written the other
   /// way would arrive whole.
-  Future<bool> pasteFile(String filename, Uint8List content) async {
+  ///
+  /// [app]: as for [pasteImage], a file the app puts itself (one dropped, or attached to a new agent).
+  Future<bool> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
     final name = p.windows.basename(filename);
     if (name.isEmpty || content.isEmpty) return false;
     final pasted = await _uploadBytes(
@@ -1660,6 +1711,7 @@ class TerminalSession extends ChangeNotifier {
       filename: name,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
+      app: app,
     );
     if (pasted) _attached = true;
     if (pasted) _endNotSent();
@@ -1712,6 +1764,7 @@ class TerminalSession extends ChangeNotifier {
     required String? filename,
     required Uint8List bytes,
     required TerminalBinaryKind binaryKind,
+    required bool app,
   }) async {
     if (!acceptsInput) return false;
     if (_activeUpload != null) return false;
@@ -1747,6 +1800,8 @@ class TerminalSession extends ChangeNotifier {
         'uploadKind': uploadKind,
         'totalBytes': bytes.length,
         'filename': ?filename,
+        // The app's own put, once pasted (#6217).
+        if (app && marksPutsAvailable()) 'put': 'app',
       });
       if (!current()) return false;
       if (!sentBegin) {
@@ -1942,6 +1997,10 @@ class TerminalSession extends ChangeNotifier {
       return;
     }
     final reading = _readingPaste;
+    // Esc and Ctrl-C drop whatever waits, a slow picture and a paste behind it alike, and that is said once.
+    final dropping = !_drawing && _interrupts.contains(data)
+        ? [?reading, ?_slowPicture]
+        : const <_ReadingPaste>[];
     // What the terminal itself answers a program while it draws is no key.
     if (reading != null && !_drawing) {
       if (!_interrupts.contains(data)) {
@@ -1973,6 +2032,7 @@ class TerminalSession extends ChangeNotifier {
         return;
       }
     }
+    _tellDropped(dropping);
     _noteSent(data);
     _onThisConnection();
     // A press, a release and a key are never dropped and never overtaken: the
@@ -2068,7 +2128,54 @@ class TerminalSession extends ChangeNotifier {
     }
     final bytes = List<int>.from(_inputBytes);
     _inputBytes.clear();
-    final batch = _typing.framed();
+    await _sendKeys(bytes, TerminalBinaryKind.input, _typing.framed());
+  }
+
+  /// What the app types into the prompt itself (a dropped picture's Ctrl+V), not a person. On a computer that reads
+  /// marks ([marksPutsAvailable]) these are [TerminalBinaryKind.appInput] frames, so the computer records them as this
+  /// app's put (#6217); elsewhere typing's own. Either way in the same line of seqs as typing, behind whatever was typed
+  /// before them.
+  void appInput(List<int> bytes) {
+    if (!acceptsInput || bytes.isEmpty) return;
+    // Behind a paste that is being read, as a key typed waits ([_onTerminalOutput], #6256).
+    if (_readingPaste case final reading?) {
+      final typed = _typed(bytes);
+      reading.waiting.add((
+        ends: _endsLine.hasMatch(typed),
+        again: false,
+        go: (goes) {
+          if (goes) {
+            appInput(bytes);
+          } else {
+            scheduleMicrotask(() {
+              if (!_disposed) _noteNotSent(typed);
+            });
+          }
+        },
+      ));
+      return;
+    }
+    // As for a key typed ([_onTerminalOutput]): what was not sent is over, and a motion that waited goes first.
+    _noteSent(_typed(bytes));
+    _onThisConnection();
+    _sendWaitingMotion();
+    unawaited(_flushInput());
+    final kind = marksPutsAvailable()
+        ? TerminalBinaryKind.appInput
+        : TerminalBinaryKind.input;
+    for (var at = 0; at < bytes.length; at += kInputFrameMaxBytes) {
+      final end = min(at + kInputFrameMaxBytes, bytes.length);
+      unawaited(_sendKeys(bytes.sublist(at, end), kind, null));
+    }
+  }
+
+  /// [bytes], at most one frame's, sent as [kind] on the tail every key goes out on, numbered there. [batch]: the typed
+  /// keys they carry, timed as they go.
+  Future<void> _sendKeys(
+    List<int> bytes,
+    TerminalBinaryKind kind,
+    TypingBatch? batch,
+  ) async {
     _lastInputFlushAt = inputClockForTest();
     final currentStreamId = streamId;
     if (currentStreamId == null) return;
@@ -2088,7 +2195,7 @@ class TerminalSession extends ChangeNotifier {
       // tail runs one closure at a time, which is what keeps the numbers in
       // order.
       final frame = TerminalBinaryFrame(
-        kind: TerminalBinaryKind.input,
+        kind: kind,
         streamId: currentStreamId,
         seq: _inputSeq++,
         bytes: Uint8List.fromList(bytes),

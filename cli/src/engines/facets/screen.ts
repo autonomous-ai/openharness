@@ -85,9 +85,14 @@ export interface QuestionView {
    *  was told for at another width: its yes is the computer's. Set by the core, for the watcher and an answer alone. */
   unrecorded?: true
   /** Set where nothing stands in the last column of any row under its frame, so no pane cut one of them, where its terminal
-   *  shows what it cut (`PaneDrawn.edge`): how many rows the capture has from that frame on. In a pane of fewer the frame is
-   *  an earlier dialog's, over one cut at its top. For the same reader alone. */
-  uncut?: number
+   *  shows what it cut (`PaneDrawn.edge`). For the same reader alone. */
+  uncut?: true
+  /** How many rows the capture has from its frame on. In a pane of fewer the frame is an earlier dialog's, over one cut at
+   *  its top. For the same reader alone. */
+  tall?: number
+  /** How many of those its pane is to show, by the count its engine gives of the rest (`↑ 14 more lines`): another number
+   *  there says that rows are gone from between. For the same reader alone. */
+  inPane?: number
   /** A question of Codex's request_user_input form, by its footer (`enter to submit answer`, the last one's `enter to submit
    *  all`). Its number answers as every other dialog's does: no Enter goes after it (#6262). */
   enterSubmits?: boolean

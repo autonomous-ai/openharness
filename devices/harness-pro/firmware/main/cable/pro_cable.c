@@ -1144,10 +1144,9 @@ static void handle_context(const cJSON *p)
 
 // ── the wall clock (cable.md section 2: `clock`) ─────────────────────────────────────────────────
 
-// `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. Pets' holiday look reads it
-// (pod_xmas_on): a wrong date would be shown as true, so none keeps the last one (or no holiday look before the first). h24
-// is checked though the Pro shows no time, as on the round: a frame wrong anywhere is not believed. A drop names the first
-// field that failed.
+// `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. The rest screen shows it: a wrong
+// time would be shown as true, so a dropped frame keeps the last one (or none before the first). h24 is checked though the Pro
+// always shows 24-hour time: a frame wrong anywhere is not believed. A drop names the first field that failed.
 static void handle_clock(const cJSON *p)
 {
     double epoch = 0, offset = 0;

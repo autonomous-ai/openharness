@@ -2,7 +2,8 @@
  * Release build: bundle the whole CLI into ONE self-contained `dist/cli.js`
  * that runs on every OS under the user's Node, plus the standalone hook script and the Windows inbox follower's
  * own `inbox.mjs`.
- * The optional macOS image probe and /dev watch helper are embedded as pinned bytes in that same JS.
+ * The macOS image probe and /dev watch helper are embedded as pinned bytes in that same JS: a release's from the
+ * artifact it names, a Mac's build from source from its own build of them.
  *
  * Version is baked in via esbuild `define(__ADAPTER_VERSION__)`, sourced from `ADAPTER_VERSION`
  * (set by scripts/upload-cli.sh) else package.json — so the running binary's version EXACTLY
@@ -13,19 +14,20 @@
  */
 import * as esbuild from 'esbuild'
 import { createHash } from 'node:crypto'
-import { appendFileSync, readFileSync, copyFileSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, mkdtempSync, readFileSync, copyFileSync, rmSync, writeFileSync } from 'fs'
 import { readDshRegistry } from './scripts/lib/dshRegistry.mjs'
 import { readClaudePluginBundle } from './scripts/lib/claudePluginBundle.mjs'
 import { readOrcaPluginBundle } from './scripts/lib/orcaPluginBundle.mjs'
 import { readVscodeExtensionBundle } from './scripts/lib/vscodeExtensionBundle.mjs'
 import { readBuiltinBundle, readHarnessMonitorBundle, readMemoriesBundle, readModelManagerBundle } from './scripts/lib/modelManagerBundle.mjs'
-import { readDevWatchBundle, readProcessImageBundle } from './scripts/lib/processImageBundle.mjs'
+import { buildProcessImages, readDevWatchBundle, readProcessImageBundle } from './scripts/lib/processImageBundle.mjs'
 import { leanBlock } from './scripts/lib/leanBlock.mjs'
 import { asciiOnly } from './scripts/lib/asciiOnly.mjs'
 import { copyPtyPayload } from './scripts/lib/ptyPayload.mjs'
 import { bundleCheckOptions, bundleRuntime, checkBuild, shippedAsWritten } from './scripts/lib/bundleLoads.mjs'
 import { fileURLToPath } from 'node:url'
-import { basename } from 'node:path'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 const modelManagerBundle = JSON.stringify(readModelManagerBundle(fileURLToPath(new URL('../store/agents/autonomous-grid', import.meta.url))))
 const devicesBundle = JSON.stringify(readBuiltinBundle(fileURLToPath(new URL('../store/agents/devices', import.meta.url)), ['harness.json', 'AGENTS.md', 'LICENSE', 'template']))
 const harnessMonitorBundle = JSON.stringify(readHarnessMonitorBundle(fileURLToPath(new URL('../store/agents/harness-monitor', import.meta.url))))
@@ -46,14 +48,27 @@ const version =
 
 // The bundled registry (the store/ folders and store/registry at the repo root) — see src/dsh/registry.ts.
 const dshRegistry = JSON.stringify(readDshRegistry(new URL('../store', import.meta.url)))
-const processImages = readProcessImageBundle({
-  path: process.env.HARNESS_PROCESS_IMAGES_ARTIFACT,
-  required: process.env.HARNESS_REQUIRE_PROCESS_IMAGES === '1',
-})
-const devWatch = readDevWatchBundle({
-  path: process.env.HARNESS_PROCESS_IMAGES_ARTIFACT,
-  required: process.env.HARNESS_REQUIRE_PROCESS_IMAGES === '1',
-})
+
+// A release names its helpers' artifact, and is refused without one. A build from source on a Mac makes its own, in a
+// new folder each time, so what a stopped build left is never read; one that can't be made ends the build here, before
+// the bundle in place is touched.
+const required = process.env.HARNESS_REQUIRE_PROCESS_IMAGES === '1'
+const named = process.env.HARNESS_PROCESS_IMAGES_ARTIFACT
+const built = !named && !required && process.platform === 'darwin' ? mkdtempSync(join(tmpdir(), 'harness-process-images-')) : undefined
+const path = built ? join(built, 'process-images.json') : named
+let processImages, devWatch
+try {
+  if (built) buildProcessImages(path)
+  processImages = readProcessImageBundle({ path, required })
+  devWatch = readDevWatchBundle({ path, required })
+} catch (error) {
+  if (!built) throw error
+  console.error(`error: ${error.message}`)
+  process.exitCode = 1
+} finally {
+  if (built) rmSync(built, { recursive: true, force: true })
+}
+if (process.exitCode) process.exit()
 
 // `BUNDLE_OUT_DIR`: somewhere other than dist/ (the end-to-end update test builds real releases).
 const outDir = process.env.BUNDLE_OUT_DIR || 'dist'

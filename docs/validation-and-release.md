@@ -61,8 +61,9 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   published tag.
 - For an authorized Desktop release, start `make release-desktop ARGS="--prepare"` from the final pushed branch beside
   validation and review; publish only after checks pass. Its `--wait` receipt is the artifact verification.
-- An authorized Harness Device release is `make release-device`; `ARGS="--prepare"` builds, signs and checks `main`'s
-  tip and publishes nothing ([device-app/RELEASE.md](../device-app/RELEASE.md)).
+- An authorized Harness Device release is `make release-device ARGS="--notes-file f.md"`, the notes written for people;
+  `ARGS="--prepare"` builds, signs and checks `main`'s tip and publishes nothing
+  ([device-app/RELEASE.md](../device-app/RELEASE.md)).
 
 ## Select the checks once
 
@@ -95,13 +96,13 @@ beside the CLI's own suite); the CLI reads `pty/`, `tui/` and `store/`, Desktop 
 
 | Changed directory | PR check | Typical time |
 | --- | --- | --- |
-| `cli/`, `tests/`, `plugins/harness-device-vscode/` (the CLI's build carries it and its Vitest runs its tests), `plugins/harness-device-orca/` (the CLI's build carries it), `plugins/harness-device/`, `plugins/harness/` and `.claude-plugin/marketplace.json` (the CLI's build carries them as Claude Code's marketplace) | `cli-typecheck` and `cli-tests` (default Vitest suite, four shards) | 3–5 min |
+| `cli/`, `tests/`, `plugins/harness-device-vscode/` (the CLI's build carries it and its Vitest runs its tests), `plugins/harness-device-orca/` (the CLI's build carries it), `plugins/harness-device/`, `plugins/harness/` and `.claude-plugin/marketplace.json` (the CLI's build carries them as Claude Code's marketplace) | `cli-typecheck` and `cli-tests` (default Vitest suite, five shards) | about 8 min |
 | `desktop/` | `desktop-tests` (VM suite, six Linux shards; the first also runs `flutter analyze` and, after its tests, checks the changed Dart files are formatted by the pinned Flutter's `dart format`, every Dart file when the Flutter pin, a `pubspec.yaml` or an `analysis_options.yaml` changes (`scripts/check-dart-format.py`)); a change to a desktop file the phone's tests read (`PR_READS` in `scripts/ci-plan.py`) also runs `mobile-checks` | 5–7 min |
 | `tui/`, `term/` (the TUI builds on it) | `tui-test` (`cargo test`) | a few minutes |
 | `pty/`, `term/`, `tui/vendor/`, `cli/` (the ptyhost contract imports the CLI's code) | `pty-checks` (`cargo test` for `term` and `pty`, then the ptyhost terminal contract against the built host) | a few minutes |
 | `device-app/`, and `release-device.yml`, `release-desktop.yml` or the Windows signing action (its release tests read all three) | `device-app-checks` (the release scripts' tests against temp Git repositories and fake `gcloud`, `curl` and `gh`, then the UI's typecheck, Vitest and bundle, then `cargo test` with Tauri's Linux packages, then the X11 source of the app in front, live under Xvfb; on Windows, `cargo test --lib`; the macOS code is not compiled) | a few minutes |
 | `backend/` | `backend-desk` (the backend unit suite, `npm test` in `backend/`) and `backend-integration` (the backend integration suite, `npm run test:integration`, four shards) | unit about 1–2 min; integration about 5 min |
-| `companions/`, `website/`, `os/`, `provider/`, `mobile/`, `daemons/` | that component's one check (`mobile-checks`, after its tests, also checks the changed Dart files' format the same way) | 1–4 min |
+| `companions/`, `website/`, `os/`, `provider/`, `mobile/`, `daemons/` | that component's one check (`mobile-checks` runs in two shards; the first, after its tests, also checks the changed Dart files' format the same way) | 1–4 min; `mobile-checks` about 6–8 |
 | `server.json`, `glama.json`, `.cursor-plugin/marketplace.json`, `.claude-plugin/marketplace.json`, `plugins/harness/`'s manifests, MCP server files, logo and skill, and the CLI's MCP server, Glama Dockerfile and verbs and the pages the agents page links to (`website/scripts/listings.spec.ts` checks the files directories list Harness from, `agents-site.spec.ts` the agents page; `LISTING_FILES` in `scripts/ci-plan.py`) | also `website-checks` | 1–4 min |
 | `store/tools/` | `store-checks` (the runtime helpers' tests, the check that every package's `runtimes.sh` copy matches, the tools' offline Node tests, the local AI packages' tests; the browser and network suites stay in their own workflows). Only the files it runs and those they read beside them are its own (`ALSO` in `scripts/ci-plan.py`); the rest of `store/tools/` is outside every component | about 1 min |
 | `devices/`, `.github/assets/apps/` (the Pro's and the Max's host tests check their baked app icons against this art, so it also runs `max-host-checks` and the Max's other jobs below) | `firmware-checks` | 1–2 min |
@@ -303,6 +304,7 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | Test | Job | Failed | Run |
 | --- | --- | --- | --- |
 | `mobile/test/remote_media_download_test.dart`: the file failed to load once in a whole run in the Vietnam time zone (its message was not kept), at a head whose rerun was green (#6169); 12 of 12 alone; its cause is not found yet (#6180); if it fails again, keep the run's JSON report (`flutter test --file-reporter json:<file>`) and the whole console | whole phone suite, run locally on a Mac | 2026-12-24 | #6169 at `be31baa4fb` |
+| `mobile/test/machines_load_failure_test.dart`: `Connection closed before test suite loaded`, once in three whole runs (#6284); green alone at the same head; its cause is not found yet | whole phone suite, run locally on a Mac | 2026-12-27 | #6284 at `03c38f330a` |
 | `what never came goes again by itself > once as the link to A is back, and not while it is down: …` (`cli/src/services/devices.spec.ts`): timed out at 30 s with the Mac Studio's load near 25, on a PR that changes no devices code (#6129); 10 of 10 alone, three times | `cli-core`, run locally on a Mac | 2026-12-24 | #6129 at `8966f5f7ba` |
 | `hosts_started_together_serve_once` (`pty/tests/control.rs`): one of eight hosts started together exited with status 1 (`tests/control.rs:383`), on a PR that changed nothing under `pty/`; not seen in the 25 failed CI runs before it | `pty-checks` | 2026-11-24 | [45326642430](https://github.com/autonomous-ai/openharness/actions/runs/45326642430) |
 | `preserves native arguments, first messages and healthy installer effects` (`cli/src/engines/nativeLaunchCompatibility.golden.spec.ts`): timed out at 17 s with the Mac Studio's load near 20, on a PR that changes no engine launch (#5821); 2 of 2 alone | `cli-core`, run locally on a Mac | 2026-12-21 | #5821 at `8e25e4496e` |
@@ -316,6 +318,16 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `concurrent test actually overlaps requests and retains failed samples` (`store/tools/local-ai/test/vllm.test.mjs:44`): `ENOENT … rename state.json.tmp`; the test reads its folder back with a second `Store` (line 64) while the first still saves the finished job, and both rename one `state.json.tmp`; on a PR that changes nothing under `store/` (#6198). No fix: the Store folder is no longer maintained; the record goes when the folder does | `store-checks` | 2026-12-25 | [51721249456](https://github.com/autonomous-ai/openharness/actions/runs/51721249456) |
 | `test_a_wrong_password_is_said_so_and_many_make_the_phone_wait` (`os/tests/test_unlock.py:141`): `AssertionError: 29 != 30`; it reads the seconds left in two requests and wants them equal, and a second went by in between; on a PR that changes nothing under `os/` (#6266). No fix: `os/` is no longer maintained; the record goes when the folder does | `os-checks` | 2026-12-26 | [51881203807](https://github.com/autonomous-ai/openharness/actions/runs/51881203807) |
 | `desktop-tests` shard 4 stopped at its 600 s limit with 9 files not reached and no test failed (1,816 passed): loading one file took up to 40 s on that runner, the shard's other runs that day took 4.5 to 7 minutes in all, and the pull request changes three files of the web link (#6229). No fix: a slow runner; if it comes again, the shards are balanced anew | `desktop-tests` (4) | 2026-12-25 | [51757402597](https://github.com/autonomous-ai/openharness/actions/runs/51757402597) |
+| `that has stalled is ended, to be started again where it stopped` (`cli/src/lib/localModels.spec.ts`): red in two runs of the whole `src/core`, `src/lib` and `src/messages` with the Mac Studio's load at 25-35, on a change that touches no models code (#6258); green alone at the same head; the test's stall limit is 40 ms of real time; its cause is not found yet | the CLI's specs outside `test:core`, run locally on a Mac | 2026-12-26 | #6258 at `cbe83c1277` |
+| `names the title it was given in its hooks, as the Claude app's sessions do` and `names none when given none` (`cli/src/testing/fakeEngineUntil.spec.ts`): `ENOTEMPTY` as the first one's folder was removed after it (line 25), then `no SessionStart hook yet` after 20 s in the second (line 62), once with the files run in three parts side by side (#6273); 3 of 3 alone. `afterEach` kills the engine and removes the folder without waiting for the hooks it started, which still write there; the failed removal leaves `root` set, so the next test starts in the half-removed folder. Not mended yet | the CLI's specs outside `test:core`, run locally on a Mac | 2026-12-26 | #6273 at `e00e351e5a` |
+| `signed out, the person starts, waits for, reads and closes a harness from a terminal` (`cli/e2e/agentClient.e2e.ts:309`): `harness wait` ended by its time limit, `still working`, once in a whole run with four workers (#6273): the turn's Stop hook came 3 ms before the daemon attached the transcript, and no end was told; 3 of 3 alone; not mended yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-26 | #6273 at `7ae1856d12` |
+| `claude: a switch that is cut short > the edge host killed > as it waits for the agent's turn to end: …` (`cli/e2e/accountSwitchEdges.e2e.ts:74`): the agent had gone on, but the words of the turn it was let finish were not in its conversation, twice in whole runs on a busy Mac (#6272, and batch L with four workers at a load of about 25); green alone, there and on `main`. The line reads the conversation once, right after the agent went on, without waiting for the words; why they come late is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-26 | #6272 at `701be67af0`; batch L, 26 December |
+| `cursor: a transcript that was replaced, then is back, …: its turn closed by its Stop, then a Cancel: true` (`cli/e2e/transcriptOpen.e2e.ts:137`): the daemon answered the Stop hook 403 in place of 200, once in the same run (#6272); green alone, there and on `main`; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-26 | #6272 at `701be67af0` |
+| `the master killed mid-update, as a power cut would: …` (`cli/e2e/updateHostile.e2e.ts:454`): timed out waiting 15 s, once in seven runs, in a whole end-to-end run for #6327, which changes no update code; 5 of 5 on `main`; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | #6327 |
+| `keeps a later Cursor turn open when Cancel superseded its linked Stop registration` (`cli/e2e/hookclient.e2e.ts:165`): timed out at 20 s once in five runs on `main`, with the Mac Studio's load near 34; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | seen on `main` while #6327 was tested |
+| `desktop/test/new_harness_guest_test.dart`: `Connection closed before test suite loaded`, once in a whole run with four workers on a busy Mac Studio (#6321); 7 of 7 alone; its cause is not found yet | whole Desktop suite, run locally on a Mac | 2026-12-28 | #6321 at `c99eb52df7` |
+| `leaves the pane of that number on the next server as it was, given another server` (`cli/src/lib/paneOwnServer.spec.ts`): `waitFor` timed out in `processOf` (line 113) with the Mac Studio's load near 43, once in a whole `test:core` for #6353, which changes no pane code; 3 of 3 alone | `cli-core`, run locally on a Mac | 2026-12-28 | #6353 at `39c28d97ca6` |
+| `device_app_install_windows_linux_native_test.dart`: its step "End to end" stood for 31 minutes where it takes 2 to 4, until the run was cancelled, and GitHub kept no log of it, on a PR that changes no app code (#6377); green in 2 min 27 s on the rerun; its cause is not found yet; if it stands again, don't cancel it, so that its log stays | `device-app-desktop` (windows-latest) | 2026-12-28 | [52262311853](https://github.com/autonomous-ai/openharness/actions/runs/52262311853) (attempt 1) |
 
 ### Suite details
 
@@ -341,20 +353,21 @@ authoritative. Each shard uploads its per-file JSON results (`backend-integratio
 refreshing the hints. Reproduce one shard locally with `npx vitest run --config
 vitest.integration.ci.config.ts --shard=N/4` in `backend/`.
 
-CLI's default Vitest suite runs as four file shards on separate runners, retaining
+CLI's default Vitest suite runs as five file shards on separate runners, retaining
 its worker cap and isolation. Shard reports and inventories are retained as
 artifacts for seven days.
 
 CI's `vitest.ci.config.ts` uses the slow-file timing hints in `cli/ci-test-durations.json`
-to distribute estimated work across the same four runners. The complete discovered
+to distribute estimated work across the same five runners. The complete discovered
 file list remains authoritative: new files receive a default cost, and obsolete
 timing entries cannot select removed files. Hints are recorded from a passing CI
 run and can be refreshed from its per-file JSON durations if later runs become
 uneven; stale estimates affect scheduling, never coverage. Vitest keeps its normal
 ordering within each shard; the normal local configuration, including file
-shuffling, is unchanged. Use `--config vitest.ci.config.ts --shard=N/4` to reproduce
-the CI assignment locally. The aggregate still requires every discovered file
-exactly once, independent of these estimates.
+shuffling, is unchanged. Use `--config vitest.ci.config.ts --shard=N/5` to reproduce
+the CI assignment locally. The split gives every discovered file to exactly one shard
+(`cli/src/ciTestSequencer.spec.ts`). No CI job compares the shards' reports; each
+`cli-shard-N` artifact holds the complete file list beside what that shard ran.
 
 The CLI's end-to-end suite (`cli/e2e`) runs in its own workflow, **CLI end to end**
 (`.github/workflows/cli-e2e.yml`): nightly and on demand from a branch
@@ -479,8 +492,12 @@ reuse records both source identities and the matching input fingerprint. GitHub'
 immutable tree objects must independently confirm the producer's inputs. Truncated
 or malformed responses cannot authorize reuse. The workflow checks the
 producer run's successful completion, repository, workflow, source, attempt and
-immutable receipt digest. Promotion copies only the exact object generations
-whose sizes and SHA-256 hashes were verified, with atomic no-overwrite conditions.
+immutable receipt digest. Before the first copy it downloads the nine files and
+compares them with the receipt: size, SHA-256 and the Linux signatures. The
+installer's version is read from the installer, and publish takes only the exact
+addresses this release's files were written to. Promotion
+copies only the exact object generations whose sizes and SHA-256 hashes were
+verified, with atomic no-overwrite conditions.
 The normal version check, serialized manifest publication and nine public-download
 checks still apply. Candidate packaging never substitutes for application tests
 or authorizes a merge or release.

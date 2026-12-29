@@ -36,6 +36,9 @@ permissions:
 env:
   # release-desktop.yml's FLUTTER_VERSION, the one toolchain pin for desktop artifacts. Bump both together.
   FLUTTER_VERSION: '3.47.2'
+  # A git fetch that stands still for a minute fails instead of holding the job; checkout then tries again.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
 
 jobs:
   mode:
@@ -256,13 +259,17 @@ jobs:
           # flutter_tester.exe lives in the SDK, outside the app bundle.
           $env:HARNESS_DESKTOP_PIPE_IO_DLL = (Resolve-Path -LiteralPath "build\windows\${{ matrix.arch }}\runner\Release\harness_pipe_io.dll" -ErrorAction Stop).Path
           $results = Join-Path $env:RUNNER_TEMP 'flutter-test.json'
-          flutter test --no-pub --file-reporter "json:$results"
-          python tool/windows_test_baseline.py check --results $results --baseline test/windows_known_failures.txt
+          $output = Join-Path $env:RUNNER_TEMP 'flutter-test.txt'
+          # The suite's own output, some 15,000 lines, goes to a file, uploaded below; the log gets a line a minute, the
+          # failing tests and the counts. A runner that is lost leaves neither the log nor the files (#6304).
+          python tool/windows_test_baseline.py run --results $results --output $output --baseline test/windows_known_failures.txt -- flutter test --no-pub --file-reporter "json:$results"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: windows-desktop-tests-${{ matrix.arch }}
-          path: ${{ runner.temp }}/flutter-test.json
+          path: |
+            ${{ runner.temp }}/flutter-test.json
+            ${{ runner.temp }}/flutter-test.txt
           if-no-files-found: warn
       # C2.4: the app's kernel32 pipe client against the daemon's own pipe code
       # (cli/scripts/windows-pipe-test-server.ts), under a throwaway data folder and port.
@@ -461,12 +468,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: harness-desktop-zip-windows-*
           path: .zips
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: harness-install-staging
           path: .zips

@@ -106,11 +106,7 @@ String _render(Object? value, {required bool holdsToken}) {
 String _entry(String key, Object? value) {
   final shown = _identifierKey.hasMatch(key) ? key : _length(key);
   if (key == 'code' && _harnessCodes.contains(value)) return '$shown: $value';
-  // Chief carries questions and Forget ids in the patch, answers at the top level.
-  if (key == 'chief' ||
-      key == 'answer' ||
-      _secretKey.hasMatch(key) ||
-      signInKeys.contains(key)) {
+  if (_secretKey.hasMatch(key) || signInKeys.contains(key)) {
     return '$shown: <redacted>';
   }
   final holdsToken = _tokenKeys.contains(key) || key.endsWith('Id');
@@ -149,18 +145,24 @@ final List<_Redaction> _textRedactions = [
     replace: (_) => 'sk-<redacted>',
   ),
   // `"session_token": "…"`, `key = …`, `password=…` — the value after any
-  // secret-named field, however it is punctuated.
+  // secret-named field, however it is punctuated. The name is taken whole, once
+  // (`(?=(…))\2`): tried again from each `token` in it, a long line of them
+  // took time by its square.
   (
     pattern: RegExp(
-      '''(["']?\\b\\w*(?:token|secret|password|passphrase|credential|api[_-]?key)\\w*\\b["']?\\s*[:=]\\s*["']?)([^\\s"',}]{6,})''',
+      '''(["']?\\b(?=(\\w*(?:token|secret|password|passphrase|credential|api[_-]?key)\\w*))\\2["']?\\s*[:=]\\s*["']?)([^\\s"',}]{6,})''',
       caseSensitive: false,
     ),
     replace: (m) => '${m[1]}<redacted>',
   ),
-  // A `?…token=…` or `?…key=…` inside a logged URL.
+  // A `?…token=…` or `?…key=…` inside a logged URL. It starts once in each name,
+  // at its first `?` or `&`, and only where a value follows, as the CLI's does:
+  // tried from each `?` and each `key`, a long line of them took time by its
+  // cube.
   (
     pattern: RegExp(
-      r'([?&][^=\s&]*(?:token|key|secret|sig|signature)[^=\s&]*=)[^\s&]+',
+      r'((?:&|(?<![?&][^=\s&?]*)\?)(?=[^=\s&]*=[^\s&])'
+      r'[^=\s&]*?(?:token|key|secret|sig|signature)[^=\s&]*=)[^\s&]+',
       caseSensitive: false,
     ),
     replace: (m) => '${m[1]}<redacted>',

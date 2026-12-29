@@ -1110,10 +1110,8 @@ describe('a model and effort on launch', () => {
     expect(argv).toEqual([engineBin('claude'), '--model', 'a$(id)'])
   })
 
-  it('passes a qualified model as one Codex argument and scopes the effort to this launch', () => {
-    const argv = buildEngineCommandArgv('codex', { launchModel: { model: 'qwen/qwen4-35b-a3b', effort: 'high' } })
-    expect(argv.slice(-4)).toEqual(['--model', 'qwen/qwen4-35b-a3b', '-c', 'model_reasoning_effort="high"'])
-    expect(buildEngineCommandArgv('codex')).not.toContain('--model')
+  it('leaves an engine without the flags as it was', () => {
+    expect(buildEngineCommandArgv('codex', { launchModel: { model: 'gpt-5', effort: 'high' } })).toEqual(buildEngineCommandArgv('codex'))
   })
 })
 
@@ -1555,7 +1553,7 @@ describe('the launch model gate', () => {
     const shell = withFakeClaude('--model <model>\n--effort <level>')
     await expect(unsupportedLaunchModelFlag('claude', { model: 'opus', effort: 'high' }, shell)).resolves.toBeNull()
     await expect(unsupportedLaunchModelFlag('claude', { model: 'default', effort: 'default' }, shell)).resolves.toBeNull()
-    await expect(unsupportedLaunchModelFlag('opencode', { model: 'x', effort: 'high' }, shell)).resolves.toBeNull()
+    await expect(unsupportedLaunchModelFlag('codex', { model: 'x', effort: 'high' }, shell)).resolves.toBeNull()
   })
 })
 

@@ -14,6 +14,7 @@ vi.mock('../lib/voiceRouter.js', () => ({ routeVoiceTask: vi.fn() }))
 vi.mock('../config/env.js', async (original) => ({ env: { ...(await original<typeof import('../config/env.js')>()).env } }))
 
 import { heardClip } from './__fixtures__/heardClip.js'
+import { spoken } from './__fixtures__/voiceClips.js'
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DaemonCableHost, type CableHostWiring } from './cableHost.js'
 import { env } from '../config/env.js'
@@ -182,7 +183,7 @@ describe('which recordings stream', () => {
 })
 
 /** The turn line today's path logs for the test's clip (heardClip) to a1. */
-const VOICE_TURN_LINE = 'cable: voice turn agent=a1 cmd=none lang=en sr=16000 peak=1799 rms=1799 clip=0 heard=1 voice=1884 floor=1884 gain=0 sent=1 transcript=20'
+const VOICE_TURN_LINE = 'cable: voice turn agent=a1 cmd=none lang=en sr=16000 peak=1799 rms=1799 clip=0 heard=1 speech=1 voice=1884 floor=1884 gain=0 sent=1 transcript=20'
 
 /** A quiet voice: the gate hears no speech in it, and today's path would raise it. 2 s, each half a pause, half a soft
  *  200 Hz hum. */
@@ -356,6 +357,29 @@ describe('every dial', () => {
     expect(host.sendTurn).toHaveBeenCalledTimes(1)
     await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ end=again kind=none$/)))
     expect(lines).toContainEqual('cable: voice retry · transcript=8')
+  })
+
+  it('an empty whole done for a quiet word under a second, which the gate misses: the fallback on the kept clip, once (#6372)', async () => {
+    const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, _options?: { fallback?: boolean }) =>
+      transcription('yes'))
+    const { port, host, lines, backend, greet, begin, end, answered } = await talk({ transcribe })
+    await greet(PRO_HELLO)
+    begin({ agentId: 'a1' })
+    await vi.waitFor(() => expect(backend.peers).toHaveLength(1))
+    const peer = backend.peers[0]!
+    peer.say({ type: 'ready', model: 'nova-3' })
+    const word = spoken('one syllable', { rms: 1500, room: 110 })
+    for (let at = 0; at < word.length; at += 8_000) port.pcm(word.subarray(at, at + 8_000))
+    end()
+    await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
+    peer.say({ type: 'done', text: '', ms: 90 })
+    await answered()
+    expect(transcribe).toHaveBeenCalledTimes(1)
+    expect(transcribe.mock.calls[0]![0]).toEqual(word)
+    expect(transcribe.mock.calls[0]![4]).toEqual({ fallback: true })
+    expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: 'yes' })])
+    expect(host.sendTurn).toHaveBeenCalledTimes(1)
+    expect(lines.find((line) => line.startsWith('cable: voice turn'))).toContain(' heard=0 speech=1 ')
   })
 
   it('an empty whole done for a press the gate heard nothing in: "Didn\'t catch that", no retry', async () => {

@@ -5,7 +5,10 @@ import 'package:flutter/services.dart';
 
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/direct_link.dart' show tooManyDevices;
 
+import '../devices_page.dart' show DevicesPage;
+import '../phone_navigation.dart' show phoneRoute;
 import '../settings_page.dart' show PhoneSettingsButton;
 import '../tty.dart';
 import '../tty_controls.dart';
@@ -158,7 +161,31 @@ class _PairingWithCodeState extends State<PairingWithCode> {
                   ),
                 ),
                 const Spacer(),
-                if (error != null) ...[
+                // Neither the code nor the password can link it until there is room.
+                if (error == tooManyDevices) ...[
+                  TtyPrimaryButton(
+                    key: const ValueKey('device-list-review'),
+                    label: 'Your devices',
+                    onPressed: () => unawaited(
+                      Navigator.of(context).push(
+                        phoneRoute(
+                          (_) => DevicesPage(notifier: widget.notifier),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Center(
+                    child: TtyTextButton(
+                      key: const ValueKey('pairing-scan-again'),
+                      label: 'Scan again',
+                      color: tty.faint,
+                      onPressed: _scanning
+                          ? null
+                          : () => unawaited(_scanAgain(name)),
+                    ),
+                  ),
+                ] else if (error != null) ...[
                   TtyPrimaryButton(
                     key: const ValueKey('pairing-scan-again'),
                     label: 'Scan again',

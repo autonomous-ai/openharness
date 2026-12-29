@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
@@ -20,10 +21,12 @@ import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/status_line_style.dart'
     show statusLineInkOnSurface;
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/workspace_chrome.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/widgets/desktop_search_panel.dart';
 import 'package:harness/widgets/pane_menu.dart';
 import 'package:harness/widgets/workspace_accounts_menu.dart';
+import 'package:harness/widgets/workspace_bar_control.dart';
 import 'package:harness/widgets/workspace_subscription_usage.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -95,6 +98,9 @@ class _Daemon extends WsConn {
   String? refuse;
   Completer<void>? hold;
 
+  /// Holds each list on its way until it completes.
+  Completer<void>? holdList;
+
   /// Its Move all, as `moving` says it (#5820).
   _Json? moving;
 
@@ -114,6 +120,7 @@ class _Daemon extends WsConn {
     asked.add({'type': type, ...payload});
     final code = claude == null ? 'UNSUPPORTED' : refuse;
     if (type == 'accounts_update') await hold?.future;
+    if (type == 'accounts_list') await holdList?.future;
     if (code != null && (claude == null || type == 'accounts_update')) {
       throw WsRequestFailure(responseType: '${type}_result', code: code);
     }
@@ -151,6 +158,21 @@ class _Daemon extends WsConn {
   }
 }
 
+/// What the footer makes of [engines], this computer's alone.
+WorkspaceSubscriptionUsage _ofHere(
+  List<EngineAccounts> engines, {
+  required AccountUsage? Function(EngineAccount account) usageOf,
+  required DateTime now,
+}) => WorkspaceSubscriptionUsage.fromJoined(
+  joinAccounts([
+    (
+      computer: (id: 'studio', name: 'studio', here: true, online: true),
+      engines: engines,
+    ),
+  ], usageOf: usageOf),
+  now: now,
+);
+
 class _Rows extends ModelsMenuController {
   List<Map<String, Object?>> values = [];
 
@@ -163,7 +185,13 @@ class _Rows extends ModelsMenuController {
 }
 
 class _Fixture {
-  _Fixture(this.tester, List<_Daemon> daemons, {this.native = false}) {
+  _Fixture(
+    this.tester,
+    List<_Daemon> daemons, {
+    this.native = false,
+    this.chrome,
+    Set<String> shared = const {},
+  }) {
     app = AppNotifier(
       config: AppConfig.dev,
       authSession: AuthSession(),
@@ -177,6 +205,14 @@ class _Fixture {
         name: daemon.machineId,
         authMode: MachineAuthMode.remote,
         status: 'online',
+        machineShare: shared.contains(daemon.machineId)
+            ? const MachineShare(
+                ownerName: 'Grace',
+                ownerEmail: 'grace@example.invalid',
+                via: 'email',
+                added: true,
+              )
+            : null,
       );
       app.machines.add(machine);
       app.machineStates[daemon.machineId] = MachineState(machine)
@@ -191,6 +227,9 @@ class _Fixture {
 
   final WidgetTester tester;
   final bool native;
+
+  /// A host's own compact footer, or null for Desktop's.
+  final WorkspaceChrome? chrome;
   final rows = _Rows();
   final updates = <Map<Object?, Object?>>[];
   late final AppNotifier app;
@@ -211,7 +250,12 @@ class _Fixture {
     await tester.pumpWidget(
       MaterialApp(
         theme: grid.buildAppTheme(brightness: Brightness.dark),
-        home: SwarmScreen(notifier: app, nativeTabs: native, modelsMenu: rows),
+        home: SwarmScreen(
+          notifier: app,
+          nativeTabs: native,
+          modelsMenu: rows,
+          chrome: chrome,
+        ),
       ),
     );
     await app.accounts.refreshAll();
@@ -286,7 +330,7 @@ void main() {
       ),
     ]);
     WorkspaceSubscriptionUsage of(EngineAccount account, AccountUsage? usage) =>
-        WorkspaceSubscriptionUsage.fromAccounts(
+        _ofHere(
           [
             EngineAccounts(engine: account.engine, accounts: [account]),
           ],
@@ -387,7 +431,7 @@ void main() {
       'Weekly — 60% used · resets in 5h 0m',
     ]);
     // With another account beside it, each one's tooltip says how old its figure is, as one alone does (#6267).
-    final several = WorkspaceSubscriptionUsage.fromAccounts(
+    final several = _ofHere(
       [
         EngineAccounts(
           engine: AccountEngine.claude,
@@ -453,7 +497,7 @@ void main() {
     for (final state in AccountState.values) {
       if (state == AccountState.signedIn) continue;
       final usage = read(100), other = account(AccountEngine.claude);
-      final shown = WorkspaceSubscriptionUsage.fromAccounts(
+      final shown = _ofHere(
         [
           EngineAccounts(
             engine: AccountEngine.claude,
@@ -474,7 +518,7 @@ void main() {
       expect(shown.detail, isNot(contains(RegExp('%|Limited|Session'))));
     }
     // One whose folder is gone stays, with nobody signed in to another either.
-    final gone = WorkspaceSubscriptionUsage.fromAccounts(
+    final gone = _ofHere(
       [
         EngineAccounts(
           engine: AccountEngine.claude,
@@ -494,7 +538,7 @@ void main() {
     expect(gone.figure, '—');
     expect(gone.detail, "Claude Code\nAccount 1's folder is gone.");
     // An engine nobody signed in to is not there, and no id names anybody.
-    final both = WorkspaceSubscriptionUsage.fromAccounts(
+    final both = _ofHere(
       [
         EngineAccounts(
           engine: AccountEngine.claude,
@@ -652,15 +696,23 @@ void main() {
       );
       final f = _Fixture(tester, [studio, book]);
       await f.show();
-      expect(f.figures('claude'), '—');
+      // Its figure says nothing, and the account beside it here follows as any other.
+      expect(f.figures('claude'), '— · 73%');
       final usage = WorkspaceSubscriptionUsage.of(
         f.app.accounts,
         const [],
         DateTime.now(),
       ).accounts.single;
-      expect(usage.detail, "Claude Code\nWork's folder is gone.");
+      expect(
+        usage.detail,
+        "Claude Code\nWork's folder is gone.\n"
+        'System default — 73% used · resets in 3h 11m',
+      );
       expect(usage.tone, WorkspaceUsageTone.normal);
-      expect(find.byTooltip(usage.detail), findsOneWidget);
+      expect(
+        find.byTooltip("Claude Code\nWork's folder is gone."),
+        findsOneWidget,
+      );
 
       await f.tap(f.control('claude'));
       expect(
@@ -673,7 +725,8 @@ void main() {
       expect(f.says('Folder not found'), findsOneWidget);
       await f.tap(f.says('Use System default on this machine'));
       expect(f.picks(studio).single['id'], 'default');
-      expect(f.figures('claude'), '73% · —');
+      // No longer in use, Work has its figure from the book, where it is signed in.
+      expect(f.figures('claude'), '73% · 4%');
     },
   );
 
@@ -798,7 +851,7 @@ void main() {
 
   testWidgets('old figures are whole in the bar, or under +N', (tester) async {
     final now = DateTime.now();
-    final usage = WorkspaceSubscriptionUsage.fromAccounts(
+    final usage = _ofHere(
       [
         for (final engine in AccountEngine.values)
           EngineAccounts(
@@ -1322,4 +1375,624 @@ void main() {
       expect(studio.asked.last, containsPair('action', 'stop'));
     },
   );
+
+  group('the accounts of each of the person\'s computers, each once (#6324)', () {
+    /// This computer: System default in use, and Work, which the book has too.
+    _Daemon studio() =>
+        _Daemon(
+            'studio',
+            claude: [
+              _account('default', inUse: true, usage: [_read(73)]),
+              _account('work', number: 1, name: 'Work', usage: [_read(4)]),
+            ],
+          )
+          ..notHere = [
+            {
+              'key': 'home',
+              'name': 'Home',
+              'computers': ['book'],
+            },
+            {
+              'key': 'team',
+              'number': 2,
+              'name': 'Team',
+              'computers': ['book'],
+            },
+          ];
+
+    /// The book: Home, its System default, and Team, which only it has; Work, read there too. Its Codex, which this
+    /// computer has none of.
+    _Daemon book() => _Daemon(
+      'book',
+      claude: [
+        _account('home', inUse: true, usage: [_read(20)]),
+        _account('bw', key: 'work', number: 1, name: 'Work', usage: [_read(9)]),
+        _account('team', number: 2, name: 'Team', usage: [_read(55)]),
+      ],
+      codex: [
+        _account('cx', inUse: true, usage: [_read(12)]),
+      ],
+    );
+
+    const alone = [
+      'Claude Code\nSystem default · 73% used · resets in 3h 11m',
+      'Work · 9% used · resets in 3h 11m\nOn: studio, book',
+      'Home · 20% used · resets in 3h 11m\nOn: book',
+      'Team · 55% used · resets in 3h 11m\nOn: book',
+    ];
+
+    /// The tooltip of each part of [id]'s control: one for each figure.
+    List<String?> tooltips(_Fixture f, [String id = 'claude']) => [
+      for (final control in f.tester.widgetList<WorkspaceBarControl>(
+        find.descendant(
+          of: f.control(id),
+          matching: find.byType(WorkspaceBarControl),
+        ),
+      ))
+        control.tooltip,
+    ];
+
+    /// The line under the menu's row [title].
+    Finder lineUnder(_Fixture f, String title) => find.descendant(
+      of: find.ancestor(of: f.says(title), matching: find.byType(PaneMenuRow)),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Text && widget.data != title,
+      ),
+    );
+
+    String said(Finder finder) =>
+        (finder.evaluate().single.widget as Text).data!;
+
+    testWidgets(
+      'one on both computers and one on the other alone; the other off, the account removed there, and unlinked',
+      (tester) async {
+        final here = studio(), there = book();
+        final f = _Fixture(tester, [here, there]);
+        await f.show();
+        // Work's newest reading is the book's. The book's own come after this computer's, as the book has them.
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+        expect(tooltips(f), alone);
+        expect(f.figures('codex'), '12%');
+        await f.tap(f.control('claude'));
+        expect(
+          said(lineUnder(f, 'Sign in to Home on studio')),
+          '20% used · resets in 3h 11m',
+        );
+        expect(
+          said(lineUnder(f, 'Sign in to Team on studio')),
+          '55% used · resets in 3h 11m',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        // Off: what it had stays, with its last readings, and nothing asks it.
+        f.app.accounts.machineConnected('book');
+        await tester.pumpAndSettle();
+        // As the app has it go off: no line to it, and its accounts told.
+        f.app.machineStates['book']!.connectionStatus =
+            ConnectionStatus.disconnected;
+        f.app.accounts.machineGone('book');
+        await tester.pumpAndSettle();
+        expect(f.app.accounts.computers.map((each) => (each.id, each.online)), [
+          ('studio', true),
+          ('book', false),
+        ]);
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+        expect(tooltips(f), alone);
+        expect(f.figures('codex'), '12%');
+        await f.tap(f.control('claude'));
+        expect(
+          said(lineUnder(f, 'Sign in to Team on studio')),
+          '55% used · resets in 3h 11m',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        // Back, with Team removed there: it goes.
+        there.claude = [
+          for (final each in there.claude!)
+            if (each['id'] != 'team') each,
+        ];
+        f.app.machineStates['book']!.connectionStatus =
+            ConnectionStatus.connected;
+        f.app.accounts.machineConnected('book');
+        await tester.pump(AccountsController.connectEvery);
+        await tester.pumpAndSettle();
+        expect(f.figures('claude'), '73% · 9% · 20%');
+
+        // Unlinked: what only it had goes at once, and Work is this computer's alone.
+        f.app.machineStates['book']!.needsLink = true;
+        f.app.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(f.figures('claude'), '73% · 4%');
+        expect(tooltips(f), [
+          // A minute on, for the book's list.
+          'Claude Code\nSystem default · 73% used · resets in 3h 10m',
+          'Work · 4% used · resets in 3h 10m',
+        ]);
+        expect(f.control('codex'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'one email is one figure, whose tooltip names each reading and which is Limited; one with no email goes by its key',
+      (tester) async {
+        final here = _Daemon(
+          'studio',
+          claude: [
+            {
+              ..._account(
+                'default',
+                key: 'a1',
+                inUse: true,
+                usage: [_read(30)],
+              ),
+              'email': 'ada@example.invalid',
+              'organization': 'Acme',
+            },
+          ],
+        )..notHere = studio().notHere;
+        final there = _Daemon(
+          'book',
+          claude: [
+            _account('home', inUse: true, usage: [_read(20)]),
+            {
+              ..._account(
+                'lab',
+                key: 'a2',
+                number: 1,
+                name: 'Lab',
+                limited: const Duration(minutes: 30, seconds: 9),
+              ),
+              'email': 'ADA@example.invalid',
+              'organization': 'Lab Co',
+            },
+            // Neither in use here: the more used is the figure.
+            {
+              ..._account('g1', number: 2, name: 'Grace', usage: [_read(10)]),
+              'email': 'grace@example.invalid',
+              'plan': 'pro',
+            },
+            {
+              ..._account('g2', number: 3, usage: [_read(60)]),
+              'email': 'grace@example.invalid',
+              'plan': 'max',
+            },
+          ],
+          codex: [
+            {
+              ..._account('c0', inUse: true, usage: [_read(40)]),
+              'email': null,
+            },
+            {
+              ..._account('c1', number: 1, usage: [_read(70)]),
+              'email': null,
+            },
+          ],
+        );
+        final f = _Fixture(tester, [here, there]);
+        await f.show();
+        expect(f.figures('claude'), '30% · 20% · 60%');
+        expect(tooltips(f), [
+          'Claude Code\nSystem default · Acme · 30% used · resets in 3h 11m\n'
+              'Lab · Lab Co · Limited · resets in 30m\nOn: book',
+          'Home · 20% used · resets in 3h 11m\nOn: book',
+          'Account 3 · Max · 60% used · resets in 3h 11m\nOn: book\n'
+              'Grace · Pro · 10% used · resets in 3h 11m\nOn: book',
+        ]);
+        // Codex says no email: each is its own, also where nobody uses Codex here.
+        expect(f.figures('codex'), '40% · 70%');
+        // No email in the footer.
+        expect(
+          '${tooltips(f)}${tooltips(f, 'codex')}',
+          isNot(contains('example.invalid')),
+        );
+        expect(find.textContaining('example.invalid'), findsNothing);
+
+        // The same Codex account here, with no email either, is one.
+        here.codex = [
+          {
+            ..._account('cx', key: 'c1', inUse: true, usage: [_read(70)]),
+            'email': null,
+          },
+        ];
+        await f.app.accounts.refresh('studio');
+        await tester.pumpAndSettle();
+        expect(f.figures('codex'), '70% · 40%');
+      },
+    );
+
+    testWidgets(
+      'five accounts are four figures and +1; a computer shared with the person shows none of its',
+      (tester) async {
+        final theirs = _Daemon(
+          'theirs',
+          claude: [
+            _account('grace', inUse: true, usage: [_read(88)]),
+            _account('g2', number: 1, name: 'Grace', usage: [_read(99)]),
+          ],
+        );
+        final f = _Fixture(
+          tester,
+          [studio(), book(), theirs],
+          shared: {'theirs'},
+        );
+        await f.show();
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+        final there = book()
+          ..claude = [
+            ...book().claude!,
+            _account('lab', number: 3, name: 'Lab', usage: [_read(1)]),
+          ];
+        await tester.pumpWidget(const SizedBox());
+        final g = _Fixture(
+          tester,
+          [studio(), there, theirs],
+          shared: {'theirs'},
+        );
+        await g.show();
+        expect(g.figures('claude'), '73% · 9% · 20% · 55% +1');
+        expect(tooltips(g).last, 'Lab · 1% used · resets in 3h 11m\nOn: book');
+        expect(
+          '${tooltips(g)}',
+          isNot(contains(RegExp('theirs|88%|99%|Grace'))),
+        );
+        await g.tap(g.control('claude'));
+        expect(
+          find.descendant(
+            of: g.menu,
+            matching: find.textContaining(RegExp('theirs|88%|99%|Grace')),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'a new reading and a window that resets reach the footer, with nothing asked',
+      (tester) async {
+        final here = studio(), there = book();
+        final f = _Fixture(tester, [here, there]);
+        await f.show();
+        there.claude = [
+          for (final each in there.claude!)
+            each['id'] == 'team'
+                ? {
+                    ...each,
+                    'usage': [_read(66)],
+                  }
+                : each,
+        ];
+        await f.app.accounts.refresh('book');
+        await tester.pumpAndSettle();
+        expect(f.figures('claude'), '73% · 9% · 20% · 66%');
+        final asked = here.asked.length + there.asked.length;
+        // Each resets in 3h 11m 50s.
+        await tester.pump(const Duration(hours: 3, minutes: 10));
+        expect(f.figures('claude'), '73% · 9% · 20% · 66%');
+        await tester.pump(const Duration(minutes: 3));
+        expect(f.figures('claude'), '— · — · — · —');
+        expect(f.figures('codex'), '—');
+        expect(here.asked.length + there.asked.length, asked);
+      },
+    );
+
+    for (final native in [false, true]) {
+      testWidgets(
+        'the footer is drawn no more often while the lists stay (native=$native)',
+        (tester) async {
+          final f = _Fixture(tester, [studio(), book()], native: native);
+          await f.show();
+          final updates = f.updates.length;
+          var builds = 0;
+          debugOnRebuildDirtyWidget = (element, _) {
+            if (element.widget is SwarmScreen) builds++;
+          };
+          try {
+            for (var minute = 0; minute < 5; minute++) {
+              await tester.pump(const Duration(minutes: 1));
+            }
+          } finally {
+            debugOnRebuildDirtyWidget = null;
+          }
+          expect((builds, f.updates.length - updates), (0, 0));
+        },
+      );
+    }
+
+    testWidgets(
+      'one signed out here and in on another computer has its figure from there; signed in on none, it says sign in',
+      (tester) async {
+        final here = studio()
+          ..claude = [
+            _account('default', inUse: true, usage: [_read(73)]),
+            _account('work', number: 1, name: 'Work', state: 'out'),
+          ];
+        final there = book();
+        final f = _Fixture(tester, [here, there]);
+        await f.show();
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+        expect(tooltips(f), [
+          alone[0],
+          'Work · 9% used · resets in 3h 11m\nOn: book',
+          ...alone.skip(2),
+        ]);
+        // Its row in the menu says where it is signed out, with the footer's figure of it and no reset: one line.
+        await f.tap(f.control('claude'));
+        expect(said(lineUnder(f, 'Work')), 'Signed out here · 9% used');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        there.claude = [
+          for (final each in there.claude!)
+            each['id'] == 'bw'
+                ? {...each, 'state': 'out', 'email': null}
+                : each,
+        ];
+        await f.app.accounts.refresh('book');
+        await tester.pumpAndSettle();
+        expect(f.figures('claude'), '73% · — · 20% · 55%');
+        expect(tooltips(f)[1], 'Work · Sign in to see usage');
+        await f.tap(f.control('claude'));
+        expect(said(lineUnder(f, 'Work')), 'Sign in to see usage');
+      },
+    );
+
+    for (final (case_, row, line) in [
+      (
+        'at its limit there',
+        _account(
+          'bw',
+          key: 'work',
+          number: 1,
+          name: 'Work',
+          limited: const Duration(minutes: 30),
+          usage: [_read(9)],
+        ),
+        'Signed out here · Limited',
+      ),
+      (
+        'with no reading yet',
+        _account('bw', key: 'work', number: 1, name: 'Work'),
+        'Signed out here',
+      ),
+    ]) {
+      testWidgets(
+        'one signed out here and in on another computer $case_ says so in the menu as the footer does',
+        (tester) async {
+          final here = studio()
+            ..claude = [
+              _account('default', inUse: true, usage: [_read(73)]),
+              _account('work', number: 1, name: 'Work', state: 'out'),
+            ];
+          final there = book()
+            ..claude = [
+              for (final each in book().claude!)
+                each['id'] == 'bw' ? row : each,
+            ];
+          final f = _Fixture(tester, [here, there]);
+          await f.show();
+          expect(
+            f.figures('claude'),
+            '73% · ${line.endsWith('Limited') ? 'Limited' : '—'} · 20% · 55%',
+          );
+          await f.tap(f.control('claude'));
+          expect(said(lineUnder(f, 'Work')), line);
+        },
+      );
+    }
+
+    testWidgets(
+      'the account new agents use here, signed out here, says sign in though another computer has it signed in',
+      (tester) async {
+        final here = studio()
+          ..claude = [
+            _account('default', usage: [_read(73)]),
+            _account(
+              'work',
+              number: 1,
+              name: 'Work',
+              state: 'out',
+              inUse: true,
+            ),
+          ];
+        final f = _Fixture(tester, [here, book()]);
+        await f.show();
+        expect(f.figures('claude'), '— · 73% · 20% · 55%');
+        expect(
+          tooltips(f).first,
+          'Claude Code\nWork · Sign in to see usage\nOn: book',
+        );
+        await f.tap(f.control('claude'));
+        expect(
+          find.descendant(
+            of: f.menu,
+            matching: find.text('Sign in to see usage'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: f.menu,
+            matching: find.textContaining('Signed out here'),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
+    for (final (state, on) in [
+      ('missing', 'book'),
+      ('unknown', 'studio, book'),
+    ]) {
+      testWidgets(
+        'one whose state here is $state and in on another computer has its figure from there',
+        (tester) async {
+          final here = studio()
+            ..claude = [
+              _account('default', inUse: true, usage: [_read(73)]),
+              _account('work', number: 1, name: 'Work', state: state),
+            ];
+          final f = _Fixture(tester, [here, book()]);
+          await f.show();
+          expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+          expect(tooltips(f)[1], 'Work · 9% used · resets in 3h 11m\nOn: $on');
+        },
+      );
+    }
+
+    testWidgets(
+      'a computer back again keeps its accounts while its list is read',
+      (tester) async {
+        final there = book();
+        final f = _Fixture(tester, [studio(), there]);
+        await f.show();
+        f.app.accounts.machineConnected('book');
+        await tester.pumpAndSettle();
+        f.app.machineStates['book']!.connectionStatus =
+            ConnectionStatus.disconnected;
+        f.app.accounts.machineGone('book');
+        f.app.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+
+        // Back after its minute: its list is read at once, and held on its way.
+        await tester.pump(AccountsController.connectEvery);
+        final held = there.holdList = Completer<void>();
+        f.app.machineStates['book']!.connectionStatus =
+            ConnectionStatus.connected;
+        f.app.accounts.machineConnected('book');
+        f.app.notifyListeners();
+        await tester.pump();
+        expect(there.asked.last, containsPair('type', 'accounts_list'));
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+        expect(f.figures('codex'), '12%');
+
+        there.holdList = null;
+        held.complete();
+        await tester.pumpAndSettle();
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+        expect(f.figures('codex'), '12%');
+      },
+    );
+
+    testWidgets('a computer renamed is named so in On:', (tester) async {
+      final f = _Fixture(tester, [studio(), book()]);
+      await f.show();
+      final book_ = f.app.machineStates['book']!;
+      book_.machine = book_.machine.copyWith(name: 'Laptop');
+      f.app.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(
+        tooltips(f)[1],
+        'Work · 9% used · resets in 3h 11m\nOn: studio, Laptop',
+      );
+      expect(tooltips(f)[2], 'Home · 20% used · resets in 3h 11m\nOn: Laptop');
+    });
+
+    testWidgets(
+      'macOS\'s footer, Flutter\'s and the compact one say the same',
+      (tester) async {
+        Future<_Fixture> show({
+          bool native = false,
+          WorkspaceChrome? chrome,
+        }) async {
+          await tester.pumpWidget(const SizedBox());
+          final f = _Fixture(
+            tester,
+            [studio(), book()],
+            native: native,
+            chrome: chrome,
+          );
+          await f.show();
+          return f;
+        }
+
+        final mac = await show(native: true);
+        final fields =
+            (mac.updates.last['subscriptionUsage']! as Map)['fields'] as List;
+        final said = [
+          for (final field in fields.cast<Map>())
+            (field['iconEngine'] as String, field['text'] as String),
+        ];
+        final details = [
+          for (final field in fields.cast<Map>()) field['detail'],
+        ];
+        final tips = [
+          for (final field in fields.cast<Map>())
+            [
+              for (final segment in (field['segments'] as List).cast<Map>())
+                if (segment['text'] != ' · ')
+                  segment['tooltip'] ?? field['detail'],
+            ],
+        ];
+        expect(said, [('claude', '73% · 9% · 20% · 55%'), ('codex', '12%')]);
+
+        final flutter = await show();
+        expect([for (final (id, _) in said) (id, flutter.figures(id))], said);
+        expect([for (final (id, _) in said) tooltips(flutter, id)], tips);
+
+        WorkspaceFooter? footer;
+        await show(
+          chrome: WorkspaceChrome(
+            compactTabs: (_, _) => const SizedBox(),
+            compactFooter: (_, given) {
+              footer = given;
+              return const SizedBox();
+            },
+            compactBelow: 100000,
+          ),
+        );
+        final engines = {
+          for (final engine in AccountEngine.values) engine.name: engine.label,
+        };
+        final items = [
+          for (final item in footer!.items)
+            if (engines.values.any((label) => item.title.startsWith('$label ')))
+              item,
+        ];
+        expect(items.map((each) => each.title), [
+          for (final (id, figures) in said) '${engines[id]} $figures',
+        ]);
+        expect(items.map((each) => each.detail), details);
+      },
+    );
+
+    testWidgets(
+      'the folder of the account in use here is gone: the other computer\'s account still follows it',
+      (tester) async {
+        final here = _Daemon(
+          'studio',
+          claude: [
+            _account(
+              'work',
+              number: 1,
+              name: 'Work',
+              state: 'missing',
+              inUse: true,
+            ),
+          ],
+        );
+        final there = _Daemon(
+          'book',
+          claude: [
+            _account(
+              'team',
+              number: 2,
+              name: 'Team',
+              inUse: true,
+              usage: [_read(55)],
+            ),
+          ],
+        );
+        final f = _Fixture(tester, [here, there]);
+        await f.show();
+        expect(f.figures('claude'), '— · 55%');
+        expect(tooltips(f), [
+          "Claude Code\nWork's folder is gone.",
+          'System default · 55% used · resets in 3h 11m\nSystem default on book',
+        ]);
+      },
+    );
+  });
 }

@@ -311,8 +311,8 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
-`browser-settings`, `browser-pane`, `chief`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`pane-model`, `keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
+`browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
+`pane-model`, `keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line`, `usage-sharing` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -644,6 +644,37 @@ is the cause nothing is said about the others.
   link took as it was sent stays in the field, `Not sent` at its right end in
   the same color, and is never sent by itself; an edit makes it a new message
   and takes the mark away. Gallery `keys-not-sent`.
+- **A paste a key drops** (#6256). On a Mac a paste waits while the app that
+  owns the clipboard is late, or for up to 5 s while its picture is on its
+  way, and what is typed meanwhile waits behind it. Esc and Ctrl-C never wait:
+  they go at once and drop all that waits, and the pane says so once, however
+  many pastes waited: `Not pasted. Paste it again.` while what it held is not
+  known yet, `Picture not sent. Paste it again.` once a picture was among
+  them. What was typed behind it goes up to the first Enter, so no half line
+  is sent; from that Enter on, none of it goes. Past 5 s a picture holds back
+  only Enter, which says `Not sent: the picture is still on its way.`, so by
+  then the words have gone. Nothing waiting, nothing said; the upload's own
+  Cancel is the person's choice and says nothing either.
+
+## A computer that asks for its link
+
+- Its tile says why when this computer's daemon does, as a band over the last
+  screen, which stays, or in the middle of an empty tile:
+  `<computer> was removed from your account.` or
+  `<computer> was set up again. Link it again to open it.`, with **Link…**.
+  No tile closes by itself. A removed computer soon leaves the list: its tiles
+  keep the sentence, without **Link…**, until it is back.
+- The same sentence stands in Machines, on that computer's page (one set up again has no
+  It's mine there while it stands), in the link
+  window, over the password, and beside every other password field for it. It
+  goes when the link lands.
+- With no room on the account no link can land, so nothing asks for a
+  password: the band is `Too many devices` · `Remove ones you no longer use.`;
+  an empty tile, the link window and Machines' own form say `Your account has
+  too many devices. Remove ones you no longer use.` Each has **Machines**
+  as its main button. The password comes back by itself once there is room.
+- With no reason given, or by an older daemon, it reads as before:
+  `<computer> is not linked to this computer yet.`
 
 ## Phone
 
@@ -702,14 +733,19 @@ show while a take is spoken; the mic's face says what it is doing (green with
 its halo while it records, busy while it is heard or heard again). A line in
 the meta size shows only when something went wrong: above the mic on the
 terminal page, above the field on the new-agent page and over Chat's composer.
-`trying again · audio is kept` during the second try. A kept take, its mic on
-the retry face, reads `couldn't transcribe · tap the mic` in red, or
-`offline · tap the mic to send` or `take interrupted · tap the mic to send` in
-yellow; a tap sends it, a swipe down deletes it (VoiceOver: Delete). Chat's
-mic and the new-agent field's mic do the same; the field's mic draws the retry
-arrow then. `no words heard`, `no sound from the mic · check its input`,
-`take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
-while it records drops the take with no line.
+`trying again · audio is kept` during the second try, and while an upload that
+failed is sent again by itself. A kept take, its mic on the retry face, reads
+`audio is kept · tap the mic to send` in red, or `offline · tap the mic to
+send`, `slow connection · tap the mic to send` or `take interrupted · tap the
+mic to send` in yellow; a tap sends it, a swipe down deletes it (VoiceOver:
+Delete). Chat's mic and the new-agent field's mic do the same, as does Find's
+with a take said into it, without the swipe; a field's mic draws the retry
+arrow then. While something said to an agent is in hand, Find has no mic, and
+its keyboard leaves that take alone. `no words heard`, `no sound from the mic ·
+check its input`, `take lost · nothing was sent` and the limits' lines keep
+nothing. A swipe down while it records drops the take with no line. Opening
+another agent keeps a take with the backend, a kept one and words not sent for
+the agent they were said to; its mic shows them when it is opened again.
 
 **Phone message line** (`ChatFlash`, #6057): the Desktop's Message line, in the
 meta size, red for one that didn't go and faint for one that waits, never cut.
@@ -1001,12 +1037,14 @@ whose action is gone by then closes the sheet and says `Rename isn't available n
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
 value the account's name and what is used of its week (`Work · 37% used`; a
-plan with no week `Work · Session 9% used`; while its account is Limited `Work · Limited`, one line with no reset), with a chevron. Only for the person's own Claude Code and Codex agents, on a computer
-with two or more accounts of that engine. It stands right under `Show chat` / `Show terminal`, the first row, and is
-there from the start or not at all: its computer's list is read ahead as the agent's page opens and kept in memory
-(#6277). Its value is asked once as the menu opens (`accounts_list {agentId}`), never on a timer, and is empty until it
-comes; with no answer, or one that names no account, it stays empty, with no spinner, and a tap opens Settings ▸
-Accounts. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
+plan with no week `Work · Session 9% used`; while its account is Limited `Work · Limited`, one line with no reset), with a chevron. Only for the person's own Claude Code and Codex agents, never a shared agent's, one on a local
+model or another engine's. It stands right under `Show chat` / `Show terminal`, the first row, from the first opening on
+(#6347): with one account, before its computer's list is read, or with the computer out of reach. Only a computer
+already known to run a Harness without accounts goes without it; one found so while the menu is open keeps the row
+until the next opening (#6277). Its value is asked once as the menu opens (`accounts_list {agentId}`), never on a timer,
+and is empty until it comes, with one account too (`System default · 37% used`); with no answer, or one that names no
+account, it stays empty, with no spinner, and a tap opens Settings ▸ Accounts, which says what is so. With one account a
+tap opens Settings ▸ Accounts too, and a Codex agent's where its computer's list doesn't say its
 Codex agents switch (#5982). Else it opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
 #5897): a sheet titled `Account`, `Claude Code · Mac Studio` (or `Codex · Mac Studio`) under it, one row
 per account of the engine there with its usage line, the one it runs on saying
@@ -1020,6 +1058,24 @@ can't go on with are dimmed with the Accounts page's line
 picker offers them no button. One Limited only by its reading says so and still switches (#6267). Where its background commands would stop, a
 dialog asks first (`2 background commands will stop.`, `Switch anyway`, which
 sends `mayEnd`); any other refusal is a snack bar with the Desktop's line.
+
+**Phone usage in Accounts** (`mobile/lib/phone/accounts_page.dart`, #6278): the phone has no Usage page. Settings has one
+`Accounts` row under the account, also with no computer and in the sample; its value is the account closest to its end
+on the person's own computers, as its row says it: `Limited · resets in 2h` before any that runs, else the fullest week,
+`26% used`, and nothing while nothing is read. A phone settings row's value takes all the width its title leaves, the
+title whole first, so `Limited · resets in 3h 11m` is whole on a 390-point phone; a longer one ends in an ellipsis. The row stands at once and only its value fills in; a read that fails
+keeps it, until its reset passes. A computer shared with the person never counts. A computer whose Harness is from before accounts has, in
+place of its accounts, one quiet line per engine: `Claude Code: 40% used · resets in 3d 9h`, `Codex: Not signed in`,
+its own reason it couldn't be read, or `No answer`; no row, switch or sheet, then `Update Harness on <computer>.` With
+no computer of their own the page says `Link a computer to see its accounts.` The limit card's `Sign in`, the agent
+menu's `Account` and its `All accounts` open the page at that computer's account, brought into view. A tap on a signed-in
+account's row opens its sheet with its limits first, quiet lines in a card of their own over its actions that do
+nothing at a tap (`showPhoneSheet`'s `details`): `5-hour limit`, `Week` and each model's week known as it opens
+(`Fable week`), each `26% used · resets in 3h` or `Limited · resets in 3h`, nothing at the end while it isn't known,
+never `0%`. They stand from the start, as the rows do (#6277): a later read fills their values in; a model's week first
+read meanwhile is there next time. With a reading that has no 5-hour window as it opens there is no `5-hour limit` line;
+before any reading it stands, empty. A row with nothing to do opens its sheet with its lines alone. The phone's picture
+of it is `phone-account-sheet` (`HARNESS_PHONE_PICTURES`); the Desktop's gallery draws no phone sheet.
 
 **Phone accounts** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/sign_in_sheet.dart`, #5897): Settings ▸ Accounts adds,
@@ -1107,6 +1163,13 @@ computer's name in error ink: `Update Harness on <computer>.` where that compute
 no `Pause`. An agent's line says `<from> hit its limit (resets T) · Others are paused`
 where only paused accounts are left, with the Desktop's buttons, and `<to> is paused`
 for a switch refused so, with `Not now` alone.
+
+**Phone's Export logs** (`mobile/lib/phone/settings_page.dart`, #6301): a plain
+row in Settings ▸ About under Build, with the chevron `SettingsRow` gives every
+row that opens something, and no value. It opens the phone's share sheet with
+one zip, on an iPad from the row. `No logs yet` and `Couldn't export logs` are
+snack bars; a sheet put away says nothing. A second tap while it works does
+nothing. Once the person has left Settings, no sheet and no snack bar comes.
 
 **Phone lists' marks** (`mobile/lib/phone/find_row.dart`,
 `mobile/lib/phone/phone_search_row.dart`, #6164): each agent's row in Find and
@@ -1388,6 +1451,27 @@ footer shows "Removed." or the CLI's own reason in the danger color, with
 Close and Retry. Cancelled or failed, the next launch asks again.
 `test/old_team_account_test.dart` clicks through it.
 
+**The account's devices raise nothing** (`widgets/machine_picker_extras.dart`,
+`widgets/account_device_history.dart`; gallery `device-history`,
+`device-conflict`) — no band, no system notice and no dot,
+whatever joins, leaves or is removed. Machines and its History say it, each
+until it is answered: `New` on a device's row until It's mine or Remove (a computer that
+was set up again is `New` and has no It's mine until its link lands: its page says `<computer>
+was set up again. Link it again to open it.`, or `Another key holds
+<computer>’s place on your account.`); in the
+History `Removed by a new device` in red with Review and Got it, and `Left
+before you looked` with Got it; a list that froze, or another key in this
+computer's place, as a line in Machines. This computer's row and page always
+show its own code; while the list has other keys and not its own, the page says so under it.
+What could not be read or saved is one
+line there too, and what was on the page stays.
+A Remove nobody answered for is not told as failed: `Asked to remove Studio. Not
+confirmed yet.` in amber on the page it was pressed on, which stays with its
+Remove, and `Removal not confirmed yet` in the device's row, both until the list
+settles it. Remove of the unused apps stops at the first one and names it. A
+refusal still says why. The phone says the same, in its Computers too.
+`test/device_pages_test.dart` clicks through each.
+
 **Harness still open** (`update/legacy_app_wait.dart`) — while a Harness.app
 from before the rename is open on the same Mac, Tim fills the window with one
 centred line, "Quit Harness to finish moving to Tim.", and one action, Quit
@@ -1402,7 +1486,7 @@ as before. `test/legacy_app_wait_test.dart` clicks through both.
 `devices/device_app_row.dart`; gallery `device-app`) — shown on macOS 13 or
 later, Windows and Linux while a dial is plugged in to this computer and
 Harness Device is not installed; the web and macOS 12 show nothing. The
-band is a window band, last of the device bands, drawn as the others: a 10%
+band is a window band, drawn as the others: a 10%
 amber (`AppPalette.warn`) tint over the window, a 28% bottom rule, a 16-point
 `AppIcons.arrowDownToLine` (`triangleAlert` on a failure), body text of at most
 two lines, then the quiet `Not now` first and `Install` last. Both are off
@@ -1682,7 +1766,8 @@ and project; the pane is created only after submission. Clicking the model focus
 pane and opens the Models picker for it (Models' accounts, below). The agent name opens the shared Agents picker (`&` in Cmd-P). Selection stays bound to that
 harness; a closed or replaced pane cannot receive a stale selection. Long model
 names truncate and retain their full-name tooltip. The model names its version and effort, "Opus 5.6 · High" or
-"GPT-6.2 Sol · High" (#6271; gallery `pane-model`): short of room, the effort goes first and then the name is cut, and the
+"GPT-6.2 Sol · High" (#6271; gallery `pane-model`): short of room, the effort goes first, then the name to its
+family ("Opus", "GPT-6.2"), and only that is cut, and the
 tooltip keeps the whole label. A local model shows its name alone. Keep the icon targets clear at narrow widths. Tab-strip close behavior is
 separate and remains hover-revealed.
 
@@ -1843,6 +1928,14 @@ button, so it shows a `Reconnect` badge beside its name instead. A badge gives
 way in its row, cut with `…` before the row overflows, at large text too; the
 action stays whole.
 
+**Share product usage data** (Settings ▸ Experimental, last; `ProductUsageSetting`, gallery `usage-sharing`) — a raised
+`SettingRow` with its switch. In the row's footer, at the left, a text button `See what’s shared`
+(`UsageSharedFields`) opens what is sent and how long it is kept under it, in place, as body text a person can select;
+the button then says `Hide shared fields`. It is the same signed in, signed out and for a guest, and works while the
+choice loads or can't be read. Only the line under the title differs: signed in, it says the counts are kept with the
+account. The web's Privacy page has the same button and text under its row. Feedback stays on the
+web's page.
+
 **Account row** (Settings ▸ Accounts, `AccountRow`; gallery `accounts`) — a raised
 `SettingRow` for each Claude Code and Codex account of a computer. Left: its name,
 a green `Active` badge on the one new agents start on, and under it `Paused` first on
@@ -2000,8 +2093,8 @@ The picker and footer share cached model inventory; background reads never force
 set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in Monitor.
 
 Each engine has its authentic provider icon and the percentage used of the week of the account in use on this
-computer, as its Account row says it. Until this computer has told its accounts, and where its Harness has none, each distinct
-account the computers report has one instead. The account's name, what is used and each window with its
+computer, as its Account row says it. Until one of the person's computers has told its accounts, each distinct account
+the computers report has one instead. The account's name, what is used and each window with its
 reset stay in the tooltip, with the reading's age from 2 minutes, `Read 2h ago`: the one place that says it. The
 bar's figure and each line keep their reset however old, `61%` and `Session — 61% used · resets in 1h 5m`, until
 the window's reset, when the figure is `—`. Percentages use neutral ink below
@@ -2009,20 +2102,36 @@ the window's reset, when the figure is `—`. Percentages use neutral ink below
 5-hour one too, or its 5-hour window or week is spent, says `Limited` in place of its percent, in `usageCritical`, until the later reset; its tooltip is as
 above. Say a fraction
 as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the folder of the account in use
-is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain
-provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account controls
-and expose overflow through `+N`.
+is gone its figure is `—`, and its tooltip says `Work's folder is gone.` and nothing else; while somebody is signed in to
+another account of the engine on any of the person's computers, those follow it as in any control. Color only the value; retain
+provider artwork. Omit an engine nobody is signed in to on any of the person's computers. Compact widths preserve
+whole account controls and expose overflow through `+N`.
 
-Where this computer has 2 or more accounts of an engine, its control shows each one's percent (gallery `footer`):
-`[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; the others follow
-in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading, `Limited`
+**Every computer's accounts** (gallery `accounts` and `footer`) — the figures are the person's, not this computer's:
+every account signed in on any of their own linked computers, each once, with its newest reading, whichever computer
+read it. A computer shared with them adds nothing. One that is off keeps its accounts with their last readings until
+they reset, and keeps them while it is back and its list is read again; once unlinked, the accounts only it had go at
+once. An engine nobody uses here shows the others'. One signed out here, its folder gone here or its sign-in not
+checked, but signed in on another of their computers has its figure from there; the account new agents use here never
+does, and `Sign in to see usage` is also for one signed in on none. One email
+is one figure, the account new agents use here, else the most used; its tooltip names each account by its name and its
+organization or plan, never the email, each with its line, so `Limited` is never hidden. A tooltip also says where an
+account is, in one line, `On: Mac Studio, MacBook Pro`, by each computer's own name, also where it is System default on
+one of them. Only one called System default and only on other computers says `System default on MacBook Pro` in its
+place. An account on this computer alone has neither line. Nothing more is read for it: the
+lists the app holds already.
+
+Where the person has 2 or more accounts of an engine, its control shows each one's percent (gallery `footer`):
+`[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; this computer's others follow
+in the order of Settings ▸ Accounts, then those only on other computers, by the computers' order, quieter, with the same amber and red; `—` for one with no reading, `Limited`
 for one at its limit, which a screen reader hears with its line, `Work, Limited · resets in 21m`. The
 same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
 would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, with `Read 2h ago` under it from 2 minutes, named as the
 Models picker names it (the first with its engine), and a screen reader hears it as `Work, 65% used`; `+2`'s
 lists the accounts it stands for. A click on any opens the accounts menu, as for one account. Where the bar
 has no room for every figure, each engine keeps its first alone; only then do engines go under `+N`. One
-account, the one in use with its folder gone, and a computer that has not told its accounts read as above.
+account on one computer, the one in use with its folder gone, and computers that have not told their accounts read as
+above.
 
 **The focused pane's account** (gallery `accounts` and `footer`) — first in the context at the right, before the machine:
 `Work 65%`, the account as its pane and buttons name it (`System default`, never an email) and what is used of
@@ -2045,7 +2154,11 @@ engine's accounts on this computer, `+N` every engine's. It behaves as a titleba
 points wide, its foot above the footer. The one in use has an accent `●` before its name and is not a
 button; another reads `Use Work on this machine`, and a click picks it for new agents, with the menu
 still open. Under each is its account row's line. One that is signed out, but for System default, or
-whose folder is gone only says so. A pick that was not kept says why under its engine, or on the workspace's line once the menu
+whose folder is gone only says so. One signed out here but in on another of the person's computers says so with the
+footer's figure of it, `Signed out here · 37% used`, `Signed out here · Limited`, or `Signed out here` with no reading,
+and no reset, so it fits one line; the one new agents use here, and one signed in nowhere, say `Sign in to see usage`.
+`Sign in to Studio on Mac Studio`, an account only other computers have, has the
+footer's line of it under it, `37% used · resets in 3h 11m`. A pick that was not kept says why under its engine, or on the workspace's line once the menu
 has closed. `Manage accounts…`, last, opens Settings ▸ Accounts. With no list of accounts, the menu
 says what each reported account has used.
 
@@ -2081,14 +2194,11 @@ before. Where the computer's Harness has no accounts, the subscriptions read as 
 
 **Subscription rows** (`ProviderUsage.figureLine`) — where the lab's own answer is printed, an account's figure is its
 week, `8% used`, its bar at the week: Models' Subscriptions, the pane's model picker, the accounts listed where an
-agent is changed and in New Harness, and on the phone the model sheet, the Usage page's card and the Settings ▸ Usage
-row. While its 5-hour window or its week is spent and resets ahead (one model's own week, as Fable's, never counts), it
-says `Limited · resets in 21m` instead, over the week's bar, in warning amber (`AppPalette.warn`) in Models, the picker
-and the phone's card; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone, its reset under `Limited` as the column is narrow; `Running low` is under the
-figure for a week at 80% or more that stops nothing yet, and nothing is under a plain one. The phone's Usage card
-heads with `Weekly` and that line; under the week's bar it says `Resets in 3d 8h`, and while Limited the week's own
-figure with its reset, `8% used · resets in 3d 8h`, so the card never says two resets. It says `Expired. Pull down to refresh.` only once its week has started over, not a
-shorter window, which is left out of its list until the next read.
+agent is changed and in New Harness, and on the phone the model sheet and the lines of a computer whose Harness is from
+before accounts on Settings ▸ Accounts. While its 5-hour window or its week is spent and resets ahead (one model's own
+week, as Fable's, never counts), it says `Limited · resets in 21m` instead, over the week's bar, in warning amber
+(`AppPalette.warn`) in Models and the picker; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone, its reset under `Limited` as the column is narrow; `Running low` is under the
+figure for a week at 80% or more that stops nothing yet, and nothing is under a plain one.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;
@@ -2106,78 +2216,6 @@ sends no Node.
 
 Pane-resize guidance is app navigation: use the shared popover surface, system
 type and wrapping keyboard hints. It must not look like terminal output.
-
-## Chief
-
-Settings ▸ Agents ▸ Chief. The computer at the top owns everything below it. Show its name alone for one
-computer or an `AppSelectField` for several, with Refresh alongside. A single project question field
-and **Ask Chief** sit under the computer. Enter also asks. Show one plain, wrapping answer or a short
-error below the field. The field and button wait together while the computer answers.
-
-The `SettingRow` controls explain their current choice. Each menu spells out the effect of each
-mode before selection. Use `AppSelectField.wrapDetails` here so the conditions for sending stay visible
-at large text sizes. Alerts can order decisions and group routine results quietly. Questions stay
-visible. Follow-ups can send one fixed status check on an explicit request. Replies can send only
-the person's exact “Reply, …” dictation to the selected question. Drafts always wait for Send.
-**Test help** is separate. Show this row only if the host offers it. Ask keeps repeated failures
-in Decisions. Recommend suggests a next step for review. Act permits one fixed status check after
-two matching failures or a request to compare settings with a matching pass and rerun. It never
-authorizes changing a setting. Older grants cannot turn on this behavior.
-Agent permissions always stay with the person. The two lists use plain, wrapping text, newest first.
-Leave out empty groups. Each preference and decision has one Forget action with a confirmation.
-Gallery section `chief` uses invented data.
-
-```text
-Chief
-Mac Studio v                                     Refresh
-
-[Ask about a project                        ]  Ask Chief
-Read-only. Chief won’t message agents here.
-
-Alerts                                          [Ask v]
-Follow-ups                                [Recommend v]
-Replies                                         [Act v]
-Test help                                       [Ask v]
-
-Personal preferences
-Keep summaries short.                             Forget
-
-Recent decisions
-Wait for the tests before following up.            Forget
-```
-
-### Design
-
-1. The paired computer keeps the records. Tim holds one settings snapshot in the open page. A new
-   snapshot replaces it, including removals. The question and answer live only in this view. Editing
-   the question clears its answer. Locking clears both. Leaving, losing access or changing computers
-   drops the view. Nothing is restored on return.
-2. One edit at a time. The host checks the revision shown, including for Forget by ID. Ignore late answers
-   from a previous account, connection or page. Never repeat a write or move it to another computer.
-   Ask has one read in flight, independent of edits. Discard late results, including across a lock
-   and unlock. An answer cannot refresh settings or change a revision.
-3. Opening looks for the paired host through the existing device connections, one read at a time, up to
-   12 online computers. A manual choice or refresh reads one. A successful edit includes the new snapshot.
-   Ask sends only `{chief: {op: "ask", text}}` as the patch for `id: "chief"` to the chosen online
-   computer, even with the Pro unplugged. No polling or database reads in Tim.
-4. Follow the [host's limits](../../devices/harness-pro/docs/personal-chief.md) of 32 preferences and
-   20 decisions, each with up to 240 characters of text and a 36-character ID. Reject oversized replies
-   before layout, even at ten times the input. Bound each question to 1,600 UTF-16 units and the
-   project answer to 210, matching the host. Record elapsed time, outcome and counts only.
-5. Only this page reads `chief` in the `harness_device_settings` reply. Old clients never ask. Ignore extra
-   fields. Unknown modes or incomplete settings leave all edits unavailable. Only Ask reads `answer`
-   on a successful reply. Old hosts get an update hint.
-6. Either side can roll back independently. No Desktop schema or migration.
-7. The devices service checks ownership. Use the existing encrypted remote route. No preference text,
-   decision, item ID, question or answer goes into logs, notifications, desk sync, shares or agent
-   sessions. The read-only path cannot send, authorize actions or turn an answer into a command.
-8. Use only the signed-in person's linked computers. Exclude both kinds of share and team sessions.
-9. Show a skeleton while opening. Pairing, offline and timeout messages offer a fresh read.
-   A conflict reloads the same computer once and says the edit failed. Only another deliberate edit can send it again.
-   Ask times out after 12 seconds. Keep the question available for an explicit retry and the settings
-   intact on refusal, malformed answer or timeout.
-10. Same page on macOS, Windows and Linux. Reuse the window's lock signal on macOS and Windows.
-    Linux has no session lock signal. The phone, browser and viewer builds have no device settings.
 
 ## Desk sync
 
@@ -2231,6 +2269,10 @@ theme: the app runs from macOS 13, older than WebKit's `color-mix()`.
   white mark on a near-black rounded tile.
 - An on/off setting in the menu is one native check item: one row, its state in
   the check, a label that never changes. Sound is the first.
+- **Start at login** is there in every state, last before the first separator.
+  Its check is what the system says: Login Items, Windows' Startup Apps or
+  Linux's autostart entry. Turned off in Login Items by the person, a click
+  opens that page, as only they can turn it on there.
 - A choice among named options in the menu is one native submenu of check items,
   the one in force checked. Notifications is the first.
 - A menu action that asks for more before it is done ends in `…`; one that acts at
@@ -2269,6 +2311,7 @@ The menu, top to bottom:
 ✓ Sound
   Notifications ▸
   Voice language ▸
+✓ Start at login
 ──────────
   Open Tim
   Export logs
