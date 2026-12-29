@@ -4,7 +4,7 @@
  * when, and what is on DECISIONS after ten minutes, is written down (`CHIEF_FIRST=<file>`), and held to what somebody new can bear. The
  * world of chief.e2e.ts, its clock moved on.
  *
- * `CHIEF_AGENTS=12`: with fewer of them.
+ * `CHIEF_AGENTS=12`: with fewer of them. `CHIEF_COMPUTERS=2`: every other one is on a second computer of theirs.
  */
 import { appendFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
@@ -12,7 +12,7 @@ import { StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
-const AGENTS = Number(process.env.CHIEF_AGENTS ?? 30)
+const AGENTS = Number(process.env.CHIEF_AGENTS ?? 30), HAS_TWO = process.env.CHIEF_COMPUTERS === '2'
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const NAMES = ['api', 'web', 'login page', 'fix', 'test', 'price page', 'docs', '1', '2', 'photos', 'newsletter', 'search', 'app', 'backup', 'menu', 'kitchen', 'invoices', 'shop', 'map', 'radio', 'garden', 'poster', 'video', 'forms', 'mail', 'calendar', 'review', 'design', 'stock', 'old site']
@@ -20,13 +20,13 @@ const NAMES = ['api', 'web', 'login page', 'fix', 'test', 'price page', 'docs', 
 const AGES = [[72, true], [72, true], [70, true], [20, false], [20, true], [6, false], [3, true], [2, false], [1, true], [0.1, true]] as const
 
 it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents were there before Chief`, async () => {
-  const world = await ChiefWorld.start({ clock: true, isNew: true }), { pro } = world, story = new StoryMind(), from = Date.now()
+  const world = await ChiefWorld.start({ clock: true, isNew: true, second: HAS_TWO }), { pro } = world, story = new StoryMind(), from = Date.now()
   const lines: string[] = [], note = (line: string) => { const all = `${((Date.now() - from) / 1_000).toFixed(0)} s · ${line}`; lines.push(all); if (process.env.CHIEF_FIRST) appendFileSync(process.env.CHIEF_FIRST, `${all}\n`) }
   world.relay.mind = story.mind
   world.relay.whom = () => 0.95
   try {
-    const all = NAMES.slice(0, AGENTS).map((name, i) => ({ name, engine: i % 3 === 2 ? 'codex' as const : 'claude' as const, hours: AGES[i % AGES.length]![0], asks: AGES[i % AGES.length]![1], thing: `card ${i + 1}`, id: '' }))
-    for (let i = 0; i < all.length; i += 3) await Promise.all(all.slice(i, i + 3).map(async (one) => { one.id = await world.agent(one.name, world.desk, one.engine) }))
+    const all = NAMES.slice(0, AGENTS).map((name, i) => ({ name, engine: i % 3 === 2 ? 'codex' as const : 'claude' as const, hours: AGES[i % AGES.length]![0], asks: AGES[i % AGES.length]![1], thing: `card ${i + 1}`, id: '', desk: HAS_TWO && i % 2 ? world.second! : world.desk }))
+    for (let i = 0; i < all.length; i += 3) await Promise.all(all.slice(i, i + 3).map(async (one) => { one.id = await world.agent(one.name, one.desk, one.engine) }))
     note(`${all.length} agents are there`)
     for (const { asks, thing } of all) if (asks) story.brings.push({ when: `The ${thing} is ready.`, open: { kind: 'ship', topic: thing.replace('c', 'C'), question: `Print the ${thing}?`, options: ['Yes, print it', 'Not yet'], spoken: `The ${thing} is ready. Print it?` } })
     // Oldest first, and the clock goes on in between.
@@ -35,7 +35,7 @@ it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents 
       world.later((ago - hours) * HOUR)
       ago = hours
       const those = all.filter((one) => one.hours === hours)
-      for (let i = 0; i < those.length; i += 3) await Promise.all(those.slice(i, i + 3).map((one) => world.says(one.id, one.asks ? `The ${one.thing} is ready. Should I print it?` : `The ${one.thing} is printed.`)))
+      for (let i = 0; i < those.length; i += 3) await Promise.all(those.slice(i, i + 3).map((one) => world.says(one.id, one.asks ? `The ${one.thing} is ready. Should I print it?` : `The ${one.thing} is printed.`, one.desk)))
     }
     world.later(ago * HOUR)
     const asked = all.filter((one) => one.asks), old = asked.filter((one) => one.hours > 24)
@@ -51,7 +51,7 @@ it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents 
     note(`on DECISIONS: ${pro.rows.length}: ${pro.rows.map(({ topic, agent }) => `${topic} (${agent})`).join(', ')}`)
     const first = pro.heard[0]
     // They take it up: a yes, a no, one put off, and what comes after the first three.
-    const given = () => all.reduce((sum, { id }) => sum + world.allGiven(id).length, 0), before = given()
+    const given = () => all.reduce((sum, { id, desk }) => sum + world.allGiven(id, desk).length, 0), before = given()
     for (const words of ['Yes.', 'Yes.', 'Not yet.', 'Later.', 'What else?', 'Enough for now.']) {
       await until('to be heard', () => pro.isListening || !pro.talk || null, 15_000, 20)
       const from = pro.heard.length
