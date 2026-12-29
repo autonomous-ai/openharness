@@ -2787,8 +2787,8 @@ class ViewerDeviceLog {
   /// one has too.
   ///
   /// `known`: that removal, and any since of a key named for the computer, names only devices on the list that are
-  /// known here ([_knownHere]). Of one the first read brought in, only what was trusted before is, until the
-  /// person has seen that list.
+  /// known here ([_knownHere]), or the key itself as who told. In what the first read brought in, only what was
+  /// trusted before is known, until the person has seen that list.
   Future<Map<String, ({String? name, bool known})>> _heldBy(
     _File file,
     String selfPub,
@@ -2797,7 +2797,7 @@ class ViewerDeviceLog {
     if (state == null || file.waiting.isEmpty) return const {};
     final machines = await keys.machineKeys();
     final fresh = {...file.pending, for (final d in file.departed) d.pub};
-    final known = {
+    final knownNames = {
       for (final m in state.active.values)
         if (!fresh.contains(m.pub)) seenName(m.label).toLowerCase(),
     };
@@ -2819,7 +2819,7 @@ class ViewerDeviceLog {
       );
       return [
         r.by?.pub,
-        if (r.toldBy case final told?) told.pub,
+        if (r.toldBy case final told? when told.pub != r.pub) told.pub,
       ].every((pub) => state.active.containsKey(pub) && known(pub!));
     }
 
@@ -2834,7 +2834,7 @@ class ViewerDeviceLog {
       ].where((by) => fresh.contains(by.pub)).firstOrNull;
       final name = seenName(by?.label ?? '');
       takers[machineId] = (
-        name: name.isNotEmpty && !known.contains(name.toLowerCase())
+        name: name.isNotEmpty && !knownNames.contains(name.toLowerCase())
             ? name
             : null,
         known:

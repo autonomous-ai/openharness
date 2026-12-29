@@ -1314,6 +1314,23 @@ void main() {
         expect((await row(third)).waits, isTrue);
       });
 
+      test('one told of by the computer itself: known once the device that made it is', () async {
+        await keys.pin(_mid2, again.pub);
+        await log.refresh();
+        await backend.removeBy(
+          b64e(again.pub),
+          viewer,
+          label: 'told:${b64e(again.pub)}',
+        );
+        final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+        await backend.add(third, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect((await row(third)).waits, isTrue);
+        expect((await row(third)).heldByKnown, isFalse);
+        await log.dismiss(pub: b64e(viewer.pub), confirm: true);
+        expect((await row(third)).heldByKnown, isTrue);
+      });
+
       test('one removed here since, on the list still, is not known', () async {
         await log.dismiss(pub: b64e(viewer.pub), confirm: true);
         expect((await row()).heldByKnown, isTrue);

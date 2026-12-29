@@ -176,7 +176,7 @@ void main() {
         waiting(heldByKnown: true),
         [
           'studio needs a new sign-in',
-          'Its old key was removed, and it has a new one. Scan studio’s code to open it.',
+          'Its old key was removed, and another holds its place. Scan studio’s code to open it.',
           'Scan its code',
           'Your devices',
           'Remove',

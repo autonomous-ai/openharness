@@ -119,7 +119,7 @@ void main() {
         otherKey ? findsOneWidget : findsNothing,
       );
       expect(
-        find.text('If this one is its old key, remove it.'),
+        find.text('If this is its old key, or one you don’t know, remove it.'),
         otherKey ? findsOneWidget : findsNothing,
       );
       expect(
@@ -129,6 +129,35 @@ void main() {
       expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
     });
   }
+
+  testWidgets('a computer with no name is this computer, never this device', (
+    tester,
+  ) async {
+    final notifier = DevicesApp();
+    addTearDown(notifier.dispose);
+    await pump(
+      tester,
+      notifier,
+      DeviceLogRow(
+        member(
+          pubOf(1),
+          label: '',
+          kind: 'machine',
+          machineId: 'abcdef12',
+          addedAt: 1000,
+        ),
+        fingerprint: fpOf(pubOf(1)),
+        self: false,
+        pending: true,
+        waits: true,
+        otherKey: true,
+      ),
+    );
+    expect(
+      find.text('This computer is linked here with another key.'),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('a computer set up again, who took its old key out confirmed '
       'since: the one step', (tester) async {
@@ -149,7 +178,7 @@ void main() {
     );
     expect(
       find.text(
-        'Its old key was removed, and it has a new one. Open mbp’s page and scan its code.',
+        'Its old key was removed, and another holds its place. Open mbp’s page and scan its code.',
       ),
       findsOneWidget,
     );

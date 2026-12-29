@@ -15,18 +15,19 @@ String _inside(String name) => _named(name, 'this computer');
 String needsNewSignIn(String name) =>
     '${computerName(name)} needs a new sign-in';
 
-/// On the page of a key of a computer that this phone opens by another one.
+/// On the page of a key whose computer the person linked here with another one.
 String linkedWithAnotherKey(String name) =>
     '${computerName(name)} is linked here with another key.';
 
-const removeOldKey = 'If this one is its old key, remove it.';
+const removeOldKey =
+    'If this is its old key, or one you don’t know, remove it.';
 
 /// Why it is held back, and what to do: to scan its code only where that is offered ([scan]). [row] is
 /// its row on the list: null where it could not be read.
 String heldBackReason(String name, DeviceLogRow? row, {bool scan = false}) {
   final computer = _inside(name);
   if (row != null && row.heldByKnown && !row.otherKey) {
-    return 'Its old key was removed, and it has a new one. '
+    return 'Its old key was removed, and another holds its place. '
         '${scan ? 'Scan $computer’s code to open it.' : 'Open $computer’s page and scan its code.'}';
   }
   final by = _oneLine(row?.heldBy ?? '');

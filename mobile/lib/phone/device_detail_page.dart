@@ -284,15 +284,15 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                     const SizedBox(height: 12),
                     Text(
                       _row.otherKey
-                          ? linkedWithAnotherKey(_nameInLine)
-                          : needsNewSignIn(_nameInLine),
+                          ? linkedWithAnotherKey(_row.member.label)
+                          : needsNewSignIn(_row.member.label),
                       style: tty.style(color: tty.yellow),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       _row.otherKey
                           ? removeOldKey
-                          : heldBackReason(_nameInLine, _row),
+                          : heldBackReason(_row.member.label, _row),
                       style: tty.style(color: tty.dim),
                     ),
                   ],
