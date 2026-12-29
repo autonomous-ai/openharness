@@ -509,6 +509,14 @@ describe('a message\'s pictures in its writer', () => {
     expect(calls).toBe(1)
   })
 
+  it('a later picture\'s paste that may have gone in is never tried again', async () => {
+    let calls = 0
+    const p = writing(files, 'hi', { before: (typed) => typed === `'${files[1]}'` ? (calls++, terminalActionPossiblyExecuted('tmux timed out')) : undefined })
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_unknown_mark'))
+    expect(p.steps).toEqual([pasted[0]])
+    expect(calls).toBe(1)
+  })
+
   it('pictures left in the box after a failed take-out are told the left-in-box way', async () => {
     // Its path shown as text, twice: the first is taken out and pasted again; the second Ctrl+U takes nothing out.
     let presses = 0
