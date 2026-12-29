@@ -91,6 +91,14 @@ it.each(['yes, but ask Mia first', 'no, leave it to Mia', 'print it, and ask Mia
   for (const one of sends()) expect(one, said).toBe(`Bakery: ${words}`)
 })
 
+it.each(['ask Bakery', 'talk to Bakery', 'check with Bakery', 'hỏi Bakery đi', 'nói chuyện với Bakery', 'let them do what they want to', 'let him do it', 'let her see it', 'whatever they want', 'what he likes'])('H4 nor to the one that asks by asking it, nor to somebody that is not named by a word for anything: "%s"', async (words) => {
+  await say(words)
+  expect(sends()).toEqual([]); expect(decisions.get(menu.id)!.how).toBeUndefined()
+})
+it.each(['leave it to Bakery', 'Bakery decides that', 'let Bakery decide', "it's up to Bakery", 'let them decide', 'let her decide that', "that's her call"])('H5 but so it is: "%s"', async (words) => {
+  await say(words)
+  expect(sends()).toEqual([`Bakery: ${words}`])
+})
 it.each(['But.', 'But', 'and', 'So.', 'Um, but', 'because', 'Nhưng mà', 'vì'])('and the head of a sentence gets nothing, and the microphone stays open: "%s"', async (words) => {
   const ends = devices.ends
   expect(await say(words)).toBe('')

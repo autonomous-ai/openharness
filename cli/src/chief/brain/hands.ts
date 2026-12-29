@@ -29,6 +29,8 @@ const PEOPLE = /(?:team|people|guys|folks|office|department|group|crew|staff|bos
 const THEMSELVES = /^(?:me|us|i|we|my|our|myself|ourselves|you|your|yours|mine|yourself|chief)$/iu, NO_ONE = /^(?:it|that|this|these|those|there|what|who|how|why|where|a|an|some|any|no|not|every|all|both|one|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/iu
 const SOMEBODY = /^(?:him|her|them|he|she|they|his|their|hers|theirs|somebody|someone|whoever|whomever)$/iu, OF_THEIRS = /^(?:my|our|the|his|her|their)$/iu
 const DECIDES = new RegExp(`^(?:(?:will|can|should|gets? to|has to|may) )?(?:decides?|choose|chooses|pick|picks|settles?|judges?|(?:needs|has) to (?:decide|approve|see|check|look|sign|agree)|says? (?:so|what)|handles? (?:it|that|this)|takes? care of (?:it|that|this)|owns? (?:it|that|this)|has the (?:last|final) (?:word|say)|is (?:in charge|responsible|the owner))\\b`, 'iu')
+/** Of somebody they do not name, only this is no word for anything: "let them do what they want to" may be said of anyone in the room. */
+const SETTLES = /^(?:to )?(?:decide|choose|pick|settle|handle|sort|approve)\b/iu
 const DOES = /^(?:to )?(?:decide|choose|pick|settle|handle|sort|look|check|review|approve|sign|deal|take|do|see|say|judge|read|test)\b/iu, SAYS = /^(?:says?|wants?|thinks?|likes?|prefers?|decides?|chooses?|picks?)\b/iu
 
 /** Who comes next in [rest], and what after that. No [name]: somebody they give no name of. */
@@ -62,9 +64,9 @@ function handsIn(clause: string): { name?: string } | undefined {
   const writes = after(WRITES)
   if (writes && ABOUT_IT.test(writes.after)) return writes
   const says = after(AS_THEY)
-  if (says && SAYS.test(says.after)) return says
+  if (says?.name && SAYS.test(says.after)) return says
   const lets = after(LETS)
-  if (lets && DOES.test(lets.after)) return lets
+  if (lets && (lets.name ? DOES : SETTLES).test(lets.after)) return lets
   const theirs = THEIRS.exec(clause), call = theirs && new RegExp(`^(.{1,40}?)(?:'s|s')?\\s+${CALL}\\b`, 'iu').exec(clause.slice(theirs[0].length))
   if (call && !THEMSELVES.test(call[1]!) && !/^(?:my|our|your|not|the|a|an|no)\b/iu.test(call[1]!)) return SOMEBODY.test(call[1]!) ? {} : { name: call[1] }
   // "Mia decides that."
@@ -87,6 +89,7 @@ const HANDS = /(?<!\p{L})(?:leave|hand|ask|consult|check|talk|speak|chat|work|co
  *  so did "have Lisa check the door" (2026-12-29). */
 const isOfIt = (clause: string, name: string | undefined, known: ReadonlySet<string>): boolean => content((name ? clause.replace(name, ' ') : clause).replace(HANDS, ' ')).every((word) => known.has(word))
 
+const ASKS_VI = /(?:^|\s)(?:hỏi|bàn với|nói chuyện với|trao đổi với|kiểm tra với)(?=\s)/iu
 /** Whom they hand [d] to. Undefined: they do not. [isOf]: whether that is the name of the agent that asks. */
 export function handsTo(words: string, d: Pick<Decision, 'question' | 'options' | 'spoken' | 'topic' | 'facts' | 'why' | 'yes' | 'no'>, isOf: (name: string) => 'asker' | 'other' | undefined): { name?: string; isAsker?: boolean } | undefined {
   // Not clauses(): for that "talk to Mia" is about the talk.
@@ -99,6 +102,8 @@ export function handsTo(words: string, d: Pick<Decision, 'question' | 'options' 
   // Beside it they may say why. An order, or what they choose of it, is more than code can tell.
   if (all.some((one, at) => !found[at] && (isOrder(one) || (!isYesOrNo(one) && typeof understood(d, one) === 'object')))) return undefined
   const names = found.flatMap((one) => (one?.name ? [one.name] : [])), whose = names.map(isOf)
+  // "Ask Bakery", to what Bakery had asked, wants more of it, and answers nothing.
+  if (whose.includes('asker') && all.some((one, at) => found[at] && [ASKS, RUNS, WRITES].some((pattern) => pattern.test(one)) || ASKS_VI.test(one))) return undefined
   // "Ask Garden to water the roses" is for Garden.
   if (whose.includes('other') && all.some((one) => isOrder(one))) return undefined
   return { ...(names[0] && { name: names[0] }), ...(whose[0] === 'asker' && { isAsker: true }) }
