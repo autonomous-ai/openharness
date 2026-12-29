@@ -57,9 +57,9 @@ class Peer {
 }
 
 /** `/api/voice-stream-ws` on a local port: each upgrade is refused with the next of `refusals` while any is left. */
-async function fakeBackend(refusals: number[] = []) {
+async function fakeBackend(refusals: number[] = [], autoPong = true) {
   const server = createServer()
-  const wss = new WebSocketServer({ noServer: true, handleProtocols: (protocols) => [...protocols][0] ?? false })
+  const wss = new WebSocketServer({ noServer: true, autoPong, handleProtocols: (protocols) => [...protocols][0] ?? false })
   const peers: Peer[] = []
   const upgrades: Array<{ url: string; protocol: string }> = []
   server.on('upgrade', (req, socket, head) => {
@@ -86,8 +86,8 @@ interface Call { pcm: Buffer; signal: AbortSignal; fallback: boolean; resolve(te
 
 /** A stream at 16 kHz in English unless told otherwise, against a fake backend; its timers fire when the test says, its
  *  clock moves when the test moves it, and its batch transcriber answers when the test settles `calls[i]`. */
-async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string; more?: () => void; terms?: string[]; short?: boolean } = {}) {
-  const backend = await fakeBackend(options.refusals)
+async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string; more?: () => void; terms?: string[]; short?: boolean; autoPong?: boolean } = {}) {
+  const backend = await fakeBackend(options.refusals, options.autoPong)
   const tokens = vi.fn(async (opts?: { force?: boolean; failedToken?: string }) => opts?.force ? 'token-2' : 'token-1')
   const timeouts = new Set<Timeout>()
   const timer: SegmentTimer = {
@@ -344,6 +344,28 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
     }
   })
 
+  // Far from the service, a "Yes." had not come back by the end of its note, and each one would have been the room's.
+  it('is waited for as much longer as the way to the service and back takes, where that is long', async () => {
+    for (const [trip, sound, wait] of [[700, room(1), 700], [700, hum(1, 3000), 700 + NO_WORD_MS], [200, hum(1, 3000), NO_WORD_MS]] as const) {
+      const { stream, peer, push, tick, pending, fire, lines } = await setup({ short: true, autoPong: false })
+      const p = await peer()
+      const asked = new Promise((resolve) => p.ws.once('ping', resolve))
+      p.ready()
+      await asked
+      tick(trip)
+      p.ws.pong()
+      push(sound)
+      await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
+      await vi.waitFor(() => expect(stream['tripMs']).toBe(trip))
+      const finished = stream.finish()
+      expect(pending(wait)).toBe(true)
+      fire(wait)
+      await expect(finished).resolves.toBe('')
+      stream.abort()
+      expect(streamLine(lines)[0]).toContain(` trip=${trip} `)
+    }
+  })
+
   it('is waited for as ever once a word of it has come, or where the stream has not had its sound', async () => {
     const { stream, peer, push, heard, pending } = await setup({ short: true })
     const p = await peer()
@@ -375,7 +397,7 @@ describe('VoiceStream: when the stream fails', () => {
     calls[0]!.resolve('the batch words')
     await expect(finished).resolves.toBe('the batch words')
     stream.abort()
-    expect(streamLine(lines)).toEqual([expect.stringMatching(/^cable: voice stream open=- first=- lag=- partials=0 final=\d+ end=batch kind=http503$/)])
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/^cable: voice stream open=- trip=- first=- lag=- partials=0 final=\d+ end=batch kind=http503$/)])
   })
 
   it('an upgrade that does not open in 3 s: the batch path on the whole clip', async () => {
@@ -1018,7 +1040,7 @@ describe('VoiceStream: its line', () => {
     p.say({ type: 'done', text: 'secret words here', ms: 250 })
     await finished
     stream.abort()
-    expect(streamLine(lines)).toEqual(['cable: voice stream open=140 first=1000 lag=500 partials=2 final=300 end=done kind=none'])
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/^cable: voice stream open=140 trip=(?:-|\d+) first=1000 lag=500 partials=2 final=300 end=done kind=none$/)])
     expect(lines.join('\n')).not.toContain('secret')
   })
 })

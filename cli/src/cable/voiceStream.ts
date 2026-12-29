@@ -18,6 +18,9 @@ export const STREAM_FINAL_MS = 2_500
 /** And of a note to Chief that no word has shown of by then. Words show a quarter of a second after they are said, and the Pro
  *  ends a note half a second after the last: what would come later is rare, and the microphone is shut meanwhile. */
 export const NO_WORD_MS = 300
+/** That holds where the way to the backend and back takes no more than this. Where it does, such a note is waited for as much
+ *  longer: a short answer would be lost each time. */
+const FAR_MS = 250
 /** The longest and the largest clip the backend's fallback takes (FALLBACK_MAX_MS, and FALLBACK_MAX_BYTES past its room
  *  for the header, in backend/src/routes/voice.ts): voiceStream.spec.ts fails when they differ. Past either the route
  *  would ask Deepgram, which the stream already did, so the clip is not sent again. */
@@ -89,6 +92,8 @@ export class VoiceStream implements VoiceRecording {
   /** Those it may still change, after the confirmed ones, and how far into the audio it has listened. */
   private tentative = ''
   private listenedMs = 0
+  /** The way to the backend and back, measured as the stream opens. */
+  private tripMs?: number
   /** The words of each that the backend says are doubted. */
   private doubted: string[] = []
   private tentativeDoubted: string[] = []
@@ -162,8 +167,9 @@ export class VoiceStream implements VoiceRecording {
     else if (this.batch) this.finishBatch()
     else if (this.short && this.phase === 'live' && !this.confirmed && !this.tentative) {
       this.meter = this.read()
-      if (!this.meter.speech) this.nothing('nobody')
-      else this.last(NO_WORD_MS, () => this.nothing('no_word'))
+      const { speech } = this.meter, trip = this.tripMs ?? 0, ms = (speech ? NO_WORD_MS : 0) + (trip > FAR_MS ? trip : 0)
+      if (ms > 0) this.last(ms, () => this.nothing(speech ? 'no_word' : 'nobody'))
+      else this.nothing('nobody')
     } else {
       this.last(STREAM_FINAL_MS, () => this.takeOver('final_timeout'))
       // Read once, the finalize on its way: the whole recording is in.
@@ -323,6 +329,9 @@ export class VoiceStream implements VoiceRecording {
     this.phase = 'live'
     this.clearOpening()
     this.openMs = this.now() - this.startedAt
+    const at = this.now()
+    this.ws?.once('pong', () => { this.tripMs = this.now() - at })
+    this.ws?.ping()
     if (takesTerms && this.terms.length) this.send({ type: 'terms', terms: this.terms })
     for (const chunk of this.queue) this.ws?.send(chunk)
     this.queue = []
@@ -487,7 +496,7 @@ export class VoiceStream implements VoiceRecording {
     this.reported = true
     const ms = (value: number | undefined) => value === undefined ? '-' : String(Math.round(value))
     const lags = [...this.lags].sort((a, b) => a - b)
-    this.log(`cable: voice stream ${this.terms.length ? `terms=${this.terms.length} ` : ''}open=${ms(this.openMs)} first=${ms(this.firstMs)} ` +
+    this.log(`cable: voice stream ${this.terms.length ? `terms=${this.terms.length} ` : ''}open=${ms(this.openMs)} trip=${ms(this.tripMs)} first=${ms(this.firstMs)} ` +
       `lag=${ms(lags[Math.floor(lags.length / 2)])} partials=${this.partials} ` +
       `final=${ms(this.finalMs)} end=${this.end ?? 'error'} kind=${this.kind}`)
   }

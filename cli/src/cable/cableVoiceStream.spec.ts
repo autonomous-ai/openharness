@@ -229,7 +229,7 @@ describe('every dial', () => {
     expect(host.sendTurn).toHaveBeenCalledTimes(1)
     expect(transcribe).not.toHaveBeenCalled()
     // Both partials were read: the stream still measures them.
-    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/^cable: voice stream open=\d+ first=\d+ lag=-?\d+ partials=2 final=\d+ end=done kind=none$/)))
+    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/^cable: voice stream open=\d+ trip=(?:-|\d+) first=\d+ lag=-?\d+ partials=2 final=\d+ end=done kind=none$/)))
     expect(lines.filter((line) => line.startsWith('cable: voice stream '))).toHaveLength(1)
     expect(lines.join('\n')).not.toMatch(/sửa|màn/)
   })
