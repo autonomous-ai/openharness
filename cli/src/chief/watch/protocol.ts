@@ -29,8 +29,11 @@ export interface Brief {
   /** A look at the same words of an agent as an earlier one, which this names. */
   again?: string
   spent?: Step['spent']
-  /** The last line of what code did with it. */
+  /** The last line of what code did with it, and the first where there are more. */
   code?: string
+  first?: string
+  /** What it comes to in one sentence (events.ts `gistOf`). */
+  gist?: string
   /** What the person said of it. */
   mark?: { right: boolean; note?: string; cause?: Mark['cause'] }
 }
@@ -218,6 +221,12 @@ export function askIn(value: unknown): Ask | null {
   }
   switch (get) {
     case 'now': case 'marks': case 'cases': return { get }
+    case 'events': {
+      const { only, agent, words } = value
+      if (!maybe(before) || !maybe(agent) || !maybe(words) || (only !== undefined && only !== 'you') || (limit !== undefined && !Number.isSafeInteger(limit))) return null
+      return { get, ...(before ? { before } : {}), ...(limit !== undefined ? { limit: limit as number } : {}), ...(only ? { only } : {}), ...(agent ? { agent } : {}), ...(words ? { words } : {}) }
+    }
+    case 'event': return short(value.id) ? { get, id: value.id } : null
     case 'step': return short(value.id) ? { get, id: value.id } : null
     case 'talk': return short(value.id) ? { get, id: value.id } : null
     case 'story': return short(value.of) ? { get, of: value.of } : null

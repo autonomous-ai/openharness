@@ -12,7 +12,8 @@ import { readAnswer } from '../brain/look.js'
 import { isFileName } from '../listen/kept.js'
 import { redact } from '../listen/redact.js'
 import { aloud } from '../brain/speech.js'
-import type { Answer, Answers, Ask, Brief, Cause, CauseKind, Exchange, Filter, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
+import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, Exchange, Filter, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
+import { Events, gistOf } from './events.js'
 import { causesOf } from './cause.js'
 import { tookOf } from './time.js'
 import { readRunning, stepsFiles, stepsFolder } from './store.js'
@@ -23,6 +24,7 @@ const HOUR = 3_600_000
 /** A look that never ended is over after this: Chief was killed in it. */
 const LOOK_OVER_MS = 5 * 60_000
 export const PAGE_STEPS = 500
+const PAGE_EVENTS = 100
 const STORY_STEPS = 200
 /** What asks the model. */
 const ASKS = new Set<string>(['look', 'check', 'think', 'talk'])
@@ -62,7 +64,7 @@ const jsonl = async <T>(path: string): Promise<T[]> =>
 export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & { id: string } {
   const { id, at, ms, kind, title, from, agent, decision, runs, code, spent, early, talk, began, ended } = step
   const brief: Partial<Brief> & { id: string } = { id, at, ms, kind, title, from, agent, decision, spent, early, talk, began, ended }
-  if (kind === 'heard' || kind === 'said' || step.in !== undefined && kind === undefined) brief.words = step.in?.slice(0, WORDS_CHARS)
+  if (kind === 'heard' || kind === 'said' || kind === 'sent' || kind === 'page' || step.in !== undefined && kind === undefined) brief.words = step.in?.slice(0, WORDS_CHARS)
   // The tone it is said in is for the voice, and is shown as that.
   const tone = TONE.exec(brief.words ?? '')
   if (tone) { brief.words = brief.words!.slice(tone[0].length); brief.tone = tone[1]!.toLowerCase() }
@@ -75,7 +77,8 @@ export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & 
       return { ms: run.ms, waited: run.waited, first: run.first, tools: tools || undefined, tokens: run.tokens, failed: run.failed, bring: answer?.bring, why: answer?.why.slice(0, WHY_CHARS) || undefined }
     })
   }
-  if (code?.length) brief.code = code.at(-1)!.slice(0, 300)
+  if (code?.length) { brief.code = code.at(-1)!.slice(0, 300); brief.first = code[0]!.slice(0, 300) }
+  brief.gist = gistOf(step)
   for (const key of Object.keys(brief) as Array<keyof Brief>) if (brief[key] === undefined) delete brief[key]
   return brief
 }
@@ -135,6 +138,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   let list: ChiefList | null = null
   /** The last look at what each step told of. */
   const lookFrom = new Map<string, string>()
+  let live = new Set<string>()
+  const events: Events = new Events({ brief: (id) => entries.get(id)?.brief, decision: (id) => decisions.get(id), name: (id) => nameOf(id), isLive: (step) => live.has(step.id), now: Date.now })
   let decisions = new Map<string, Decision>()
   let agents: ChiefAgent[] = []
   let computers: Now['computers'] = []
@@ -183,6 +188,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     if (now.kind === 'decision' && now.agent && !(lastDecision.get(now.agent)?.at! > now.at)) lastDecision.set(now.agent, now)
     if (now.kind === 'held' && now.decision && !(lastHeld.get(now.decision)?.at! > now.at)) lastHeld.set(now.decision, now)
     fresh.add(step.id)
+    if (!loading) events.add(now)
   }
 
   /** What was written in [file] since it was last read. */
@@ -317,10 +323,15 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   let told = ''
   const tell = (): void => {
     if (loading) { for (const one of followers) one({ now: now() }); return }
+    // Of what is new, and of what was under way and is no more.
+    const was = live
+    live = liveNow()
+    const changed = new Set([...fresh, ...[...was].filter((id) => !live.has(id)), ...[...live].filter((id) => !was.has(id))].flatMap((id) => events.of(id) ?? []))
+    const shown = [...changed].flatMap((id) => events.get(id) ?? [])
     const steps = [...fresh].flatMap((id) => { const e = entries.get(id); return e?.brief.at ? [e.brief] : [] }).slice(-PAGE_STEPS)
     fresh.clear()
     const stands = now()
-    const news: News = { now: stands, ...(steps.length ? { steps } : {}) }
+    const news: News = { now: stands, ...(steps.length ? { steps } : {}), ...(shown.length ? { events: shown.sort((a, b) => a.at.localeCompare(b.at)).slice(-PAGE_EVENTS) } : {}) }
     told = JSON.stringify(stands)
     for (const one of followers) one(news)
   }
@@ -344,6 +355,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   const forgotten = (): void => {
     for (const map of [entries, read, marks, lastLook, lastDecision, lastHeld, lookFrom, decisions, seen]) map.clear()
     fresh.clear()
+    events.clear()
     order = []; agents = []; computers = []; page = ''; list = null; stepFiles = []
     for (const one of followers) one({ now: now(), again: true })
   }
@@ -354,10 +366,12 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     for (const [i, file] of (await stepsFiles(dir)).reverse().entries()) {
       if (closed) return
       await grow(file, i > 0)
-      if (i === 0) tell()
+      if (i === 0) { live = liveNow(); events.rebuild(order.map((entry) => entry.brief)); tell() }
     }
     loading = false
     fresh.clear()
+    live = liveNow()
+    events.rebuild(order.map((entry) => entry.brief))
   }
 
   const ready = (async () => {
@@ -381,13 +395,14 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     why: whyOf(agent, lastLook.get(agent.id), waitsFor(agent.id), running, lastDecision.get(agent.id)),
   })
 
+  const liveNow = (): Set<string> => { const running = readRunning(folder); return new Set(running ? underWay(running.since, Date.now()).map((brief) => brief.id) : []) }
   /** Steps that have begun and not landed, since Chief started. */
   function underWay(since: string, at: number): Brief[] {
     const from = Math.max(Date.parse(since), at - LOOK_OVER_MS), found: Brief[] = []
     for (let i = order.length - 1; i >= 0 && Date.parse(order[i]!.brief.at) >= from; i -= 1) {
       const { brief } = order[i]!
       if (brief.ms !== undefined || brief.runs) continue
-      if (brief.kind === 'said' ? !brief.title.startsWith('Not said') : brief.kind === 'heard' ? brief.words === undefined : ASKS.has(brief.kind) && !brief.code) found.unshift(brief)
+      if (brief.kind === 'sent' ? true : brief.kind === 'said' ? !brief.title.startsWith('Not said') : brief.kind === 'heard' ? brief.words === undefined : ASKS.has(brief.kind) && !brief.code) found.unshift(brief)
     }
     return found
   }
@@ -539,6 +554,35 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     } finally { for (const handle of handles.values()) void handle.then((one) => one?.close(), () => {}) }
   }
 
+  async function eventsOf({ before, limit = PAGE_EVENTS, only, agent, words: said }: Extract<Ask, { get: 'events' }>): Promise<Answers['events']> {
+    const words = (said ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10).map((word) => JSON.stringify(word).slice(1, -1))
+    const most = Math.min(Math.max(1, limit), PAGE_EVENTS), found: ChiefEvent[] = []
+    const handles = new Map<string, Promise<FileHandle | null>>()
+    try {
+      for (const id of events.newest(before)) {
+        const event = events.get(id)
+        if (!event || (only === 'you' && event.quiet)) continue
+        const its = events.steps(id).flatMap((step) => entries.get(step) ?? [])
+        if (agent && !its.some((entry) => entry.brief.agent === agent)) continue
+        // Each word somewhere in it, whichever step has it.
+        if (words.length) {
+          const missing = new Set(words)
+          for (const entry of its) for (const word of [...missing]) if (await hasWords(entry, [word], handles)) missing.delete(word)
+          if (missing.size) continue
+        }
+        if (found.length === most) return { events: found, more: true }
+        found.push(event)
+      }
+      return { events: found, more: loading }
+    } finally { for (const handle of handles.values()) void handle.then((one) => one?.close(), () => {}) }
+  }
+  async function wholeEvent(id: string): Promise<Answer> {
+    const event = events.get(events.of(id) ?? id)
+    if (!event) return { error: 'That is no longer kept.' }
+    const steps = await Promise.all(events.steps(event.id).slice(0, STORY_STEPS).map(stepAnswer))
+    return { event, steps: steps.filter((step) => step !== undefined) }
+  }
+
   /** A decision's steps from the agent's message to what the agent did with the answer; for another step, what it came
    *  from and what came of it. */
   function story(of: string): Answers['story'] {
@@ -681,6 +725,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     switch (it.get) {
       case 'now': return now()
       case 'steps': return steps(it)
+      case 'events': return eventsOf(it)
+      case 'event': return wholeEvent(it.id)
       case 'step': return await stepAnswer(it.id) ?? { error: 'That step is no longer kept.' }
       case 'story': return story(it.of)
       case 'talk': return talkOf(it.id)

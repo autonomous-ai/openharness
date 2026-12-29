@@ -159,6 +159,46 @@ describe('how it stands', () => {
   })
 })
 
+describe('events', () => {
+  const at = (n: number) => `2026-12-29T10:00:${String(n + 10)}.000Z`
+  it('come a page at a time, newest first, by agent, by every word wherever in them it stands, and those that reached the person', async () => {
+    state(agent(), agent({ id: 'a2', name: 'docs' }))
+    write({ id: 'm1', at: at(0), kind: 'message', title: '', agent: 'a1', in: '#1 agent: The camera is ready.' }, { id: 'm2', at: at(1), kind: 'message', title: '', agent: 'a2', in: '#1 agent: Done.' },
+      { id: 'l1', at: at(2), kind: 'look', title: '', agent: 'a1', from: ['m1'], in: 'about prices', ms: 1, runs: [run(false)] }, { id: 'h', at: at(3), kind: 'heard', title: '', in: 'what is new', ms: 1 }, { id: 's', at: at(4), kind: 'said', title: '', in: 'Two are done.', from: ['h'], ms: 1 })
+    const one = await watcher()
+    const ids = async (more: object = {}) => { const { events, more: rest } = await ask<'events'>(one, { get: 'events', ...more }); return [events.map((event) => event.id).join(' '), rest] }
+    expect(await ids()).toEqual(['h m2 m1', false])
+    expect(await ids({ limit: 1 })).toEqual(['h', true])
+    expect(await ids({ before: 'h', limit: 1 })).toEqual(['m2', true])
+    expect(await ids({ agent: 'a1' })).toEqual(['m1', false])
+    expect(await ids({ words: 'CAMERA prices' })).toEqual(['m1', false])
+    expect(await ids({ only: 'you' })).toEqual(['h', false])
+    expect(await ask<'event'>(one, { get: 'event', id: 'l1' })).toMatchObject({ event: { id: 'm1', in: { name: 'site', text: 'The camera is ready.' } }, steps: [{ id: 'm1' }, { id: 'l1', in: 'about prices', runs: [{ out: expect.stringContaining('because') }] }] })
+    expect(await one.ask({ get: 'event', id: 'none' })).toHaveProperty('error')
+  })
+
+  it('are told whole as they are new and as they change, also when one is given up', async () => {
+    tellRunning(folder, { since: new Date(Date.now() - 60_000).toISOString(), doing: 'ready' })
+    state(agent())
+    write({ id: 'm', at: now(), kind: 'message', title: '', agent: 'a1', in: '#1 agent: Done.' })
+    const one = await watcher(), told: News[] = []
+    one.follow((news) => told.push(news))
+    const last = () => told.flatMap((news) => news.events ?? []).filter((event) => event.id === 'm').at(-1)
+    write({ id: 'l', at: now(), kind: 'look', title: 'Looking', agent: 'a1', from: ['m'] })
+    await vi.waitFor(() => expect(last()).toMatchObject({ now: 'thinking', did: [] }), { timeout: 5_000 })
+    write({ id: 'l', ms: 900, runs: [run(false)] })
+    await vi.waitFor(() => expect(last()).toMatchObject({ thoughts: [{ text: 'Because.' }], did: [{ what: 'nothing' }] }), { timeout: 5_000 })
+    expect(last()).not.toHaveProperty('now')
+    write({ id: 'l2', at: now(), kind: 'look', title: 'Looking', agent: 'a1', from: ['m'] })
+    await vi.waitFor(() => expect(last()?.now).toBe('thinking'), { timeout: 5_000 })
+    // Chief is killed in it.
+    tellRunning(folder, null)
+    await vi.waitFor(() => expect(last()).not.toHaveProperty('now'), { timeout: 8_000 })
+    await one.ask({ mark: { step: 'l', right: false } })
+    await vi.waitFor(() => expect(last()?.mark?.right).toBe(false), { timeout: 5_000 })
+  })
+})
+
 describe('the list and the talk', () => {
   it('has what waits in the Pro\'s order, then what it was not sent, with why no talk was begun', async () => {
     writeFileSync(join(folder, 'decisions.jsonl'), ['d1', 'd2', 'd3'].map((id, i) => JSON.stringify({ id, t: `2026-12-29T10:00:0${i}.000Z`, agent: 'a1', question: `${id}?` })).join('\n'))

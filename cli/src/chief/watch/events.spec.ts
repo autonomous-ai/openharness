@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest'
+import { decisionStep } from '../brain/steps.js'
+import { wrote } from '../brain/watched.js'
+import type { ChiefMessage, Decision, Step } from '../types.js'
+import { actOf, Events, gistOf } from './events.js'
+import { lastOf, plain, pointOf } from './plain.js'
+import type { Brief, ChiefEvent } from './protocol.js'
+import { briefOf } from './watcher.js'
+
+const NAMES: Record<string, string> = { a1: 'site', a2: 'docs', a3: 'shop', a4: 'api', a5: 'lamp' }
+const decision = (more: Partial<Decision> = {}): Decision => ({ id: 'd1-k3f', t: '', kind: 'ship', agent: 'a1', machine: 'm', message: 4, question: 'Open the beta tonight?', options: ['Yes', 'No'], facts: [], spoken: '[cheerful] The beta is ready. Open it tonight?', pick: 0, why: '', by: 'm', ...more })
+let clock = 0
+const at = (): string => new Date(Date.UTC(2026, 11, 29, 10) + (clock += 1_000)).toISOString()
+const run = (bring: boolean, why: string) => ({ out: JSON.stringify({ bring, why }), ms: 900 })
+/** The events of [steps], the oldest first, each as told: the first line of a step, then what was added to it. */
+function joined(steps: Array<Partial<Step> & { id: string }>, { decisions = [decision()], live = [] as string[] } = {}): ChiefEvent[] {
+  const briefs = new Map<string, Brief>()
+  const events = new Events({ brief: (id) => briefs.get(id), decision: (id) => decisions.find((one) => one.id === id), name: (id) => NAMES[id] ?? id, isLive: (step) => live.includes(step.id), now: () => Date.UTC(2026, 11, 29, 10) + clock + 1_000 })
+  for (const step of steps) {
+    const had = briefs.get(step.id)
+    briefs.set(step.id, { ...had ?? { at: step.at ?? at(), kind: 'fault', title: '' }, ...briefOf(step) } as Brief)
+    events.add(briefs.get(step.id)!)
+  }
+  return [...events.newest()].reverse().flatMap((id) => events.get(id) ?? [])
+}
+const message = (id: string, agent: string, text: string, more: Partial<Step> = {}): Step => ({ id, at: at(), kind: 'message', title: `${NAMES[agent]} finished: x`, agent, in: `#3 person: go on\n\n#4 agent: ${text}`, code: ['It is looked at on its own now, three times side by side.'], ...more })
+const look = (id: string, agent: string, from: string, ...runs: Array<ReturnType<typeof run>>): Step => ({ id, at: at(), kind: 'look', title: '', agent, from: [from], ms: 900, runs })
+
+describe('an agent stopped', () => {
+  it('is one event with what the looks made of it, and one quiet line when that is nothing', () => {
+    expect(joined([message('m', 'a1', 'All is pushed. Nothing is open.'), look('l', 'a1', 'm', run(false, 'It asks nothing.'), run(true, 'It may.'), run(false, 'Done.'))])).toEqual([{
+      id: 'm', at: expect.any(String), in: { who: 'agent', agent: 'a1', name: 'site', text: 'Nothing is open.' }, thoughts: [{ step: 'l', text: 'It asks nothing.', ms: 900, bring: [1, 3] }],
+      did: [{ what: 'nothing', text: 'Nothing you need to decide.', step: 'l', at: expect.any(String) }], quiet: true, judged: 'l',
+    }])
+  })
+  it('stands out when it was brought: the look, the check and the decision are all in it', () => {
+    const [event] = joined([message('m', 'a1', 'It is ready. Should I open it tonight? I wait.'), look('l', 'a1', 'm', run(true, 'Only the person can weigh it.'), run(true, 'x'), run(false, 'y')),
+      { id: 'c', kind: 'check', title: 'Checked site: nothing covers it', agent: 'a1', from: ['l'], ms: 300, runs: [{ out: '{"same":"","why":"d7 is about another thing."}', ms: 300 }] },
+      { id: 'd', kind: 'decision', title: 'Opened d1-k3f for site: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['l', 'c'], code: ['x'] }])
+    expect(event).toMatchObject({ in: { text: 'Should I open it tonight?' }, thoughts: [{ text: 'Only you can weigh it.', bring: [2, 3] }, { text: 'Another question is about another thing.' }], did: [{ what: 'brought', text: 'The beta is ready. Open it tonight?', agent: 'site' }], quiet: false, judged: 'd' })
+  })
+  it('says why it was not looked at, and that it is being read, thought about, or got no answer', () => {
+    expect(joined([message('m', 'a1', 'Done.', { code: ['Someone wrote to it last, so its end is not looked at: it is news for the page.'] })])[0]!.did[0]!.text).toBe('Nothing: someone had answered it already.')
+    expect(joined([message('m', 'a1', 'Done.')])[0]).toMatchObject({ now: 'reading', did: [] })
+    expect(joined([message('m', 'a1', 'Done.'), { id: 'l', kind: 'look', title: 'Looking', from: ['m'] }], { live: ['l'] })[0]).toMatchObject({ now: 'thinking', thoughts: [{ step: 'l', text: '' }], did: [] })
+    expect(joined([message('m', 'a1', 'Done.'), { ...look('l', 'a1', 'm'), runs: [{ out: '', ms: 1, failed: 'timeout' }] }])[0]!.thoughts[0]).toMatchObject({ failed: true, text: 'No answer came.' })
+  })
+  it('has the turn of Think that was told of it alone; one told of several is news of them, with what it noted', () => {
+    const events = joined([message('m1', 'a1', 'One.'), look('l1', 'a1', 'm1', run(false, 'a')), message('m2', 'a2', 'Two.'), look('l2', 'a2', 'm2', run(false, 'b')), message('m3', 'a3', 'x'), message('m4', 'a4', 'x'), message('m5', 'a5', 'x'),
+      { id: 't1', kind: 'think', title: '', from: ['l1'], ms: 1, runs: [{ thought: 'It is done.\nSo nothing is left to do.', out: 'Noted.', ms: 1 }] }, { id: 't2', kind: 'think', title: '', from: ['l1', 'l2', 'm3', 'm4', 'm5'], ms: 1, runs: [{ out: 'ok', ms: 1 }] },
+      { id: 'p', kind: 'page', title: 'Wrote the page: shop', from: ['t2'], in: '- 14:02 the shop waits for the sale\n- more' }])
+    expect(events[0]!.thoughts.map((one) => one.text)).toEqual(['a', 'So nothing is left to do.'].map((text) => (text === 'a' ? 'A.' : text)))
+    expect(events.at(-1)).toMatchObject({ in: { who: 'news', text: 'site, docs, shop and 2 more', more: 2 }, did: [{ what: 'noted', text: '14:02 the shop waits for the sale.' }], quiet: true })
+  })
+})
+
+describe('the person', () => {
+  const opened: Array<Partial<Step> & { id: string }> = [message('m', 'a1', 'Open it?'), look('l', 'a1', 'm', run(true, 'x'), run(true, 'x')), { id: 'd', kind: 'decision', title: 'Opened d1-k3f for site: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['l'] }]
+  it('answers in an event of its own that names what it answers, with what was sent, whether it arrived, and what was said', () => {
+    const events = joined([...opened, { id: 'q', kind: 'said', title: 'Said: Open it?', in: 'Open it?', decision: 'd1-k3f', from: ['d'] }, { id: 'h', kind: 'heard', title: 'Listening' },
+      { id: 'h', title: 'They said: yes, but not in Europe', in: 'yes, but not in Europe', decision: 'd1-k3f', from: ['q'], ms: 900, talk: 'c1' },
+      { id: 't', kind: 'talk', title: 'Answering', from: ['h'], decision: 'd1-k3f', ms: 900, runs: [{ thought: 'They want it, with a limit.', out: '<say>Okay.</say>', ms: 900 }] },
+      { id: 's', kind: 'sent', title: 'site took it', agent: 'a1', decision: 'd1-k3f', from: ['t'], in: 'Yes, but not in Europe\n\nThat is my answer to "Open it?"', ms: 300 },
+      { id: 'dd', kind: 'decision', title: 'They decided for site: "Yes"', agent: 'a1', decision: 'd1-k3f', from: ['s'] }, { id: 'o', kind: 'said', title: 'Said: [warm] Sent.', in: '[warm] Sent.', from: ['t'], decision: 'd1-k3f', ms: 900 }])
+    expect(events).toHaveLength(2)
+    expect(events[0]!.did.map((one) => one.what)).toEqual(['brought', 'said'])
+    expect(events[1]).toMatchObject({ in: { who: 'you', text: 'yes, but not in Europe' }, answers: { id: 'm', text: 'Open the beta tonight?' }, talk: 'c1', thoughts: [{ text: 'They want it, with a limit.' }], did: [{ what: 'sent', text: 'Yes, but not in Europe', arrived: true }, { what: 'said', text: 'Sent.' }], quiet: false, judged: 'o' })
+  })
+  it('hears what became of words that did not arrive, or are on their way', () => {
+    const sent = (title: string, live: string[] = []) => joined([{ id: 'h', kind: 'heard', title: '', in: 'go', ms: 1 }, { id: 's', kind: 'sent', title, agent: 'a1', from: ['h'], in: 'go' }], { live })[0]!
+    expect(sent('site did not take it').did[0]).toMatchObject({ arrived: false })
+    expect(sent('site is busy, and gets it when its turn ends').did[0]).not.toHaveProperty('arrived')
+    expect(sent('Sending to site', ['s'])).toMatchObject({ now: 'sending', did: [{ what: 'sent' }] })
+  })
+  it('typed to the agent, touched the Pro, was not meant, or opened the microphone on silence', () => {
+    const typed = joined([...opened, { id: 'k', kind: 'decision', ...decisionStep(decision({ how: 'typed', words: 'open it' }), decision(), (id) => NAMES[id]!)!, agent: 'a1', decision: 'd1-k3f', from: ['d'] }], { decisions: [decision({ how: 'typed', words: 'open it' })] })
+    expect(typed[1]).toMatchObject({ in: { who: 'you', name: 'site', text: 'open it' }, answers: { id: 'm' }, did: [{ what: 'closed', text: 'It no longer waits for you: Open the beta tonight?' }], quiet: false })
+    expect(joined([{ id: 't', kind: 'touch', title: 'Tapped the light', code: ['0 decisions wait'] }])[0]).toMatchObject({ in: { who: 'pro', text: 'You tapped the light.' }, quiet: true })
+    expect(joined([{ id: 'h', kind: 'heard', title: 'They said: pass the salt', in: 'pass the salt', ms: 1, code: ['it was not for Chief'] }])[0]).toMatchObject({ did: [{ what: 'nothing' }], quiet: true })
+    expect(joined([{ id: 'h', kind: 'heard', title: 'Heard nothing', ms: 900 }])).toEqual([])
+    expect(joined([{ id: 'h', kind: 'heard', title: 'Listening' }], { live: ['h'] })[0]).toMatchObject({ in: { who: 'you', text: '' }, now: 'reading', quiet: false })
+  })
+  it('is answered by code with the rule that held as its thought, and a dropped pause is none', () => {
+    const [event] = joined([{ id: 'h', kind: 'heard', title: '', in: 'yes', ms: 1, code: ['that is the option "Yes" of what they were just asked', 'no model was asked'] }, { id: 'x', kind: 'said', title: 'Said: Sent.', in: 'Sent.', from: ['h'] }])
+    expect(event!.thoughts).toEqual([{ step: 'h', text: 'That is the option "Yes" of what you were just asked.', ms: 0 }])
+    expect(joined([{ id: 'h', kind: 'heard', title: '', in: 'yes', ms: 1 }, { id: 't', kind: 'talk', title: '', early: 'dropped', from: ['h'], ms: 1, runs: [{ thought: 'no', out: '', ms: 1 }] }])[0]!.thoughts).toEqual([])
+  })
+})
+
+describe('Chief', () => {
+  it('begins a talk, says why it did not, and loses its way in words a person can read', () => {
+    expect(joined([{ id: 'c', kind: 'conversation', title: 'Chief began', began: 'chief', code: ['the camera prices came up while they were there', 'nobody spoke'] }, { id: 's', kind: 'said', title: '', in: 'Got a minute?', from: ['c'], talk: 'c' }])[0]).toMatchObject({ in: { who: 'chief', text: 'The camera prices came up while you were there.' }, talk: 'c', did: [{ what: 'said', text: 'Got a minute?' }], quiet: false })
+    expect(joined([{ id: 'c', kind: 'conversation', title: 'They began to talk', began: 'person' }])).toEqual([])
+    expect(joined([{ id: 'f', kind: 'fault', title: 'The model did not answer in time' }])[0]).toMatchObject({ in: { who: 'chief', text: 'Something went wrong.' }, did: [{ what: 'failed', text: 'The model did not answer in time.' }], quiet: false })
+    const [event] = joined([message('m', 'a1', 'Open it?'), { id: 'd', kind: 'decision', title: 'Opened d1-k3f: x', agent: 'a1', decision: 'd1-k3f', from: ['m'] }, { id: 'h', kind: 'held', title: '', decision: 'd1-k3f', code: ['they were talking'] }])
+    expect(event!.did[1]).toMatchObject({ what: 'waits', text: 'It did not speak up: You were talking.' })
+  })
+  it('closes one by what the agent wrote since, in the event of those words', () => {
+    const events = joined([message('m', 'a1', 'Open it?'), { id: 'd', kind: 'decision', title: 'Opened d1-k3f: x', agent: 'a1', decision: 'd1-k3f', from: ['m'] }, message('m2', 'a1', 'I kept it closed.'), { id: 'z', kind: 'decision', title: 'No longer waits: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['d'] }])
+    expect(events[1]).toMatchObject({ in: { text: 'I kept it closed.' }, did: [{ what: 'closed' }], quiet: true })
+  })
+  it('knows each title its parts give a decision', () => {
+    const name = (id: string) => NAMES[id]!
+    for (const [now, before, act] of [[decision({ how: 'said', call: 0 }), decision(), 'decided'], [decision({ how: 'typed', call: 0 }), decision(), 'typed'], [decision({ how: 'later', until: '2026-12-29T12:00:00Z' }), decision(), 'later'], [decision(), decision({ how: 'later' }), 'back']] as const) expect(actOf(decisionStep(now, before, name)!.title)).toBe(act)
+    expect(actOf(decisionStep(decision({ how: 'moved_on' }), decision(), name, 'x')!.title)).toBe('closed')
+    expect(actOf(decisionStep(decision(), undefined, name, 'x')!.title)).toBe('opened')
+  })
+})
+
+describe('plain words', () => {
+  it('has the point of what an agent wrote: its question, else its last sentence, without its marks', () => {
+    const news = [{ n: 3, at: '', from: 'person', text: 'why?' }, { n: 4, at: '', from: 'agent', text: '## Done\n- Moved **the slow part**\n\n| a | b |\n|---|---|\n\n```\ncode?\n```\nVersion 3.2 is in `docs/x.md`.' }] as ChiefMessage[]
+    expect(gistOf({ kind: 'message', in: wrote(news) })).toBe('Version 3.2 is in docs/x.md.')
+    expect(pointOf('Two ways:\n1. Fast\n2. Slow\n\nWhich one do you want? I have not begun.')).toBe('Which one do you want?')
+    expect(lastOf('First.\n\nSo I would leave it.')).toBe('So I would leave it.')
+    expect(pointOf('')).toBe('')
+  })
+  it('names no id and no part, and speaks to the person', () => {
+    const question = (id: string) => (id === 'd1-k3f' ? 'Open it?' : undefined)
+    expect(plain('It is the same as d1-k3f, see #548.', { question })).toBe('It is the same as “Open it?”, see.')
+    expect(plain("It is the person's to settle: only the person's own word counts, and the person has not said.")).toBe('It is yours to settle: only your own word counts, and you have not said.')
+    expect(plain('they said later, so nothing for an hour', { they: true })).toBe('You said later, so nothing for an hour.')
+    expect(plain('They all pass')).toBe('They all pass.')
+  })
+})

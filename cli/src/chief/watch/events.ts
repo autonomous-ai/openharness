@@ -1,0 +1,211 @@
+/**
+ * Steps joined to what the person can follow: one thing that came in, and all that came of it (devices/harness-pro/docs/
+ * chief.md, "Watching it"). An event begins with what came in: an agent stopped or asked, the person spoke, touched the Pro
+ * or typed to an agent, Chief began a talk, news of several agents. What names a step of it in `from` is in it too.
+ */
+import type { Decision } from '../types.js'
+import { lastOf, plain, pointOf, short } from './plain.js'
+import type { Brief, ChiefEvent } from './protocol.js'
+
+/** What is said of an agent within this of its own words came of them, where it names nothing. */
+const SOON_MS = 2 * 60_000
+/** A message that is about to be looked at is being read for this long at most. */
+const READING_MS = 15_000
+const AGREE = 2
+
+/** What a decision's step is of, by the titles Chief's parts give it (brain/steps.ts, brain/think.ts). */
+type Act = 'opened' | 'typed' | 'decided' | 'later' | 'back' | 'closed' | 'refused' | 'outcome' | 'stays'
+const ACTS: Array<[RegExp, Act]> = [
+  [/^Opened\b/, 'opened'], [/^They answered .* at the keyboard:/s, 'typed'], [/^They decided for\b/, 'decided'], [/^Put off\b/, 'later'], [/^Back after\b/, 'back'],
+  [/^(?:No longer waits|Closed|Answered:)/, 'closed'], [/^(?:Not opened|Held back|Taken back)\b/, 'refused'], [/^What came of\b/, 'outcome'],
+]
+export const actOf = (title: string): Act => ACTS.find(([shape]) => shape.test(title))?.[1] ?? 'stays'
+const after = (title: string): string => title.slice(title.indexOf(':') + 1).trim()
+const unquoted = (text: string): string => text.replace(/^["“](.*)["”]$/s, '$1')
+const listed = (names: string[], most = 3): { text: string; more: number } => {
+  const shown = names.slice(0, most), more = names.length - shown.length
+  return { more, text: more ? `${shown.join(', ')} and ${more} more` : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] ?? 'your agents' }
+}
+
+export interface Known {
+  brief(step: string): Brief | undefined
+  decision(id: string): Decision | undefined
+  name(agent: string): string
+  /** Whether a step has begun and not landed. */
+  isLive(step: Brief): boolean
+  now(): number
+}
+
+export class Events {
+  private readonly eventOf = new Map<string, string>()
+  private readonly stepsOf = new Map<string, string[]>()
+  /** By time, the oldest first. */
+  private order: string[] = []
+  /** The last event of each agent's own words, and of each decision's opening. */
+  private readonly wrote = new Map<string, string>()
+  private readonly opened = new Map<string, string>()
+
+  constructor(private readonly known: Known) {}
+
+  clear(): void {
+    for (const map of [this.eventOf, this.stepsOf, this.wrote, this.opened]) map.clear()
+    this.order = []
+  }
+
+  /** From all there is, by time: what a step came from may be in a file that was read after its own. */
+  rebuild(steps: Iterable<Brief>): void {
+    this.clear()
+    for (const step of steps) this.add(step)
+  }
+
+  /** The event a step is in, new to it or added to. Undefined for one that is part of none. */
+  add(step: Brief): string | undefined {
+    const had = this.eventOf.get(step.id)
+    if (had !== undefined) return had
+    const id = this.place(step)
+    if (id === undefined) return undefined
+    this.eventOf.set(step.id, id)
+    if (id === step.id) {
+      this.stepsOf.set(id, [])
+      const at = this.order.findLastIndex((one) => (this.known.brief(one)?.at ?? '') <= step.at) + 1
+      this.order.splice(at, 0, id)
+    }
+    this.stepsOf.get(id)!.push(step.id)
+    if (step.kind === 'message' && step.agent) this.wrote.set(step.agent, id)
+    if (step.kind === 'decision' && step.decision && ['opened', 'back'].includes(actOf(step.title))) this.opened.set(step.decision, id)
+    return id
+  }
+
+  private place(step: Brief): string | undefined {
+    const from = [...new Set((step.from ?? []).flatMap((id) => this.eventOf.get(id) ?? []))]
+    const near = (): string => {
+      const id = step.agent && this.wrote.get(step.agent), brief = id && this.known.brief(id)
+      return brief && Date.parse(step.at) - Date.parse(brief.at) < SOON_MS ? brief.id : step.id
+    }
+    switch (step.kind) {
+      case 'message': case 'heard': case 'touch': return step.id
+      // The tap that began it is there by itself.
+      case 'conversation': return step.began === 'chief' ? step.id : undefined
+      case 'think': return from.length === 1 ? from[0] : step.id
+      case 'held': return (step.decision && this.opened.get(step.decision)) || from[0]
+      case 'decision': {
+        const act = actOf(step.title)
+        if (act === 'typed' || act === 'back') return step.id
+        // Its own steps before it are no cause: what the agent wrote since is.
+        const causes = (step.from ?? []).filter((id) => this.known.brief(id)?.kind !== 'decision').flatMap((id) => this.eventOf.get(id) ?? [])
+        return causes[0] ?? (act === 'opened' && from[0] ? from[0] : near())
+      }
+      default: return from[0] ?? (step.decision && step.kind !== 'check' ? this.opened.get(step.decision) : undefined) ?? near()
+    }
+  }
+
+  /** The newest first, from before [before]. */
+  * newest(before?: string): Generator<string> {
+    for (let i = before === undefined ? this.order.length - 1 : this.order.lastIndexOf(before) - 1; i >= 0; i -= 1) yield this.order[i]!
+  }
+  steps(event: string): string[] { return this.stepsOf.get(event) ?? [] }
+  of(step: string): string | undefined { return this.eventOf.get(step) }
+
+  /** One as it is now; null for one with nothing to show, as a microphone that opened on silence. */
+  get(id: string): ChiefEvent | null {
+    const steps = this.steps(id).flatMap((step) => this.known.brief(step) ?? []), root = steps[0]
+    if (!root) return null
+    const question = (decision: string | undefined): string | undefined => (decision ? this.known.decision(decision)?.question : undefined)
+    const say = (text: string, they = true): string => plain(text, { question, they })
+    const asks = (step: Brief): string => question(step.decision) ?? unquoted(say(after(step.title)))
+    const act = root.kind === 'decision' ? actOf(root.title) : undefined
+    if (root.kind === 'heard' && root.words === undefined && root.ms !== undefined) return null
+
+    const event: ChiefEvent = { id, at: root.at, in: { who: 'chief', text: '' }, thoughts: [], did: [], quiet: true, judged: id }
+    const about = root.agent ? { agent: root.agent, name: this.known.name(root.agent) } : {}
+    if (root.kind === 'message') event.in = { who: 'agent', ...about, text: root.gist || say(after(root.title)) }
+    else if (root.kind === 'heard') event.in = { who: 'you', text: root.words ?? (root.title.startsWith('They paused') ? after(root.title) : '') }
+    else if (act === 'typed') event.in = { who: 'you', ...about, text: short((root.decision && this.known.decision(root.decision)?.words) || unquoted(after(root.title))) }
+    else if (root.kind === 'touch') event.in = { who: 'pro', text: say(/^(?:Tapped|Touched|Set|Took|Swiped|Pressed)\b/.test(root.title) ? `You ${root.title[0]!.toLowerCase()}${root.title.slice(1)}` : root.title) }
+    else if (root.kind === 'conversation') event.in = { who: 'chief', text: say(root.first ?? root.title) }
+    else if (root.kind === 'think') {
+      const names = [...new Set((root.from ?? []).flatMap((step) => this.known.brief(step)?.agent ?? []))].map((agent) => this.known.name(agent)), { text, more } = listed(names)
+      event.in = { who: 'news', text, ...(more ? { more } : {}) }
+    } else if (act === 'back') event.in = { who: 'chief', text: `Put off until now: ${asks(root)}` }
+    else if (root.agent) event.in = { who: 'agent', ...about, text: root.decision && question(root.decision) ? `More was said since it asked: ${question(root.decision)}` : 'It wrote on.' }
+    else event.in = { who: 'chief', text: root.kind === 'fault' ? 'Something went wrong.' : say(root.title) }
+
+    const did = (what: ChiefEvent['did'][number]['what'], step: Brief, text: string, more: Partial<ChiefEvent['did'][number]> = {}): void => {
+      if (text) event.did.push({ what, text, step: step.id, at: step.at, ...(step.agent ? { agent: this.known.name(step.agent) } : {}), ...more })
+    }
+    const isSent = steps.some((step) => step.kind === 'sent')
+    for (const step of steps) {
+      const isLive = this.known.isLive(step)
+      switch (step.kind) {
+        case 'look': case 'check': case 'think': case 'talk': {
+          if (step.early === 'dropped') break
+          const said = step.runs?.filter((run) => run.bring !== undefined) ?? [], yes = said.filter((run) => run.bring).length
+          const carried = said.find((run) => run.bring === yes >= AGREE && run.why) ?? said.find((run) => run.why)
+          const text = say(carried?.why ?? step.gist ?? '', false)
+          const failed = !isLive && !!step.runs?.length && step.runs.every((run) => run.failed !== undefined)
+          if (text || isLive || failed) event.thoughts.push({ step: step.id, text: text || (failed ? 'No answer came.' : ''), ...(step.ms !== undefined ? { ms: step.ms } : {}), ...(said.length ? { bring: [yes, said.length] as [number, number] } : {}), ...(failed ? { failed } : {}) })
+          break
+        }
+        // Answered with no model asked: the rule that held is the thought.
+        case 'heard': if (step.first && !steps.some((one) => one.kind === 'talk') && step.words !== undefined) event.thoughts.push({ step: step.id, text: say(step.first), ms: 0 }); break
+        case 'said': if (step.title.startsWith('Not said')) did('failed', step, `Could not say: ${step.words ?? after(step.title)}`); else did('said', step, step.words ?? after(step.title)); break
+        case 'sent': did('sent', step, short((step.words ?? '').split(/\n\s*\n/)[0]!) || say(step.title), isLive || /\bbusy\b/.test(step.title) ? {} : { arrived: !/\bnot\b/.test(step.title) }); break
+        case 'page': did('noted', step, say((step.words ?? '').split('\n').find((line) => line.trim())?.replace(/^\s*[-*]\s*/, '') || after(step.title))); break
+        case 'rule': did('noted', step, step.title.startsWith('Dropped') ? `Your rule is gone: ${unquoted(step.title.slice(step.title.indexOf('"')))}` : `Your rule: ${unquoted(step.title.slice(step.title.indexOf('"')))}`); break
+        case 'held': did('waits', step, step.code ? `It did not speak up: ${say(step.code)}` : ''); break
+        case 'fault': did('failed', step, say(step.title)); break
+        case 'decision': {
+          const decision = step.decision ? this.known.decision(step.decision) : undefined
+          switch (actOf(step.title)) {
+            case 'opened': case 'back': did('brought', step, decision?.spoken.replace(/^\s*\[[a-z -]+\]\s*/i, '') || asks(step)); break
+            case 'typed': did('closed', step, `It no longer waits for you: ${asks(step)}`); break
+            case 'decided': if (!isSent) did('closed', step, `You decided: ${unquoted(after(step.title))}`); break
+            case 'later': did('waits', step, `Put off: ${asks(step)}`); break
+            case 'closed': did('closed', step, `It no longer waits for you: ${asks(step)}`); break
+            case 'refused': did('nothing', step, say(after(step.title).replace(/^./, (letter) => letter.toUpperCase()))); break
+            case 'outcome': did('noted', step, say(after(step.title))); break
+            case 'stays': did('waits', step, `It still waits for you: ${asks(step)}`); break
+          }
+        }
+      }
+      if (step.mark) event.mark = step.mark
+    }
+    const live = steps.filter((step) => this.known.isLive(step))
+    event.now = live.some((step) => step.kind === 'said') ? 'speaking' : live.some((step) => step.kind === 'sent') ? 'sending' : live.some((step) => step.kind !== 'heard') ? 'thinking'
+      : live.length || (root.kind === 'message' && steps.length === 1 && /looked at (?:on its own )?now|is looked at on its own/.test(root.code ?? '') && this.known.now() - Date.parse(root.at) < READING_MS) ? 'reading' : undefined
+    if (!event.now) delete event.now
+    if (!event.did.length && !event.now) {
+      const looked = steps.findLast((step) => step.kind === 'look' || step.kind === 'think') ?? root
+      const why = /wrote to it last/.test(root.code ?? '') ? 'Nothing: someone had answered it already.' : /is closed/.test(root.code ?? '') ? 'Nothing: it is closed.' : /reads its answer/.test(root.code ?? '') ? 'Nothing: the agent that started it reads this.' : root.kind === 'heard' ? 'Nothing: it was not for Chief.' : 'Nothing you need to decide.'
+      event.did.push({ what: 'nothing', text: why, step: looked.id, at: looked.at })
+    }
+    const talk = root.kind === 'conversation' ? root.id : steps.find((step) => step.talk)?.talk
+    if (talk) event.talk = talk
+    // Asked first, answered now: the row names what it answers.
+    if (event.in.who === 'you' && root.decision) {
+      const opener = this.opened.get(root.decision), text = question(root.decision)
+      if (opener && opener !== id && text) event.answers = { id: opener, text }
+    }
+    const reached = event.did.some((one) => ['brought', 'said', 'sent', 'failed'].includes(one.what))
+    event.quiet = !(reached || act === 'typed' || (event.in.who === 'you' && !!event.now))
+    const last = (...kinds: Brief['kind'][]): string | undefined => steps.findLast((step) => kinds.includes(step.kind) && (step.kind !== 'decision' || ['opened', 'back'].includes(actOf(step.title))) && step.early !== 'dropped')?.id
+    event.judged = last('said') ?? last('decision') ?? last('look') ?? last('talk', 'think') ?? id
+    const mark = this.known.brief(event.judged)?.mark
+    if (mark) event.mark = mark
+    return event
+  }
+}
+
+/** What a step says in one sentence: of a message what the agent came to say, of the model's work what it came to. */
+export function gistOf({ kind, in: told, runs }: { kind?: string; in?: string; runs?: Array<{ thought?: string; out?: string }> }): string | undefined {
+  if (kind === 'message' && told) {
+    // `#4 agent: …`, one after the other (brain/watched.ts `wrote`): its own last words.
+    const own = told.split(/^#\d+ (?=(?:person|agent|other|tool|harness): )/m).findLast((one) => /^(?:agent|harness): /.test(one))
+    return pointOf(own?.replace(/^\w+: /, '') ?? told)
+  }
+  const run = runs?.at(-1)
+  if (!run) return undefined
+  const from = (run.out ?? '').indexOf('{')
+  if (from >= 0) try { const { why } = JSON.parse(run.out!.slice(from, run.out!.lastIndexOf('}') + 1)) as { why?: unknown }; if (typeof why === 'string') return short(why) } catch { /* no JSON: its thought says it */ }
+  return run.thought ? lastOf(run.thought) || undefined : undefined
+}
