@@ -88,6 +88,8 @@ interface Server {
   child: Child | null
   /** Until when texts start no tool server: the last one could not start. */
   restUntil: number
+  /** A text is written and its answer still awaited: another meanwhile is refused, so two never race in one tab. */
+  texting: boolean
   running: { call: Call; timer: NodeJS.Timeout } | null
   waiting: Call[]
 }
@@ -143,22 +145,28 @@ export class ToolServers {
    * A viewer's committed text, inserted on the tab in front where the person pressed (#6424): written at once, like the
    * window, never behind or as a command, so it is no agent's event. `refused` only when the text surely did not go in,
    * and the shaper sends keys: no tool server, its refusal, or an image from before `text` that does not know the
-   * method. Any other error, a tool server that goes first, or one that says nothing in time may have inserted it:
-   * `unknown`.
+   * method, or another text of the agent still awaited. Any other error, a tool server that goes first, or one that
+   * says nothing in time may have inserted it: `unknown`.
    */
   typeText(agentId: string, text: string, at: TextAt): Promise<TextOutcome> {
     return new Promise((resolve) => {
       const server = this.serverOf(agentId)
+      if (server.texting) return resolve('refused')
       const child = server.child ?? (Date.now() < server.restUntil ? null : this.childOf(agentId, server))
       if (!child || child.process.stdin.writableLength > TEXT_BACKLOG_BYTES) return resolve('refused')
+      server.texting = true
+      const done = (outcome: TextOutcome) => {
+        server.texting = false
+        resolve(outcome)
+      }
       const timer = setTimeout(() => {
         child.pending.delete(id)
-        resolve('unknown')
+        done('unknown')
       }, TEXT_MS)
       const id = this.write(child, 'text', { text, ...at }, (reply) => {
         clearTimeout(timer)
-        if (reply?.result === 'typed' || reply?.result === 'refused') resolve(reply.result)
-        else resolve((reply?.error as { code?: unknown } | undefined)?.code === METHOD_NOT_FOUND ? 'refused' : 'unknown')
+        if (reply?.result === 'typed' || reply?.result === 'refused') done(reply.result)
+        else done((reply?.error as { code?: unknown } | undefined)?.code === METHOD_NOT_FOUND ? 'refused' : 'unknown')
       })
     })
   }
@@ -194,7 +202,7 @@ export class ToolServers {
   private serverOf(agentId: string): Server {
     let server = this.servers.get(agentId)
     if (!server) {
-      server = { child: null, restUntil: 0, running: null, waiting: [] }
+      server = { child: null, restUntil: 0, texting: false, running: null, waiting: [] }
       this.servers.set(agentId, server)
     }
     return server
