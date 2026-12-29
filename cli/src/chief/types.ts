@@ -177,10 +177,44 @@ export interface VoiceAccess {
   speak(text: string, signal: AbortSignal): AsyncIterable<Buffer>
 }
 
+/**
+ * One step of Chief's brain, whole, for the person to watch it work (chief.md, "Watching it"): a line of `steps/<day>.jsonl`.
+ * `message`: an agent stopped with this. `look`: the model reasoned about one agent. `think`: the session that keeps the
+ * page. `decision`: one opened, changed or ended. `touch`, `heard`: the person. `talk`: the model answered them. `said`:
+ * what the Pro spoke. `sent`: words to an agent, and what became of them. `page`, `rule`: what Chief knows changed.
+ * `fault`: something went wrong, and what was done instead.
+ */
+export interface Step {
+  id: string
+  /** When it began, ISO, and how long it took. */
+  at: string
+  ms?: number
+  kind: 'message' | 'look' | 'think' | 'decision' | 'touch' | 'heard' | 'talk' | 'said' | 'sent' | 'page' | 'rule' | 'fault'
+  /** What happened, in one plain line. */
+  title: string
+  /** The steps it came from: a decision's looks, a look's message, an answer's question. */
+  from?: string[]
+  agent?: string
+  decision?: string
+  /** What went in, whole: all the model was told but its standing prompt, which [prompt] names. */
+  in?: string
+  prompt?: string
+  /** What the model made of it, whole, each time it was asked: three for a look. */
+  runs?: Array<{ thought?: string; tools?: Array<{ name: string; in: string; out: string; ms: number }>; out: string; ms: number; tokens?: number; failed?: string }>
+  /** What code did with that, a line each: the rule that held, what it changed, held back or refused. */
+  code?: string[]
+}
+
+/** Writes a step down and gives its id, for the steps that come from it. Never throws and never waits. */
+export type Trace = (step: Omit<Step, 'id' | 'at'> & { at?: string }) => string
+
+/** What the person said of a step, a line of `marks.jsonl`: Chief is tested and trained on it. */
+export interface Mark { t: string; step: string; right: boolean; note?: string }
+
 export interface Brain {
   line(line: ChiefLine): void
   close(): Promise<void>
 }
 
 /** brain/brain.ts: `openBrain`. */
-export type OpenBrain = (options: { folder: string; reader: Reader; devices: Devices; model: ModelAccess; log: Log }) => Promise<Brain>
+export type OpenBrain = (options: { folder: string; reader: Reader; devices: Devices; model: ModelAccess; log: Log; trace?: Trace }) => Promise<Brain>

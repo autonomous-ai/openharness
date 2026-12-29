@@ -136,6 +136,21 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 Both sessions run on a configuration folder of Chief's own, so the person's Claude Code settings, plugins and history are
 neither read nor changed. A session is replaced by a fresh one after 300,000 tokens; the page carries over.
 
+## Watching it
+
+`harness chief watch` opens a page that shows Chief's brain at work, live and back seven days: every step whole, in the
+order it happened, and each decision from the message it came from to what came of it. What went into the model, what it
+thought, what it wrote, and what code did with that are four different things on it, and nothing is summed up by a model.
+The person marks a step right or wrong; Chief is tested and trained on the marks.
+
+- **Steps** (`Step` in `cli/src/chief/types.ts`) are written by the part that takes them, through `Trace`: Think its
+  messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
+  of Chief's slower, and a disk that is full stops nothing.
+- **The page** is served by the command itself on 127.0.0.1, at an address only it knows, until it ends. Chief's process
+  has no port for it and does not know whether anyone watches.
+- **From another computer** of the person's the same command asks the one Chief runs on, over the way their computers
+  already talk to each other, sealed. What agents wrote is on no server.
+
 ## Design: what is stored
 
 All of it on the computer Chief runs on, in `<data folder>/chief/<account>/`, a 0700 folder of 0600 files.
@@ -149,6 +164,8 @@ All of it on the computer Chief runs on, in `<data folder>/chief/<account>/`, a 
 | `rules.md`: how the person wants things done, in their words | when they say so | 8 KB | replaced; by the person |
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends | about 2 KB each | kept: Chief learns from it. `harness chief forget` |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
+| `steps/<day>.jsonl`: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
+| `marks.jsonl`: the steps the person marked right or wrong, and why | when they do | 200 bytes each | kept, with `decisions.jsonl` |
 | `claude/`: the two sessions' own files | by Claude Code | 100 MB | 7 days |
 
 What leaves the computer, where it goes and how long it is kept: [Behind the sign-in](#behind-the-sign-in). A release needs
