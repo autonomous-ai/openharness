@@ -217,14 +217,20 @@ describe('restore, on each pane\'s own backend', () => {
   })
 
   // Windows gives a pane variables of its own, and an agent on an added account was brought back without its folder.
-  it("a launch's environment stays beside what its pane adds, and wins", async () => {
+  it("a launch's environment stays beside what its pane adds, and wins but for PATH", async () => {
     const { terminals, ptyBackend } = setup()
-    const launch = { argv: ['claude'], env: { CLAUDE_CONFIG_DIR: 'C:\\acct', K: 'launch' }, paneLaunch: { cwd: 'C:\\work', env: { Path: 'C:\\node', K: 'pane' } } }
+    // PATH is the pane's: Windows reads both spellings as one name, and the host kept either by chance.
+    const launch = { argv: ['claude'], env: { PATH: 'C:\\tools', CLAUDE_CONFIG_DIR: 'C:\\acct', K: 'launch' }, paneLaunch: { cwd: 'C:\\work', env: { Path: 'C:\\node', K: 'pane' } } }
     const env = { Path: 'C:\\node', CLAUDE_CONFIG_DIR: 'C:\\acct', K: 'launch' }
     await terminals.createPane(entry([pty]), launch)
     expect(ptyBackend.create).toHaveBeenLastCalledWith(expect.objectContaining({ env, cwd: 'C:\\work' }))
     await terminals.respawn(pty, launch, {}, 'a1')
     expect(ptyBackend.respawn).toHaveBeenLastCalledWith(pty, expect.objectContaining({ env, cwd: 'C:\\work' }))
+    // A pane with none of its own leaves the launch's.
+    await terminals.createPane(entry([pty]), { ...launch, paneLaunch: { env: { K: 'pane' } } })
+    expect(ptyBackend.create).toHaveBeenLastCalledWith(expect.objectContaining({ env: launch.env }))
+    await terminals.createPane(entry([pty]), { argv: ['claude'], paneLaunch: { env: { K: 'pane' } } })
+    expect(ptyBackend.create).toHaveBeenLastCalledWith(expect.objectContaining({ env: { K: 'pane' } }))
   })
 
   it('refuses, never guesses, for a pane whose backend went', async () => {

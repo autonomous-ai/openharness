@@ -40,6 +40,8 @@ export type RestoreTerminals = Required<Pick<RestoreAgentsDeps,
   'restorable' | 'survey' | 'waitingPane' | 'liveProcess' | 'createPane' | 'respawn' | 'probeProcess' | 'paneState'
   | 'clearRemainOnExit' | 'killPane'>>
 
+const isPath = (name: string): boolean => name.toLowerCase() === 'path'
+
 export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTerminals {
   const restoring = (runtime: TerminalRuntimeRef): RestartableBackend | undefined => {
     const backend = options.backendFor(runtime)
@@ -71,9 +73,14 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
     const instead = options.newPanesOn?.(own)
     return instead && canRestart(instead) ? instead : own
   }
-  /** The launch's variables over those its pane adds on Windows, as a new agent's (createAgentPane.ts). */
-  const paneEnv = ({ env, paneLaunch }: Pick<RestoreLaunch, 'env' | 'paneLaunch'>) =>
-    env || paneLaunch?.env ? { env: { ...paneLaunch?.env, ...env } } : {}
+  /** The launch's variables over those its pane adds on Windows, but for PATH: the pane's holds grid's folder and
+   *  Harness's Node, and the two names, `Path` and `PATH`, are one there, of which the host kept either by chance. */
+  const paneEnv = ({ env = {}, paneLaunch }: Pick<RestoreLaunch, 'env' | 'paneLaunch'>) => {
+    const own = paneLaunch?.env ?? {}
+    const names = Object.keys(own).some(isPath) ? Object.keys(env).filter((name) => !isPath(name)) : Object.keys(env)
+    const merged = { ...own, ...Object.fromEntries(names.map((name) => [name, env[name]!])) }
+    return Object.keys(merged).length ? { env: merged } : {}
+  }
   return {
     restorable,
     survey,
