@@ -396,6 +396,35 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(without).toEqual([])
   })
 
+  // The same with "Okay.", which comes a quarter of a second after an answer for an agent: at every one that is made out late.
+  story('who goes on right after an answer for an agent is answered too, whenever that is, and the agent has theirs once', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.backend.speechStream = { wordMs: 20, finalMs: 700 }
+    mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
+    const without: string[] = []
+    for (const [at, after] of [0, 150, 300, 450, 600].entries()) {
+      const lamp = matter(`Lamp ${at + 1}`, 'Hang it up today?')
+      mind.brings.push({ when: lamp.words, open: lamp.open })
+      await it.says(site, lamp.words)
+      await it.pro.light(1)
+      expect(await hears(it, () => it.pro.tap())).toContain(lamp.spoken)
+      it.tell('Yes.')
+      await until('the microphone to be open again', () => it.pro.isListening || it.pro.speaking || null, 10_000, 10)
+      await sleep(after)
+      const since = it.pro.heard.length
+      it.tell('How many orders came in?')
+      const isAnswered = () => it.pro.heard.slice(since).some(({ text }) => text.includes('Four came in this morning.'))
+      await until('an answer', () => isAnswered() || null, 8_000, 20).catch(() => { without.push(`${after} ms after it opened: ${JSON.stringify(it.pro.heard.slice(since).map(({ text }) => text))}, refused ${JSON.stringify(it.pro.refused.slice(-2))}`) })
+      await it.pro.light(0)
+      it.pro.hangUp()
+      const got = it.allGiven(site).filter((text) => text.includes(lamp.spoken))
+      if (got.length !== 1) without.push(`${after} ms after it opened the agent got ${JSON.stringify(got)}`)
+      await sleep(500)
+    }
+    expect(without).toEqual([])
+  })
+
   // "What are you talking about?" got the model's word after 2 to 9 s, and twice the sentence they had just not understood.
   story('what a question is about is said the moment they ask, with the question behind it; asked once more, in other words', async (it, mind) => {
     const shop = await it.agent('shop')
