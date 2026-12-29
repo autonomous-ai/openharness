@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AccountCounts } from '../cable/accountUsage.js'
 import { createDialUsage, type DialUsage } from '../cable/dialUsage.js'
 import { DialUsageFile } from '../cable/dialUsageFile.js'
 import { DIAL_USAGE_FILE, DIAL_USAGE_FILE_MAX_BYTES, DIAL_USAGE_MAX_COUNT } from '../lib/dialUsageContract.js'
@@ -28,6 +29,9 @@ const totals = (adds: DialAdd[], only?: RegExp): Record<string, number> => {
   for (const { metric, day, value } of adds) if (!only || only.test(metric)) result[`${day} ${metric}`] = (result[`${day} ${metric}`] ?? 0) + value
   return result
 }
+
+/** Nothing is counted by account here: accountUsage.spec.ts has that file. */
+const NO_ACCOUNT: AccountCounts = { dial: () => undefined, attached: () => [], connected: () => {}, count: () => {}, agent: () => {}, turn: () => {} }
 
 describe('the devices\' file, read by the gateway', () => {
   let dir: string, path: string
@@ -556,7 +560,7 @@ describe('an answer on the dial whose wait is counted past UTC midnight', () => 
     const file = join(dir, DIAL_USAGE_FILE)
     const after = (ms: number, run: () => void) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) }
     const sink = new DialUsageFile({ file, now: Date.now, after, signedIn: () => true, hadDial: () => false, log: () => {} })
-    const usage = createDialUsage({ sink, now: Date.now, after, describe: () => undefined, working: () => false,
+    const usage = createDialUsage({ sink, account: NO_ACCOUNT, guest: () => false, now: Date.now, after, describe: () => undefined, working: () => false,
       away: () => false, log: () => {}, skills: () => [] })
     usage.attached(true)
     usage.waitOpened('k', 'a', true)
@@ -606,7 +610,7 @@ describe('a day\'s gaps, from what the dial did (#6012)', () => {
     const path = join(dir, DIAL_USAGE_FILE)
     const after = (ms: number, run: () => void) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) }
     const file = new DialUsageFile({ file: path, now: Date.now, after, signedIn: () => true, hadDial: () => false, log: () => {} })
-    const usage = createDialUsage({ sink: file, now: Date.now, after, describe: () => undefined, working: () => false,
+    const usage = createDialUsage({ sink: file, account: NO_ACCOUNT, guest: () => false, now: Date.now, after, describe: () => undefined, working: () => false,
       away: () => false, log: () => {}, skills: () => [] })
     usage.attached(true)
     act(usage)

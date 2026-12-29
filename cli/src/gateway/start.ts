@@ -22,6 +22,7 @@ import { nodeStatus } from '../lib/nodeStatus.js'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { createAccountUsage } from './accountUsage.js'
 import { createProductUsage } from './productUsage.js'
 import { DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { env } from '../config/env.js'
@@ -327,17 +328,28 @@ export function startGateway(given: GatewayHost): StartedGateway {
     // `shareRelay` is made below; the gateway calls this only on a backend frame, after start has returned.
     sharesChanged: () => shareRelay.invalidate(),
   })
+  const system = process.platform === 'darwin' ? 'macos' : process.platform === 'linux' ? 'linux' : process.platform === 'win32' ? 'windows' : 'other'
+  // Signed out too, for the days an account left here: with no collector nothing drives its sends.
+  const byAccount = createAccountUsage({
+    dataDir: env.ADAPTER_DATA_DIR, machineId: host.machineId, system,
+    request: (method, path, body) => accountHttp.backend(method, path, body, 5_000),
+    failed: () => usage?.accountSendFailed(), choiceStale: () => { void usage?.choiceChanged() },
+    log: (line) => console.log(`[gateway] ${line}`),
+  })
+  const tidyTimer = setInterval(() => { void byAccount.tidy() }, 3_600_000)
+  tidyTimer.unref()
   // Account separation is local only. Neither this filename nor the machine identity is uploaded.
   const usage = host.signedIn ? createProductUsage({
     file: join(env.ADAPTER_DATA_DIR, 'product-usage', createHash('sha256').update(host.autonomousEnv + ':' + host.machineId).digest('hex') + '.json'),
     request: (method, path, body) => accountHttp.backend(method, path, body, 5_000),
-    context: { surface: 'cli', release: VERSION, platform: process.platform === 'darwin' ? 'macos' : process.platform === 'linux' ? 'linux' : process.platform === 'win32' ? 'windows' : 'other', channel: host.autonomousEnv === 'prod' && IS_RELEASE_BUILD ? 'production' : 'development' },
+    context: { surface: 'cli', release: VERSION, platform: system, channel: host.autonomousEnv === 'prod' && IS_RELEASE_BUILD ? 'production' : 'development' },
     sample: gatewayResourceSample(),
     // The gateway runs on the daemon's Node, as every service of the master does.
     node: () => nodeStatus(),
     // The devices count the dial's day into their own file in the same data folder (their core.dataDir is the core's):
     // read here, so no dial count goes through the core.
     dialFile: join(env.ADAPTER_DATA_DIR, DIAL_USAGE_FILE),
+    account: byAccount,
   }) : null
   // The choice is read at once, so collection starts with the gateway; its first report waits for its first
   // tick, a random 10 to 60 seconds on (gateway/productUsage.ts), rather than the second a release started it.
@@ -688,7 +700,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       // Tokens may change before this process restarts. Never send the previous account's queue
       // under a new sign-in, even when both accounts happen to have the same preference revision.
       if (next.machineId !== account.machineId || next.autonomousEnv !== account.autonomousEnv
-          || next.signIn?.epoch !== account.signIn?.epoch || next.signIn?.acct !== account.signIn?.acct) void usage?.stop(true)
+          || next.signIn?.epoch !== account.signIn?.epoch || next.signIn?.acct !== account.signIn?.acct) { byAccount.stop(); void usage?.stop(true) }
       account = next
       startGroup()
       registerAndSweep()
@@ -746,7 +758,9 @@ export function startGateway(given: GatewayHost): StartedGateway {
       // state is on disk when stop() returns (written synchronously), so a process that exits next keeps it. A write
       // already on its way can still rename an older snapshot over it and put the final state back after: waited for
       // below, at most half a second, so an exit in between does not read as an unclean restart (review of #1393).
+      byAccount.stop()
       const usageStopped = usage?.stop()
+      clearInterval(tidyTimer)
       clearInterval(devlogTimer)
       syncer.stop()
       direct?.stop()
