@@ -1,12 +1,15 @@
 // Machines ▸ History…: the log's adds and removes, newest first.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/models.dart';
 import 'package:harness/widgets/account_device_history.dart';
 import 'package:harness/state/account_devices.dart';
+import 'package:harness/state/app_state.dart' show MachineState;
 import 'package:harness/theme/app_theme.dart' show AppColors;
 import 'package:harness/viewer/device_history.dart';
 
 import 'support/devices_app.dart';
+import 'support/machine_api.dart';
 
 DevLogHistoryRow _row(
   int seq,
@@ -20,12 +23,13 @@ DevLogHistoryRow _row(
   bool pending = false,
   bool active = false,
   bool whileFrozen = false,
+  String machineId = '',
 }) => DevLogHistoryRow(
   seq: seq,
   op: op,
   pub: pub,
   kind: kind,
-  machineId: '',
+  machineId: machineId,
   label: label,
   previousLabel: previous,
   fingerprint: 'AAAA·BBBB',
@@ -195,4 +199,73 @@ void main() {
     expect(find.text('MacBook added'), findsOneWidget);
     expect(find.byKey(const Key('device-history-error')), findsNothing);
   });
+
+  for (final way in ['its row', 'Review']) {
+    testWidgets('an older key of a computer, opened by $way, goes alone', (
+      tester,
+    ) async {
+      const id = 'abcdef0123456789';
+      final edits = MachineApi();
+      final removal = _row(
+        3,
+        'removed',
+        'iPad',
+        by: const DevLogHistoryBy(pub: 'old', label: 'Book', fingerprint: 'X'),
+      );
+      app
+        ..api = edits
+        ..machineStates[id] = MachineState(
+          const Machine(
+            machineId: id,
+            name: 'Book',
+            authMode: MachineAuthMode.remote,
+          ),
+        )
+        ..devices = AccountDevices(
+          devices: [
+            AccountDevice.fromDaemon(const {
+              'pub': 'old',
+              'label': 'Book',
+              'kind': 'machine',
+              'machineId': id,
+              'addedAt': 1,
+              'fingerprint': fakeFingerprint,
+              'pending': true,
+              'otherKey': true,
+            })!,
+          ],
+        )
+        ..history = DeviceLogHistory(
+          complete: true,
+          red: {removal},
+          rows: [
+            removal,
+            _row(
+              2,
+              'added',
+              'Book',
+              pub: 'old',
+              kind: 'machine',
+              machineId: id,
+              pending: true,
+              active: true,
+            ),
+          ],
+        );
+      await open(tester);
+      await tester.tap(
+        way == 'Review'
+            ? find.text('Review')
+            : find.textContaining('Book', findRichText: true).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('device-detail-remove')));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove this key?'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('account-device-confirm')));
+      await tester.pumpAndSettle();
+      expect(app.removed, ['old']);
+      expect(edits.deletes, isEmpty);
+    });
+  }
 }

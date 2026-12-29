@@ -22,7 +22,9 @@ const removeDeviceDetail =
 ({String title, String text}) removeDeviceQuestion(
   AccountDevice device,
   String name,
-) => device.isMachine
+) => device.otherKey
+    ? removeKeyQuestion(name)
+    : device.isMachine
     ? removeComputerQuestion(name)
     : (title: 'Remove $name?', text: removeDeviceDetail);
 
@@ -167,20 +169,28 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
       displayName: name,
       devices: _devices,
     );
-    if (!mounted) return;
-    setState(() => _trying = false);
-    if (step == LinkStep.remove && _app.stateOf(_machineId) == null) {
-      Navigator.pop(context);
-    }
+    if (mounted) setState(() => _trying = false);
   }
 
   Future<void> _remove(String name) async {
-    // Its machine record goes with it; not this computer's own, whose place on the list another key holds.
-    if (_app.stateOf(_machineId) case final machine?
-        when !machine.isLocalMachine && _machineId != _app.ownDaemonMachineId) {
-      return _step(LinkStep.remove, name);
-    }
     final device = _device;
+    // Its machine record goes with it; not with a key other than the one trusted for it here, nor this
+    // computer's own, whose place on the list another key holds.
+    if (_app.stateOf(_machineId) case final machine?
+        when device?.otherKey != true &&
+            !machine.isLocalMachine &&
+            _machineId != _app.ownDaemonMachineId) {
+      await confirmRemoveComputer(
+        context,
+        _app,
+        machineId: _machineId,
+        displayName: name,
+        devices: _devices,
+        pub: widget.pub,
+      );
+      if (mounted && _app.stateOf(_machineId) == null) Navigator.pop(context);
+      return;
+    }
     if (device == null) return;
     final question = removeDeviceQuestion(device, name);
     final confirmed = await confirmDeviceAction(
@@ -334,9 +344,12 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
               onPressed: busy ? null : () => unawaited(_step(step, name)),
               child: Text(step.label),
             ),
-        // What is on the account can be taken off it here, whatever else is said of it.
-        if (device != null && !device.self ||
-            words?.steps.contains(LinkStep.remove) == true)
+        // What is on the account can be taken off it here, whatever else is said of it. Of a key that is gone,
+        // only the record it left: with another key its computer goes from Machines.
+        if (device != null
+            ? !device.self
+            : _devices.forMachine(_machineId) == null &&
+                  words?.steps.contains(LinkStep.remove) == true)
           FilledButton(
             key: const Key('device-detail-remove'),
             style: FilledButton.styleFrom(
