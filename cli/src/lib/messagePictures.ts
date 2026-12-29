@@ -19,7 +19,8 @@ export interface PictureHands {
 
 export type PutPictures =
   | { end: 'taken'; marks: readonly number[]; clean: boolean }
-  | { end: 'untouched'; reason: string }
+  /** Nothing put. [hold]: the dialog that stopped it, which the message waits for as for any; without one, it may be begun again. */
+  | { end: 'untouched'; reason: string; hold?: MessageHold }
   | { end: 'question_open' | 'not_taken' | 'shown_twice' | 'unknown_mark' | 'too_long' | 'stopped'; left: boolean; hold?: MessageHold; error?: string }
 
 /** What a message's pictures came to, short of taken or untouched: its writer may take them out ([takeOut]). */
@@ -72,7 +73,9 @@ export async function takeOut(clean: boolean, hands: PictureHands, quoted?: stri
 }
 
 /** One message under its writer's lock. Only an observed literal in a clean box may be cleared and retried.
- *  Silence may be a slow draw, so a second paste there could attach the same picture twice. */
+ *  Silence may be a slow draw, so a second paste there could attach the same picture twice. Each paste goes within 250 ms of
+ *  its look, or not at all: a box read unreadable or changed before the first paste is untouched, as its writer may begin
+ *  again (Codex redraws it as a picture comes); after it, the box may hold our mark, an unknown one. */
 export async function putPictures(paths: readonly string[], hands: PictureHands): Promise<PutPictures> {
   const within = hands.until(60_000)
   let left = false
@@ -82,7 +85,8 @@ export async function putPictures(paths: readonly string[], hands: PictureHands)
   try {
     const first = await hands.look()
     if (!allowed()) return end()
-    if (first.hold || !first.box) return { end: 'untouched', reason: first.hold ?? 'screen_unreadable' }
+    if (first.hold) return { end: 'untouched', reason: first.hold, hold: first.hold }
+    if (!first.box) return { end: 'untouched', reason: 'screen_unreadable' }
     let before = first.box
     const clean = !before.rest && !before.marks.length
     for (const path of paths) {
@@ -92,8 +96,8 @@ export async function putPictures(paths: readonly string[], hands: PictureHands)
       let retried = false
       for (;;) {
         const current = await hands.look(), fresh = hands.until(250)
-        if (current.hold) return left ? { end: 'question_open', left, hold: current.hold } : { end: 'untouched', reason: current.hold }
-        if (!current.box || !same(current.box, before)) return unknown()
+        if (current.hold) return left ? { end: 'question_open', left, hold: current.hold } : { end: 'untouched', reason: current.hold, hold: current.hold }
+        if (!current.box || !same(current.box, before)) return left ? unknown() : { end: 'untouched', reason: 'screen_unreadable' }
         if (!left) hands.pressing()
         left = true
         const result = await hands.paste(quoted, () => ready() && fresh())
@@ -175,8 +179,12 @@ export function pictureHands(writer: PictureWriter, ends: number): PictureHands 
 /**
  * A message's [files] and [words] (#6162), each picture pasted alone with its Enter withheld, under one 60 s clock for the whole
  * message: before its words, or behind a command's, which an engine reads only at the start of its box. Its last look expects their
- * marks as the box numbered them; pictures alone type nothing after their marks, and only an Enter goes. Nothing put is tried once
- * more, then waits as for any dialog (`not_started` with its reason); a refusal with nothing put is `pictures_<end>`, not started.
+ * marks as the box numbered them; pictures alone type nothing after their marks, and only an Enter goes. Nothing put, it begins
+ * again: on a slow computer a paste misses its 250 ms, or Codex is still redrawing its box. A dialog gets one more try, as
+ * one may flicker between the message's look and its pictures'; anything else is tried a pause apart for 15 s, the text path's
+ * wait for the pane's lease, then waits as for any dialog (`not_started` with its last reason). A dialog in that wait ends it at
+ * once, and a Stop as `pictures_stopped`. A refusal with something put, or one that may have, is never begun again: that could
+ * paste a picture twice; with nothing put it is `pictures_<end>`, not started.
  * With something put in the box, a refusal, or words or an Enter that do not go behind marks already there, is an Enter withheld
  * `pictures_<end, screen or reason>`, with [part]: what the box holds of the message, which an Enter there would send alone, so
  * its writer never presses one (core/leftInBox.ts). The whole message in the box, its Enter withheld, has no [part].
@@ -192,9 +200,15 @@ export async function writePictured({ files, words }: { files: readonly string[]
     if (seen.box) [before, shown] = [before ?? seen.box.marks.length, seen.box.marks.length]
     return seen
   }
-  const put = async () => {
-    const end = await putPictures(files, hands)
-    return end.end === 'untouched' ? putPictures(files, hands) : end
+  const put = async (): Promise<PutPictures> => {
+    const wait = hands.until(15_000)
+    let end = await putPictures(files, hands)
+    for (let tries = 1; end.end === 'untouched' && (!end.hold || tries === 1) && wait(); tries++) {
+      await hands.pause()
+      if (!hands.goes()) return { end: 'stopped', left: false }
+      end = await putPictures(files, hands)
+    }
+    return end
   }
   const end = first ? await put() : null
   const ours = () => ANY_PICTURE.repeat(Math.max(0, shown - (before ?? shown)))

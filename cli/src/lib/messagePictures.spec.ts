@@ -82,7 +82,7 @@ describe('a picture in the message writer', () => {
     const unread = pane({ hold: null, box: null })
     expect(await putPictures([path], unread.hands)).toEqual({ end: 'untouched', reason: 'screen_unreadable' })
     const opened = pane(box(), { ...box(), hold: 'question_open' })
-    expect(await putPictures([path], opened.hands)).toEqual({ end: 'untouched', reason: 'question_open' })
+    expect(await putPictures([path], opened.hands)).toEqual({ end: 'untouched', reason: 'question_open', hold: 'question_open' })
     expect([...unread.actions, ...opened.actions]).toEqual([])
   })
 
@@ -523,9 +523,10 @@ describe('a message\'s pictures in its writer', () => {
     expect(await p.send()).toEqual(terminalActionNotStarted('pictures_unknown_mark:TypeError'))
   })
 
+  // A person typing on: the box changes at each look, so no paste ever goes.
   it('a picture refusal with nothing pasted is failed, not started', async () => {
-    const p = writing(files, 'hi', { onLook: (box, looks) => { if (looks === 2) box.text = 'typed' } })
-    expect(await p.send()).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'pictures_unknown_mark' })
+    const p = writing(files, 'hi', { onLook: (box, looks) => { box.text = `typed ${looks}` } })
+    expect(await p.send()).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'screen_unreadable' })
     expect(p.steps).toEqual([])
   })
 
