@@ -2,13 +2,13 @@ import 'bytes.dart';
 import 'ristretto.dart';
 
 /// core.ts's live-code pairing — the generator and channel binding of the one-time code the desktop
-/// app shows in its "Add phone" QR. The same CPace as the remote password ([password_pake.dart]),
-/// over the code itself: it is random and used once, so there is nothing to stretch.
+/// app shows in its "Add phone" QR. CPace over the code itself: it is random and used once, so there is
+/// nothing to stretch.
 
 const _cpaceDsi = 'e2e-cpace-ristretto255-v1';
 
 /// core.ts `pairContext`. The joiner is a `web` client — a full viewer, as a browser was, which is
-/// what the daemon pins it as (`addPaired(…, 'web')`), exactly like a password link.
+/// what the daemon pins it as (`addPaired(…, 'web')`).
 String pairContext(String machineId, {String role = 'web'}) =>
     'autonomous-e2e-pair|agent:$machineId|a:adapter|b:$role';
 

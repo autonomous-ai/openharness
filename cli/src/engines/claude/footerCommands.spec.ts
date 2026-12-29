@@ -66,7 +66,6 @@ describe('the commands Claude Code\'s footer says still run', () => {
     ['a count cut at the pane\'s edge', '  ⏵⏵ bypass permissions on · 1 sh…'],
     ['its second count cut there', '  ⏵⏵ bypass permissions on · 1 shell, 1 mon…'],
     ['a shell beside a word it doesn\'t know', '  ⏵⏵ auto mode on · 1 shell, 1 worker · ↓ to manage'],
-    ['a shell and a sub-agent at work', '  ⏵⏵ auto mode on · 2 background tasks · ↓ to manage'],
     ['words that only hold a count', '  ⏵⏵ auto mode on · 1 shell command · ↓ to manage'],
     ['a row that is not its footer', '  1 shell · 2 monitors'],
   ])('says none from %s', (_what, row) => {

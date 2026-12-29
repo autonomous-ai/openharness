@@ -257,6 +257,8 @@ and 2.1.337 draws the same. The same source and cut as above.
 |---|---|---|---|---|
 | capped-draft-2.1.339-100x27.txt, capped-draft-2.1.339-60x40.txt | 2.1.339 | 100 × 27, 60 × 40 | a long draft in a prompt box capped to the rows it has | #4815 |
 | capped-draft-renamed-2.1.339-100x27.txt, capped-draft-renamed-2.1.339-60x40.txt | 2.1.339 | 100 × 27, 60 × 40 | the same, in a renamed session | #4834 |
+| shell-draft-2.1.358-80x24.txt, draft-shell-words-2.1.358-80x24.txt | 2.1.358 | 80 × 24 | `ls -la` typed in shell mode (`!`), and in its own prompt box (in a container with no network) | #6394 |
+| pasted-lines-2.1.358-80x24.txt, pasted-lines-again-2.1.358-80x24.txt | 2.1.358 | 80 × 24 | four lines pasted, drawn as `[Pasted text #1 +3 lines]` over `paste again to expand`, and the same pasted again: the label opened, one copy in the box (in a container with no network; so with 30 and 700 lines, and one line of 899 and of 14,999 letters) | #6394 |
 | multiline-draft-dialog-words-2.1.339-100x30.txt | 2.1.339 | 100 × 30 | a draft whose rows read as a dialog's words | #4820 |
 | tall-draft-bypass-2.1.337-60x12.txt | 2.1.337 | 60 × 12 | the visible rows of a draft taller than the pane, classic renderer, bypass mode: its footer wrapped, `◐ medium · /effort` on a row of its own (captured as the question dialogs above, its `❯` row left in the history) | #4872 |
 | renamed-session-2.1.317-120.txt, renamed-session-2.1.317-60.txt | 2.1.317 | 120, 60 columns | a renamed session's prompt box | #2786 |
@@ -687,6 +689,28 @@ binary has a twin, `Claude has a suggestion for you. …`, which nothing here dr
 
 Real captures (`tmux capture-pane -e`) of Claude Code in a container, in `/tmp/work` on a stand-in model, with no account. Only the
 monitor's task id is written over, with one of the same length.
+
+## Claude Code 2.1.358, a timer among what runs on (#6397)
+
+Its footer says `N background tasks` once a timer (CronCreate) or a sub-agent is among them; a timer alone isn't counted.
+
+| File | Shows |
+|---|---|
+| background-shell-timer-2.1.358-{130x40,40x40}.txt | an ended turn, a command and a timer left: `2 background tasks`, and `1 shell still running` in the row that ends the turn |
+| background-shells-monitor-timer-2.1.358-{130x40,60x40,40x40}.txt | three commands, a monitor and a timer: `5 background tasks` |
+| background-shell-timer-subagent-2.1.358-{130x40,40x40}.txt | a sub-agent at work beside them: `Waiting for 1 background agent to finish` |
+| background-shell-timer-subagent-waiting-2.1.358-{130x40,40x40}.txt | the sub-agent ended its own turn to wait for its command: `waiting on 1 shell` in the list |
+| background-shell-timer-subagent-woken-2.1.358-{130x40,40x40,100x9}.txt, background-shell-subagent-woken-2.1.358-130x40.txt | that command ended and the sub-agent works on, under the same row that ended the lead's turn |
+| background-shell-timer-command-2.1.358-130x40.txt | a command of Claude Code's own typed after the turn |
+| background-shell-timer-clear-2.1.358-130x40.txt | after `/clear`: its banner alone, the command and the timer left |
+| background-shell-timer-bash-2.1.358-40x40.txt, background-shell-timer-bash-draft-2.1.358-130x40.txt | the person's `! sleep 90` at work under the row that ended the turn, with no `esc to interrupt` in a narrow pane or beside words in the box |
+| background-shell-timer-skill-2.1.358-130x40.txt | a turn that a skill has begun, `esc to interrupt` beside the count |
+| background-shell-timer-stopped-2.1.358-{130x40,40x40}.txt | its next turn stopped with Esc in a tool: `Interrupted` in the place of the row that ends a turn |
+| background-shell-timer-subagents-more-2.1.358-100x24.txt | seven sub-agents, the list cut to five and `↓ 2 more`: the one at work isn't drawn |
+| background-shell-timer-subagent-picked-2.1.358-130x40.txt | a row of the list picked: `↑/↓ to select` in the count's place |
+
+Real captures (`tmux capture-pane -e`) in a container with no network, in `/tmp/work` on a stand-in model, with no account.
+
 ## A question with boxes to tick, asked alone (#6158)
 
 Real captures of Claude Code 2.1.339, 2.1.357 and 2.1.358 (the official Linux arm64 builds) in a Linux container with no network,

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../../core/models.dart';
 import '../../shared/theme/app_theme.dart' as grid;
 import '../../state/app_state.dart';
-import '../../widgets/machine_picker_form.dart';
 import 'computer_row.dart';
 
 /// The account's computers this browser is not connected to. One waiting on
@@ -108,15 +107,7 @@ class _WebYourComputersState extends State<WebYourComputers> {
 }
 
 /// Where a computer stands with this browser.
-enum ComputerLinkState {
-  removed,
-  offline,
-  linking,
-  connecting,
-  failed,
-  ready,
-  idle,
-}
+enum ComputerLinkState { removed, offline, connecting, failed, ready, idle }
 
 ComputerLinkState computerLinkState(
   AppNotifier app,
@@ -132,7 +123,6 @@ ComputerLinkState computerLinkState(
     return ComputerLinkState.removed;
   }
   if (state.nodeOnline == false) return ComputerLinkState.offline;
-  if (app.pendingMachineLink(id) != null) return ComputerLinkState.linking;
   if (trying ||
       state.connectionStatus == ConnectionStatus.connecting ||
       state.connectionStatus == ConnectionStatus.reconnecting) {
@@ -165,18 +155,13 @@ class _ComputerRow extends StatelessWidget {
         'Removed from your account. Sign in to Harness on it to add it back.',
       ComputerLinkState.offline =>
         'Offline. Open Harness on it, or run harness start there.',
-      ComputerLinkState.linking => machineLinkProgress(
-        app.machineLinkStage(state.machine.machineId),
-      ),
       ComputerLinkState.connecting => 'Connecting…',
       ComputerLinkState.failed =>
         "Couldn't connect. Check Harness is running on it, then try again.",
       ComputerLinkState.ready => 'Ready to connect to this browser.',
       ComputerLinkState.idle => 'Not connected yet.',
     };
-    final busy =
-        link == ComputerLinkState.linking ||
-        link == ComputerLinkState.connecting;
+    final busy = link == ComputerLinkState.connecting;
     return ComputerRow(
       name: state.machine.displayName,
       status: status,

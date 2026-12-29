@@ -99,7 +99,7 @@ class ScanToConnectPage extends StatefulWidget {
   /// A code was read and the phone is signing in with it.
   final bool signingIn;
 
-  /// The way out without a camera or a code: email on the first screen, the computer's password
+  /// The way out without a camera or a code: email on the first screen, "Not now"
   /// when unlocking one ([onUseEmail] is called either way).
   final String fallbackLabel;
 
@@ -364,7 +364,7 @@ class _ScanToConnectPageState extends State<ScanToConnectPage>
 ///
 /// ⚠️ **A refused permission and a missing camera are told apart**, because only one of them is
 /// fixed in Settings: a link to Settings on a simulator or a camera-less tablet leads nowhere. The
-/// way round either — email, the computer's password, "Not now" — is the page's own button under
+/// way round either — email, "Not now" — is the page's own button under
 /// the square, so none of these names it: the same square stands on all three pages.
 class _CameraProblem extends StatelessWidget {
   const _CameraProblem({required this.code, required this.onOpenSettings});

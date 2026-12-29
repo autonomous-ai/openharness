@@ -6,16 +6,23 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../e2ee/bytes.dart';
 import '../e2ee/envelope.dart';
 import '../e2ee/relay_session_crypto.dart';
-import 'password_link.dart' show RelaySocketFactory, defaultRelaySocket;
 import 'viewer_key_store.dart';
 import '../ws/ws_conn.dart' show declaredAppVersion;
+
+typedef RelaySocketFactory = WebSocketChannel Function(
+  Uri uri,
+  Iterable<String> protocols,
+);
+
+WebSocketChannel defaultRelaySocket(Uri uri, Iterable<String> protocols) =>
+    WebSocketChannel.connect(uri, protocols: protocols);
 
 /// The trust group, on a device with no harness CLI — the viewer's half of `cli/src/lib/e2ee/
 /// trustGroup.ts` and `groupSyncer.ts`.
 ///
 /// Every machine and phone of an account that has linked, directly or through another member, trusts
 /// every other. Any session this phone opens to a machine is a chance to swap rosters with it
-/// (`group_sync`, sealed): the phone learns every machine's key and pins it — no password for those —
+/// (`group_sync`, sealed): the phone learns every machine's key and pins it,
 /// and the machine learns the phone and every machine the phone linked, and passes them on.
 ///
 /// By product decision this favours ease over strictness: what an authenticated peer sends is taken
@@ -195,7 +202,7 @@ class GroupSyncOutcome {
   const GroupSyncOutcome({this.pinned = const [], this.unpinned = const []});
   static const none = GroupSyncOutcome();
 
-  /// Machines this phone can now reach without their password.
+  /// Machines this phone can now reach.
   final List<String> pinned;
 
   /// Machines the group removed; this phone no longer dials them.
@@ -292,8 +299,8 @@ Future<GroupSyncOutcome> syncTrustGroup({
   }
 }
 
-/// This phone's roster, with every machine it has pinned folded in — how a machine this phone linked
-/// by password reaches the rest of the group, and how links made before the group existed join it.
+/// This phone's roster, with every machine it has pinned folded in — how a machine this phone pinned
+/// reaches the rest of the group, and how links made before the group existed join it.
 Future<GroupRoster> _seeded(
   ViewerKeyStore keys,
   String selfPub,

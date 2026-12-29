@@ -134,6 +134,6 @@ test/environment_provisioner_test.dart::missing tmux and X11 clipboard share one
 test/environment_provisioner_test.dart::missing tmux opens a real terminal before the CLI installer
 test/environment_setup_screen_test.dart::setup details and recovery text have readable contrast in dark
 test/environment_setup_screen_test.dart::setup details and recovery text have readable contrast in light
-test/harness_cli_runner_test.dart::remote-password status invokes cli.js as direct argv and reads its JSON result
+test/harness_cli_runner_test.dart::link list invokes cli.js as direct argv and reads its rows
 test/harness_cli_runner_test.dart::uses the explicit legacy launcher before PATH
 test/harness_cli_runner_test.dart::uses the managed Node runtime and CLI bundle without a shell

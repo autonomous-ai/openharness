@@ -34,6 +34,8 @@ it('retains exact ordered cancellation boundaries through retries without closin
   pending.handle.closeTurn('cancel')
   expect(pending.handle.turnOpen).toBe(false)
   expect(() => pending.commit(initial, next)).toThrow('control changed')
+  // Its code is what the daemon's log says of the hold (lib/log.ts errorKind).
+  expect(() => pending.commit(initial, next)).toThrow(expect.objectContaining({ code: 'TURN_CONTROL_CHANGED' }))
   expect(pending.plan().closes.map(close => close.offset)).toEqual([3])
   expect(replacements.stage(session)).toBe(pending)
   pending.handle.closeTurn('cancel')
@@ -104,6 +106,7 @@ it.skipIf(process.platform === 'win32')('a Cancel of a transcript that is not a 
   expect(row.refused).not.toHaveBeenCalled()
   rmSync(session.transcriptPath!, { recursive: true }); writeFileSync(session.transcriptPath!, '{}\n')
   expect(() => replacements.stage(session).plan()).toThrow(/^the transcript was replaced or truncated$/)
+  expect(() => replacements.stage(session).plan()).toThrow(expect.objectContaining({ code: 'TRANSCRIPT_REPLACED_OR_TRUNCATED' }))
 })
 it('a Stop and a Cancel under its own hold leave nothing to match, and supersede what earlier ones left', () => {
   const { session, normalizers } = setup(), row = unheld(), replacements = createTurnReplacements(normalizers, row)
@@ -147,6 +150,7 @@ it('bounds retained control work without throwing through eager cancellation', (
   const { session, replacements } = setup(), pending = replacements.stage(session)
   for (let i = 0; i <= 128; i++) { pending.handle.closeTurn('cancel'); appendFileSync(session.transcriptPath!, '{}\n') }
   expect(() => pending.plan()).toThrow('too many')
+  expect(() => pending.plan()).toThrow(expect.objectContaining({ code: 'TOO_MANY_BOUNDARIES' }))
 })
 it('revokes forgotten, rebound and replaced interpretation without closing another parser', () => {
   const { session, normalizers, replacements } = setup()
@@ -177,4 +181,26 @@ it('retains a completed control record when its installed parser is later absent
   expect(replacements.stage(session)).toBe(pending)
   expect(pending.handle.turnOpen).toBe(false)
   expect(pending.plan().closes).toHaveLength(1)
+})
+const opened = (openedAt?: number, turnOpen = true): LiveState => ({ engine: 'claude', turnOpen,
+  snapshot: () => ({ identity: 'turn', turnOpen, continued: false, ...(openedAt === undefined ? {} : { openedAt }) }), closeTurn: vi.fn() })
+it('an Interrupt that names its turn closes it with no Stop to match; a turn it cannot name keeps one', () => {
+  for (const [at, kept] of [[100, false], [undefined, true]] as const) {
+    const { session, normalizers, replacements } = setup()
+    normalizers.liveParsers.set(session.sessionId, opened(at))
+    const pending = replacements.stage(session)
+    replacements.stop(session, 100); pending.handle.closeTurn('hook')
+    expect(pending.handle.turnOpen).toBe(false)
+    const plan = pending.plan()
+    if (kept) expect(() => pending.check(plan)).toThrow(expect.objectContaining({ code: 'STOP_UNMATCHED' }))
+    else expect(pending.commit(plan, opened(200))).toBe(true)
+  }
+})
+it('a reading installed with no hold ends the turn an Interrupt named while it read, and no other', () => {
+  const { session, replacements } = setup()
+  replacements.stop(session, 100)
+  const named = opened(100), later = opened(200), unnamed = opened(), closed = opened(100, false), another = opened(50)
+  for (const next of [named, later, unnamed, closed]) replacements.settle(session, next)
+  replacements.settle({ ...session, engine: 'codex' }, another)
+  expect([named, later, unnamed, closed, another].map(next => vi.mocked(next.closeTurn).mock.calls)).toEqual([[['hook']], [], [], [], []])
 })

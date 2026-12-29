@@ -27,7 +27,7 @@ The defaults, in the workspace:
 | ⇧⌘arrows | Move the focused pane |
 | ⌘⏎ · ⌘; · ⇧⌘W | Zoom or restore · last pane · close pane |
 | ⌃⌘S | Harness Store |
-| ⌘M | Machines — connect another computer or set this computer's password |
+| ⌘M | Machines — connect another computer |
 | ⌘I | Models — subscriptions, local models, shared models, and APIs |
 | ⇧⌘L / Alt+Shift+L (Linux, Windows) | Layout palette: grid shapes and List. The same key again steps it; a card's digit (1–7) applies |
 | In List: ⌘↑ ⌘↓ · ⌘K ⌘J / Alt+↑ Alt+↓ · Alt+K Alt+J (Linux) / Alt+↑ Alt+↓ · Ctrl+Shift+K Ctrl+Shift+J (Windows) | Select the previous · next row, wrapping. While zoomed, the zoom follows |

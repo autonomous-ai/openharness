@@ -18,7 +18,7 @@ enum LaunchWait {
   /// The backend reports every computer on the account offline.
   offline('offline'),
 
-  /// A computer wants this phone's password (or a scanned code) before it opens.
+  /// A computer can't be opened by this phone yet.
   locked('locked'),
 
   /// A dial to a computer the backend reports online ended without its answer.

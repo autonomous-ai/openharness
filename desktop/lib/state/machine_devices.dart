@@ -47,7 +47,10 @@ class MachineDevices extends ChangeNotifier {
   /// Bumped on every read that lands, so a row built from the last one knows it is stale.
   int stamp = 0;
   int _revision = -1;
-  bool _started = false, _disposed = false, _reading = false, _again = false;
+  bool _started = false, _disposed = false, _again = false;
+
+  /// The read under way, and the one after it when [load] was asked for meanwhile.
+  Future<void>? _reading;
 
   /// Said to be the person's own, until the list read after says so.
   final _settled = <String>{};
@@ -61,6 +64,10 @@ class MachineDevices extends ChangeNotifier {
   /// The key of the device whose removal the error says is not confirmed yet.
   String? _asked;
 
+  /// The computer whose removal the error says failed, while it can't be opened: once it can, or is gone,
+  /// that is no longer what the page is about.
+  String? _shut;
+
   /// "Got it" was pressed on the baseline notice: hidden at once, whatever the write takes.
   bool baselineDone = false;
 
@@ -72,6 +79,10 @@ class MachineDevices extends ChangeNotifier {
   }
 
   void _appChanged() {
+    if (_shut case final shut? when app.stateOf(shut)?.needsLink != true) {
+      _say(null);
+      _changed();
+    }
     if (app.devicesRevision != _revision) unawaited(load());
   }
 
@@ -79,13 +90,24 @@ class MachineDevices extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> load() async {
-    if (_disposed) return;
-    if (_reading) {
+  /// Ends once a read begun after it was asked for has.
+  Future<void> load() {
+    if (_reading case final reading?) {
       _again = true;
-      return;
+      return reading;
     }
-    _reading = true;
+    return _reading = _readAll();
+  }
+
+  Future<void> _readAll() async {
+    do {
+      _again = false;
+      await _read();
+    } while (_again);
+    _reading = null;
+  }
+
+  Future<void> _read() async {
     _revision = app.devicesRevision;
     AccountDevices? next;
     final readable = app.accountDevicesReadable;
@@ -94,10 +116,9 @@ class MachineDevices extends ChangeNotifier {
     } catch (_) {
       // Said on the page.
     }
-    _reading = false;
-    if (_disposed) return;
     unread = readable && next == null;
     if (!unread) devices = next;
+    if (_disposed) return;
     loaded = true;
     stamp++;
     _settled.clear();
@@ -106,10 +127,6 @@ class MachineDevices extends ChangeNotifier {
       _say(null);
     }
     _changed();
-    if (_again) {
-      _again = false;
-      unawaited(load());
-    }
   }
 
   AccountDevice? get self => devices?.self;
@@ -164,7 +181,7 @@ class MachineDevices extends ChangeNotifier {
     ];
   }
 
-  /// Until "It's mine" or Remove, and as long as it waits for its link.
+  /// Until "It's mine" or Remove, and as long as it needs a new sign-in.
   bool isNew(AccountDevice d) =>
       app.waitsForLink(d) || (d.pending && !_settled.contains(d.pub));
 
@@ -172,11 +189,13 @@ class MachineDevices extends ChangeNotifier {
   bool canBeMine(AccountDevice d) =>
       !d.self && isNew(d) && !app.waitsForLink(d);
 
-  /// What [d] waits for, when it waits for its link.
-  String? waitsLine(AccountDevice d) => app.waitsForLink(d)
-      ? d.waitsSentence(
-          d.label.trim().isEmpty ? 'Unnamed device' : d.label.trim(),
-        )
+  /// The word that stands out in [d]'s row and on its page, right after its state.
+  String? mark(AccountDevice? d) => d == null
+      ? null
+      : d.suspended
+      ? 'Suspended'
+      : isNew(d)
+      ? 'New'
       : null;
 
   /// Its removal was asked for, and is not confirmed yet.
@@ -189,17 +208,17 @@ class MachineDevices extends ChangeNotifier {
         null => false,
       };
 
-  /// What the row under the device's name says: `App · active now`, `Computer · added 2 days ago`, and
-  /// whether it is this one, new or suspended.
+  /// What the row under the device's name says: `App · active now`, `Computer · New · added 2 days ago`,
+  /// and whether it is this one.
   String detail(AccountDevice d, {DateTime? now}) => [
     deviceDetailLine(
       d,
       now: now ?? DateTime.now(),
       asked: removalAsked(d),
       sameName: devices?.sharedNames.contains(d.label.trim()) ?? false,
+      mark: mark(d),
     ),
     if (d.self) 'This device',
-    if (d.suspended) 'Suspended' else if (isNew(d)) 'New',
   ].join(' · ');
 
   List<AccountDevice> unused([DateTime? now]) =>
@@ -239,11 +258,17 @@ class MachineDevices extends ChangeNotifier {
     error = message;
     errorIsNotice = notice;
     _asked = null;
+    _shut = null;
   }
 
   void _sayAsked(String pub, String name) {
     _say(removalAskedMessage(name), notice: true);
     _asked = pub;
+  }
+
+  void _sayFailed(String name, String machineId) {
+    _say(removalFailedMessage(name));
+    if (app.stateOf(machineId)?.needsLink == true) _shut = machineId;
   }
 
   /// Signs [d] out of the account on every device. Null when done, else why not.
@@ -262,25 +287,52 @@ class MachineDevices extends ChangeNotifier {
     if (failure == AppNotifier.removalUnconfirmed) {
       _sayAsked(d.pub, name);
     } else if (failure != null) {
-      _say('Couldn’t remove $name ($failure). Try again.');
+      _sayFailed(name, d.machineId);
     }
     _changed();
     return failure == null ? null : error;
   }
 
-  /// A computer out of the account: signs [device] out when it is known, then deletes the machine
+  /// A computer out of the account: takes its key off the list when it has one, then deletes the machine
   /// record [machineId]. Null when both are done, else why not. A sign-out that fails, or is not confirmed
-  /// yet, stops before the record is touched; the second is said on the page ([error]).
+  /// yet, stops before the record is touched. Either is said on the page ([error]), and so is a record that
+  /// stays: its computer is then the removed one. The list is read anew each time: one that says nothing of
+  /// the computer's key removes nothing, and never is this computer removed.
   Future<String?> removeComputer({
     required String machineId,
     required String name,
-    AccountDevice? device,
   }) async {
-    // Its key is off a list that proves nothing: the record waits for one that does.
-    if (device == null && computerRemovalAsked(machineId)) {
-      _sayAsked(app.computersAsked[machineId]!, name);
+    _say(null);
+    final account = app.accountGeneration;
+    await load();
+    // Another account's list: nothing is asked of it.
+    if (app.accountGeneration != account) {
+      _sayFailed(name, machineId);
       _changed();
-      return null;
+      return error;
+    }
+    final list = devices;
+    if (list == null || unread || list.neverRead) {
+      return 'Couldn’t read your devices. Nothing was removed.';
+    }
+    if (isThisComputer(machineId) || list.self?.machineId == machineId) {
+      return '$name is this computer. Nothing was removed.';
+    }
+    final device = forMachine(machineId);
+    // Its key is off a list that proves nothing: the record waits for one that does.
+    if (device == null) {
+      final asked = app.computersAsked[machineId];
+      if (asked != null &&
+          (app.removalUnderWay(asked) || app.removalAsked(asked, list))) {
+        _sayAsked(asked, name);
+        _changed();
+        return null;
+      }
+      if (list.frozenReason != null) {
+        return 'Your device list needs a review. Nothing was removed.';
+      }
+      // Removed from another page meanwhile, key and record.
+      if (app.stateOf(machineId) == null) return null;
     }
     if (device != null) {
       removing.add(device.pub);
@@ -299,14 +351,22 @@ class MachineDevices extends ChangeNotifier {
         return null;
       }
       if (failure != null) {
-        return 'Couldn’t sign $name out ($failure). Try again.';
+        _sayFailed(name, machineId);
+        _changed();
+        return error;
       }
     }
-    final failure = await app.deleteMachine(machineId);
-    if (failure == null) return null;
-    return device == null
-        ? failure
-        : '$name is signed out, but its machine record could not be deleted ($failure). Try again.';
+    // A record gone meanwhile is what was asked for, but not one of another account's.
+    final same = app.accountGeneration == account;
+    if (same && app.stateOf(machineId) == null) return null;
+    if (!same || await app.deleteMachine(machineId) != null) {
+      if (device != null && app.accountGeneration == account) {
+        app.computerRemovedHere(machineId);
+      }
+      _sayFailed(name, machineId);
+    }
+    _changed();
+    return error;
   }
 
   /// Signs out every app unused for 90 days, after [confirm], up to the first one nobody answers for.

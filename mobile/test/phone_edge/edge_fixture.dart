@@ -253,7 +253,7 @@ Agent edgeAgent(
 ///
 /// ⚠️ **Every way out of the process is stubbed, not only the machine's socket.** A notifier left
 /// with its defaults reaches the local `harness` CLI's HTTP port through [ApiClient], and runs the
-/// `harness` binary itself to link a computer by password — the user's real harnesses, from a
+/// `harness` binary itself to link a computer — the user's real harnesses, from a
 /// test. [EdgeApi], [EdgeLinks] and a CLI runner that refuses to start anything close all three.
 AppNotifier edgeApp({
   List<Agent>? agents,
@@ -262,7 +262,6 @@ AppNotifier edgeApp({
   AgentLoadStatus load = AgentLoadStatus.loaded,
   EdgeConn? conn,
   bool noMachines = false,
-  EdgeLinks? links,
   ProductMeasurement? productMeasurement,
   LocalKeyValueStore? storage,
 }) {
@@ -274,7 +273,7 @@ AppNotifier edgeApp({
     productMeasurement: productMeasurement,
     paneLayoutStore: storage == null ? null : PaneLayoutStore(storage: storage),
     connectionForTest: (_) => conn ?? EdgeConn(),
-    peerLinks: links ?? EdgeLinks(),
+    peerLinks: EdgeLinks(),
     viewer: ViewerServices(
       config: AppConfig.dev,
       session: session,
@@ -351,36 +350,15 @@ class EdgeApi extends ApiClient {
   }) async => (transcript: '', fallback: false);
 }
 
-/// Linking a computer by password or by code, answered by the test: [error] when set, else
-/// success.
+/// Linking a computer by code, which always works.
 class EdgeLinks implements PeerLinkClient {
-  String? error;
-  final List<String> passwords = [];
-
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-    String? label,
-  }) async {
-    passwords.add(password);
-    onProgress?.call('connecting');
-    return error == null
-        ? CliLinkConnectResult(linkedMachineId: machineId)
-        : CliLinkConnectResult(error: error);
-  }
-
   @override
   Future<CliLinkConnectResult> connectWithCode(
     String machineId,
     String code, {
     required String label,
     String? displayName,
-  }) async => error == null
-      ? CliLinkConnectResult(linkedMachineId: machineId)
-      : CliLinkConnectResult(error: error);
+  }) async => CliLinkConnectResult(linkedMachineId: machineId);
 
   @override
   Future<CliLinkListResult> list() async => const CliLinkListResult();

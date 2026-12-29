@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
-import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/models/local_model.dart';
@@ -44,10 +43,6 @@ class _MachineApi extends ApiClient {
 
 class _ToolbarApp extends MonitorTestApp {
   _ToolbarApp() : super(MonitorConnection());
-
-  @override
-  Future<RemotePasswordStatus> remotePasswordStatus() async =>
-      const RemotePasswordStatus(hasPassword: false);
 }
 
 void main() {

@@ -17,6 +17,7 @@ const PASTE_MS = 100
 function build() {
   const t = { box: '', drawMs: 0, drawnAt: 0, deaf: false, sent: [] as string[], said: [] as string[], outcomes: [] as string[], dial: [] as string[],
     session: { agentId: 'a1', engine: 'claude', sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession }
+  const drawn = (): string => ['● Done.', '', rule, `❯ ${Date.now() < t.drawnAt ? '' : t.box}`, rule, '  ? for shortcuts'].join('\n')
   const enter = (): void => { if (t.deaf) return; if (t.box) t.sent.push(t.box); t.box = '' }
   const { input, deviceInput, messageRequest } = createInput({
     readScreen: async (session: RegisteredSession, capture: string | null) => session.sessionId === t.session.sessionId ? readInlineScreen(session, capture) : null,
@@ -24,7 +25,8 @@ function build() {
     resolve: (id: string) => id === 'a1' || id === t.session.sessionId ? t.session : undefined, byAgent: () => t.session,
     terminal: {
       validateTerminal: async () => true,
-      captureTerminal: async () => ['● Done.', '', rule, `❯ ${Date.now() < t.drawnAt ? '' : t.box}`, rule, '  ? for shortcuts'].join('\n'),
+      captureTerminal: async () => drawn(),
+      captureSized: async () => ({ text: drawn() }),
       keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean) => {
         if (allowed?.() === false) return { state: 'failed', dispatch: 'not_started', reason: 'lease' }
         if (key === 'Enter') enter()

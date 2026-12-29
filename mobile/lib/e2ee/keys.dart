@@ -73,7 +73,7 @@ Future<bool> verifySignature(
 }
 
 /// core.ts `fingerprint`: sha256(pub)'s first 8 bytes as four dot-separated hex groups — what the
-/// person compares against the other machine's `harness remote-password status`.
+/// person compares against the one the other machine shows.
 String fingerprint(List<int> pub) {
   final hex = hexOf(sha256(pub).sublist(0, 8)).toUpperCase();
   return '${hex.substring(0, 4)}·${hex.substring(4, 8)}·'

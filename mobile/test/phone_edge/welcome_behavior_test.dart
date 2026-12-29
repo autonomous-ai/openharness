@@ -10,7 +10,6 @@ import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
 import 'package:harness_mobile/phone/welcome/phone_welcome.dart';
 import 'package:harness_mobile/phone/welcome/pick_up_page.dart';
 import 'package:harness_mobile/phone/welcome/scan_to_connect.dart';
-import 'package:harness_mobile/phone/welcome/unlock_computer.dart';
 import 'package:harness_mobile/phone/welcome/your_computer.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -332,69 +331,6 @@ void main() {
     await frames(tester);
     expect(platformCalls.where((call) => call.contains('share')), hasLength(1));
     await close(tester, app);
-  });
-
-  group('unlocking a computer', () {
-    Future<({AppNotifier app, EdgeLinks links, List<int> unlocked})> unlock(
-      WidgetTester tester, {
-      String? refuse,
-    }) async {
-      setPhone(tester, largePhone);
-      final links = EdgeLinks()..error = refuse;
-      final app = edgeApp(links: links, machineName: 'studio');
-      // Locked, so not connected: a socket that is up has passed the machine's welcome, and a
-      // link leaves it alone (`_keepsOpenConnection`).
-      app.stateOf('m')!
-        ..needsLink = true
-        ..connectionStatus = ConnectionStatus.disconnected;
-      final unlocked = <int>[];
-      await tester.pumpWidget(
-        phoneApp(
-          Scaffold(
-            body: UnlockComputer(
-              notifier: app,
-              machineState: app.stateOf('m')!,
-              onUnlocked: () => unlocked.add(1),
-            ),
-          ),
-        ),
-      );
-      await frames(tester);
-      return (app: app, links: links, unlocked: unlocked);
-    }
-
-    testWidgets('a password that fails says why; shown, then hidden', (
-      tester,
-    ) async {
-      final (:app, :links, :unlocked) = await unlock(
-        tester,
-        refuse: 'Wrong password for studio.',
-      );
-      await tester.enterText(find.byType(TextField), 'hunter2');
-      await tester.tap(find.text('Show'));
-      await tester.pump();
-      expect(find.text('Hide'), findsOneWidget);
-      await tester.tap(find.text('Unlock'));
-      await frames(tester);
-      expect(links.passwords, ['hunter2']);
-      expect(find.text('✗ Wrong password for studio.'), findsOneWidget);
-      expect(unlocked, isEmpty);
-      await tester.tap(find.text('Copy'));
-      await tester.pump();
-      expect(find.text('Copied'), findsOneWidget);
-      await close(tester, app);
-    });
-
-    testWidgets('a password that works unlocks it', (tester) async {
-      final (:app, :links, :unlocked) = await unlock(tester);
-      await tester.enterText(find.byType(TextField), 'correct horse');
-      await tester.testTextInput.receiveAction(TextInputAction.go);
-      await frames(tester);
-      expect(links.passwords, ['correct horse']);
-      expect(unlocked, [1]);
-      expect(app.stateOf('m')!.needsLink, isFalse);
-      await close(tester, app);
-    });
   });
 
   group('the hints over Focus', () {

@@ -9,25 +9,24 @@ import '../shared/widgets/app_dialog.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
 import '../shortcuts/keymap_commands.dart' show describeKeyBinding;
+import '../state/account_devices.dart' show notConnected;
 import '../state/app_state.dart';
 import '../terminal/terminal_text.dart';
 import 'box_chrome.dart';
 import 'desktop_chrome.dart' show DesktopChrome;
-import 'link_machine_dialog.dart';
 import 'link_machine_screen.dart';
 
 /// Commands run on the OTHER machine. Copying never executes them locally.
 const String kLinkServerInstallCommand =
     'curl -fsSL https://cdn.autonomous.ai/harness/cli/install.sh | bash';
 const String kLinkServerLoginCommand = 'harness login';
-const String kLinkServerStartCommand =
-    'harness start && harness remote-password set';
+const String kLinkServerStartCommand = 'harness start';
 final Uri kHarnessDownloadUrl = Uri.parse('https://www.autonomous.ai/harness');
 
 /// The same steps on a Windows machine, whose PowerShell has neither `curl | bash` nor, in version 5, `&&`.
 const String kLinkServerWindowsNote =
     'On Windows, in PowerShell: irm https://cdn.autonomous.ai/harness/cli/install.ps1 | iex, '
-    'then harness login, harness start and harness remote-password set.';
+    'then harness login and harness start.';
 
 Future<void> showLinkAnotherMachineDialog(
   BuildContext context,
@@ -162,12 +161,12 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
         _LinkEntry(
           'machine:${state.machine.machineId}',
           state.machine.displayName,
-          '${state.nodeOnline == false
+          '${state.needsLink ? notConnected.toLowerCase() : 'already linked'}'
+              ' · ${state.nodeOnline == false
                   ? 'offline'
                   : state.nodeOnline == true
                   ? 'online'
-                  : 'checking'}'
-              ' · ${state.needsLink ? 'enter remote password' : 'already linked'}',
+                  : 'checking'}',
           machine: state,
         ),
       const _LinkEntry(
@@ -179,11 +178,6 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
         'server',
         'Set up a server over SSH',
         'install the CLI on the other machine',
-      ),
-      const _LinkEntry(
-        'password',
-        'This computer’s password',
-        'let another machine connect here',
       ),
     ];
     final query = _query.text.trim().toLowerCase();
@@ -379,15 +373,12 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
     setState(() => _nested = true);
     final previous = FocusManager.instance.primaryFocus;
     try {
-      if (entry.machine case final state?) {
-        final id = state.machine.machineId;
-        if (app.stateOf(id)?.needsLink != true) return;
-        await showLinkMachineScreenDialog(context, app, id);
-        if (mounted && app.stateOf(id)?.needsLink == false) {
-          _say('${state.machine.displayName} is linked.', transient: true);
-        }
-      } else {
-        await showLinkMachineDialog(context, app);
+      final state = entry.machine!;
+      final id = state.machine.machineId;
+      if (app.stateOf(id)?.needsLink != true) return;
+      await showLinkMachineScreenDialog(context, app, id);
+      if (mounted && app.stateOf(id)?.needsLink == false) {
+        _say('${state.machine.displayName} is linked.', transient: true);
       }
     } finally {
       if (mounted) setState(() => _nested = false);
@@ -557,10 +548,7 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
             'Open the printed sign-in link in a browser on any device.',
             style: boxMonoStyle(color: kBoxFaint),
           ),
-          _command(
-            '3. Start Harness and set a remote password',
-            kLinkServerStartCommand,
-          ),
+          _command('3. Start Harness', kLinkServerStartCommand),
           Align(
             alignment: Alignment.centerLeft,
             child: _button(
@@ -608,13 +596,8 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
           Text('2. Sign in as $email.', style: boxMonoStyle()),
           const SizedBox(height: 10),
           Text(
-            '3. Open commands → Link machine → This computer’s password.',
+            '3. It appears here and connects on its own.',
             style: boxMonoStyle(),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Set a remote password there, then enter it here.',
-            style: boxMonoStyle(color: kBoxFaint),
           ),
         ],
         const SizedBox(height: 16),
@@ -629,7 +612,7 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
             _LinkEntry(
               'machine:${state.machine.machineId}',
               state.machine.displayName,
-              'Enter remote password',
+              app.linkWordsOf(state).line,
               machine: state,
             ),
           ),

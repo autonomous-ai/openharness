@@ -518,7 +518,7 @@ final harnessCommands = <HarnessCommand>[
     'machines.connections',
     'Machine connection settings',
     ShortcutGroup.actions,
-    keywords: ['password', 'connect', 'link'],
+    keywords: ['connect', 'link'],
   ),
   const HarnessCommand(
     'models.manage',

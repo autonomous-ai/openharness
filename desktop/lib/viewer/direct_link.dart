@@ -1,17 +1,14 @@
 import '../auth/cli_link.dart';
-import '../auth/link_errors.dart';
 import '../auth/peer_link_client.dart';
 import '../core/config.dart';
 import '../e2ee/keys.dart';
 import 'direct_auth.dart';
-import 'direct_auth_api.dart';
 import 'device_log_sync.dart';
 import 'group_sync.dart';
-import 'password_link.dart';
 import 'viewer_key_store.dart';
 
-/// `harness link connect/list/unlink` for a device with no harness CLI: the password exchange runs
-/// here ([linkWithPassword]) and the pin lands in [ViewerKeyStore] rather than `machinePeers.json`.
+/// `harness link list/unlink` for a device with no harness CLI: its pins are in [ViewerKeyStore]
+/// rather than `machinePeers.json`.
 class DirectLink implements PeerLinkClient {
   DirectLink({
     required this.keys,
@@ -29,50 +26,8 @@ class DirectLink implements PeerLinkClient {
   /// machine shown a different log than this app is found out (`device_log_sync.dart`).
   ViewerDeviceLog? deviceLog;
 
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-  }) async {
-    final String token;
-    try {
-      token = await auth.accessToken();
-    } on DirectAuthException catch (error) {
-      return CliLinkConnectResult(error: error.message);
-    }
-    final result = await linkWithPassword(
-      machineId: machineId,
-      password: password,
-      identity: await keys.identity(),
-      accessToken: token,
-      wsBaseUrl: config.wsBaseUrl,
-      autonomousEnv: config.autonomousEnv,
-      onProgress: (stage) => onProgress?.call(stage.wireName),
-      socket: socket,
-    );
-    switch (result) {
-      case PasswordLinked(:final peerPub, :final fingerprint):
-        await keys.pin(machineId, peerPub);
-        return CliLinkConnectResult(
-          linkedMachineId: machineId,
-          fingerprint: fingerprint,
-        );
-      case PasswordLinkFailed(:final code, :final retryAt):
-        // Named the way the CLI's `--name` names it: the id is all a stranger to this rail sees.
-        final name = displayName == null || displayName.isEmpty
-            ? machineId
-            : displayName;
-        return CliLinkConnectResult(
-          error: humanizeLinkError(code, name, retryAt: retryAt),
-        );
-    }
-  }
-
   /// Swaps trust-group rosters with [machineId] ([syncTrustGroup]): the machines this device learns
-  /// of are pinned — no password for them — and the machine learns this device and whatever it
-  /// linked. [label] is this device's name for itself. Never throws.
+  /// of are pinned, and the machine learns this device and whatever it linked. [label] is this device's name for itself. Never throws.
   Future<GroupSyncOutcome> syncGroup(
     String machineId, {
     required String label,

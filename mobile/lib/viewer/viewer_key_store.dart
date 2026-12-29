@@ -8,7 +8,7 @@ import '../core/local_key_value_store.dart';
 import '../e2ee/bytes.dart';
 import '../e2ee/keys.dart';
 
-/// A machine this device linked to by its remote password, and the identity it pinned for it — the
+/// A machine this device linked to, and the identity it pinned for it — the
 /// same shape as the harness CLI's `machinePeers.json` rows.
 class MachinePeer {
   const MachinePeer({
@@ -88,6 +88,13 @@ class MachineKeys {
             !_formerFull(fromLog),
       final was => was.letGo ? fromLog : was.pub == pub,
     };
+  }
+
+  /// Whether [machineId] was unlinked here and [pub] is the key it had: one the log let go is the log's
+  /// to name again, but this one only the person's link brings back.
+  bool unlinkedHere(String machineId, String? pub) {
+    final was = pinned.containsKey(machineId) ? null : former[machineId];
+    return was != null && !was.letGo && was.pub == pub;
   }
 
   /// Whether a computer not among [former] may be one that was forgotten: with [formerKept] there, those

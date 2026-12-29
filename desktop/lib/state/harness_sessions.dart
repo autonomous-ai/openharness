@@ -2,6 +2,7 @@ import 'package:collection/collection.dart' show compareNatural;
 
 import '../core/models.dart';
 import '../core/relative_time.dart';
+import 'account_devices.dart' show notConnected;
 import 'app_state.dart';
 import 'harness_activity.dart';
 import 'pending_question.dart';
@@ -26,10 +27,10 @@ enum SessionSort {
 String? harnessSessionUnavailable(MachineState? machine, Agent? agent) {
   if (machine == null) return 'Unavailable';
   if (machine.isOffline) return 'Offline';
-  if (machine.needsLink) return 'Link required';
-  if (!machine.machine.isShared &&
-      machine.connectionStatus != ConnectionStatus.connected) {
-    return 'Not connected';
+  if (machine.needsLink ||
+      !machine.machine.isShared &&
+          machine.connectionStatus != ConnectionStatus.connected) {
+    return notConnected;
   }
   if (agent == null) return 'Unavailable';
   if (agent.terminalAvailable ||

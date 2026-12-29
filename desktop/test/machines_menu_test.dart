@@ -9,9 +9,11 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/state/swarm_catalog.dart';
+import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 
+import 'support/devices_app.dart';
 import 'swarm_state_test.dart' show createApp;
 import 'swarm_screen_test.dart' show terminal;
 
@@ -319,14 +321,14 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await reply.future;
-    expect(find.text('Delete machine'), findsOneWidget);
-    expect(find.byKey(const Key('machine-delete-confirm')), findsOneWidget);
+    expect(find.text('Remove Test host?'), findsOneWidget);
+    expect(find.byKey(const Key('machine-remove-confirm')), findsOneWidget);
 
     // Cancelling leaves the machine in place.
     await tester.tap(find.text('Cancel'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Delete machine'), findsNothing);
+    expect(find.text('Remove Test host?'), findsNothing);
     expect(app.machineStates.containsKey('m'), isTrue);
 
     await tester.pumpWidget(const SizedBox());
@@ -341,7 +343,28 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async => true);
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    final app = createApp();
+    const machine = Machine(
+      machineId: 'm',
+      name: 'Test host',
+      authMode: MachineAuthMode.remote,
+    );
+    final app = FakeDevicesApp()
+      ..hasNavigationRail = false
+      ..devices = AccountDevices(
+        devices: [
+          AccountDevice(
+            pub: 'host',
+            label: 'Test host',
+            kind: 'machine',
+            machineId: 'm',
+            addedAt: DateTime(2026),
+            fingerprint: fakeFingerprint,
+            self: false,
+          ),
+        ],
+      )
+      ..machines = [machine]
+      ..machineStates['m'] = MachineState(machine);
     final api = _RecordingApi();
     app.api = api; // keep the delete off the network
     final projects = SwarmProjectStore();
@@ -367,12 +390,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await reply.future;
-    expect(find.text('Delete machine'), findsOneWidget);
+    expect(find.text('Remove Test host?'), findsOneWidget);
 
-    // Confirming drops the machine from the client and the API.
-    await tester.tap(find.byKey(const Key('machine-delete-confirm')));
+    // Confirming takes its key off the list, and drops the machine from the client and the API.
+    await tester.tap(find.byKey(const Key('machine-remove-confirm')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    expect(app.removed, ['host']);
     expect(api.deleted, ['m']);
     expect(app.machineStates.containsKey('m'), isFalse);
     expect(app.machines.any((m) => m.machineId == 'm'), isFalse);
@@ -382,43 +406,48 @@ void main() {
     projects.dispose();
   });
 
-  testWidgets('deleteMachine ignores this computer', (tester) async {
-    const channel = MethodChannel('harness/swarm_tabs');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (call) async => true);
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    final app = createApp();
-    app.machineStates['m']!.localOnly = true; // this computer, not deletable
-    final projects = SwarmProjectStore();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: SwarmScreen(
-          notifier: app,
-          nativeTabs: true,
-          projectStore: projects,
+  for (final (by, mark) in <(String, void Function(AppNotifier))>[
+    ('the list of machines', (app) => app.machineStates['m']!.localOnly = true),
+    ('its own daemon', (app) => app.ownDaemonMachineIdForTest('m')),
+  ]) {
+    testWidgets('deleteMachine ignores this computer, by $by', (tester) async {
+      const channel = MethodChannel('harness/swarm_tabs');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async => true);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final app = createApp();
+      mark(app);
+      final projects = SwarmProjectStore();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SwarmScreen(
+            notifier: app,
+            nativeTabs: true,
+            projectStore: projects,
+          ),
         ),
-      ),
-    );
-    await tester.pump();
+      );
+      await tester.pump();
 
-    final reply = Completer<void>();
-    messenger.handlePlatformMessage(
-      channel.name,
-      const StandardMethodCodec().encodeMethodCall(
-        const MethodCall('deleteMachine', {'id': 'm'}),
-      ),
-      (_) => reply.complete(),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await reply.future;
-    expect(find.text('Delete machine'), findsNothing);
-    expect(app.machineStates.containsKey('m'), isTrue);
+      final reply = Completer<void>();
+      messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('deleteMachine', {'id': 'm'}),
+        ),
+        (_) => reply.complete(),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await reply.future;
+      expect(find.text('Remove Test host?'), findsNothing);
+      expect(app.machineStates.containsKey('m'), isTrue);
 
-    await tester.pumpWidget(const SizedBox());
-    app.dispose();
-    projects.dispose();
-  });
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+      projects.dispose();
+    });
+  }
 
   testWidgets('machinesState reports presence and link state independently', (
     tester,
@@ -470,7 +499,7 @@ void main() {
     await tester.pump();
     expect(machine()['presence'], 'Online');
     expect(machine()['linkRequired'], isTrue);
-    expect(machine()['status'], 'Link required');
+    expect(machine()['status'], 'Not connected');
 
     // Offline while agents are still cached (agentCount stays non-null): the
     // "Offline" presence must survive rather than being masked by the count in

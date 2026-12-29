@@ -3,7 +3,7 @@
 | File | What it shows | Made by |
 |---|---|---|
 | `agents.gif` | Four agents on three machines, working at once | `render.mjs` |
-| `machines.gif` | A new box set up in four commands, linked, and running an agent | `render.mjs` |
+| `machines.gif` | A new box set up in three commands, in Machines by itself, and running an agent | `render.mjs` |
 | `keyboard.gif` | Open, zoom, answer a waiting agent and split, keyboard only | `render.mjs` |
 | `e2ee.gif` | A session beside the ciphertext the relay carries | `render.mjs` |
 | `beyond/<harness>.gif` | One recorded hands-on session per harness, full length at real speed | `build.py` |

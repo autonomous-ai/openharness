@@ -4,7 +4,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { services, type CatalogItem, type GatewayRow } from './catalog.js'
-import { cleanHeaders, cleanUrl, CODE, ConnectorError, text, validateCode, type Status, type Store, type Token } from './store.js'
+import { cleanHeaders, cleanUrl, CODE, ConnectorError, text, validateCode, type Client, type Status, type Store, type Token } from './store.js'
 import * as gateway from './gateway.js'
 import { LocalSignIn, type SignIn } from './oauth.js'
 import { sync } from './agents.js'
@@ -17,9 +17,10 @@ export function signInFor(vault: Store, code: string, items: Record<string, Cata
   return item.auth === 'app' ? new gateway.GatewaySignIn(code) : new LocalSignIn(vault, item.mcp_url!)
 }
 
-export async function finish(vault: Store, code: string, token: Token, label?: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+/** Saves a finished sign-in, with the registration it signed in with ([client]) when it has one. */
+export async function finish(vault: Store, code: string, token: Token, client: Client | undefined, label?: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   if (label) { token.label = label; token.source = 'custom' }
-  vault.save(code, token)
+  vault.save(code, token, client)
   try { await sync(vault, env) } catch { /* An agent config that cannot be written leaves the connection saved. */ }
 }
 
@@ -61,7 +62,7 @@ export class Flows {
       token = await signIn.wait(() => record.cancel)
     } catch (error) { return this.fail(record, error) }
     try {
-      await finish(this.vault, code, token, label, this.env)
+      await finish(this.vault, code, token, signIn.client, label, this.env)
       record.state = 'connected'
     } catch (error) {
       console.warn(`[connections] a sign-in could not be saved: ${errorKind(error)}`)
@@ -121,7 +122,7 @@ export async function addCustom(vault: Store, flows: Flows, data: Record<string,
   const taken = new Set([...Object.keys(vault.tokens()), ...Object.keys(services())])
   const code = customCode(name, taken)
   if (Object.keys(headers).length) {
-    await finish(vault, code, { mcp_entry: { url, headers }, obtained_at: Math.floor(Date.now() / 1000) }, name, env)
+    await finish(vault, code, { mcp_entry: { url, headers }, obtained_at: Math.floor(Date.now() / 1000) }, undefined, name, env)
     return { connector: code, state: 'connected' }
   }
   return { connector: code, ...(await flows.start(code, new LocalSignIn(vault, url), name)) }
@@ -139,7 +140,7 @@ export async function addApiKey(vault: Store, data: Record<string, unknown>, env
   if (!name) throw new ConnectorError('service_name_missing')
   if (!key) throw new ConnectorError('api_key_missing')
   const code = customCode(name, new Set([...Object.keys(vault.tokens()), ...Object.keys(services())]))
-  await finish(vault, code, { access_token: key, token_type: 'Bearer', api_entry: { origin }, transport: 'none', obtained_at: Math.floor(Date.now() / 1000) }, name, env)
+  await finish(vault, code, { access_token: key, token_type: 'Bearer', api_entry: { origin }, transport: 'none', obtained_at: Math.floor(Date.now() / 1000) }, undefined, name, env)
   return { connector: code, state: 'connected' }
 }
 

@@ -146,8 +146,8 @@ describe('what agy\'s box holds of a message', () => {
   const label = (text: string) => screen('draft-long-110x40', { box: [`> [Pasted text #2 ${text}]`] })
 
   it.each<[string, string, string, object]>([
-    ['exactly it', fixture('working-draft-60x24'), 'typed while it works', OWN],
-    ['exactly it, wrapped', fixture('draft-wrapped-60x24'), `${WRAPPED}\n`, OWN],
+    ['exactly it', fixture('working-draft-60x24'), 'typed while it works', { ...OWN, exact: true }],
+    ['exactly it, wrapped, how wide the pane is not said', fixture('draft-wrapped-60x24'), `${WRAPPED}\n`, OWN],
     ['a folded paste of as many lines', fixture('draft-long-110x40'), LINES, MAYBE],
     ['the same in a turn', fixture('working-draft-long-110x40'), `${LINES}\n`, MAYBE],
     ['a folded paste of nine lines', fixture('draft-nine-rows-80x12'), lines('line 1', 9), MAYBE],
@@ -179,6 +179,30 @@ describe('what agy\'s box holds of a message', () => {
     ['no box, a question', fixture('question-110x32'), SHORT, UNREADABLE],
   ])('%s', (_, capture, prompt, reading) => {
     expect(submission.read(capture, prompt)).toEqual(reading)
+  })
+
+  // To the letter (#6394): what its rows leave open, a blank or a line break that differs, is never it.
+  it('it to the letter: as agy wraps it in a pane that wide, and nothing that only reads alike', () => {
+    const exact = (capture: string, prompt: string, columns?: number) => submission.read(capture, prompt, columns).exact === true
+    const wrapped = fixture('draft-wrapped-60x24')
+    expect(exact(wrapped, WRAPPED, 60)).toBe(true)
+    for (const columns of [undefined, 50, 80]) expect(exact(wrapped, WRAPPED, columns), String(columns)).toBe(false)
+    const words = WRAPPED.split(' ')
+    for (const near of [WRAPPED.replace(' ', '  '), WRAPPED.replace(' ', '\n'), WRAPPED.replace(' ', ''), words.slice(0, -1).join(' '), WRAPPED + WRAPPED, `${WRAPPED}s`]) {
+      expect(exact(wrapped, near, 60), near).toBe(false)
+    }
+    const two = fixture('draft-two-lines-110x32'), shown = agyBox(two)!
+    const lines = 'text' in shown ? shown.text.split('\n').map((row) => row.trim()) : []
+    expect(lines).toHaveLength(2)
+    expect(exact(two, lines.join('\n'), 110)).toBe(true)
+    expect(exact(two, lines.join(' '), 110)).toBe(false)
+    // A blank before them, and a hint that reads like them.
+    expect(exact(screen('draft-42x18', { box: [`>  ${SHORT}`] }), SHORT, 42)).toBe(false)
+    expect(exact(screen('draft-42x18', { box: [`\u001b[94m> \u001b[90m${SHORT}\u001b[39m`] }), SHORT, 42)).toBe(false)
+    expect(exact(screen('draft-42x18', { box: [`\u001b[94m>\u001b[39m ${SHORT}`] }), SHORT, 42)).toBe(true)
+    // A label for the words is no reading of them, nor is an empty box.
+    expect(exact(fixture('draft-long-110x40'), LINES, 110)).toBe(false)
+    expect(exact(fixture('idle-first-110x32'), '', 110)).toBe(false)
   })
 
   it('a turn\'s prompt is the whole of what agy recorded', () => {

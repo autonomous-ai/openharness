@@ -5,6 +5,8 @@ import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart' show LinkAsk;
+import 'package:harness_mobile/viewer/link_words.dart';
 import 'package:harness_mobile/widgets/engine_identity.dart';
 
 import 'agent_index.dart';
@@ -277,7 +279,7 @@ List<PhoneDestination> _machines(
         id: 'machine:${machine.machineId}',
         kind: PhoneDestinationKind.machine,
         title: state.machine.displayName,
-        detail: _machineDetail(status, ids.length),
+        detail: _machineDetail(state, status, ids.length),
         machineId: machine.machineId,
         machineLabel: state.machine.displayName,
         machine: state,
@@ -316,16 +318,22 @@ int _machineRank(PhoneMachineStatus status) => switch (status) {
 /// told this phone nothing, and `0 harnesses` under it said it had none. One
 /// still connecting shows the list it had last — a warm start's, or the one
 /// from before the socket dropped — and says it is waiting when it has none.
-String _machineDetail(PhoneMachineStatus status, int harnesses) =>
-    switch (status) {
-      PhoneMachineStatus.ready => _countLabel(harnesses, 'harness'),
-      PhoneMachineStatus.connecting =>
-        harnesses > 0
-            ? _countLabel(harnesses, 'harness')
-            : 'Waiting for its harnesses',
-      PhoneMachineStatus.needsPassword => 'Needs its password',
-      PhoneMachineStatus.offline => 'Tim isn’t running there',
-    };
+String _machineDetail(
+  MachineState machine,
+  PhoneMachineStatus status,
+  int harnesses,
+) => switch (status) {
+  PhoneMachineStatus.ready => _countLabel(harnesses, 'harness'),
+  PhoneMachineStatus.connecting =>
+    harnesses > 0
+        ? _countLabel(harnesses, 'harness')
+        : 'Waiting for its harnesses',
+  PhoneMachineStatus.needsPassword =>
+    machine.linkAsk == LinkAsk.setUpAgain
+        ? needsNewSignIn(machine.machine.displayName)
+        : 'Tap to see why',
+  PhoneMachineStatus.offline => 'Tim isn’t running there',
+};
 
 /// One row per repository or folder, agents grouped by [AgentProject.identity].
 ///

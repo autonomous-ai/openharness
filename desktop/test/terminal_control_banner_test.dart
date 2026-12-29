@@ -296,20 +296,20 @@ void main() {
   testWidgets(
     'an actionable notice that did not ask for the band stays a chip',
     (tester) async {
-      // Link required, offline, unavailable: all have a button already, and a
+      // Not connected, offline, unavailable: all have a button already, and a
       // band on every one of those would cost rows in every tile.
       await pump(
         tester,
         notice: terminalNotice(
-          label: 'Link required',
+          label: 'Not connected',
           icon: AppIcons.unlink,
-          detail: 'Test host needs linking.',
-          actionLabel: 'Link',
+          detail: 'Can’t reach Test host yet.',
+          actionLabel: 'Details',
           onAction: () {},
         ),
       );
       expect(find.byType(FilledButton), findsNothing);
-      expect(find.text('Link required'), findsOneWidget);
+      expect(find.text('Not connected'), findsOneWidget);
       await finish(tester);
     },
   );
