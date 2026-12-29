@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LETTERS } from '../../../assets/browser/keymap.mjs'
 import { RfbShaper, type TextAt, type TextOutcome } from './rfbShaper.js'
+import { TEXT_MS } from './toolServers.js'
 
 const relay = { quality: 3, compression: 6, fps: 5 }
 const direct = { quality: 6, compression: 2, fps: 15 }
@@ -342,10 +343,10 @@ describe('RfbShaper', () => {
     })
 
     // The tool server may insert the text after its answer is too late to wait for: the keys would type it twice.
-    it('1500 ms without an answer releases what waits, sends no keys, and an answer after that is ignored', async () => {
+    it('2000 ms without an answer releases what waits, sends no keys, and an answer after that is ignored', async () => {
       const r = pressed()
       r.push(textMessage('你'), key)
-      r.advance(1499)
+      r.advance(1999)
       expect(r.out).toEqual([])
       r.advance(1)
       expect(r.out).toEqual([key])
@@ -359,8 +360,19 @@ describe('RfbShaper', () => {
       typed.push(textMessage('你'), key)
       typed.texts[0]!.answer('typed')
       await settled()
-      typed.advance(1500)
+      typed.advance(2000)
       expect(typed.out).toEqual([key])
+    })
+
+    // The service's own wait (toolServers.ts) ends first, so its word, a refusal at its very edge included, is the one
+    // that counts: the keys go, rather than the text being lost.
+    it('waits 500 ms past the service\'s own wait: a refusal at its edge still sends the keys', async () => {
+      const r = pressed()
+      r.push(textMessage('你'), key)
+      r.advance(TEXT_MS)
+      r.texts[0]!.answer('refused')
+      await settled()
+      expect(r.out).toEqual([...keysOf([0x01004f60]), key])
     })
 
     it('is asked at once, right after keys and clicks', () => {
@@ -378,7 +390,7 @@ describe('RfbShaper', () => {
       await settled()
       expect(r.out).toEqual([key])
       expect(asked(r)).toEqual(['你', '好'])
-      r.advance(1499)
+      r.advance(1999)
       expect(r.out).toEqual([key])
       r.advance(1)
       expect(r.out).toEqual([key, pointer])
@@ -605,7 +617,7 @@ describe('RfbShaper', () => {
       r.shaper.dispose()
       r.texts[0]!.answer('refused')
       await settled()
-      r.advance(1500)
+      r.advance(2000)
       r.push(key, textMessage('吗'))
       expect(r.out).toEqual([])
       expect(asked(r)).toEqual(['你'])
@@ -625,7 +637,7 @@ describe('RfbShaper', () => {
       r.texts[1]!.fail(new Error('秘密'))
       await settled()
       r.push(textMessage('秘密'))
-      r.advance(1500)
+      r.advance(2000)
       r.push(textMessage([0xff]))
       for (const spy of said) expect(spy).not.toHaveBeenCalled()
       // No number at all, beyond the encoding's name.

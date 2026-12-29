@@ -2655,8 +2655,13 @@ describe('the window', () => {
   it('a viewer\'s text is typed by its browser\'s tool server, written beside a running command', async () => {
     const frames: Array<[string, string, Record<string, unknown>]> = []
     const c = await commands({ core: { clients: { browserFrame: (connId, type, payload) => { frames.push([connId, type, payload]); return true }, browserBytes: () => true } } })
-    const running = c.run('snapshot')
+    // The panel sized the window: the tool server has answered once, so it takes a text.
+    const sized = c.requests.agent_browser_window!({ agentId: 'a1', width: 1200, height: 800 }, LOCAL)
     await c.line(1)
+    c.tools[0]!.answer({ width: 1200, height: 800 })
+    await sized
+    const running = c.run('snapshot')
+    await c.line(2)
     expect(c.port.stream('local:w', 'agent_browser_open', { requestId: 'r-1', agentId: 'a1' }, LOCAL)).toBe(true)
     const answer = frames.find(([, type]) => type === 'agent_browser_open_result')![2]
     expect(answer).toEqual({ requestId: 'r-1', streamId: expect.any(String), text: true })
@@ -2664,10 +2669,10 @@ describe('the window', () => {
     // The person pressed in the page at (500, 400), then committed the text.
     const press = [5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144]
     c.port.streamInput(answer.streamId as string, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, ...press, 200, 0, 0, committed.length, ...committed))
-    const typed = await c.line(2)
+    const typed = await c.line(3)
     expect(typed).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: '你好', x: 500, y: 400, tabbed: false } })
     c.tools[0]!.answer('typed', typed.id)
-    c.tools[0]!.answer(page('snapshot'), c.tools[0]!.heard[0]!.id)
+    c.tools[0]!.answer(page('snapshot'), c.tools[0]!.heard[1]!.id)
     expect(await running).toEqual({ ok: true, text: 'snapshot' })
   })
 
@@ -2675,18 +2680,22 @@ describe('the window', () => {
   it('a text held behind another when the service stops is never asked, and starts no tool server', async () => {
     const frames: Array<[string, string, Record<string, unknown>]> = []
     const c = await commands({ core: { clients: { browserFrame: (connId, type, payload) => { frames.push([connId, type, payload]); return true }, browserBytes: () => true } } })
+    const sized = c.requests.agent_browser_window!({ agentId: 'a1', width: 1200, height: 800 }, LOCAL)
+    await c.line(1)
+    c.tools[0]!.answer({ width: 1200, height: 800 })
+    await sized
     c.port.stream('local:w', 'agent_browser_open', { requestId: 'r-1', agentId: 'a1' }, LOCAL)
     const streamId = frames.find(([, type]) => type === 'agent_browser_open_result')![2].streamId as string
     const committed = Buffer.from('你好')
     const text = [200, 0, 0, committed.length, ...committed]
     c.port.streamInput(streamId, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, 5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144, ...text, ...text))
     const toolServers = () => c.tools.filter(tool => tool.args.includes('/opt/harness-browser/browser-tools.mjs'))
-    await until(() => toolServers()[0]?.heard.length === 1)
+    await until(() => toolServers()[0]?.heard.length === 2)
     c.port.stop()
     await new Promise(done => setImmediate(done))
     await new Promise(done => setImmediate(done))
     expect(toolServers()).toHaveLength(1)
-    expect(toolServers()[0]!.heard).toHaveLength(1)
+    expect(toolServers()[0]!.heard.map(line => line.method)).toEqual(['window', 'text'])
   })
 
   it('the service\'s stop ends every tool server', async () => {
