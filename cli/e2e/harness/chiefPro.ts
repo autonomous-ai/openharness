@@ -4,7 +4,11 @@
  * what it now holds, one out of place refused), plays it, and says so. What it heard is words, not sound: the fake voice
  * (harness/chiefRelay.ts) writes the text it was asked to speak into the sound, so a test reads what reached the
  * speaker, never what a log says was sent.
+ *
+ * It takes a firmware update too (`fw`), as the board does: each slice in its place, the whole image by its sha256, and
+ * its own version inside it held to the offer's (firmware/main/sys/fw_update.c), then it starts again on the new one.
  */
+import { createHash } from 'node:crypto'
 import { heardClip } from '../../src/cable/__fixtures__/heardClip.js'
 import { CableType } from '../../src/cable/cableFrame.js'
 import { until } from './daemon.js'
@@ -44,18 +48,28 @@ export class ChiefPro {
   private clip: { id: number; total: number; parts: Buffer[]; held: number; answer: boolean; listen: boolean; landed: boolean } | null = null
   private uploads = 0
 
-  private constructor(readonly dial: FakeDial) {}
+  /** The versions it was updated to, in order, and why it refused others. */
+  readonly updates: string[] = []
+  readonly refusedUpdates: string[] = []
+  private image: { version: string; size: number; sha256: string; parts: Buffer[]; held: number } | null = null
 
-  static async open(options: { mac?: string; chief?: string | null } = {}): Promise<ChiefPro> {
+  /** [greeting]: what it says of itself, which an update changes. */
+  private constructor(readonly dial: FakeDial, private readonly greeting: Record<string, string>) {}
+
+  /** `chief: null` is a Pro of before Chief. `fw`: the release it runs, and so it takes updates. */
+  static async open(options: { mac?: string; chief?: string | null; fw?: string } = {}): Promise<ChiefPro> {
     let pro: ChiefPro | undefined
     const { chief, ...board } = PRO
+    const greeting: Record<string, string> = {
+      ...board, ...(options.chief === null ? {} : { chief: options.chief ?? chief }),
+      ...(options.fw ? { fw: options.fw, hw: 'harness-pro', ota: 'v1' } : {}),
+    }
     const dial = await FakeDial.open({
-      mac: options.mac ?? 'e2:e0:00:00:00:0c', settings: SETTINGS,
-      capabilities: { ...board, ...(options.chief === null ? {} : { chief: options.chief ?? chief }) },
-      bytes: (type, payload) => pro?.sound(type, payload),
+      mac: options.mac ?? 'e2:e0:00:00:00:0c', settings: SETTINGS, capabilities: greeting,
+      bytes: (type, payload) => pro?.bytes(type, payload),
       json: (message) => pro?.told(message),
     })
-    return pro = new ChiefPro(dial)
+    return pro = new ChiefPro(dial, greeting)
   }
 
   get path(): string { return this.dial.path }
@@ -121,6 +135,7 @@ export class ChiefPro {
   close(): Promise<void> { return this.dial.close() }
 
   private told(message: DialMessage): void {
+    if (message.t === 'fw.offer') return this.offered(message)
     if (message.t === 'chief.light') {
       const n = message.waiting
       if (!Number.isInteger(n) || (n as number) < 0 || (n as number) > 49) this.broken.push(`chief.light ${JSON.stringify(n)}`)
@@ -140,9 +155,42 @@ export class ChiefPro {
     this.clip = { id: id as number, total: 0, parts: [], held: 0, answer: answer === true, listen: listen === true, landed: false }
   }
 
-  private sound(type: number, payload: Uint8Array): void {
-    if (type !== CableType.Pcm) return
-    const frame = Buffer.from(payload)
+  private bytes(type: number, payload: Uint8Array): void {
+    if (type === CableType.Pcm) this.sound(Buffer.from(payload))
+    else if (type === CableType.Fw) this.slice(Buffer.from(payload))
+  }
+
+  private offered({ version, size, sha256 }: DialMessage): void {
+    if (this.image || !this.greeting.ota) return
+    this.image = { version: String(version), size: Number(size), sha256: String(sha256), parts: [], held: 0 }
+    this.dial.send({ t: 'fw.accept' })
+  }
+  private slice(frame: Buffer): void {
+    const { image } = this
+    if (!image || frame.readUInt32LE(0) !== image.held) return
+    image.parts.push(frame.subarray(4))
+    image.held += frame.length - 4
+    this.dial.send({ t: 'fw.progress', written: image.held })
+    if (image.held < image.size) return
+    this.image = null
+    const whole = Buffer.concat(image.parts)
+    const inside = whole.subarray(0x30, 0x50).toString('latin1').split('\0')[0]
+    const why = createHash('sha256').update(whole).digest('hex') !== image.sha256 ? 'sha256 mismatch'
+      : inside !== image.version ? 'image version does not match offer' : null
+    if (why) {
+      this.refusedUpdates.push(why)
+      this.dial.send({ t: 'fw.error', message: why })
+      return
+    }
+    this.dial.send({ t: 'fw.done' })
+    this.updates.push(image.version)
+    // It starts again on the new image, which has Chief when its sources do.
+    this.greeting.fw = image.version
+    if (whole.includes('chief.say')) this.greeting.chief = PRO.chief
+    this.dial.reboot()
+  }
+
+  private sound(frame: Buffer): void {
     if (frame.length <= 12 || frame.length > 4_108) { this.broken.push(`speech frame of ${frame.length} bytes`); return }
     const [id, offset, total] = [frame.readUInt32LE(0), frame.readUInt32LE(4), frame.readUInt32LE(8)]
     const ack = (at: number) => this.dial.send({ t: 'chief.ack', id, offset: at })

@@ -314,6 +314,15 @@ export class FakeDial {
     tick()
   }
 
+  /** It starts again with its port open, as after an update: it greets anew, on its cadence, with what it says of itself now. */
+  reboot(): void {
+    this.welcomed = false
+    if (!this.cadence) return
+    clearInterval(this.cadence)
+    this.cadence = null
+    this.keepGreeting()
+  }
+
   /** Bytes that are no frames, straight onto the port: what a broken or hostile board sends. */
   flood(bytes: Buffer): void {
     this.write(bytes)
