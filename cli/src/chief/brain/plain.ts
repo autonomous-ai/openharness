@@ -50,6 +50,8 @@ interface Word { text: string; from: number; to: number }
 const wordsOf = (text: string): Word[] => [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((one) => ({ text: one[0].toLowerCase(), from: one.index, to: one.index + one[0].length }))
 /** Around a name, and no part of it. */
 const BESIDE = set('the my our that this both con thằng đứa bên cái cả'), AFTER = set('agent one guy session harness bot thread team')
+/** One of several with one name (names.ts `apart`): who can say which. */
+const ONE_OF = set('other third fourth fifth old number')
 const NAME_WORDS = 9
 
 /** Those named at the start of [text], each of them for sure, and what comes after. Undefined: somebody is not. */
@@ -57,6 +59,7 @@ function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: str
   const words = wordsOf(text), ids: string[] = []
   for (let at = 0; ;) {
     while (words[at] && BESIDE.has(words[at].text)) at++
+    if (ONE_OF.has(words[at]?.text)) return undefined
     const next = words.slice(at, at + NAME_WORDS).map((word) => word.text).join(' ')
     // After "tell" a name stands, so one that sounds like it counts.
     const { one, either: alike } = named(agents, `tell ${next}`), isNext = (heard: string): boolean => `${next} `.startsWith(`${heard} `)

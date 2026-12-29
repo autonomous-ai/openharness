@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
+import { handles } from './names.js'
 import { asksDone, order, sinceSaid, type SentTo, type Since } from './plain.js'
 
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({ id: name, machine: 'm', machineName: 'Desk', name, engine: 'Claude Code', folder: `/work/${name}`, state: 'idle', last: 1, answered: 0, person: 0, personAt: '', at: '2026-12-29T11:40:00.000Z', ...more })
@@ -149,6 +150,17 @@ describe('no order that code may carry out', () => {
     expect(got('tell site red to stop', two)).toBe('Site red: Stop.')
     expect(got('tell site to stop', [agent('Site', { state: 'stopped' }), agent('Docs')])).toBe('-')
     expect(got('tell site to stop', [])).toBe('-')
+  })
+
+  it('is none for one that is only told apart as "the other" or "the third" of its name', () => {
+    const many = ['Write singing lamp story', 'Write singing lamp story', 'Write singing lamp story', 'Write lamp singing story', 'Write lamp singing story'].map((name, i) => agent(name, { id: `w${i}`, folder: '/w', machineName: 'Mac 2' }))
+    const names = handles([...many, ...TEAM])
+    for (const { id } of many) {
+      const whom = order(`tell ${names.get(id)} to stop until tomorrow`, [...many, ...TEAM])?.agents
+      if (/^the (?:other|third)/.test(names.get(id)!)) expect(whom, names.get(id)).toBeUndefined()
+      else if (whom) expect(whom).toEqual([id])
+    }
+    expect(got('tell the other site to stop')).toBe('-')
   })
 
   it('never loses a "not" on the way', () => {
