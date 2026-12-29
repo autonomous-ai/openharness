@@ -51,6 +51,7 @@ class Day:
         self.lost = set()     # recordings the computer knows nothing of since the cable was out
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
+        self.noise = self.touched_at = 0               # how loud the desk is without them; when a finger last was on the glass
         self.thinks_since = None
         self.counts = {}
         self.noted = None                              # whom the last one that ended was for
@@ -334,6 +335,7 @@ class Day:
 
     def on_voice_end(self, m):
         u = self.closes(m)
+        self.rule(u["to"] != "@chief" or u.get("spoken") or self.t - self.touched_at < 300, "noise ended a recording")
         self.late[u["id"]] = u
         self.noted = u["to"]
         how = R.random()
@@ -431,6 +433,7 @@ class Day:
             self.loud = self.loud if self.held else 0
         elif not self.loud:
             self.loud = R.choice((0, 0, 500, 3000, 9000))
+            self.noise = 0 if self.loud else R.choice((0, 0, 700, 3000, 12000))   # keys, paper, a chair
             self.at(R.randint(200, 3000) if self.loud else R.choice((R.randint(100, 700), R.randint(100, 700), 1500, 4000)), self.say_something)
         else:
             self.loud = 0
@@ -439,11 +442,15 @@ class Day:
     def room(self, u):   # what the microphone hears, 50 ms at a time
         if self.upload is not u:
             return
-        level = self.loud or R.choice((0, 40, 90))
-        if level >= 500:
-            self.heard_at = self.t
-        block = struct.pack("<hh", -level, level) * 80
+        level = self.loud or self.noise or R.choice((0, 40, 90))
+        if self.loud:
+            self.heard_at, u["spoken"] = self.t, True
+        elif u["to"] == "@chief" and not self.held and R.random() < .001:   # the computer made out what the Pro did not
+            u["spoken"] = True
+            self.rx({"t": "chief.heard"})
+        hums = self.loud or not self.noise   # as a voice does
         for i in range(5):
+            block = struct.pack("<40h", *[-level] * 20 + [level] * 20) * 4 if hums else struct.pack("<160h", *(R.randint(-level, level) for _ in range(160)))
             if self.upload is u:
                 self.cmd(at=self.t + (10 if i else 0), pcm=base64.b64encode(block).decode())
         if self.upload is u and u["to"] == "@chief":
@@ -453,6 +460,7 @@ class Day:
     def touch(self, *points):   # [down, x, y, ms from now]. What the glass shows as the finger comes down stays under it
         at = self.t
         before = self.screen()
+        self.touched_at = at + max((p[3] for p in points), default=0)
         self.rows_seen = {r["id"] for r in before["rows"]}
         x, y = points[0][1:3]
         self.cmd(at=at, touch=[[1, x, y, at]])

@@ -286,7 +286,7 @@ bool pro_rec_init(void) { return true; }
 bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply)
 {
     if (g_rec.active || (reply && strlen(reply) >= 16)) return false;
-    const unsigned room = g_rec.activity.room;
+    const unsigned room = g_rec.activity.room;   // the codec's bang at the start is the real recorder's to test
     memset(&g_rec, 0, sizeof g_rec);
     voice_activity_start(&g_rec.activity, room);
     g_rec.active = g_rec.recording = true;
@@ -323,6 +323,7 @@ bool pro_rec_active(void) { return g_rec.active; }
 bool pro_rec_recording(void) { return g_rec.recording; }
 bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
+bool pro_rec_heard(void) { return g_rec.activity.heard; }
 unsigned pro_rec_level(void) { return g_rec.level; }
 bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been

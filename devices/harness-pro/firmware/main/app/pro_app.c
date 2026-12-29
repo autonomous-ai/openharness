@@ -60,7 +60,10 @@ static const char *TAG = "pro";
 #define CHIEF_HUSH_MS 450u          // one this long may: the computer begins on it, and drops that if they go on
 #define CHIEF_LED_MS 2500u          // they began the talk and say nothing: what waits may be brought
 #define CHIEF_THINK_MS 60000u       // a think nobody answers ends the talk
-#define CHIEF_TURN_MS 180u          // from the end of a clip to the microphone
+#define CHIEF_DOUBT_MS 1000u        // a sound this old and still no voice is noise
+#define CHIEF_NOISE_MS 300u         // and so is one that is over for as long
+#define CHIEF_TURN_MS 100u          // from the end of a clip to the microphone, which takes as long to be there
+#define CHIEF_TOLD_MS 20u           // … and from when the computer is told of it, which is up to 100 ms later: it hears of the end first
 #define CHIEF_LATE_MS 5000u         // a microphone that cannot open for this long ends the talk
 #define BEGIN_WAIT_MS 1000u         // the recorder still lets go of the voice before: a new one waits this long
 
@@ -329,8 +332,14 @@ static bool chief_awake(void)
 static bool to_chief(void) { return s_pod.model.chief.recording && !s_pod.model.chief.direct[0]; }
 static bool to_agent(void) { return s_pod.model.chief.recording && s_pod.model.chief.direct[0]; }
 
-// They are saying something to Chief: he does not speak over it. An open microphone that has heard nothing gives way.
-static bool talking(void) { return to_chief() && s_pod.model.chief.first_sound; }
+// They are saying something to Chief: he does not speak over it. An open microphone that has heard nobody gives way.
+static bool talking(void) { return to_chief() && s_pod.model.chief.heard; }
+// A sound just began at the open microphone: a knock, or their first word. It is known within a second.
+static bool doubt(uint32_t now)
+{
+    const struct pod_chief *c = &s_pod.model.chief;
+    return to_chief() && !c->heard && c->first_sound && now - c->first_sound < CHIEF_DOUBT_MS;
+}
 
 // Nobody is to hear the clip any more: what is still to come of it is refused. One that began, or could, ends as not played.
 static void clip_drop(void)
@@ -443,7 +452,7 @@ void pro_app_chief_keys(const char *const ids[], int n)
 }
 
 // Chief's answer proves its words reached it, when their own voice.transcript was lost (as #5173 for an agent's turn).
-static void chief_heard(void)
+static void chief_has_words(void)
 {
     pro_app_lock();
     const bool chief = !strcmp(s_voice_agent, CHIEF);
@@ -453,7 +462,7 @@ static void chief_heard(void)
 
 void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
 {
-    if (answer) chief_heard();
+    if (answer) chief_has_words();
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     const int at = atomic_load(&s_clip_at);
@@ -556,6 +565,10 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
     struct pod_chief *c = &s_pod.model.chief;
     uint32_t id = 0;
     if (atomic_load(&s_clip_at) == CLIP_READY) {
+        if (!s_clip.cut && doubt(ms())) {
+            leave();
+            return 0;
+        }
         if (!s_clip.cut && !talking()) {
             pod_ui_shut(&s_pod);   // it comes before their words, and its end opens the microphone again
             settle();
@@ -578,6 +591,7 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
     }
     if (atomic_load(&s_clip_at) == CLIP_ENDED) {
         atomic_store(&s_clip_at, CLIP_OVER);
+        if (c->listen_at && (int32_t)(ms() + CHIEF_TOLD_MS - c->listen_at) > 0) c->listen_at = ms() + CHIEF_TOLD_MS;
         *ok = s_clip.ok;
         *over = s_over;
         s_over = NULL;
@@ -589,7 +603,7 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
 
 void pro_app_chief_end(bool renews)
 {
-    chief_heard();
+    chief_has_words();
     pro_app_lock();
     if (s_pod.model.chief.thinking) {
         clip_drop();
@@ -598,6 +612,19 @@ void pro_app_chief_end(bool renews)
         change();
     }
     leave();
+}
+
+void pro_app_chief_heard(void)
+{
+    pro_app_lock();
+    struct pod_chief *c = &s_pod.model.chief;
+    if (to_chief() && !c->heard) {
+        c->heard = true;
+        c->led = false;
+        if (!c->last_sound) c->last_sound = stamp();
+        if (!c->first_sound) c->first_sound = c->last_sound;   // it had passed for noise
+    }
+    pro_app_unlock();
 }
 
 void pro_app_chief_sent(const char *decision)
@@ -1603,23 +1630,31 @@ void pro_app_tick(void)
     // The first of it came, too little to begin with, and then nothing: over, as a clip that runs dry while it plays.
     if (atomic_load(&s_clip_at) == CLIP_COMING && s_clip.held && now - s_clip.came_ms >= SPEECH_DRY_MS) clip_end(false);
     const char *tell = NULL;   // after the lock
-    const bool heard = chief->recording && !chief->sending && voice_open && !voice_waiting && !begin_pending() && !s_result_arriving;
+    const bool open = chief->recording && !chief->sending && voice_open && !voice_waiting && !begin_pending() && !s_result_arriving;
+    if (open && pro_rec_heard()) {
+        chief->heard = true;
+        chief->led = false;
+    }
     // The meter's long fade is only visual. A fresh word starts the pause timer.
-    if (heard && pro_rec_speaking()) {
+    if (open && pro_rec_speaking()) {
         if (!chief->first_sound) chief->first_sound = now;
         chief->last_sound = now;
+        chief->noise = true;
         if (chief->hushed) tell = "resume";
-        chief->hushed = chief->led = false;
-    } else if (heard && to_chief() && chief->first_sound) {   // a note waits for its second tap
+        chief->hushed = false;
+    } else if (open && to_chief() && chief->first_sound) {   // a note waits for its second tap
         const uint32_t pause = now - chief->last_sound;
-        if (pause >= CHIEF_PAUSE_MS) {
+        if (!chief->heard) {
+            // Noise ends nothing: who begins to speak while the microphone is shut for its sake is not heard.
+            if (pause >= CHIEF_NOISE_MS) chief->first_sound = 0;
+        } else if (pause >= CHIEF_PAUSE_MS) {
             pod_ui_said(&s_pod, now);
         } else if (pause >= CHIEF_HUSH_MS && !chief->hushed) {
             chief->hushed = true;
             tell = "pause";
         }
     }
-    if (to_chief() && !chief->first_sound) {
+    if (to_chief() && !chief->heard && !doubt(now)) {
         // One 100 ms detector attack and a tick more, for a word that began just before the end.
         if (now - chief->turn_at >= POD_LISTEN_MS + 150) {
             pod_ui_talk_over(&s_pod, "silence");
@@ -1659,7 +1694,7 @@ void pro_app_tick(void)
     if (chief->listen_at && (int32_t)(now - chief->listen_at) >= 0) {
         const int at = atomic_load(&s_clip_at);
         if (!chief_awake() || now - chief->listen_at > CHIEF_LATE_MS) pod_ui_talk_over(&s_pod, "silence");
-        else if (!voice_open && !begin_pending() && !s_result_arriving && !audio_speaking() && at != CLIP_COMING && at != CLIP_READY)
+        else if (!voice_open && !begin_pending() && !s_result_arriving && !audio_speaking() && at != CLIP_COMING && at != CLIP_READY && at != CLIP_ENDED)
             pod_ui_listen(&s_pod, now);
     }
     settle();

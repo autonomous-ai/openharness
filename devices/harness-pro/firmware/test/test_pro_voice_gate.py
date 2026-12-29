@@ -194,7 +194,7 @@ void pro_rec_cancel(const char *upload) {
 bool pro_rec_active(void) { return REC.active; }
 bool pro_rec_recording(void) { return REC.recording; }
 bool pro_rec_mic_tried(void) { return REC.mic_tried; }
-bool pro_rec_heard(void) { return false; }
+bool pro_rec_heard(void) { return REC.speaking; }
 bool pro_rec_speaking(void) { return REC.speaking; }
 unsigned pro_rec_level(void) { return 0; }
 // The capture task opened the mic, and (later) the sender finished with the clip.
@@ -835,6 +835,7 @@ static void chief_after_note(void) {
         late_replies();
         CHECK(recording_for("@chief") && wire_is("begin"));
         U.model.chief.first_sound = U.model.chief.last_sound = now;   // they say something
+        U.model.chief.heard = true;
         tap(POD_A_CHIEF, 0); sender_done();
         CHECK(pro_voice_waiting() && wire_is("begin end"));
         pro_app_voice_result(PRO_VOICE_OK, "", REC.upload);

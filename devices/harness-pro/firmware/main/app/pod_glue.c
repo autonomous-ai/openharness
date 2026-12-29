@@ -307,7 +307,7 @@ void pod_ui_shut(pod_ui_t *u)
 static void think(pod_ui_t *u, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
-    c->recording = c->sending = c->speaking = false;
+    c->recording = c->sending = c->speaking = c->doubted = false;
     c->thinking = true;
     c->listen_at = 0;
     c->thinks_from = now;
@@ -338,6 +338,10 @@ void pod_ui_turn_over(pod_ui_t *u, bool renews, uint32_t now_ms)
         c->spared = false;
         return;
     }
+    if (c->doubted) {   // no words, so their tap ended the talk
+        pod_ui_talk_over(u, "tap");
+        return;
+    }
     // Noise, or words for somebody else: what is left of the 20 s goes on. Once it is five seconds at least, as they may
     // have been for Chief and were not made out.
     const uint32_t gone = now_ms - c->turn_at;
@@ -355,6 +359,7 @@ void pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
     c->direct[0] = 0;
     c->sent_at = 0;   // the green would hide the open microphone
     c->first_sound = c->last_sound = c->said_at = 0;
+    c->heard = c->noise = c->doubted = false;
     c->started = now_ms;
     if (c->led) c->turn_at = now_ms;   // it may have waited for a note
     u->dirty = true;
@@ -404,8 +409,11 @@ static void light_tap(pod_ui_t *u, uint32_t now)
         break;
     case POD_LIGHT_LISTENS:
         if (!hears_chief(c)) break;
-        if (c->first_sound) pod_ui_said(u, now);
-        else if (c->led || u->down_ms - c->started >= LIGHT_OPENED_MS) pod_ui_talk_over(u, "tap");
+        if (c->heard || c->noise) {
+            const bool doubted = !c->heard;
+            pod_ui_said(u, now);
+            c->doubted = doubted;
+        } else if (c->led || u->down_ms - c->started >= LIGHT_OPENED_MS) pod_ui_talk_over(u, "tap");
         break;
     case POD_LIGHT_THINKS:
         if (!c->said_at || u->down_ms - c->said_at >= LIGHT_SAID_MS) pod_ui_talk_over(u, "tap");
@@ -533,6 +541,7 @@ static void tile_tap(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     c->recording = true;
     c->sending = c->hushed = false;
     c->sent_until = c->first_sound = c->last_sound = 0;
+    c->heard = c->noise = c->doubted = false;
     c->started = now;
     put(u, POD_FX_VOICE_BEGIN, a->id, "");
 }

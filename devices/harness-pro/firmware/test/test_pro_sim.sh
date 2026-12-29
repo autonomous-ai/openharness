@@ -8,7 +8,7 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 bash "$here/pro_sim.sh" "$fw" "$out"
 python3 - "$out/pro_sim" "$here/pro_sim_fixture.jsonl" "$out" "$fw" <<'PY'
-import base64, json, os, re, struct, sys
+import base64, json, os, random, re, struct, sys
 from PIL import Image
 
 sim_bin, fixture_path, out, fw = sys.argv[1:5]
@@ -214,9 +214,20 @@ def scroll(t, start, end):   # one stroke in the grid, or in the list
 
 
 def sound(t, until, level):   # what the room and the person sound like to the microphone, as 10 ms blocks
-    block = base64.b64encode(struct.pack("<hh", -level, level) * 80).decode()
+    block = base64.b64encode(struct.pack("<40h", *[-level] * 20 + [level] * 20) * 4).decode()   # it hums, as a voice does
     for at in range(t, until, 10):
         sim.cmd({"at": at, "pcm": block})
+
+
+R = random.Random(7)
+
+
+def rattle(t, until, level, every=1):   # keys, paper, a chair: as loud as a voice, and it hums nothing
+    for at in range(t, until, 10):
+        some = [R.randint(-level, level) for _ in range(160)] if (at - t) // 100 % every == 0 else [R.randint(-60, 60) for _ in range(160)]
+        sim.cmd({"at": at, "pcm": base64.b64encode(struct.pack("<160h", *some)).decode()})
+        if (at - t) % 4000 == 0:
+            sim.rx(at, [dict(t="ping")])
 
 
 def wait(t, until):   # nothing happens, but the computer's pings
@@ -359,8 +370,9 @@ sim.cmd({"at": 5100})
 check(light() == "speaks" and not mic() and not played(), "Chief speaks, the microphone shut")
 wordless("speaking")
 capture("04-speaking")
-sim.cmd({"at": 5550})
-check(played() == [(7, True)] and count("voice.begin") == 1, "the clip reached its end, told once, before the microphone")
+sim.cmd({"at": 5700})
+check(played() == [(7, True)] and [m["t"] for m in sim.sent if m["t"] in ("chief.played", "voice.begin")] == ["voice.begin", "chief.played", "voice.begin"],
+      "the clip reached its end, told once, before the microphone")
 sim.cmd({"at": 5750})
 check(mic() and count("voice.begin") == 2, "then the microphone opens with no touch")
 last = [m["t"] for m in sim.sent if m["t"] in ("chief.ack", "chief.played", "voice.begin")]
@@ -545,6 +557,69 @@ sim.rx(end + 100, [dict(t="chief.end")])
 sim.cmd({"at": end + 400})
 check(not mic() and overs() == ["silence"] * 3, "once")
 ends("nothing said")
+
+# Noise: a desk is as loud as who sits at it. It ends no recording, as nobody is heard while the microphone is shut for it.
+boot("noise")
+check(say(1000, 60), "Chief says something")
+sim.cmd({"at": 1500})
+check(mic() and count("voice.begin") == 1, "it listens")
+rattle(1500, 9000, 3000, 3)   # a knock now and then
+rattle(9000, 14000, 3000)     # and paper for five seconds
+rattle(14000, 17000, 3000, 14)
+check(mic() and count("voice.begin") == 1 and not count("voice.end") and not hushes(), "one recording through all of it, and no word of a pause")
+sound(17000, 17250, 350)      # "Hi.", low
+rattle(17250, 18280, 60)
+check(mic(), "a pause")
+rattle(18280, 18360, 60)
+check(not mic() and light() == "thinks" and count("voice.end") == 1, "is over 1.1 s after their last sound, however low they spoke")
+heard(18400)
+sim.rx(18500, [dict(t="chief.end", renews=True)])
+rattle(18510, 38900, 3000)
+check(not talk() and overs() == ["silence"] and count("voice.end") == 1, f"noise without end does not hold the talk either: {overs()}")
+press(40000)
+rattle(40100, 42300, 3000)
+rattle(42300, 42800, 60)
+check(ops()[-1] == "nothing", f"they began it, and only rustled: what waits may be brought: {ops()}")
+rattle(42800, 43100, 3000)
+check(say(43100, 61), "and is, in the middle of a knock")
+sim.cmd({"at": 43200})
+check(mic() and light() == "listens", "which may be their first word")
+rattle(43200, 44200, 60)
+check(played()[-1][0] == 61 or light() == "speaks", "it was not: he begins")
+wait(44200, 44900)
+check(mic() and played()[-1] == (61, True), "and is heard whole")
+# A tap sends whatever was recorded. With no words in it, it was meant to end the talk.
+rattle(44900, 45300, 3000)
+rattle(45300, 46800, 60)
+press(46800)
+check(light() == "thinks" and count("voice.end") == 2, "a tap after a noise: there may have been a word in it")
+heard(47000)
+sim.rx(47100, [dict(t="chief.end", renews=False)])
+sim.cmd({"at": 47300})
+check(not talk() and not mic() and overs()[-1] == "tap", f"there was none: the talk is over by it: {overs()}")
+press(48000)
+wait(48100, 49000)
+press(49000)
+check(not talk() and count("voice.end") == 2, "with no sound at all it is over at once")
+# What the Pro takes for noise the computer may have made out.
+press(50000)
+rattle(50200, 50500, 3000)
+rattle(50500, 50700, 60)
+sim.rx(50700, [dict(t="chief.heard")])
+rattle(50700, 51500, 60)
+check(mic() and hushes() == ["pause"] * 2, "it was a word: its pause counts")
+rattle(51500, 51700, 60)
+check(light() == "thinks" and count("voice.end") == 3, "and ends it")
+heard(51800)
+sim.rx(51900, [dict(t="chief.heard")])   # late: that recording is over
+sim.rx(51950, [dict(t="chief.end", renews=False)])
+sim.cmd({"at": 52100})
+check(mic() and talk(), "words for somebody else: it goes on listening")
+rattle(52100, 54000, 60)
+sim.rx(54000, [dict(t="chief.heard")])   # so low that the Pro heard nothing at all
+rattle(54000, 55200, 60)
+check(light() == "thinks" and count("voice.end") == 4, "also what it did not hear at all")
+ends("noise")
 
 # A think nobody answers, and the longest one that somebody does.
 boot("think")

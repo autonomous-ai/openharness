@@ -150,9 +150,12 @@ typedef struct {
         char direct[ID_MAX];             // Live: whom the note goes to; "" for Chief
         uint32_t started;                // when the recording began
         uint32_t thinks_from;            // when the think did: a note may be recorded meanwhile
-        uint32_t first_sound, last_sound;
+        uint32_t first_sound, last_sound;   // of the sound there is; 0 again once it was noise and is over
+        bool heard;                      // a voice was in this recording: its pause ends it, as no noise does
+        bool noise;                      // there was a sound in it at least: a tap sends it
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t said_at;                // when what they said ended, by a pause or a tap
+        bool doubted;                    // a tap ended it and no voice was heard: no words in it, no talk
         bool led;                        // they began the talk and nothing is heard yet
         uint32_t turn_at;                // when the last turn was: the 20 s run from here
         bool spared;                     // … and were stretched once, for words that were not made out

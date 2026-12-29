@@ -239,6 +239,7 @@ void pro_voice_close(void) {
 void pro_voice_link_lost(void) { CHECK(LOCK_DEPTH == 0); V.lost++; V.open = V.pending = V.waiting = false; }
 void pro_voice_tick(uint32_t t) { (void)t; }
 bool pro_rec_speaking(void) { return false; }
+bool pro_rec_heard(void) { return false; }
 unsigned pro_rec_level(void) { return 0; }
 
 static pro_touch_t TCH;
@@ -2351,7 +2352,7 @@ static void notices_replaced_seen_and_read(void) {
 
 // ---- Chief's light, where two tasks meet (test_pro_sim.sh walks through all of it as a person does) ---------------------
 // A tick between the lift that finishes the words and their send does not take them for a recording nobody has.
-static void they_spoke(void) { U.model.chief.first_sound = U.model.chief.last_sound = now; }
+static void they_spoke(void) { U.model.chief.first_sound = U.model.chief.last_sound = now; U.model.chief.heard = true; }
 
 static void a_tick_before_chiefs_words_go(void) {
     to_chief();
