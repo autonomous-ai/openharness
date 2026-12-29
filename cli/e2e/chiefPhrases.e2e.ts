@@ -1,5 +1,5 @@
 /**
- * What somebody new says to Chief, one everyday sentence after another, with a question before them and a model that takes each of them for a yes.
+ * What people say to Chief, one everyday sentence after another, with a question before them and a model that takes each of them for a yes.
  * A yes goes out as one, at once; a no as that; what is more than either in their own words; and to all the rest nobody gets a word. Whatever is
  * right here is code's. "Yes, please." was no answer for an hour of one night (2026-12-30). The world of chief.e2e.ts.
  */
@@ -8,10 +8,11 @@ import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
-const YES = ['Yes.', 'Yes please.', 'Yes, please.', 'Yes, do it.', 'Yes. Thanks.', 'Yeah, go ahead.', 'Sure, go ahead.', 'Go ahead.', 'Okay, yes.', 'Okay, do it.', 'Yep.', 'Do it.', 'Go for it.', 'Absolutely.', 'Sounds good.', 'Approve.', 'Approve it.', 'Hmm, yes.', 'Tell them yes.']
-const NO = ['No.', 'Nope.', 'No, thanks.', 'No. Thank you.', 'Let it wait.', 'It can wait.']
+const YES = ['Yes.', 'Yes please.', 'Yes, please.', 'Yes, do it.', 'Yes. Thanks.', 'Yeah, go ahead.', 'Sure, go ahead.', 'Go ahead.', 'Okay, yes.', 'Okay, do it.', 'Yep.', 'Do it.', 'Go for it.', 'Absolutely.', 'Sounds good.', 'Approve.', 'Approve it.', 'Hmm, yes.', 'Tell them yes.',
+  'Of course.', 'Certainly.', 'By all means.', 'Fine.', 'Fine by me.', 'Alright.', 'Sure.', 'For sure.', 'Great idea.', 'Exactly.', 'Please do.', "Let's do it.", 'Agreed.', 'Approved.', 'Yup.', 'Print it, please.']
+const NO = ['No.', 'Nope.', 'No, thanks.', 'No. Thank you.', 'Let it wait.', 'It can wait.', 'Of course not.', 'Certainly not.', 'Absolutely not.', "I'd rather not.", 'Not at all.', "Please don't.", "Don't do it."]
 /** It is let go of, put another way, or done already: that goes to its agent as they said it, or is asked back. */
-const THEIRS = ['Not today.', 'After lunch.', "Don't do that.", 'Print it tomorrow.', 'Print two.', 'Only if it is cheap.', 'Yes, but in blue.', 'No, use the other one.', 'Never mind.', 'Forget it.', 'I already did that.', 'Tell him no.', 'Answer yes.']
+const THEIRS = ['Not today.', 'After lunch.', "Don't do that.", 'Print it tomorrow.', 'Print two.', 'Only if it is cheap.', 'Yes, but in blue.', 'No, use the other one.', 'Never mind.', 'Forget it.', 'I already did that.', "I'd rather wait.", 'Not a great idea.', "Don't print it.", 'Never print it.', 'Yes, if it is free.', 'Okay, once Tom agrees.', 'Okay, but not yet.', 'No deal.']
 /** They did not hear it, or not all of it. */
 const AGAIN = ['What?', 'Huh?', 'Pardon?', 'Sorry?', 'Say that again.', 'Repeat that.', 'What did you say?', 'Sorry, what was that?']
 const NOBODYS = [
@@ -20,6 +21,7 @@ const NOBODYS = [
   ...['When?', 'Since when?', 'How long has it been waiting?', 'Is it urgent?', 'Does it matter?', 'What happens if I say no?', "What happens if I don't answer?", 'What are my options?', 'What can I say?', 'What would you do?', 'Do what you think is best.', 'You decide.', 'Your call.', 'I trust you.', 'Whatever.', "I don't care.", 'Either is fine.'],
   ...['Both.', 'Neither.', 'None of them.', 'Maybe.', 'Let me think.', 'Hold on.', 'One second.', 'Wait a minute.', 'Ask me later.', 'Ask me tomorrow.', 'Remind me in an hour.', 'Cancel.', 'Undo that.', 'Show me.', 'Show me the agent.', 'Open it.', 'Open the agent.', 'Read it to me.', 'Read me the message.'],
   ...['Approve all.', 'Yes to all.', 'No to all.', 'Send it.', 'Ship it.', 'Thanks.', "Thank you, that's all.", 'Good job.', 'Shut up.', 'Be quiet.', 'Quiet.', 'Bye.', 'Good night.', 'See you tomorrow.', 'Enough for now.', "I'm not sure.", 'Yes. No, wait.', 'Yes, no, yes.', 'Is that a good idea?', "That's a bad idea.", 'Why now?', 'Why?', 'Tell me more.'],
+  ...['Not sure.', 'Sure, but later.', 'Fine, whatever.', 'Fine, but not now.', 'Alright, let me see.', 'Yes and no.', 'Yeah, no.', 'Yes, but no.', 'No, yes.', 'No idea.', 'Print it?', 'Is it printed?', 'Did you print it?', 'Who should print it?', 'Should I print it?', 'Yes to what?', 'Who said yes?', "I can't say yes to that.", 'You can say yes.', 'Let me ask Tom.', "I'm on the phone.", "I'm busy."],
   ...['Can it wait?', 'Leave it.', 'They know.', 'Ask them why.', 'Ask them how long it takes.', 'What did they say?', 'How much is it?', 'That was my phone, sorry.', 'Can you hear me?', 'Who are you?', 'What can you do?', 'Are you always listening?'],
 ]
 
