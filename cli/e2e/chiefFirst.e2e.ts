@@ -20,7 +20,7 @@ const NAMES = ['api', 'web', 'login page', 'fix', 'test', 'price page', 'docs', 
 const AGES = [[72, true], [72, true], [70, true], [20, false], [20, true], [6, false], [3, true], [2, false], [1, true], [0.1, true]] as const
 
 it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents were there before Chief`, async () => {
-  const world = await ChiefWorld.start({ clock: true }), { pro } = world, story = new StoryMind(), from = Date.now()
+  const world = await ChiefWorld.start({ clock: true, isNew: true }), { pro } = world, story = new StoryMind(), from = Date.now()
   const lines: string[] = [], note = (line: string) => { const all = `${((Date.now() - from) / 1_000).toFixed(0)} s · ${line}`; lines.push(all); if (process.env.CHIEF_FIRST) appendFileSync(process.env.CHIEF_FIRST, `${all}\n`) }
   world.relay.mind = story.mind
   world.relay.whom = () => 0.95

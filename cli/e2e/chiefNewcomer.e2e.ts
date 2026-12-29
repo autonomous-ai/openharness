@@ -15,7 +15,7 @@ const POSTER = { words: 'The poster is ready. Should I print it?', open: { kind:
 
 describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
   const story = (name: string, tell: (world: ChiefWorld, note: (line: string) => void, says: (words: string, ms?: number) => Promise<string>) => Promise<void>, options: WorldOptions = {}) => (ONE_BY_ONE ? it.skipIf(!isMine()) : it.concurrent)(name, async () => {
-    const world = await ChiefWorld.start(options), mind = new StoryMind([{ when: POSTER.words, open: POSTER.open }]), lines: string[] = []
+    const world = await ChiefWorld.start({ isNew: true, ...options }), mind = new StoryMind([{ when: POSTER.words, open: POSTER.open }]), lines: string[] = []
     world.backend.speechStream = { wordMs: 60, finalMs: 300 }
     world.relay.mind = mind.mind
     world.relay.whom = () => 0.95

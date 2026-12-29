@@ -243,10 +243,12 @@ export function introSaid(topics: string[], { agents, isReading, asks, tongue }:
   return `[happy] Hi, I'm Chief.${read}${waits}${asks && n ? isMuch ? ' Got a minute for the first three?' : ' Got a minute?' : ''}`
 }
 
-/** What they ask of Chief itself. `off`: how to have it quiet. `hears`: when its microphone is open. */
-export type OfItself = 'who' | 'how' | 'off' | 'hears'
+/** What they ask of Chief itself. `there`: whether it hears them now. `off`: how to have it quiet. `hears`: when its microphone is open. */
+export type OfItself = 'there' | 'who' | 'how' | 'off' | 'hears'
 const YOU = '(?:you|chief|this(?: thing)?)', EVER = '(?:always|ever|still|really|also)', ALL_THE_TIME = '(?:all (?:the time|day)|every ?thing|always|constantly|when i m not talking to you|to (?:me|us)|me|us|now|right now)'
+const THERE = '(?:is )?any(?:one|body) (?:there|here|home)|are you (?:still )?(?:there|on|awake|listening|alive)|(?:can|do) you hear (?:me|us)(?: now)?|(?:có )?ai (?:đó|ở đó) không|(?:em |chief )?(?:có )?nghe (?:rõ|thấy)? ?(?:gì )?(?:không|chưa)'
 const OF_ITSELF: Array<[OfItself, string[]]> = [
+  ['there', [THERE]],
   ['hears', [`(?:are|r) you ${EVER} (?:listening|recording)(?: ${ALL_THE_TIME})*`, `(?:are|r) you recording(?: ${ALL_THE_TIME})*`, `(?:are|r) you listening ${ALL_THE_TIME}(?: ${ALL_THE_TIME})*`, `(?:do|can) you (?:${EVER} )?(?:listen|hear|record)(?: ${ALL_THE_TIME})+`, 'when (?:do|are|can) you (?:listen|listening|hear me|record|recording)(?: to me)?', 'is the (?:microphone|mic) (?:always )?(?:on|open)(?: all the time)?',
     '(?:em |chief )?(?:có )?(?:nghe|ghi âm|thu âm)(?: (?:suốt|lén|hết|cả ngày|liên tục|anh|chị|tôi|mình))+(?: (?:không|à|hả|ngày|luôn))*', '(?:em |chief )?(?:khi nào|lúc nào) (?:thì )?(?:em |chief )?nghe']],
   ['off', [`(?:how|where) (?:do|can|would|should) (?:i|we|you) (?:turn|switch|shut) ${YOU} (?:off|down|up)`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:turn|switch|shut) (?:off|down|up) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:mute|silence|stop|pause|disable|quiet) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:make|get|have) ${YOU} (?:to )?(?:be |keep |stay )?(?:quiet|silent|shut up|stop(?: talking| speaking)?)`, `can (?:i|we) (?:turn|switch) ${YOU} off`, `can (?:i|we) (?:mute|silence|pause) ${YOU}`,
@@ -259,6 +261,7 @@ const ITSELF = OF_ITSELF.map(([what, ways]): [OfItself, RegExp] => [what, new Re
 /** They ask what Chief is, how to use it, how to have it quiet, or when it listens. */
 export const asksOfItself = (words: string): OfItself | undefined => { const said = plain(words); return ITSELF.find(([, way]) => way.test(said))?.[0] }
 const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
+  there: { en: '[cheerful] Yes, loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
   who: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
   how: { en: '[cheerful] Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.', vi: '[cheerful] Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.' },
   off: { en: '[calm] Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.', vi: '[calm] Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.' },
@@ -321,7 +324,7 @@ export function whenIn(words: string, at: number): number | undefined {
 }
 const PUTS_OFF = only(NOT_NOW), NOT_NOW_THEN = only(GREETS, YES_THEN, NOT_NOW, WAIT, MINUTES, 'nhé|nha|nè|ạ|đi|đã|em|vậy')
 
-const HELLO = new RegExp(`^${led(['sounds', 'joins', 'okays'])}(?:(?:is )?any(?:one|body) (?:there|here|home)|are you (?:there|on|awake|listening|alive)|(?:có )?ai (?:đó|ở đó) không|(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$`, 'u')
+const HELLO = new RegExp(`^${led(['sounds', 'joins', 'okays'])}(?:${THERE}|(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$`, 'u')
 /** Nothing but a greeting, or its name. */
 export const isGreeting = (words: string): boolean => HELLO.test(plain(words))
 /** To "Got a minute?": they want to hear it. That is the one question then, so a greeting, a hum or "what is it" is the yes: to
