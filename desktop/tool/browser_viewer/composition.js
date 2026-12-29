@@ -3,7 +3,8 @@
 // Japanese and Mac dead keys reached the remote as raw keys. Keys go to a
 // hidden textarea instead. noVNC's Keyboard listens on it for every key an
 // input method leaves alone; what an input method commits goes to the remote
-// as keysyms. One path for WKWebView, WebView2 and WebKitGTK.
+// as one text message when it has a non-ASCII character and the remote takes
+// one, else as keysyms. One path for WKWebView, WebView2 and WebKitGTK.
 
 // noVNC sends a key with a scancode as a QEMU extended key event; with a code
 // it has no scancode for, as a plain KeyEvent by keysym, which Xvnc maps even
@@ -23,8 +24,9 @@ function keysymOf(codePoint) {
   return 0x01000000 + codePoint;
 }
 
-// sendKey(keysym, code, down) reaches the remote, or nothing while none is connected.
-export function createKeyTarget(win, sendKey) {
+// sendKey(keysym, code, down) reaches the remote, or nothing while none is
+// connected. sendText(text) is false when the remote takes no text message.
+export function createKeyTarget(win, sendKey, sendText) {
   const doc = win.document;
   const area = doc.createElement('textarea');
   // Nothing may change what is typed on its way: no spelling, corrections,
@@ -64,7 +66,11 @@ export function createKeyTarget(win, sendKey) {
     sendKey(keysym, NO_SCANCODE, true);
     sendKey(keysym, NO_SCANCODE, false);
   }
+  // Xvnc puts a keysym its layout lacks on a spare keycode and reuses one when
+  // none is left, and Chrome can read a reused keycode by its old letter: a
+  // non-ASCII text goes whole where the remote can type it.
   function type(text) {
+    if (/[^\x00-\x7f]/.test(text) && sendText(text)) return;
     for (const character of text) press(keysymOf(character.codePointAt(0)));
   }
   function commit(text) {

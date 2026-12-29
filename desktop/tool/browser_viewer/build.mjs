@@ -16,8 +16,8 @@ const output = new URL('../../assets/browser/browser_viewer.html', import.meta.u
 // the handshake, so the probe resolves into it instead. Xvnc sends no H.264.
 const probe = 'supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport();';
 // viewer.js reads noVNC's internals: RFB's _updateScale, _display and
-// _fixScrollbars to clip to Chrome's window, and its Websock's queue to ack
-// what was drawn. composition.js moves RFB's _keyboard onto its textarea by
+// _fixScrollbars to clip to Chrome's window, its Websock's queue to ack what
+// was drawn, and its Websock's send queue to send the text message. composition.js moves RFB's _keyboard onto its textarea by
 // the Keyboard's _target. A noVNC that renames any fails here, not as a page
 // that silently stops clipping, stalls its stream or types nowhere.
 const internals = {
@@ -25,7 +25,7 @@ const internals = {
     '    _updateScale() {', 'this._display = new Display(', '    _fixScrollbars() {', 'this._sock = new Websock(',
     'this._keyboard = new Keyboard(this._canvas);',
   ],
-  'websock.js': ['    rQlen() {'],
+  'websock.js': ['    rQlen() {', '    sQpush8(num) {', '    sQpush16(num) {', '    sQpushBytes(bytes) {', '    flush() {'],
   'keyboard.js': ['this._target = target || null;', "this._target.addEventListener('keydown', this._eventHandlers.keydown);"],
 };
 const noVnc = {

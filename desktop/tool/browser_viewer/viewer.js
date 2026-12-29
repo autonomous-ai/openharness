@@ -2,7 +2,7 @@
 // (Dart, through the webview's HarnessBrowser channel) carries its bytes over
 // the terminal's encrypted stream and draws every state. The page draws no copy.
 //
-// Host to page: harnessBrowserReceive({t:'config', mac} | {t:'open'} |
+// Host to page: harnessBrowserReceive({t:'config', mac, text} | {t:'open'} |
 // {t:'data', b64} | {t:'closed', reason} | {t:'paste', text} |
 // {t:'window', width, height}).
 // Page to host: {t:'ready'} | {t:'data', b64} | {t:'consumed', bytes} |
@@ -12,6 +12,29 @@ import { createKeyTarget } from './composition.js';
 
 const XK_Control_L = 0xffe3;
 const XK_v = 0x76;
+
+// HARNESS_TEXT, the CLI's private RFB client message: u8 type, u8 padding,
+// u16 big-endian length, then that many bytes of UTF-8 text, at most 4096.
+const HARNESS_TEXT = 200;
+const TEXT_MAX_BYTES = 4096;
+
+// Through noVNC 1.7.0's own Websock, as its RFB sends its messages:
+// package.json pins the version exactly, and build.mjs fails on one that
+// renames what this calls.
+function sendTextMessages(sock, text) {
+  const bytes = new TextEncoder().encode(text);
+  for (let at = 0; at < bytes.length;) {
+    let end = Math.min(at + TEXT_MAX_BYTES, bytes.length);
+    // Never inside a character: a UTF-8 continuation byte is 10xxxxxx.
+    while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
+    sock.sQpush8(HARNESS_TEXT);
+    sock.sQpush8(0);
+    sock.sQpush16(end - at);
+    sock.sQpushBytes(bytes.subarray(at, end));
+    at = end;
+  }
+  sock.flush();
+}
 
 function toBase64(bytes) {
   let binary = '';
@@ -33,6 +56,8 @@ export function startViewer(RFB, win) {
   const post = (message) => win.HarnessBrowser.postMessage(JSON.stringify(message));
   const screen = win.document.getElementById('screen');
   let mac = false;
+  // The remote takes HARNESS_TEXT.
+  let acceptsText = false;
   let rfb = null;
   let channel = null;
   let connected = false;
@@ -41,6 +66,10 @@ export function startViewer(RFB, win) {
   let chromeWindow = null;
   const keys = createKeyTarget(win, (keysym, code, down) => {
     if (connected && rfb) rfb.sendKey(keysym, code, down);
+  }, (text) => {
+    if (!acceptsText) return false;
+    if (connected && rfb) sendTextMessages(rfb._sock, text);
+    return true;
   });
 
   // Bytes noVNC has read out of its receive queue, which the host acks. Fed
@@ -173,6 +202,7 @@ export function startViewer(RFB, win) {
     switch (message.t) {
       case 'config':
         mac = message.mac;
+        acceptsText = message.text === true;
         break;
       case 'open':
         open();
