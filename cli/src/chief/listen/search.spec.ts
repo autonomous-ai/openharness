@@ -67,6 +67,13 @@ it('finds a message over the edge of what is read at once', async () => {
   expect((await find('hay 399'))[0].endsWith(' 399')).toBe(true)
 })
 
+it('finds what somebody wrote behind any number of commands with the same words', async () => {
+  write('a', [[1, 'Scores now: kitchen 74, garden 51'], [2, 'The kitchen score is the best so far']])
+  kept.append('m', 'a', Array.from({ length: 300 }, (_, i) => ({ at: new Date(START + (3 + i) * 3_600_000).toISOString(), from: i % 9 ? 'tool' as const : 'harness' as const, text: `cat kitchen-${i}.txt | score` })))
+  expect(await find('kitchen score', { limit: 8 })).toHaveLength(8)
+  expect(await find('kitchen score', { limit: 8, said: true })).toEqual(['a: The kitchen score is the best so far', 'a: Scores now: kitchen 74, garden 51'])
+})
+
 it('shows nothing of an agent that is no longer known', async () => {
   write('a', [[1, 'deploy']])
   write('gone', [[2, 'deploy']])
