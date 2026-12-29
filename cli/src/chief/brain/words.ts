@@ -89,6 +89,14 @@ export const GLAD_WORDS = 'perfect|great|good|cool|nice|excellent|awesome|lovely
 /** Yes or no, and they are not sure of it. */
 export const MAYBE_YES = 'i think so|i guess so|i suppose so|i guess|i suppose|probably|probably yes|most likely|chắc vậy|chắc có|chắc được', MAYBE_NO = 'not really|i don t think so|i guess not|i suppose not|probably not|i think not|chắc không|chắc là không'
 
+/** Before the name of a thing. What stands before these is what is done with it: "hang the lamp up?" */
+export const BEFORE_A_THING: ReadonlySet<string> = new Set('the a an my our your their his her its this that these those more some any all both another cái con các những mấy chiếc'.split(' '))
+/** And what comes after its name: where, when, or that it is asked. */
+export const AFTER_A_THING: ReadonlySet<string> = new Set(('inside outside under without about between through onto into than per via during against near next first last again too also up down it them everyone everybody '
+  + 'không nhé chưa luôn hôm nay mai lên xuống sang vào ra cho với ở tại trong trên hay hoặc rồi đi nha').split(' '))
+/** What is done with a thing, in Vietnamese: it stands right before the name. */
+export const DOES_VI: ReadonlySet<string> = new Set('gửi in đăng đổi sửa xoá xóa mở đóng chạy thêm bớt giữ bỏ dùng làm viết tạo chọn lấy đặt gộp đẩy cài tải thử dừng treo mua bán duyệt có nên cần được phải muốn để'.split(' '))
+
 /** What people say all day. An agent may be called so: "Later", "fix", "1". */
 const EVERYDAY = new Set(('yes yeah yep yup no nope nah ok okay sure right good great fine cool perfect thanks hi hello hey now later soon today tonight tomorrow yesterday morning evening night week month next last first second third then again back more less '
   + 'stop go start wait hold pause resume restart open close fix test try run build make do done finish help please new old this that it all none both other another up down on off in out here there work call send show tell ask say talk look see read write check '

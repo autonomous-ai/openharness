@@ -171,7 +171,10 @@ it('a question is put so that a yes makes the thing happen', () => {
 
 // "Hey, got a minute? It's about the hang." (chiefFirst.e2e.ts, 2026-12-29)
 it.each([
-  ['Hang the lamp up?', 'Lamp'], ['Print the poster?', 'Poster'], ['Order the part for lamp 1?', 'Part'], ['Order more paper for the printer?', 'Paper'], ['Wash all of the windows?', 'Windows'], ['Paint my fence?', 'Fence'], ['Restart Mac 5 tonight?', 'Restart Mac 5'], ['Euro prices or dollars?', 'Euro prices'], ['Blue or yellow for the door?', 'Blue'], ['Sửa cái đèn?', 'Đèn'],
+  ['Hang the lamp up?', 'Lamp'], ['Print the poster?', 'Poster'], ['Order the part for lamp 1?', 'Part'], ['Order more paper for the printer?', 'Paper'], ['Wash all of the windows?', 'Windows'], ['Paint my fence?', 'Fence'], ['Restart Mac 5 tonight?', 'Restart Mac 5'], ['Euro prices or dollars?', 'Euro prices'], ['Blue or yellow for the door?', 'Door'], ['Sửa cái đèn?', 'Đèn'],
+  ['Should I hang the lamp up tonight?', 'Lamp'], ['Do you want me to rename the shop page?', 'Shop page'], ['Ready to send the newsletter to 400 people. Go?', 'Newsletter'], ['May I read the folder outside the project?', 'Folder'], ['Commit and push these changes?', 'Changes'], ['Deploy to the test server?', 'Test server'],
+  ['Which login page do you want?', 'Login page'], ['Which folder should I put the photos in?', 'Folder'], ['Fix the flaky test first, or ship?', 'Flaky test'], ['Is the beta live?', 'Beta'], ['Release version 2 to everyone?', 'Version 2'], ['Use Postgres or SQLite?', 'Postgres'], ['Allow network access?', 'Network access'], ['Delete the last of the photos?', 'Photos'],
+  ['Gửi thư mời hôm nay không?', 'Thư mời'], ['Có đăng bài viết lên trang chủ không?', 'Bài viết'], ['Đổi màu nút sang xanh nhé?', 'Màu nút'], ['In tấm poster luôn không?', 'Tấm poster'],
 ])('what nobody named is called by the thing, and not by what is done with it: "%s"', (question, topic) => { expect(topicFrom({ question, spoken: question })).toBe(topic) })
 it('one word is a name where the question has it, and it is no other one\'s', () => {
   const lamp = { question: 'Hang the lamp up?', spoken: 'The lamp is here. Hang it up?' }
@@ -181,4 +184,9 @@ it('one word is a name where the question has it, and it is no other one\'s', ()
   expect(ownTopic(['Hang'], lamp, [], 'Site')).toBe('Lamp')
   expect(ownTopic(['Lamp'], lamp, ['Lamp'], 'Site')).toBe('Lamp, Site')
   expect(ownTopic(['Lamp', 'Hall lamp'], lamp, [], 'Site')).toBe('Hall lamp')
+  // Two words that only say what is done with it are none either, and what is done with it is no part of its name.
+  for (const said of ['Hang up', 'Hang it', 'Hang now', 'Go ahead', 'Should hang']) expect(ownTopic([said], lamp, [], 'Site'), said).toBe('Lamp')
+  expect(ownTopic(['Hang lamp'], lamp, [], 'Site')).toBe('Lamp')
+  expect(ownTopic(['Release notes'], { question: 'Publish the notes?', spoken: 'The notes are done. Publish them?' }, [], 'Site')).toBe('Release notes')
+  expect(ownTopic(['Test results'], { question: 'Send the results?', spoken: 'The tests ran. Send the results?' }, [], 'Site')).toBe('Test results')
 })
