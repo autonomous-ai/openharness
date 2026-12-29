@@ -38,6 +38,41 @@ export interface Brief {
 export type CauseKind = NonNullable<Mark['cause']>['what']
 export type Cause = Omit<NonNullable<Mark['cause']>, 'by'>
 
+/**
+ * One thing that came in and all that came of it, which is what the page shows: what came in, what Chief thought, what it
+ * did (events.ts). Its texts are plain words for a person: no ids, no message numbers, no names of parts.
+ */
+export interface ChiefEvent {
+  /** Its first step's. */
+  id: string
+  at: string
+  /** `news`: of several agents at once. `more`: how many of those there are beside the ones named. */
+  in: { who: 'agent' | 'you' | 'pro' | 'chief' | 'news'; agent?: string; name?: string; text: string; more?: number }
+  /** [bring]: how many of how many would bring it to the person. Without a [text] it has none yet: it is being thought. */
+  thoughts: Array<{ step: string; text: string; ms?: number; bring?: [number, number]; failed?: boolean }>
+  did: Array<{
+    what: 'brought' | 'said' | 'sent' | 'closed' | 'noted' | 'nothing' | 'waits' | 'failed'
+    text: string; step: string; at: string; agent?: string
+    /** Of `sent`: left out while nobody knows. */
+    arrived?: boolean
+  }>
+  /** Under way this moment. */
+  now?: 'reading' | 'thinking' | 'speaking' | 'sending'
+  /** The talk it is part of. */
+  talk?: string
+  /** Of their answer: the event that brought the decision, and its question. */
+  answers?: { id: string; text: string }
+  /** Nothing of it reached the person. */
+  quiet: boolean
+  /** The step that Right and Wrong are about. */
+  judged: string
+  mark?: Brief['mark']
+}
+/** An event with every step in it whole, the first first. */
+export interface WholeEvent { event: ChiefEvent; steps: Array<Step & { mark?: Brief['mark']; took?: Took; causes?: Cause[] }> }
+/** The words of a thought while it is written: the last WORDS_TAIL letters so far. [run]: which of a look's three. */
+export interface LiveWords { event: string; step: string; run: number; text: string }
+
 export interface Filter { agent?: string; kinds?: StepKind[]; decision?: string; words?: string }
 
 /** Why an agent's last message is where it is, in words made by code from what is on disk. */
@@ -136,6 +171,9 @@ export interface MarkedCase {
 export type Ask =
   | { get: 'now' }
   | { get: 'steps'; filter?: Filter; before?: string; limit?: number }
+  /** The newest first. [only]: what the person said, and what reached them. */
+  | { get: 'events'; before?: string; limit?: number; only?: 'you'; agent?: string; words?: string }
+  | { get: 'event'; id: string }
   | { get: 'step'; id: string }
   /** A decision's id, or a step's. */
   | { get: 'story'; of: string }
@@ -149,6 +187,8 @@ export type Ask =
 export interface Answers {
   now: Now
   steps: { steps: Brief[]; more: boolean }
+  events: { events: ChiefEvent[]; more: boolean }
+  event: WholeEvent
   step: Step & { mark?: Brief['mark']; took?: Took; again?: { step: string; why: string }; causes?: Cause[] }
   story: { decision?: Decision; steps: Brief[] }
   why: { agent: WatchedAgent; message?: { at: string; text: string }; look?: Answers['step'] }
@@ -196,6 +236,10 @@ export function askIn(value: unknown): Ask | null {
 export interface News {
   now?: Now
   steps?: Brief[]
+  /** Events that are new or changed, each whole. */
+  events?: ChiefEvent[]
+  /** In memory only: the step has them all at its end. */
+  words?: LiveWords[]
   /** What was told before may lack something: ask for the steps again. */
   again?: true
 }
