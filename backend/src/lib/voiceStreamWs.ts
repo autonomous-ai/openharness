@@ -5,9 +5,14 @@
  * (deepgramLive.ts) on Harness's key, so the words show while the person talks and the turn is final soon after the
  * tap that stops it.
  *
- *   in:  binary PCM chunks (16-bit mono, between `ready` and `finalize`), text {"type":"finalize"} / {"type":"close"}
- *   out: ready {model}, partial {text, final, start, end}, done {text, ms[, partial:true]}, error {code[, resetAt]}
- *        then a close
+ *   in:  text {"type":"terms", terms} once, before any audio, then binary PCM chunks (16-bit mono, between `ready` and
+ *        `finalize`), text {"type":"finalize"} / {"type":"close"}
+ *   out: ready {model, terms:true}, partial {text, final, start, end[, unsure]}, done {text, ms[, partial:true][, unsure]},
+ *        error {code[, resetAt]} then a close
+ *
+ * `terms` are the words the turn is likely to hold (voiceTerms.ts): optional, bounded and checked here, and never logged.
+ * `ready` says that they are taken, as a backend from before them ends the stream on a frame it does not know. `unsure`: the
+ * words of the text that Deepgram itself doubts.
  *
  * WHAT BOUNDS IT, all before Deepgram is asked anything: the person's own sign-in (the token as the first subprotocol,
  * as the device socket), one of the account's 10 streams and uploads running at once (lib/voiceSlots.ts, #6105), held
@@ -41,6 +46,7 @@ import { recordVoiceUsage } from './productUsage.js'
 import { pickVoiceLang } from './deepgramWav.js'
 import { clampSampleRate, DEEPGRAM_LIVE_MODEL } from './deepgramListen.js'
 import { openDeepgramLive, type DeepgramLive, type LiveDone } from './deepgramLive.js'
+import { checkedTerms } from './voiceTerms.js'
 import { guardedSendJson } from './wsSend.js'
 import { logger } from '../utils/logger.js'
 
@@ -150,6 +156,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     let firstAudioAt: number | undefined
     let openMs: number | undefined, firstPartialMs: number | undefined, finalizeMs: number | undefined
     let chars: number | undefined
+    let unsure: number | undefined
     /** The first answer to the finalize was short of the audio, so the rest was waited for (deepgramLive.ts). */
     let flushed: true | undefined
     let partials = 0
@@ -170,6 +177,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     const logLine = (outcome: Outcome, code: StreamCode | undefined, unpaidMs: number) => logger.info('voice-stream', {
       user: userId, model: DEEPGRAM_LIVE_MODEL, lang, audioMs: Math.round(audioMs()), openMs,
       firstPartialMs, partials, finalizeMs, chars, outcome, unpaidMs, ...(flushed ? { flushed } : {}), ...(code ? { code } : {}),
+      ...(live?.expected ? { terms: live.expected } : {}), ...(unsure ? { unsure } : {}),
     })
     /** Ends the stream's work and settles what it pays, once whichever way it ends. False when it had already ended. */
     const stop = (outcome: Outcome, code?: StreamCode, whole?: LiveDone): boolean => {
@@ -278,7 +286,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         if (phase !== 'opening') return
         phase = 'streaming'
         openMs = since(began)
-        send({ type: 'ready', model: DEEPGRAM_LIVE_MODEL })
+        send({ type: 'ready', model: DEEPGRAM_LIVE_MODEL, terms: true })
       },
       result(result) {
         if (phase === 'ended') return
@@ -292,8 +300,9 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         finalizeMs = done.ms
         chars = done.text.length
         flushed = done.flushed
+        unsure = done.unsure?.length
         if (!stop(done.partial ? 'partial' : 'done', undefined, done.partial ? undefined : done)) return
-        send({ type: 'done', text: done.text, ms: done.ms, ...(done.partial ? { partial: true } : {}) })
+        send({ type: 'done', text: done.text, ms: done.ms, ...(done.partial ? { partial: true } : {}), ...(done.unsure ? { unsure: done.unsure } : {}) })
         ws.close(1000)
       },
       failed(code, detail) {
@@ -316,13 +325,17 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         armIdle()
         return
       }
-      let type: unknown
-      try { type = (JSON.parse(raw.toString()) as { type?: unknown } | null)?.type } catch { /* answered below */ }
+      let type: unknown, terms: unknown
+      try { ({ type, terms } = (JSON.parse(raw.toString()) ?? {}) as { type?: unknown; terms?: unknown }) } catch { /* answered below */ }
       if (type === 'close') { stop('closed'); ws.close(1000); return }
       if (type === 'finalize' && phase === 'streaming') {
         phase = 'finalizing'
         clearTimeout(idle)
         live!.finalize()
+        return
+      }
+      if (type === 'terms' && phase === 'streaming') {
+        if (!audioBytes) live!.expect(checkedTerms(terms))
         return
       }
       fail('BAD_AUDIO')

@@ -1,7 +1,7 @@
 /**
  * Transcription for the cabled dial.
  *
- *   POST /api/voice/stt?lang=vi[&fallback=1]    multipart, one part `file` (WAV) → { transcript, lang, fallback }
+ *   POST /api/voice/stt?lang=vi[&fallback=1]    multipart, one part `file` (WAV) → { transcript, lang, fallback[, unsure] }
  *
  * ONE difference from routes/cursor.ts's endpoint, and it is the whole reason this file exists: this one
  * is authenticated by the caller's **SSO access token**, not by a shared secret. The `harness` CLI signs
@@ -40,6 +40,9 @@
  * WHEN THE FALLBACK FAILS, asked first or after Deepgram, the upload fails: one 502 and the seconds back. Deepgram is
  * never asked after it.
  *
+ * THE WORDS TO EXPECT. A client may name them in VOICE_TERMS_HEADER (lib/voiceTerms.ts), checked and bounded here, and
+ * never logged. `unsure`: the words of the transcript that Deepgram itself doubts, left out when there are none.
+ *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
  */
@@ -54,6 +57,7 @@ import { FALLBACK_MODEL, sttFallback, transcribeFallback } from '../lib/fallback
 import { releaseVoice, reserveVoice } from '../lib/voiceBudget.js'
 import { VoiceQuotaExceededError, voiceQuotaService } from '../lib/voiceQuota.js'
 import { takeVoiceSlot } from '../lib/voiceSlots.js'
+import { termsFromHeader, VOICE_TERMS_HEADER } from '../lib/voiceTerms.js'
 import { voiceIncrements, voiceSurface } from '../lib/voiceUsage.js'
 import { recordVoiceUsage } from '../lib/productUsage.js'
 import { DIAL_VOICE_SURFACE_HEADER } from '../types/dialUsage.js'
@@ -258,13 +262,16 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     }
     try {
       let transcript: string
+      let unsure: string[] = []
       let viaDeepgram = false
+      const terms = termsFromHeader(req.headers[VOICE_TERMS_HEADER])
       if (viaFallback) {
         transcript = await askFallback()
       } else {
         try {
           // Always WAV: the bytes were checked as PCM WAV above, so the caller's own type never chooses a decoder.
-          transcript = await transcribeWavWithDeepgram(audio, 'audio/wav', lang, offered ? DEEPGRAM_FIRST_MS : STT_TIMEOUT_MS)
+          ({ transcript, unsure } = await transcribeWavWithDeepgram(audio, 'audio/wav', lang, offered ? DEEPGRAM_FIRST_MS : STT_TIMEOUT_MS,
+            ...(terms.length ? [terms] : [])))
           viaDeepgram = true
         } catch (err) {
           // Only Deepgram's own call is inside this try: nothing that fails after its words sends the clip again.
@@ -308,7 +315,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       timed(sttMs)
       // Not offered again after a fault: the fallback has had this clip, and the client would send it the same one. A
       // `fallback=1` answer keeps its true, as its client sends no more.
-      sendSuccess(reply, { transcript, lang, fallback: offered && (viaDeepgram || viaFallback) })
+      sendSuccess(reply, { transcript, lang, fallback: offered && (viaDeepgram || viaFallback), ...(unsure.length ? { unsure } : {}) })
     } catch (err) {
       const sttMs = since(started)
       await voiceQuotaService.release(uploadId).catch(() => { /* the cleanup worker releases a stale pending one */ })
