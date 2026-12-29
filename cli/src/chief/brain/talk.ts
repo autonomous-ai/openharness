@@ -48,7 +48,7 @@ import { openByList } from './talk/byList.js'
 import { openByCode } from './talk/byCode.js'
 import { openByModel } from './talk/byModel.js'
 import { openEarly } from './talk/early.js'
-import { FIRST, openSelf } from './talk/self.js'
+import { FIRST, HELLO, openSelf, REST } from './talk/self.js'
 import { openLost } from './talk/lost.js'
 import { LIMITS, standsOf, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
 
@@ -145,6 +145,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   const stayOn = (): void => {
     if (!talk.talking) return
+    // "I'm reading your 30 agents. Give me a minute.": it does, and gives way only while it answers them.
+    if (talk.owesRest()) return letGo()
     clearTimeout(talk.holding?.idle)
     talk.holding = { release: talk.holding?.release ?? holdLooks(), idle: setTimeout(letGo, TALK_IDLE_MS) }
   }
@@ -186,6 +188,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.put.clear()
     letGo()
     talk.endedAt = talk.now()
+    talk.isFaded = how === 'silence'
     if (!goesOn) talk.queue = []
     talk.opening.poke()
   }
@@ -487,7 +490,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn) turn.spoken = true
     // Once: each sentence from the next desk had the same question put to them again (2026-12-30). What they say now is to that, or to somebody else.
     if (talk.talking) talk.talking.isFresh = false
-    await talk.bring(open, intro ?? '', { ...(turn && { answers: turn.id }), from: talk.trace({ kind: 'touch', title: `They began, and said nothing: ${intro ? 'who has never spoken with Chief hears who it is' : 'the first that waits is brought'}` }), ...(intro && { began: [FIRST], ...(open.length && { first: intro }) }) })
+    await talk.bring(open, intro ?? '', { ...(turn && { answers: turn.id }), from: talk.trace({ kind: 'touch', title: `They began, and said nothing: ${intro ? 'who has never spoken with Chief hears who it is' : 'the first that waits is brought'}` }), ...(intro && { began: talk.toldFirst('who'), ...(open.length && { first: intro }) }) })
     return true
   }
 
@@ -526,8 +529,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.readOn()
   talk.unheard = talk.past.slice(-EXCHANGES)
   talk.opening = openOpening({
-    waits: () => [...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits()], now: talk.now, isNews: (id) => id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isUrgent: (id) => { if (id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
-    around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined, endedAt: talk.endedAt, isReading: talk.isMeeting() }),
+    waits: () => [...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits()], now: talk.now, isNews: (id) => id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isFirst: (id) => [FIRST, HELLO, REST].includes(id), isUrgent: (id) => { if (id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
+    around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), isTalking: (talk.talking !== undefined && !talk.isPausing()) || talk.speaking !== undefined || talk.current !== undefined,
+      // "Give me a minute." was said: what comes after that is waited for.
+      endedAt: talk.isFaded && talk.owesRest() ? 0 : talk.endedAt, notYet: talk.notYet() }),
     begun: () => talk.begun,
     async begin(all, back) {
       // What it has to say of itself comes first, by itself.
@@ -541,6 +546,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.before = { ...own.stands, text: clip.text, at: talk.now(), step: clip.step }
         talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands: own.stands, began: [own.id, ...own.ids] }, false)
         talk.ownTold(own.id)
+        stayOn()
         return [own.id, ...own.ids]
       }
       // What did not arrive comes first, by itself.
@@ -595,6 +601,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       else if ('pro' in line) {
         if (line.pro !== talk.pro?.pro) talk.trace({ kind: 'touch', title: line.pro ? 'A Pro is there' : 'No Pro is there', ...(line.quiet && { code: ['it is set quiet'] }) })
         else if (line.quiet !== talk.pro?.quiet) talk.trace({ kind: 'touch', title: line.quiet ? 'Set the Pro quiet' : 'Took quiet off' })
+        if (line.pro && !talk.pro?.pro) talk.proAt = talk.now()
         talk.pro = { pro: line.pro, quiet: line.quiet }
         talk.opening.poke()
       } else if ('seen' in line) {
@@ -665,7 +672,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         spoke()?.()
         if (line.speaking) talk.listening ??= { step: talk.trace({ kind: 'heard', title: 'Listening' }), at: Date.now() }
         else heardNothing()
-        if (line.speaking) talk.speaking = { release: holdLooks(), late: setTimeout(() => spoke()?.(), SPEAKING_MS) }
+        // An open microphone says so too: while it reads for somebody new, only what they have said holds that up.
+        if (line.speaking) talk.speaking = { release: talk.owesRest() ? () => {} : holdLooks(), late: setTimeout(() => spoke()?.(), SPEAKING_MS) }
       } else if ('touch' in line && line.touch === 'shut') {
         // What they had said is being thought about, or comes in a moment: it is answered.
         if (talk.talking) talk.talking.isShut = true

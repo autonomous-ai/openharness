@@ -437,6 +437,8 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 /** What is said when there is no answer to give. */
 export const SAID = {
   ...AWAY, ...SHORT,
+  /** To "Take your time.", while it reads the agents of somebody new. */
+  reads: { en: "[cheerful] I'm on it.", vi: '[cheerful] Đang đọc đây.' },
   speaksUp: { en: 'I speak up when something does.', vi: 'Có là báo ngay.' },
   cannot: { en: '[sorry] I cannot do that yet.', vi: '[sorry] Việc đó chưa làm được.' },
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },

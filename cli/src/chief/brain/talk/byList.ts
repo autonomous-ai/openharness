@@ -37,6 +37,7 @@ export function openByList(talk: Talking): ByList {
     const go = (ids: string[], line: string): Promise<true> => did(line, async () => {
       // What they bring up themselves comes before what they had picked. A pick from the list is all they want of it.
       talk.queue = [...ids.slice(1), ...(picks ? [] : talk.queue.filter((id) => !ids.includes(id)))]
+      talk.some = opens && ids.length > 1 && ids.length < all.length ? ids.length : undefined
       turn.spoken = true
       await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step })
     })
@@ -56,9 +57,9 @@ export function openByList(talk: Talking): ByList {
       return false
     }
     if ('all' in got) {
-      if (all.length > 1) return did('they ask what waits: how many, and which matter most', () => talk.finish(turn, whatWaits(all, talk.tongue), { picks: all.slice(0, 3).map(({ id }) => id) }))
+      if (all.length > 1) return did('they ask what waits: how many, and which matter most', () => talk.finish(turn, whatWaits(all, talk.tongue), { picks: all.slice(0, 3).map(({ id }) => id), told: talk.toldFirst('found') }))
       turn.spoken = true
-      return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step }))
+      return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step, told: talk.toldFirst('found') }))
     }
     if ('next' in got) { turn.spoken = true; return did('they ask for the next one', () => talk.next(turn)) }
     if ('which' in got) return did('their words fit more than one: they are asked which', () => talk.finish(turn, whichTopicSaid(all.filter(({ id }) => got.which.includes(id)).map(({ topic }) => topic), talk.tongue), { picks: got.which, asks: asked?.id }))

@@ -74,6 +74,11 @@ export const saysEnough = (said: string): boolean => ENDS.test(said)
 /** Of those words, what a question may be about as well: "Is one lamp enough?" */
 export const OF_AN_END: ReadonlySet<string> = new Set('enough stop pause done finished finish end rest others đủ dừng ngừng nghỉ'.split(' '))
 
+/** They have time, and want nothing: to "Give me a minute." */
+const HAS_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no'])}(?:${KINDS.okays}|take (?:your|all the) time(?: you need)?|(?:there s )?no (?:rush|hurry|problem|worries|stress)|not a problem|all good|(?:i ll|i can|i will) wait|i(?: ve| have)? (?:got |have )?time|(?:cứ )?(?:từ từ|thong thả)|không (?:sao|vội|gấp|cần vội)|cứ (?:đọc|làm) đi)(?: (?:chief|then|thanks|please|thôi|nhé|nha|đi|em|mà|đâu))*$`, 'u')
+/** [said] as plain() has it (heard.ts). */
+export const hasTime = (said: string): boolean => HAS_TIME.test(said)
+
 /** What people say all day. An agent may be called so: "Later", "fix", "1". */
 const EVERYDAY = new Set(('yes yeah yep yup no nope nah ok okay sure right good great fine cool perfect thanks hi hello hey now later soon today tonight tomorrow yesterday morning evening night week month next last first second third then again back more less '
   + 'stop go start wait hold pause resume restart open close fix test try run build make do done finish help please new old this that it all none both other another up down on off in out here there work call send show tell ask say talk look see read write check '

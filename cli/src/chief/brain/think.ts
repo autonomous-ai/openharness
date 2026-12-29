@@ -1138,7 +1138,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   return {
     fresh: () => { isFresh = true },
     behind() {
-      const agents = new Set([...looks.values()].filter((l) => !l.isWhole && !l.isKnown && l.why !== 'again').map((l) => l.agent.id)).size
+      // One that is theirs, and is being opened: "nothing needs you" would be said a moment before it is there.
+      const agents = new Set([...looks.values()].filter((l) => !l.isKnown && l.why !== 'again' && (!l.isWhole || (l.isTheirs && !l.isDone && !l.open))).map((l) => l.agent.id)).size
       return { agents, starting: isReading || (timed && now() - opened < STARTING_MS && reader.machines().length > 1), ...(mute && { since: mute }) }
     },
     stillWaits: (id, ms) => waits.stillWaits(id, ms),

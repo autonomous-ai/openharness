@@ -83,7 +83,7 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** A talk that is over has no question before them. */
   const forget = (last: { id: string; at: number } | undefined): void => {
     talk.askedLast = last
-    talk.before = talk.table = undefined
+    talk.before = talk.table = talk.some = undefined
     talk.queue = []
   }
 

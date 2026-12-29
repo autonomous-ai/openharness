@@ -31,6 +31,8 @@ export interface Piece {
   more?: boolean
 }
 export interface Voice {
+  /** What Chief is saying now, or was about to. */
+  under(): Clip | undefined
   /** Says a clip, or what comes next in [on]. `taken`: whether the Pro has it. */
   say(piece: Piece, on?: Clip): { clip: Clip; taken: Promise<boolean> }
   /** Of a clip that did not come to its end: how many of its letters they may have heard, none where no sound of it was made. */
@@ -48,6 +50,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
   const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean>; end: () => void; soundsSince?: number; feeling?: Feeling; /** [clip]'s text as the voice gets it. */ felt: string }>()
 
   return {
+    under: () => [...going.values()].findLast(({ clip }) => !clip.isOver)?.clip,
     say({ text, answers, from, decision, code = [], ends, more }, on) {
       const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
       let one = on && going.get(on.id)

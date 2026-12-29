@@ -193,6 +193,10 @@ export interface State {
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
+  /** The last one ended as nobody said anything more. */
+  isFaded?: boolean
+  /** Since when a Pro is there. */
+  proAt?: number
   readonly trace: Trace
   readonly brief: Brief
   /** The last of what was said, on every computer of theirs. */
@@ -218,6 +222,8 @@ export interface State {
   before?: Before
   /** What they picked and has not come yet: it goes on with the next by itself. */
   queue: string[]
+  /** Of more they were asked a minute for so many: that these are done with is said after the last. */
+  some?: number
   /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */
   unheard: Exchange[]
   current?: Answering

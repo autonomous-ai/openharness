@@ -1834,3 +1834,51 @@ describe('what they were asked a minute for, one after the other', () => {
     expect(all.map(({ id }) => decisions.get(id)!.how)).toEqual(['later', 'later', 'said'])
   })
 })
+
+// "Later.", and at once a question, whose words were there first: both answers came within some milliseconds, the Pro was still saying the one, and nobody said
+// the other again (chiefHurry.e2e.ts, seed 7).
+describe('an answer that comes while Chief still says the one before it', () => {
+  const both = async (): Promise<number> => {
+    await there('Beta')
+    talk.line({ touch: 'talk' })
+    mind = () => '<say>[calm] Four came in this morning.</say>'
+    await say('hello')
+    const { id } = devices.clips.at(-1)!
+    devices.takes = () => false
+    expect(await say('How many orders came in?')).toBe('')
+    devices.takes = () => true
+    return id
+  }
+  it('is said after that', async () => {
+    const id = await both(), from = devices.clips.length
+    await pass(2_000)
+    expect(devices.clips).toHaveLength(from)
+    talk.line({ said: { id, ok: true } })
+    await pass(50)
+    expect(devices.clips.slice(from).map(({ text, answers }) => [text, answers])).toEqual([['Four came in this morning.', undefined]])
+  })
+  it('also where that is over by then, and the Pro waits for no answer any more', async () => {
+    await there('Beta')
+    talk.line({ touch: 'talk' })
+    mind = () => '<say>[calm] Four came in this morning.</say>'
+    devices.takes = (clip) => clip.answers === undefined
+    expect(await say('How many orders came in?')).toBe('Four came in this morning.')
+    expect(devices.clips.at(-1)!.answers).toBeUndefined()
+  })
+  it('and not where they have said something else by then, nor once the talk is over', async () => {
+    const id = await both(), from = devices.clips.length
+    mind = () => '<say>[calm] It is fine.</say>'
+    await say('and how is Site')
+    talk.line({ said: { id, ok: true } })
+    await pass(50)
+    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual(['It is fine.'])
+  })
+  it('nor where the Pro takes nothing for another reason: once, and no more', async () => {
+    const id = await both(), from = devices.pieces.length
+    let tried = 0
+    devices.takes = () => { tried++; return false }
+    talk.line({ said: { id, ok: true } })
+    await pass(5_000)
+    expect([tried, devices.pieces.length]).toEqual([1, from])
+  })
+})

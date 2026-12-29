@@ -1468,11 +1468,14 @@ describe('by itself', () => {
     const first = open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks, check: never, answer: never })
     await vi.advanceTimersByTimeAsync(3_000)
     expect(first.made).toEqual([])
+    // It is read, and theirs, and not open yet: nobody is told that nothing needs them.
+    expect(think!.behind().agents).toBe(1)
     await think!.close()
     const second = open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks, answer: never })
     await vi.advanceTimersByTimeAsync(50)
     expect(second.looked).toEqual([])
     expect(second.made).toMatchObject([{ agent: 'shop', message: 2 }])
+    expect(think!.behind().agents).toBe(0)
     await think!.close()
 
     const third = open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks: () => new Promise(() => {}), by: 'another prompt', decisions: second.decisions })
