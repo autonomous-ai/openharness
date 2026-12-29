@@ -251,6 +251,15 @@ export class ChiefWorld {
     return all
   }
 
+  /** What Chief did last on [desk] and why, as whoever watches it reads that: a line for each step that code had a say in. */
+  why(last = 14, desk = this.desk): string {
+    try {
+      const steps = new Map<string, { title?: string; code?: string[] }>()
+      for (const { path, text } of this.files(desk)) if (/\/steps\/[^/]*\.jsonl$/.test(path)) for (const line of text.split('\n')) if (line) { const step = JSON.parse(line); steps.set(step.id, { ...steps.get(step.id), ...step }) }
+      return [...steps.values()].filter(({ code }) => code?.length).slice(-last).map(({ title, code }) => `${title}\n${code!.map((line) => `    ${line}`).join('\n')}`).join('\n')
+    } catch (error) { return `not known: ${(error as Error).message}` }
+  }
+
   private table(): Array<{ pid: number; ppid: number; command: string }> {
     return execFileSync('ps', ['-A', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\n')
       .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter((row) => row !== null).map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }))

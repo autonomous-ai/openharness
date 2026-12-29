@@ -38,6 +38,8 @@ export const said = (look: Look): string => {
   const words = (text: string) => [...text.matchAll(/^They said: "(.*)"$/gm)].at(-1)?.[1]
   return words(look.asked) ?? (/^They (?:touched|were just asked)/.test(look.asked) ? undefined : words(look.text)) ?? ''
 }
+/** Chief says that their words reached an agent, in any of its ways (brain/speech.ts WENT, WENT_TO). */
+export const SAYS_SENT = /(?:^|[.!?]\s)(?:Sent\b|Done, (?:they have it|it is with)|On its way|Gửi rồi|Đã gửi|Xong, bên|Đã chuyển lời)/i
 /** What an agent said last, as Talk is told it: its newest line. */
 export const lastWords = (look: Look, agent: string): string =>
   [...look.text.matchAll(new RegExp(`^${agent} · .* · said: "(.*)"$`, 'gm'))].at(-1)?.[1] ?? 'Nobody has said.'

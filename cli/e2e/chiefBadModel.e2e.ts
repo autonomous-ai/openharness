@@ -5,7 +5,7 @@
  * not turn green, and the person is not told that anything was sent.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import { asked, said, StoryMind } from './harness/chiefMind.js'
+import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer, Look } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
@@ -50,11 +50,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   const sends = (): number => world.log.split('\n').filter((line) => line.includes('[chief] send · ')).length
   /** They say [words], [model] answers: what is heard, '' for nothing. */
   const say = async (words: string, model: (look: Look) => Answer): Promise<string> => {
-    const { pro } = world, since = pro.heard.length, ends = pro.ends
+    const { pro } = world, since = pro.heard.length, ends = pro.ended
     story.hears.unshift({ when: /^/, answer: model })
     try {
       world.tell(words)
-      await until(`the light to stop thinking after “${words}”`, () => pro.heard.length > since || pro.ends > ends || null, 45_000, 25)
+      await until(`the light to stop thinking after “${words}”`, () => pro.heard.length > since || pro.ended > ends || null, 45_000, 25)
       return pro.heard.slice(since).map(({ text }) => text).join(' ')
     } finally { story.hears.shift() }
   }
@@ -95,7 +95,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
       await world.pro.says(since)
       const sent = sends(), heard = await say(words, model)
       check(what, sends() === sent, `sent, and said “${heard}”`)
-      check(what, !/^sent\b|opens it now|^đã gửi/i.test(heard), `said “${heard}”`)
+      check(what, !SAYS_SENT.test(heard) && !/opens it now/i.test(heard), `said “${heard}”`)
       check(what, world.pro.waiting === 1, 'the light is out')
     }
     expect(wrong).toEqual([])

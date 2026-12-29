@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { BusyEngine } from './harness/busyEngine.js'
-import { asked, said, StoryMind } from './harness/chiefMind.js'
+import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer, Mind } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
@@ -79,7 +79,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const since = it.pro.heard.length
     it.tell(YES)
     const { text } = await it.pro.says(since)
-    expect(text).not.toMatch(/\bsent\b/i)
+    expect(text).not.toMatch(SAYS_SENT)
     expect(text).toMatch(/site/i)
     expect(it.pro.greens).toBe(0)
     expect(it.allGiven(site).filter((words) => words.includes(YES))).toEqual([])
@@ -94,7 +94,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       it.tell(YES)
       await rested(it, 130_000)
       await new Promise((done) => setTimeout(done, 1_000))
-      expect(it.pro.heard.slice(since).map(({ text }) => text).join(' ')).not.toMatch(/\bsent\b/i)
+      expect(it.pro.heard.slice(since).map(({ text }) => text).join(' ')).not.toMatch(SAYS_SENT)
       expect(it.pro.greens).toBe(0)
       expect(it.decisions().at(-1)?.how).not.toBe('said')
     } finally { it.hang(false) }
@@ -229,7 +229,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     // It is not said to be sent, as it is not.
     // Harness takes its time to know that it is held: until then it is on its way.
     await until('what became of it', () => it.pro.heard.slice(since).some(({ text }) => /lamp is busy/i.test(text)) || null, 60_000, 100)
-    expect(it.pro.heard.slice(since).map(({ text }) => text).join(' ')).not.toMatch(/\bsent\b|once more/i)
+    const told = it.pro.heard.slice(since).map(({ text }) => text).join(' ')
+    expect(told).not.toMatch(SAYS_SENT)
+    expect(told, 'said again, it would have it twice').not.toMatch(/once more/i)
     expect(it.pro.greens).toBe(0)
     const seen = it.pro.dial.messages.length
     await it.daemon.stop()
@@ -296,7 +298,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     try {
       it.tell(YES)
       const { text } = await it.pro.says(since, 130_000)
-      expect(text).not.toMatch(/^(?:Sent|Done, they have it)/)
+      expect(text).not.toMatch(SAYS_SENT)
       expect(it.pro.greens).toBe(0)
     } finally { for (const pid of asleep) signal(pid, 'SIGCONT') }
     // Awake again, it takes a moment to be reached. The person says it until it is said to be sent, and no more.

@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
-import { asked, lastWords, said, StoryMind } from './harness/chiefMind.js'
+import { asked, lastWords, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
@@ -17,6 +17,7 @@ const BETA = { kind: 'ship', question: 'Open the beta to everyone tonight?', opt
 const failure = (world: ChiefWorld | undefined) => onTestFailed(() => {
   if (!world) return
   console.log(`---- the Pro\nheard ${JSON.stringify(world.pro.heard)}\nrefused ${JSON.stringify(world.pro.refused)}\nlights ${world.pro.dial.messages.filter((m) => m.t === "chief.light").map((m, i) => m.waiting).join(" ")}\nframes ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
+  console.log(`---- what Chief did, and why\n${world.why()}`)
   console.log(`---- asked of the model\n${world.relay.looks.slice(-6).map((look) => `[${look.session}] ${look.asked.slice(-900)}`).join('\n\n')}`)
   console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-60).join('\n')}`)
 })
@@ -121,7 +122,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     world.tell('Yes, but not on Friday.')
     const words = await world.given(site, 'not on Friday')
     expect(words).toMatch(/^Yes\b/)
-    expect((await world.pro.says(since)).text).toMatch(/^(?:Sent|Done, they have it|On its way)/)
+    expect((await world.pro.says(since)).text).toMatch(SAYS_SENT)
     await world.pro.light(0)
     await until('the green light', () => world.pro.greens === greens + 1 || null, 10_000, 50)
     expect(world.decisions().at(-1)).toMatchObject({
@@ -206,10 +207,10 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await until('the Pro to be told nothing was made out', () => world.pro.missed === missed + 1 || null, 15_000, 50)
     for (const words of ['Mm.', 'Well, I think the', 'The gelato is on the photo.', 'How many are there?', 'What would happen to the backups?']) {
       since = world.pro.heard.length
-      const ends = world.pro.ends
+      const ends = world.pro.ended
       world.tell(words)
-      await until(`the light to stop thinking after “${words}”`, () => world.pro.heard.length > since || world.pro.ends > ends || null, 30_000, 50)
-      expect(world.pro.heard.slice(since).map(({ text }) => text).join(' '), words).not.toMatch(/\bsent\b/i)
+      await until(`the light to stop thinking after “${words}”`, () => world.pro.heard.length > since || world.pro.ended > ends || null, 30_000, 50)
+      expect(world.pro.heard.slice(since).map(({ text }) => text).join(' '), words).not.toMatch(SAYS_SENT)
     }
     story.hears.shift()
     await nothingSent(site, given)
@@ -342,7 +343,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     since = world.pro.heard.length
     world.tell(words)
     expect(await world.given(site, 'thứ Sáu')).toContain(words)
-    expect((await world.pro.says(since)).text).toMatch(/^(?:Gửi rồi|Xong, bên đó nhận|Đã chuyển lời)/)
+    expect((await world.pro.says(since)).text).toMatch(SAYS_SENT)
     await world.pro.light(0)
     expect(world.decisions().at(-1)).toMatchObject({ how: 'said', call: 0, words })
   })
