@@ -120,20 +120,29 @@ export function texts() {
 }
 
 /**
+ * A session that is gone, as playwright-core 1.58.2 says it: a send on a closed or detached session or target rejects
+ * with its TargetClosedError ('Target page, context or browser has been closed', or the close's reason), 'Target
+ * crashed', 'Internal server error, session closed.', 'Session already detached'; Chrome's own 'No session with given
+ * id'. Not a protocol error on a live session, such as 'Cannot find context with specified id' after a navigation.
+ */
+const GONE = /closed|crashed|detached|no session/i
+
+/**
  * One CDP session per tab, kept as long as the tool server lives (#6424): after the find box closed with Escape, a
  * session to a tab that is opened and then detached makes Chrome drop every plain letter typed after it until a reload
  * (measured in Chrome 159). `open(page)` makes a page's session on first need; every later ask shares it, and with it
  * its isolated world. A tab that closes takes its session along: it leaves the cache, detached by nobody here; a tab
  * already closed is refused, never cached. One that did not open in LOOK_MS is tried again on the next ask, and kept
- * if it opens late into an entry still empty. One whose send rejects, Chrome having detached it under a live tab (a
- * prerendered page swapped in), is dropped, so the next ask opens a fresh one. What is given out has `send` only.
+ * if it opens late into an entry still empty. One whose send rejects as GONE, Chrome having detached it under a live
+ * tab (a prerendered page swapped in), is dropped, so the next ask opens a fresh one; an ordinary error (a look that
+ * fails on a navigation) keeps it, so no error leaves another session attached. What is given out has `send` only.
  */
 export function keptSessions(open) {
   const kept = new Map()
   const hold = (page, opened) => {
     const entry = opened.then(session => ({
       send: (method, params) => session.send(method, params).catch((error) => {
-        if (kept.get(page) === entry) kept.set(page, null)
+        if (GONE.test(error?.message) && kept.get(page) === entry) kept.set(page, null)
         throw error
       }),
     }))
