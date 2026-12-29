@@ -24,6 +24,7 @@
  * Every value the shells are given travels in their environment, never in their command text.
  */
 import { win32 } from 'node:path'
+import { ACCOUNT_FOLDERS } from '../../config/loadEnv.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { startupOwnedFlag } from '../../engines/kit/launchStartup.js'
 import { launchContract } from '../../engines/launches.js'
@@ -167,11 +168,18 @@ export interface WindowsPaneLaunchOptions {
 export function windowsPaneLaunch(engine: AgentEngine, launch: WindowsPaneLaunchOptions,
   platform: NodeJS.Platform = process.platform): WindowsPaneLaunch {
   if (platform !== 'win32') return {}
-  const clearInherited = [...new Set([...(launch.clearEnv ?? []), ...(launch.native?.clearEnvironment ?? [])])]
+  // The host outlives the daemon that started it, and keeps an account's folder that daemon had: a terminal's shell gets
+  // the engines' homes this daemon has, as a native launch does (#6416).
+  const environment = launch.environment ?? process.env
+  const names = isTerminalEngine(engine) ? ACCOUNT_FOLDERS.map(({ variable }) => variable) : []
+  const homes = names.flatMap((name) => environment[name] === undefined ? [] : [[name, environment[name]] as const])
+  const clearInherited = [...new Set([...(launch.clearEnv ?? []), ...(launch.native?.clearEnvironment ?? []),
+    ...names.filter((name) => environment[name] === undefined)])]
   const enginePane = !isTerminalEngine(engine) && !launch.held
   return {
     ...(launch.cwd ? { cwd: launch.cwd } : {}),
     ...(clearInherited.length ? { clearInherited } : {}),
+    ...(homes.length ? { env: Object.fromEntries(homes) } : {}),
     ...(enginePane ? { env: windowsPaneEnv(launch) } : {}),
     ...(enginePane ? { afterExit: windowsAfterExit(engineBin(engine, platform).split(/[\\/]/).pop() || engine, undefined,
       shellValues(engine, launch.environment ?? process.env)) } : {}),

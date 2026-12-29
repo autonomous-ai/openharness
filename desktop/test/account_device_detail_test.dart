@@ -30,6 +30,7 @@ void main() {
     WidgetTester tester, {
     required String pub,
     AccountDevice? device,
+    String machineId = '',
   }) async {
     if (device != null) app.devices = AccountDevices(devices: [device]);
     await tester.pumpWidget(
@@ -37,8 +38,14 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
-              onPressed: () =>
-                  unawaited(showAccountDeviceDetail(context, app, pub: pub)),
+              onPressed: () => unawaited(
+                showAccountDeviceDetail(
+                  context,
+                  app,
+                  pub: pub,
+                  machineId: machineId,
+                ),
+              ),
               child: const Text('open'),
             ),
           ),
@@ -413,6 +420,113 @@ void main() {
         expect(app.removed, ['p1']);
         expect(edits.deletes, record ? [device.machineId] : isEmpty);
         expect(find.byKey(const Key('device-detail-remove')), findsNothing);
+      },
+    );
+  }
+
+  /// A computer called Book on the account's list by the key [pub], with its machine record.
+  AccountDevice book(String pub, {bool otherKey = false, bool waits = false}) {
+    final device = AccountDevice.fromDaemon({
+      'pub': pub,
+      'label': 'Book',
+      'kind': 'machine',
+      'machineId': 'abcdef0123456789',
+      'addedAt': 1,
+      'fingerprint': fp,
+      'self': false,
+      'otherKey': otherKey,
+      'waits': waits,
+    })!;
+    app.machineStates[device.machineId] = MachineState(
+      Machine(
+        machineId: device.machineId,
+        name: 'Book',
+        authMode: MachineAuthMode.remote,
+      ),
+    );
+    return device;
+  }
+
+  testWidgets(
+    'an older key of a computer goes alone, and the question says so',
+    (tester) async {
+      final edits = MachineApi();
+      app.api = edits;
+      await open(tester, pub: 'old', device: book('old', otherKey: true));
+      await tester.tap(find.byKey(const Key('device-detail-remove')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('machine-remove-confirm')), findsNothing);
+      expect(find.text('Remove this key?'), findsOneWidget);
+      expect(
+        find.text(
+          'Only this key goes. If Book still uses it, Book is signed out.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('It leaves your tabs'), findsNothing);
+      await tester.tap(find.byKey(const Key('account-device-confirm')));
+      await tester.pumpAndSettle();
+      expect(app.removed, ['old']);
+      expect(edits.deletes, isEmpty);
+      expect(app.stateOf('abcdef0123456789'), isNotNull);
+      expect(find.byKey(const Key('device-detail-remove')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'an older key whose removal nobody answered: its computer is not taken for removed',
+    (tester) async {
+      app
+        ..api = MachineApi()
+        ..removeError = 'UNCONFIRMED';
+      await open(tester, pub: 'old', device: book('old', otherKey: true));
+      await tester.tap(find.byKey(const Key('device-detail-remove')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('account-device-confirm')));
+      await tester.pumpAndSettle();
+      expect(app.removed, ['old']);
+      expect(
+        find.text('Asked to remove Book. Not confirmed yet.'),
+        findsOneWidget,
+      );
+      expect(app.computersAsked, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a key that is gone, its computer waiting with another: no Remove on its page',
+    (tester) async {
+      app.api = MachineApi();
+      book('old');
+      app.devices = AccountDevices(devices: [book('new', waits: true)]);
+      await open(tester, pub: 'old', machineId: 'abcdef0123456789');
+      expect(find.text('Book needs a new sign-in'), findsOneWidget);
+      expect(find.byKey(const Key('device-detail-remove')), findsNothing);
+    },
+  );
+
+  for (final (what, now) in [
+    ('the list has another key for it', () => book('new')),
+    ('its key is an older one', () => book('old', otherKey: true)),
+  ]) {
+    testWidgets(
+      'a computer’s page is up and by now $what: Remove takes nothing and says so',
+      (tester) async {
+        final edits = MachineApi();
+        app.api = edits;
+        await open(tester, pub: 'old', device: book('old'));
+        await tester.tap(find.byKey(const Key('device-detail-remove')));
+        await tester.pumpAndSettle();
+        expect(find.text(removeComputerQuestion('Book').text), findsOneWidget);
+        app.devices = AccountDevices(devices: [now()]);
+        await tester.tap(find.byKey(const Key('machine-remove-confirm')));
+        await tester.pumpAndSettle();
+        expect(app.removed, isEmpty);
+        expect(edits.deletes, isEmpty);
+        expect(
+          find.text('Book has another key now. Nothing was removed.'),
+          findsOneWidget,
+        );
       },
     );
   }
