@@ -1,66 +1,85 @@
 /**
  * What ends a whole project does not go on one sentence. One, said to a question with other options, was sent while the model still
- * asked which of two things they meant, and all they heard was "Sent!". It is said back first, with the project's name, and goes
- * with their yes.
+ * asked which of two things they meant, and all they heard was "Sent!". It is said back first, and goes with their yes.
+ *
+ * No pattern of a whole sentence holds every way to say it. Two lists do, in any order: a word that does away with something, and
+ * a word for all of it that no thing of its own follows ("the project page"). One question too many costs a second.
  */
 import type { Decision } from '../types.js'
-import { clauses, isQuestion, plain, type Choice, type Tongue } from './heard.js'
+import { clauses, content, isQuestion, plain, type Choice, type Tongue } from './heard.js'
+import { tellSaid } from './speech.js'
 
-/** [all]: they said "everything", or the like, and not "the project". [rest]: when. */
-export interface Ending { verb: string; all?: string; rest?: string; tongue: Tongue }
+const has = (words: string, flags = 'u'): RegExp => new RegExp(`(?<=^| )(?:${words})(?= |$)`, flags)
+const BETWEEN = '(?: \\S+){0,4}'
+/** These leave nothing of it. */
+const DESTROYS = `delet(?:e|ed|ing)|remov(?:e|ed|ing)|eras(?:e|ed|ing)|wip(?:e|ed|ing)|purge|destroy(?:ed)?|discard|scrap(?:ped)?|trash|nuke|drop(?:ped)?|format|get rid of|(?:take|tear|burn|shut|bring|pull)${BETWEEN} (?:down|offline)|(?:throw|toss)${BETWEEN} (?:out|away)|xoá|xóa|dẹp|phá|huỷ|hủy|gỡ`
+const VERBS = `${DESTROYS}|clear|ditch|dump|axe|bin|kill(?:ed)?|cancel(?:l?ed|l?ing)?|terminate|abandon|abort|quit|end|stop|halt|cease|close|undo|revert|reset|reverse|archive|disable|uninstall|discontinue|forget|give up|start (?:over|again)|walk away|roll${BETWEEN} back|call${BETWEEN} off|let${BETWEEN} go|wind${BETWEEN} down`
+  + '|bỏ|dừng|ngưng|ngừng|đóng|nghỉ|chấm dứt|khai tử'
+/** And what says by itself that it is over. */
+const OVER = 'no more|no longer|any ?more|(?:done|finished|through) with|dead|không (?:làm|cần|muốn|theo)(?: \\S+)*? nữa'
+const NOT = /(?:^| )(?:don t|do not|doesn t|didn t|won t|will not|wouldn t|can t|cannot|shouldn t|(?<!why )not|never|without|no need to|instead of|rather than|avoid|đừng|không|chưa|chớ|khỏi|khoan)(?: \S+){0,4} $/u
+/** With these alone, "kill it" means all of it. */
+const GRAVE = `(?:kill|nuke|end|erase|wipe|destroy|scrap|delete|trash|terminate|abort|abandon|cancel|stop) (?:it|this|that|them)|(?:shut|burn|tear|take|call) (?:it|this|that) (?:down|off|offline)|start over|(?:dẹp|xoá|xóa|huỷ|hủy|nghỉ|khai tử)(?: (?:nó|cái này|cái đó|tiệm|luôn|đi|hẳn|cho rồi))+`
 
-const LED = '(?:(?:let s|let us|please|just|simply|ok|okay|yes|yeah|yep|yup|no|nah|nope|well|hey|chief|so|and|or|then|now|actually|honestly|hmm|oh|right|all right|alright|fine|i think|i guess|i d say|i want to|i wanna|i d like to|i would like to|i d rather'
-  + '|we should|you should|we need to|we have to|we can|you can|i want you to|i need you to|can you|could you|can we|will you|would you|go ahead and|better|rather|maybe|perhaps|(?:tell|ask) (?:\\S+ ){1,5}?to|(?:have|make)(?: \\S+){1,4}?) )*'
-/** And as Chief puts it to them. */
-const PUT = '(?:(?:should|shall|do) (?:i|we)|(?:do )?(?:you )?want (?:me|us|it) to|are we to) '
-const VERB = 'cancel|stop|kill|end|terminate|scrap|drop|abandon|delete|remove|erase|wipe|destroy|trash|ditch|axe|bin|shut down|close down|close|get rid of|throw out|throw away|call off|give up on|give up|quit|discontinue|pull the plug on'
-const PROJECT = '(?:(?:this|the|that|my|our|your|whole|entire|all|of|full|complete) )*(?:(?!(?:of|for|in|on|from|to|and|or|with|at|about|is|it|not)(?: |$))\\S+ ){0,4}?project'
-const ALL = 'everything|all of (?:it|this|that)|(?:the|this|that) (?:whole|entire) (?:thing|lot)'
-const WHEN = 'now|right now|today|tonight|tomorrow|for now|for today|for good|forever|(?:until|till|after|before|next) .+'
-const REST = `(?: (${WHEN}))?(?: (?:please|then|altogether|completely|entirely|immediately|at once|right away|thanks|thank you|instead|already|too|as well|folder|repo|because .+|since .+|it .+|i .+|we .+|and .+))*`
-const LED_VI = '(?:(?:thôi|ừ|ừm|ok|okay|rồi|vậy|thế|hay|là|mình|em|anh|chị|tôi|chúng ta|cứ|hãy|làm ơn|giờ|bây giờ|muốn|cho|nên|hoặc|(?:bảo|nói|nhắn|kêu|báo)(?: với| cho)?(?: \\S+){1,5}?) )*'
-const VERB_VI = 'huỷ bỏ|hủy bỏ|huỷ|hủy|xoá bỏ|xóa bỏ|bỏ|dừng|ngưng|ngừng|xoá|xóa|dẹp|đóng|chấm dứt|kết thúc'
-const PROJECT_VI = '(?:(?:luôn|hẳn|ngay|hết|cả|toàn bộ|nguyên|cái|con) )*(?:dự án|project)(?: (?!(?:ra|khỏi|vào|trong|của|cho|từ|đến|với|và|mà|thì|đi|này|đó)(?: |$))\\S+){0,4}?(?: (?:này|đó|kia|ấy))?'
-const ALL_VI = 'hết(?: (?:mọi thứ|tất cả))?|tất cả|mọi thứ|toàn bộ'
-const REST_VI = '(?: (hôm nay|tối nay|ngày mai|mai|bây giờ|từ .+))?(?: (?:đi|luôn|nhé|nha|lại|thôi|hẳn|cho rồi|giùm|giúp|anh|em|chị|ạ|ngay|vì .+|để .+|rồi .+|và .+))*'
-const said = (led: string, verb: string, what: string, all: string, rest: string): RegExp => new RegExp(`^${led}(${verb}) (?:${what}|(${all}))${rest}$`, 'u')
-const EN = said(LED, VERB, PROJECT, ALL, REST), VI = said(LED_VI, VERB_VI, PROJECT_VI, ALL_VI, REST_VI), ASKED = said(`(?:${PUT})?${LED}`, VERB, PROJECT, ALL, REST)
-/** "Shut the project down." */
-const APART = new RegExp(`^${LED}(shut|close|call|throw) (?:${PROJECT}|(${ALL})) (down|off|out|away)${REST}$`, 'u')
+const AFTER = 'and|or|but|except|because|cause|so|since|if|when|once|then|now|today|tonight|tomorrow|for|until|till|after|before|please|down|off|out|away|back|go|again|any ?more|altogether|completely|entirely|totally|it|i|we|you|they|is|was|are|has|should|must|at|right|immediately|too|also|instead|already|thanks|thank|this|next'
+  + '|đi|luôn|này|đó|kia|ấy|nhé|nha|lại|thôi|hẳn|cho|giùm|giúp|anh|em|chị|ạ|ngay|vì|để|rồi|và|nữa|nghỉ|là|mai|ngày|hôm|tối|bây|giờ|hết|sạch'
+const ends = `(?= (?:${AFTER})(?: |$)|$)`, DET = '(?:(?:the|this|that|my|our|your|whole|entire|cả|cái|con|toàn bộ) )*'
+const PLACE = 'repo|repository|repositories|database|databases|db|codebase|disk|drive|site|website|app|server|company|business|kho mã|cơ sở dữ liệu|trang web|ứng dụng|máy chủ'
+/** All of it, whatever does away with it. "Of the project", "from the site" is where a thing is. */
+const ALL = new RegExp(`(?<=^| )(?:(?<!(?:^| )(?:of|from|in|for|to|at) ${DET})(?:projects?|dự án)(?:${ends}|(?= (?:with|in|on|by|about|that|which)(?: |$)))|(?<=(?:rid|go|all) of ${DET})projects?${ends}|(?:whole|entire) (?:thing|idea|lot|plan|work|project|product|shop|store|@|${PLACE})${ends}|everything${ends}|(?:it|this|that) all${ends}|all of (?:it|this|that)${ends}`
+  + `|all (?:of )?(?:(?:the|my|our|your|this) )?(?:work|files|data|code|content|progress|projects|repos)(?: on (?:it|this|that))?${ends}|(?:it|this|that)(?: \\S+){0,2} (?:completely|entirely|altogether|totally|for good|forever|once and for all)|from scratch|plug|ship|(?:hết|sạch|toàn bộ|tất cả)(?: (?:mọi thứ|mọi việc|tất cả|file|files|dữ liệu|code|việc))?${ends}|mọi (?:thứ|việc)${ends})`, 'u')
+/** A place that holds it all, where the word leaves nothing of it: "stop the server" is no such thing, nor "the old site". */
+const PLACES = new RegExp(`(?<=^| )(?<!(?:^| )(?:of|from|in|for|to|at|on|old|older|new|second|first|third|last|next|other|test|staging|demo|sample|draft|temp|temporary|unused|empty|copy|backup) )(?:${PLACE})${ends}`, 'u')
 /** "Drop everything and look at the login" ends nothing. */
-const IDIOM = /(?:^| )(?:drop|stop) everything and /u
+const IDIOM = has('(?:drop|stop) everything and \\S+')
 
-const find = (one: string, isAsked = false): Ending | undefined => {
-  const text = plain(one), apart = APART.exec(text), found = apart ? [text, `${apart[1]} ${apart[3]}`, apart[2], apart[4]] : EN.exec(text) ?? (isAsked ? ASKED.exec(text) : null)
-  if (found) return IDIOM.test(` ${text}`) ? undefined : { verb: found[1]!, ...(found[2] && { all: found[2] }), ...(found[3] && { rest: found[3] }), tongue: 'en' }
-  const vi = VI.exec(text)
-  return vi ? { verb: vi[1]!, ...(vi[2] && { all: vi[2] }), ...(vi[3] && { rest: vi[3] }), tongue: 'vi' } : undefined
+/** What does away with something in [text], and is not told not to. */
+const away = (text: string, words: string): boolean => [...text.matchAll(has(words, 'gu'))].some((one) => !NOT.test(text.slice(0, one.index)))
+const endsOf = (one: string, names: string[]): Ending | undefined => {
+  // An agent's name is one word here: "tell Site to stop" speaks of no site, and "delete Site" of all of it.
+  const text = names.map(plain).filter(Boolean).sort((a, b) => b.length - a.length).reduce((all, name) => ` ${all} `.replaceAll(` ${name} `, ' @ ').trim(), plain(one))
+  if (IDIOM.test(text)) return undefined
+  if ((ALL.test(text) && (away(text, VERBS) || has(OVER).test(text))) || (PLACES.test(text) && away(text, DESTROYS)) || away(text, `(?:${DESTROYS}|kill|cancel) (?:(?:the|my|our) )?@${ends}`)) return 'all'
+  return away(text, GRAVE) || (has(OVER).test(text) && has('it|this|that|không làm nữa').test(text)) ? 'it' : undefined
 }
+/** 'it': by a word for it alone, which is all of it where nothing was asked that could go. */
+export type Ending = 'all' | 'it'
 /** "Can you cancel the project?" is an order put politely. */
 const POLITE = /^(?:(?:hey|ok|okay|so|and|please|chief|yes|no) )*(?:can|could|will|would) you /u
-/** What of [words] ends a whole project, or all there is of it. Not "should we?", nor "don't". */
-export const endingIn = (words: string): Ending | undefined => isQuestion(words) && !POLITE.test(plain(words)) ? undefined : clauses(words).map((one) => find(one)).find((one) => one !== undefined)
-
-const BARE = new RegExp(`^(?:(?:yes|no|ok|okay|just|please|có|không|ừ|thôi) )*(?:${VERB}|${VERB_VI})(?: (?:it|this|that|here|now|completely|entirely|for good|altogether|nó|đi|luôn|hẳn|lại))*$`, 'u')
-const NAMES_ALL = new RegExp(`(?:^| )(?:project|dự án|${ALL}|${ALL_VI})(?= |$)`, 'u')
-const asksOf = (d: Pick<Decision, 'question' | 'spoken'>): string[] => `${d.question} ${d.spoken}`.split(/(?<=[.!?])\s+|,\s+/).map((one) => one.replace(/\?+$/, ''))
-/** The options that end the whole of it: by their own words, or "cancel it" to a question about the project. */
-const ending = (d: Pick<Decision, 'question' | 'spoken' | 'options'>): number[] => {
-  const isOfAll = NAMES_ALL.test(plain(asksOf(d).join(' ')))
-  return d.options.flatMap((option, index) => clauses(option).some((one) => find(one, true) !== undefined) || (isOfAll && BARE.test(plain(option))) ? [index] : [])
-}
-/** The question before them is about just that: then these words are an answer to it, as any other. */
-export const offersToEnd = (d: Pick<Decision, 'question' | 'spoken' | 'options'>): boolean => ending(d).length > 0 || asksOf(d).some((one) => find(one, true) !== undefined)
-/** And the option they are, however they put it: "scrap the whole thing" is "Cancel the project". With a time of theirs it is more. */
-export function endsBy(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>, words: string): Choice | undefined {
-  const said = endingIn(words), all = ending(d), option = all.length === 1 ? all[0] : all.length ? undefined : d.yes
-  return said && !said.rest && option !== undefined && offersToEnd(d) ? { option, sure: true } : undefined
+/** Whether [words] end a whole project. Not "should we?", nor "don't". [names]: the agents they name, as they were heard. */
+export function endingIn(words: string, names: string[] = []): Ending | undefined {
+  const all = clauses(words).filter((one) => !isQuestion(one) || POLITE.test(plain(one))).map((one) => endsOf(one, names))
+  return all.includes('all') ? 'all' : all.includes('it') ? 'it' : undefined
 }
 
-/** Said back, as a question that their yes answers: "Scrap the whole garden project?" */
-export function endSaid({ verb, all, rest, tongue }: Ending, who: string): string {
-  const name = who.replace(/ project$/i, ''), begun = (text: string): string => text.replace(/^\p{Ll}/u, (first) => first.toUpperCase()), at = rest ? ` ${rest}` : ''
-  if (tongue === 'vi') return `[curious] ${all ? `${begun(name)}: ${verb} ${all}` : `${begun(verb)} cả dự án ${name}`}${at}, đúng không?`
-  // "The other camera" is no name to put before "project".
-  return `[curious] ${all || /^(?:the|number) /i.test(name) ? `For ${name}: ${verb} ${all ?? 'the whole project'}` : `${begun(verb)} the whole ${name} project`}${at}?`
+type Asked = Pick<Decision, 'question' | 'spoken' | 'options'>
+const asksOf = (d: Asked): string[] => `${d.question} ${d.spoken}`.split(/(?<=[.!?])\s+|,\s+/)
+/** The options that end all of it: by their own words, or "cancel it" to a question about the project. */
+const ending = (d: Asked): number[] => {
+  const isOfAll = has(`projects?|dự án|everything|${PLACE}`).test(plain(asksOf(d).join(' ')))
+  return d.options.flatMap((option, index) => clauses(option).some((one) => endsOf(one, []) === 'all' || (isOfAll && away(plain(one), VERBS))) ? [index] : [])
+}
+/** [words] end all of it, and the question before them ([d]) was not about just that. */
+export function endsUnasked(words: string, d: Asked | undefined, names: string[] = []): boolean {
+  const how = endingIn(words, names)
+  if (!how || !d) return how === 'all'
+  return how === 'all' ? !ending(d).length && !asksOf(d).some((one) => endsOf(one, []) === 'all') : ![...asksOf(d), ...d.options].some((one) => has(`${VERBS}|${OVER}`).test(plain(one)))
+}
+/** The option that they are, however they put it: "scrap the whole thing" is "Cancel the project". With more in them they are more. */
+export function endsBy(d: Asked & Pick<Decision, 'yes'>, words: string, names: string[] = []): Choice | undefined {
+  if (endingIn(words, names) !== 'all' || endsUnasked(words, d, names) || moreIn(words, names)) return undefined
+  const all = ending(d), option = all.length === 1 ? all[0] : all.length ? undefined : d.yes
+  return option === undefined ? undefined : { option, sure: true }
+}
+/** What else they say: when, or why. */
+const moreIn = (words: string, names: string[]): boolean => content([has(VERBS, 'gu'), new RegExp(ALL, 'gu'), new RegExp(PLACES, 'gu'), has(['whole', 'entire', ...names.map(plain)].filter(Boolean).join('|'), 'gu')].reduce((text, one) => text.replace(one, ' ').replace(/ +/g, ' '), plain(words))).length > 0
+
+const PROJECT = new RegExp(`(?<=^| )(cancel|stop|kill|end|terminate|scrap|drop|abandon|delete|remove|erase|wipe|destroy|trash|ditch|archive|close|abort|get rid of|huỷ|hủy|bỏ|dừng|ngưng|ngừng|xoá|xóa|dẹp|đóng)(?: (?:luôn|hết|hẳn))* ${DET}(?:\\S+ ){0,3}?(?:project|dự án)(?= |$)`, 'u')
+/** Said back, as a question that their yes answers: "Scrap the whole garden project?", or their own words. */
+export function endSaid(words: string, who: string, tongue: Tongue, names: string[] = []): string {
+  const verb = PROJECT.exec(plain(words))?.[1], name = who.replace(/ project$/i, '')
+  // "The other garden" is no name to put before "project".
+  if (!verb || /^(?:the|number) /i.test(name) || moreIn(words, [...names, name])) return tellSaid(who, words, tongue)
+  const begun = verb.replace(/^\p{Ll}/u, (first) => first.toUpperCase())
+  return `[curious] ${tongue === 'vi' ? `${begun} cả dự án ${name}, đúng không` : `${begun} the whole ${name} project`}?`
 }

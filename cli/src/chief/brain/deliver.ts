@@ -6,7 +6,7 @@
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { endingIn, offersToEnd } from './ending.js'
+import { endsUnasked } from './ending.js'
 import { against, agrees, chooses, clauses, content, isAbout, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { namesOther } from './other.js'
@@ -271,9 +271,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         said.turn.onOther?.(d)
         return no(`They name something else than ${d.id} in "${said.turn.heard}". Nothing was sent: they are asked whether it is to that.`)
       }
-      if (!said.turn.isOffered && endingIn(said.turn.heard) && !offersToEnd(d)) {
+      if (!said.turn.isOffered && exact === undefined && endsUnasked(said.turn.heard, d, mentioned(reader.agents(), said.turn.heard).map((one) => one.heard))) {
         said.turn.onEnding?.({ agent: d.agent, words: said.turn.heard, decision: d.id })
-        return no(`"${said.turn.heard}" ends the whole project, and nobody had put that to them. Nothing was sent: they are asked first.`)
+        return no(`"${said.turn.heard}" may end the whole project, and nobody had put that to them. Nothing was sent: they are asked first.`)
       }
       if (!said.turn.isOffered && isShaky(said.turn.heard, said.turn.unsure)) {
         said.turn.onUnclear?.(d, picked ?? undefined)
@@ -376,7 +376,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         said.turn.onShaky?.({ agents: to.map((agent) => agent.id), message: own, words: aloud })
         return no(`One of these words may have been heard wrong: "${heard}". Nothing was sent: they are asked first.`)
       }
-      const isEnding = !input.isSure && !isOffered && (endingIn(own) ?? endingIn(heard)) !== undefined
+      const isEnding = !input.isSure && !isOffered && endsUnasked(own, undefined, named)
       if (isEnding && to.length === 1) {
         said.turn.onEnding?.({ agent: to[0]!.id, words: own })
         return no(`"${own}" ends a whole project. Nothing was sent: they are asked first.`)
