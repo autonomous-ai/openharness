@@ -294,6 +294,8 @@ export class ChiefPro {
   private talk: Talk | undefined
   /** The Pro's own ear heard a voice in the recording under way: it tells a pause only after one. */
   hasVoice = false
+  /** The note whose words came once the microphone was open again. */
+  private late: string | undefined
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
   private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[] } | undefined
@@ -494,9 +496,15 @@ export class ChiefPro {
     this.desk.tell({ speaking: is })
   }
 
+  /** No word of their note has shown, and one is still looked for: the microphone opens meanwhile. */
+  listensOn(): void {
+    this.listens = performance.now() + LISTEN_MS
+    void this.port.send({ t: 'chief.end' })
+  }
+
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
-   *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. */
-  heard(text: string, ms?: number, known?: string, unsure: string[] = []): void {
+   *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. [isLate]: it came after `listensOn`. */
+  heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false): void {
     if (known !== undefined && isSame(text, known)) return
     const { perhaps } = this
     this.perhaps = undefined
@@ -510,6 +518,8 @@ export class ChiefPro {
     const note = isAll ? perhaps.id : randomUUID()
     const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure) } })
     if (text) this.goes('they').turns++
+    // The light listens and does not think: it is answered as long as nobody says more.
+    if (isLate) { this.late = text ? note : undefined; return }
     // They speak on to it already: what they say now is what is answered.
     if (this.port.talking() === 'chief') return this.speaks(true)
     this.think(note)
@@ -656,7 +666,7 @@ export class ChiefPro {
 
   private takes({ answers }: ChiefClip): boolean {
     if (this.asleep || this.clip) return false
-    if (answers !== undefined) return answers === this.perhaps?.id || answers === this.thinking?.note
+    if (answers !== undefined) return answers === this.perhaps?.id || answers === this.thinking?.note || (answers === this.late && this.talks && !this.hasVoice && !this.madeOut)
     // Words of its own while the person waits for an answer to theirs would come out of nowhere: only a touch asks for any.
     if (this.thinking) return this.thinking.note === undefined
     // In a talk it goes on before the person has begun: the Pro knows whether they have, and refuses it then. While they record

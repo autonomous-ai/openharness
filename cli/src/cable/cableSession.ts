@@ -26,7 +26,7 @@ import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './
 import { DialLog } from './dialLog.js'
 import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
-import { VoiceStream, type VoiceStreamDial } from './voiceStream.js'
+import { NO_WORD_MS, VoiceStream, type VoiceStreamDial } from './voiceStream.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
 import { planPetSync } from './pets/sync.js'
@@ -3642,10 +3642,22 @@ export class CableSession {
      *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
     const toChief = async (words: string, unsure?: string[]): Promise<boolean> => {
       const ms = performance.now() - arrived
+      clearTimeout(opens)
       await note?.before
-      const sent = await reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
-      if (current()) chief?.heard(words, ms, note?.known, unsure)
+      const sent = isLate || await isOver()
+      if (current()) chief?.heard(words, ms, note?.known, unsure, isLate)
       return sent
+    }
+    const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
+    /** No word of it has shown and one is still looked for, which may take two seconds: the Pro is told that it is over, and its
+     *  microphone opens meanwhile, so that what they add is heard. */
+    let isLate = false
+    let opens: NodeJS.Timeout | undefined
+    const openEarly = () => {
+      if (!current()) return
+      isLate = true
+      void isOver()
+      chief?.listensOn()
     }
     this.voice = null
     // Words that are known already are told now, but behind those of a note before it.
@@ -3703,6 +3715,7 @@ export class CableSession {
     const seconds = turn.bytes / (turn.rate * 2)
     this.log(`cable: voice ${seconds.toFixed(1)}s (${Math.round(turn.bytes / 1024)} KB) → stt`)
 
+    if (note && !note.before && segments.soFar?.()?.text === '') opens = setTimeout(openEarly, NO_WORD_MS)
     // Numbers only: how many segments went up while the person talked, and how long Done waited for the rest.
     const finished = segments.finish(isVoice).finally(() => {
       const { segments: uploaded, early, retries } = segments.counts()

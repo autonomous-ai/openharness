@@ -403,12 +403,12 @@ describe('the words a note is likely to hold', () => {
 
 /** A note to Chief under way, through the backend's end of a stream (backend/src/lib/voiceStreamWs.ts), which says what the test
  *  has it say. */
-async function streamed() {
+async function streamed(over: Partial<CableHost> = {}) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false })
   onTestFinished(() => { server.close() })
   const transcriber = new Promise<ServerSocket>((resolve) => server.once('connection', resolve))
   await new Promise((resolve) => server.once('listening', resolve))
-  const all = await plugged({ voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }) })
+  const all = await plugged({ voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }), ...over })
   await all.greet()
   all.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
   const backend = await transcriber
@@ -478,6 +478,55 @@ describe('a note to Chief that is only the room', () => {
     hummed.over()
     hummed.say({ type: 'done', text: 'Mm-hmm.' })
     await vi.waitFor(() => expect(hummed.notes()).toEqual(['Mm-hmm.']))
+  })
+})
+
+// A second "Hello?" fell into the microphone that was shut while the first was still looked for.
+describe('a note to Chief whose words are still looked for', () => {
+  /** A clear voice with no word yet: the stream takes its time for the last one, and the second transcriber for its own. */
+  const looked = async () => {
+    const answers: Array<(said: Transcription) => void> = []
+    const one = await streamed({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
+    await one.sound(Buffer.concat(heardClip()))
+    const at = performance.now()
+    one.over()
+    await vi.waitFor(() => expect(one.port.of('chief.end')).toHaveLength(1))
+    const openedAfter = performance.now() - at
+    expect(one.port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
+    expect(one.notes()).toEqual([])
+    one.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u2' })
+    one.say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    return { ...one, openedAfter, second: (text: string) => answers[0]!(says(text)) }
+  }
+  const noteOf = (lines: ChiefLine[]) => lines.flatMap((line) => 'heard' in line ? [line.heard] : []).at(-1)!
+
+  it('opens the microphone meanwhile, and Chief answers them when they come, as long as nobody has said more', async () => {
+    const { desk, lines, port, openedAfter, second } = await looked()
+    expect(openedAfter).toBeGreaterThan(250)
+    expect(openedAfter).toBeLessThan(500)
+    second('Hello?')
+    await vi.waitFor(() => expect(noteOf(lines)).toMatchObject({ text: 'Hello?' }))
+    expect(desk.say({ id: 5, text: 'Here.', answers: noteOf(lines).id })).toBe(true)
+    // As one of its own in the talk: the light does not think, it listens.
+    await vi.waitFor(() => expect(port.of('chief.say')).toEqual([{ t: 'chief.say', id: 5, answer: false, ends: false }]))
+    // Told once that the note is over, and once that nothing was said to it.
+    expect([port.of('voice.transcript'), port.of('chief.end')].map((frames) => frames.length)).toEqual([1, 1])
+  })
+
+  it('answers what they said after it, when they went on, with both told in their order', async () => {
+    const { desk, lines, port, second, notes } = await looked()
+    port.say({ t: 'chief.control', op: 'pause' })
+    second('Hello?')
+    await vi.waitFor(() => expect(notes()).toEqual(['Hello?']))
+    expect(desk.say({ id: 5, text: 'Here.', answers: noteOf(lines).id })).toBe(false)
+  })
+
+  it('is nothing in the end when nobody finds a word, and the microphone stays as it is', async () => {
+    const { port, second, notes } = await looked()
+    second('')
+    await vi.waitFor(() => expect(notes()).toEqual(['']))
+    expect([port.of('voice.transcript'), port.of('chief.end')].map((frames) => frames.length)).toEqual([1, 1])
   })
 })
 
