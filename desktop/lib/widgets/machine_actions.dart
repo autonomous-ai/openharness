@@ -17,8 +17,7 @@ import 'terminal_prompt.dart';
 /// Asks once, then takes a computer out of the account: its key, then its record
 /// ([MachineDevices.removeComputer]). [devices] is the page's own list, which says a removal that failed
 /// or is not confirmed yet; without one the question says it. A pending request stays with the model if
-/// the question is closed. [pub] is the key it is asked about, on that key's own page: with another one
-/// listed by then, nothing is removed.
+/// the question is closed. [keyGone]: asked on the page of a key that is gone, about the record it left.
 Future<void> confirmRemoveComputer(
   BuildContext context,
   AppNotifier notifier, {
@@ -26,7 +25,7 @@ Future<void> confirmRemoveComputer(
   required String displayName,
   MachineDevices? devices,
   AppKeymap? keymap,
-  String? pub,
+  bool keyGone = false,
 }) => showTerminalPrompt<void>(
   context,
   keymap: keymap,
@@ -35,7 +34,7 @@ Future<void> confirmRemoveComputer(
     machineId: machineId,
     displayName: displayName,
     devices: devices,
-    pub: pub,
+    keyGone: keyGone,
   ),
 );
 
@@ -88,11 +87,11 @@ class _RemoveComputerPrompt extends StatefulWidget {
     required this.machineId,
     required this.displayName,
     required this.devices,
-    required this.pub,
+    required this.keyGone,
   });
   final AppNotifier notifier;
   final String machineId, displayName;
-  final String? pub;
+  final bool keyGone;
   final MachineDevices? devices;
   @override
   State<_RemoveComputerPrompt> createState() => _RemoveComputerPromptState();
@@ -154,7 +153,7 @@ class _RemoveComputerPromptState extends State<_RemoveComputerPrompt> {
         _devices.removeComputer(
           machineId: widget.machineId,
           name: widget.displayName,
-          pub: widget.pub,
+          keyGone: widget.keyGone,
         ),
       ),
     );
