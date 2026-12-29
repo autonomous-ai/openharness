@@ -61,8 +61,9 @@ const MODIFIERS = new Map([
   [0xffe1, 'shift'], [0xffe2, 'shift'], [0xffe3, 'ctrl'], [0xffe4, 'ctrl'],
   [0xffe7, 'alt'], [0xffe8, 'alt'], [0xffe9, 'alt'], [0xffea, 'alt'],
 ])
-/** The keys that open Chrome's find box, or keep it open. Escape in the page does not close it; a key to another tab
- *  takes it from view. */
+/** The keys that open Chrome's find box, or keep it open, with the focus in it: Escape then closes it. Escape after a
+ *  press may be the page's, which does not close it; a key to another tab takes it from view. Limit: after a find
+ *  closed by hand, Chinese, Japanese, Korean and emoji in the top of a page wait for a tab key. */
 const FINDS = new Set(['ctrl+f', 'f3', 'shift+f3', 'ctrl+g', 'ctrl+shift+g'])
 const TAB_SWITCHES = new Set(['ctrl+tab', 'ctrl+shift+tab', 'ctrl+page_up', 'ctrl+page_down', ...'123456789'.split('').map(n => `ctrl+${n}`)])
 /** Keys named in LEAVES_PAGE other than letters, digits and F-keys; Shift+Tab is ISO_Left_Tab. */
@@ -204,6 +205,8 @@ export class RfbShaper {
   /** Alt is down with no other key since: let go so, it is Chrome's menu key (IDC_FOCUS_MENU_BAR). */
   private altAlone = false
   private findOpen = false
+  /** A press came since the find key that opened the find box: the focus may have left it. */
+  private pressedSinceFind = false
 
   constructor(
     profile: StreamProfile,
@@ -303,6 +306,7 @@ export class RfbShaper {
         this.pressed = { x: view.getUint16(2), y: view.getUint16(4) }
         this.at = { ...this.pressed, tabbed: false, ...(previous && { previous }) }
         this.altAlone = false
+        this.pressedSinceFind = true
       }
       this.buttons = message[1]
       return
@@ -320,10 +324,14 @@ export class RfbShaper {
       else this.held.delete(sym)
       return
     }
-    if (down && FINDS.has(chord(this.held, sym))) this.findOpen = true
-    else if (down && TAB_SWITCHES.has(chord(this.held, sym))) this.findOpen = false
-    if (down && this.at) {
-      if (LEAVES_PAGE.has(chord(this.held, sym)) || byPlace(this.held, sym)) this.at = undefined
+    if (!down) return
+    const name = chord(this.held, sym)
+    if (FINDS.has(name)) {
+      this.findOpen = true
+      this.pressedSinceFind = false
+    } else if (TAB_SWITCHES.has(name) || (name === 'escape' && !this.pressedSinceFind)) this.findOpen = false
+    if (this.at) {
+      if (LEAVES_PAGE.has(name) || byPlace(this.held, sym)) this.at = undefined
       else if (KEY_NAMES.get(sym) === 'tab') this.at.tabbed = true
     }
   }
