@@ -105,7 +105,8 @@ export function openOpening({ waits, isUrgent, around, begun, begin, held, now =
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => {
     const was = raised(id)
-    if (returned && (!was || was.isMissed)) return 0
+    // Once: whoever goes for a coffee every half an hour is not asked the same each time.
+    if (returned && (!was || (was.isMissed && was.times < 2))) return 0
     return was ? was.due : came.get(id)! + GATHER_MS
   }
   const hold = (ids: string[]): Hold | undefined => {
