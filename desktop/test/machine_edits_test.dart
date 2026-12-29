@@ -195,14 +195,36 @@ void main() {
     expect(app.pendingMachineRename('m'), isNull);
     expect(app.stateOf('m')!.machine.displayName, name);
     api.deleteFailure = StateError('fixture internal detail');
-    expect(
-      await app.deleteMachine('m'),
-      'Could not delete the machine. Try again.',
-    );
+    expect(await app.deleteMachine('m'), 'Couldn’t remove $name. Try again.');
     expect(app.pendingMachineDelete('m'), isNull);
     expect(app.stateOf('m'), isNotNull);
     api.deleteFailure = null;
     expect(await app.deleteMachine('m'), isNull);
+  });
+
+  for (final (name, failure) in [
+    ('answered done', null),
+    ('answered 404', ApiException('Not found', status: 404)),
+    ('not answered', StateError('no answer')),
+  ]) {
+    test('off the list of machines meanwhile, $name: deleted', () async {
+      final pane = app.adoptSessionForTest(terminal('a0', []));
+      final reply = api.deleteReply = Completer<void>();
+      final deleting = app.deleteMachine('m');
+      app.machineStates.remove('m');
+      app.machines = [];
+      failure == null ? reply.complete() : reply.completeError(failure);
+      expect(await deleting, isNull);
+      expect(app.allPanes, isNot(contains(pane)));
+      expect(app.pendingMachineDelete('m'), isNull);
+    });
+  }
+
+  test('a machine the account no longer has is deleted', () async {
+    api.deleteFailure = ApiException('Not found', status: 404);
+    expect(await app.deleteMachine('m'), isNull);
+    expect(app.stateOf('m'), isNull);
+    expect(app.machines, isEmpty);
   });
 
   test(

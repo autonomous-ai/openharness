@@ -573,7 +573,7 @@ void main() {
       expect(
         find.descendant(
           of: _option('studio'),
-          matching: find.text('Link required'),
+          matching: find.text('Not connected'),
         ),
         findsNothing,
       );
@@ -591,14 +591,14 @@ void main() {
         ).foreground.withValues(alpha: .28),
       );
       final handle = tester.ensureSemantics();
-      expect(tester.getSemantics(_option('studio')).hint, 'Link required');
+      expect(tester.getSemantics(_option('studio')).hint, 'Not connected');
       handle.dispose();
       expect(
         find.descendant(of: _option('build'), matching: find.text('Offline')),
         findsOneWidget,
       );
       for (final (id, message) in [
-        ('studio', 'not linked'),
+        ('studio', 'Can’t reach'),
         ('build', 'offline'),
       ]) {
         await tester.scrollUntilVisible(

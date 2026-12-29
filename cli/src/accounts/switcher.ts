@@ -291,6 +291,9 @@ export function createSwitcher(deps: SwitchDeps): {
   goingTo(id: string): string[]
   /** The person read what the switch for that stop came to; for none, why it was refused. False: there is none, or it is under way. */
   dismiss(agentId: string, stopId?: string): boolean
+  /** The person read how many commands outlived that agent's Now. Their count alone goes: what comes of its first turn on the
+   *  new account is still to be told. False: it says none. */
+  dismissLeft(agentId: string): boolean
   /** The account a switch from [from] would take now, by the very choice `ask` makes. It queues and keeps nothing. Rejects
    *  when the accounts can't be read. */
   next(engine: AccountEngine, from: Whose): Promise<ReturnType<typeof nextAccount>>
@@ -1601,6 +1604,14 @@ export function createSwitcher(deps: SwitchDeps): {
         if (putOff.size > STATES_MAX) putOff.delete(putOff.keys().next().value!)
       }
       show({ agentId, by: was.by }, null)
+      return true
+    },
+    dismissLeft(agentId) {
+      const was = states.get(agentId)
+      if (was?.state.show !== 'moved' || !was.state.survivors) return false
+      const { survivors: _, ...state } = was.state
+      was.state = state
+      deps.changed(agentId)
       return true
     },
     state: (agentId) => states.get(agentId)?.state ?? null,

@@ -810,6 +810,7 @@ void main() {
         typeAndLeave(rig, 'm', 'a');
         typeAndLeave(rig, 'om', 'x');
         if (here) {
+          rig.api.devicesReadable = true;
           unawaited(rig.app.deleteMachine('m'));
         } else {
           rig.api.onMachines = () async => [remoteMachine('m2')];

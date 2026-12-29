@@ -914,7 +914,8 @@ it('keeps anonymous transport and the phone opt-in unchanged while Desktop evolv
   const mobile = readFileSync(new URL('../../../mobile/lib/measurement/product_measurement.dart', import.meta.url), 'utf8')
   const desktop = readFileSync(new URL('../../../desktop/lib/measurement/product_measurement.dart', import.meta.url), 'utf8')
   const mobileFlows = [...mobile.split('enum ProductOutcome')[0].matchAll(/\w+\('([a-z_]+)'\)/g)].map(m => m[1])
-  for (const flow of mobileFlows) expect(desktop).toContain(`'${flow}'`)
+  // The phone alone still links a computer, by its code: Desktop's computers of one account need no such step (#6350).
+  for (const flow of mobileFlows.filter(flow => flow !== 'computer_link')) expect(desktop).toContain(`'${flow}'`)
   expect(mobile).not.toContain('product_health_contract.dart')
 })
 

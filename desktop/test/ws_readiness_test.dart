@@ -65,7 +65,9 @@ class _Hub {
 void main() {
   late _Hub hub;
   late WsConn connection;
+  late List<(int, String)> failures;
   setUp(() async {
+    failures = [];
     hub = _Hub(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
     connection = WsConn(
       wsBaseUrl: 'ws://unused.invalid',
@@ -75,6 +77,7 @@ void main() {
       onAuthFailure: (_) {},
       onEvent: (_) {},
       onStatus: (_) {},
+      onLocalFailure: (code, reason) => failures.add((code, reason)),
       transportKind: WsTransportKind.localPlaintext,
       allowLocalTcpFixture: true,
       localWsUri: hub.uri,
@@ -199,19 +202,23 @@ void main() {
     },
   );
 
-  test(
-    'an unlinked machine rejects readiness without running requests',
-    () async {
+  for (final (code, reason) in [
+    (4404, 'NO_PEER_LINK'),
+    // As the daemon closes for a machine that answers with another key.
+    (1011, 'E2EE_WELCOME_INVALID'),
+  ]) {
+    test('$reason rejects readiness without running requests', () async {
       await connection.connect();
       final waiting = expectLater(
         connection.waitUntilReady(timeout: const Duration(seconds: 2)),
         throwsA(isA<StateError>()),
       );
-      await (await hub.selected.future).close(4404, 'NO_PEER_LINK');
+      await (await hub.selected.future).close(code, reason);
       await waiting;
       expect(connection.isReady, isFalse);
       expect(connection.isClosed, isTrue);
+      expect(failures, [(4404, reason)]);
       expect(hub.frames.map((f) => f['type']), ['machine_select']);
-    },
-  );
+    });
+  }
 }

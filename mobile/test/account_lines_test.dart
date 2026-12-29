@@ -25,7 +25,6 @@ void main() {
     String? toId = 'work',
     DateTime? resetsAt,
     int commands = 0,
-    bool stoppedTurn = false,
     int survivors = 0,
     bool paused = false,
     bool back = false,
@@ -41,7 +40,6 @@ void main() {
       to: toId,
       resetsAt: resetsAt,
       commands: commands,
-      stoppedTurn: stoppedTurn,
       survivors: survivors,
       paused: paused,
       back: back,
@@ -236,25 +234,12 @@ void main() {
       line(AgentAccountShow.waiting, commands: 2),
       'Switches to Work when this turn ends',
     );
-    String? moved({String? to = 'Work', int commands = 0, int survivors = 0}) =>
-        line(
-          AgentAccountShow.moved,
-          to: to,
-          commands: commands,
-          stoppedTurn: true,
-          survivors: survivors,
-        );
-    expect(moved(), 'On Work · stopped its turn to switch');
-    expect(moved(commands: 2), 'On Work · stopped its turn to switch');
-    expect(
-      moved(commands: 2, survivors: 1),
-      "On Work · stopped its turn to switch · 1 command didn't stop",
-    );
-    expect(
-      moved(commands: 3, survivors: 2),
-      "On Work · stopped its turn to switch · 2 commands didn't stop",
-    );
-    expect(moved(to: null), 'Switched accounts · stopped its turn to switch');
+    String? moved(int survivors, {String? to = 'Work'}) =>
+        line(AgentAccountShow.moved, to: to, commands: 3, survivors: survivors);
+    expect(moved(0), isNull);
+    expect(moved(1), "On Work · 1 command didn't stop");
+    expect(moved(2), "On Work · 2 commands didn't stop");
+    expect(moved(1, to: null), "Switched accounts · 1 command didn't stop");
   });
 
   test('why it was not made', () {

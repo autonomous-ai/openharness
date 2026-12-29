@@ -577,25 +577,34 @@ class MachineState {
   bool localOnly = false;
   LocalCliEndpoint? localEndpoint;
   Map<String, AgentProject> localProjects = const {};
-  // Set when the local CLI's relay reports NO_PEER_LINK for this (non-local) machine — it needs
-  // `harness link connect <machineId>` (the other machine's remote password) before it can
-  // connect. The CLI owns E2EE entirely now; this is just "is trust established yet", not a
-  // crypto/pairing state the app has any data for.
+  // Set when the local CLI's relay says this (non-local) machine can't be opened: no trust between the
+  // two yet, or none any more. The CLI owns E2EE entirely; the app holds no crypto or pairing state.
   bool get needsLink => _needsLink;
   bool _needsLink = false;
   set needsLink(bool value) {
     _needsLink = value;
-    if (!value) linkAsk = null;
+    if (!value) {
+      linkAsk = null;
+      removedHere = false;
+    }
   }
 
-  /// Why it [needsLink], where the daemon says so.
-  LinkAsk? linkAsk;
+  /// Why it [needsLink], where the daemon says so; [removedHere] comes first.
+  LinkAsk? get linkAsk => removedHere ? LinkAsk.removed : _linkAsk;
+  LinkAsk? _linkAsk;
+  set linkAsk(LinkAsk? value) => _linkAsk = value;
 
-  /// The account has no room for it: until it has, the daemon refuses every link.
-  bool get noRoom => linkAsk == LinkAsk.tooMany;
+  /// Its key was taken off the account's list from here, and this record of it stayed: until a key of it
+  /// is on the list again, or it lets this computer in ([AppNotifier.computerRemovedHere]).
+  bool removedHere = false;
 
-  /// [linkAsk] in words.
-  String? get linkAskLine => linkAsk?.sentence(machine.displayName);
+  /// Why nothing opens on it, a word or two each, in the one order they are said in: [notConnected], also
+  /// when the account's list says it [waits], then that it is off.
+  List<String> outOfReach({bool waits = false}) => [
+    if (needsLink || waits) notConnected,
+    if (nodeOnline == false) 'Offline',
+  ];
+
   List<Agent> _agents = [];
 
   /// This machine's agents. Every change counts in [agentsRevision].
@@ -817,20 +826,6 @@ class RailRow {
   int get hashCode => Object.hash(machineId, agentId);
 }
 
-class _MachineLinkAttempt {
-  _MachineLinkAttempt(this.authRevision);
-  final int authRevision;
-  final result = Completer<String?>();
-  String stage = 'connecting';
-}
-
-class _RemotePasswordChange {
-  _RemotePasswordChange(this.authRevision, {required this.clearing});
-  final int authRevision;
-  final bool clearing;
-  final result = Completer<RemotePasswordStatus>();
-}
-
 class _MachineEdit {
   _MachineEdit(this.machine, this.authRevision, this.name);
   final MachineState machine;
@@ -965,11 +960,8 @@ class AppNotifier extends ChangeNotifier {
   CliLink? _cliLink;
   CliLink get cliLink => _cliLink ??= CliLink();
 
-  /// Links to other machines by remote password: [cliLink] in a desktop build, the app itself in a
-  /// viewer. THIS machine's own remote password stays on [cliLink] — a viewer is not a machine, and
-  /// has no password for anyone to link to.
+  /// The machines this one trusts: [cliLink] in a desktop build, the app itself in a viewer.
   late final PeerLinkClient peerLinks;
-  final _machineLinks = <String, _MachineLinkAttempt>{};
   final _machineEdits = <String, _MachineEdit>{};
   final _agentRenames = <(String, String), _AgentRename>{};
   final _agentStops = <(String, String), _AgentStop>{};
@@ -990,20 +982,6 @@ class AppNotifier extends ChangeNotifier {
   // Account edits outrank inventories requested before them, and the daemon’s
   // offline cache. Keep per-id revisions for overlapping inventory requests.
   final _confirmedMachineEdits = <String, (int, String?)>{};
-
-  /// Linking belongs to the machine, so closing its prompt cannot start a
-  /// second handshake when the same prompt is reopened.
-  Future<String?>? pendingMachineLink(String machineId) {
-    final attempt = _machineLinks[machineId];
-    return attempt != null && _authWorkCurrent(attempt.authRevision)
-        ? attempt.result.future
-        : null;
-  }
-
-  String? machineLinkStage(String machineId) =>
-      pendingMachineLink(machineId) == null
-      ? null
-      : _machineLinks[machineId]?.stage;
 
   /// A viewer build's stand-ins for the harness CLI (`lib/viewer/`); null on a desktop build.
   final ViewerServices? viewer;
@@ -2963,9 +2941,7 @@ class AppNotifier extends ChangeNotifier {
                 machine.connectionStatus == ConnectionStatus.connected &&
                 !machine.isOffline &&
                 !machine.needsLink,
-            error: machine.needsLink
-                ? 'Link this computer in Machines to manage its devices.'
-                : null,
+            error: machine.needsLink ? linkWordsOf(machine).line : null,
           ),
     ]);
   }
@@ -5446,8 +5422,7 @@ class AppNotifier extends ChangeNotifier {
       machine,
       'Harness reconnected; restoring terminal…',
     );
-    machine.needsLink = false;
-    _stopLinkRetry(machineId);
+    _letIn(machineId, machine);
     _forgetTrustSettle(machineId);
     // A daemon that just came up — first connect, or a reconnect after it
     // restarted — has never been told what is on the grid. Without this
@@ -5862,7 +5837,7 @@ class AppNotifier extends ChangeNotifier {
 
   MachinesRequest? _machinesRequest;
 
-  /// Machines was asked for from outside the workspace — the review line under a password prompt, Add
+  /// Machines was asked for from outside the workspace — the page of a machine that can't be opened, Add
   /// Phone — and the workspace has not opened it yet.
   MachinesRequest? get machinesRequest => _machinesRequest;
 
@@ -9632,7 +9607,7 @@ class AppNotifier extends ChangeNotifier {
     // A viewer refused for want of trust is usually only early: its key not yet in the account's
     // device log, or the machine not yet in this app's copy of it — a computer signed in after this
     // app did. That is settled first ([_settleTrust]), while the machine keeps showing as connecting;
-    // only a refusal that outlasts it asks for a password.
+    // only a refusal that outlasts it is shown.
     if (_deviceLog != null &&
         (reason == 'NO_PEER_LINK' || reason == 'E2E_DENIED')) {
       if ((_trustRounds[machineId] ?? 0) < _trustSettleRounds) {
@@ -9669,14 +9644,55 @@ class AppNotifier extends ChangeNotifier {
     // instead — otherwise they keep rendering as live until a heartbeat
     // fails, and nothing records what to reattach once the machine is linked
     // again.
-    _markSessionsUnreachable(
-      machine,
-      machine.linkAskLine ??
-          'This machine is no longer linked. Link it again to reconnect.',
-    );
+    _markSessionsUnreachable(machine, linkWordsOf(machine).line);
     notifyListeners();
     _startLinkRetry(machineId);
   }
+
+  /// The one rule of every page about a computer (Machines, a tile and its Details, History): why
+  /// [machineId] can't be opened, and what to do ([LinkWords.steps]). [device] is its key on the account's
+  /// list, as the page has read it; a tile reads none. Null when it can be opened, is this computer, or is
+  /// only off.
+  LinkWords? whyNotOpened(String machineId, {required AccountDevice? device}) {
+    final machine = machineStates[machineId];
+    final waits = device != null && waitsForLink(device);
+    if (machine == null) {
+      return waits
+          ? linkWords(deviceName(device), LinkAsk.setUpAgain, device: device)
+          : null;
+    }
+    if (machine.isLocalMachine) return null;
+    return waits ||
+            machine.needsLink &&
+                (machine.linkAsk != null ||
+                    machine.nodeOnline != false ||
+                    deviceListNeedsReview ||
+                    deviceListTooMany)
+        ? linkWordsOf(machine, device: device)
+        : null;
+  }
+
+  /// The computer [machineId] was removed from here, and its record stayed ([MachineState.removedHere]).
+  void computerRemovedHere(String machineId) {
+    final machine = machineStates[machineId];
+    if (machine == null) return;
+    machine.removedHere = true;
+    _markNeedsLink(machineId, machine, LinkAsk.removed.reason);
+  }
+
+  /// Why [machine] can't be opened, and what to do. [device] is its row on the account's list, where a
+  /// page has read that ([whyNotOpened]).
+  LinkWords linkWordsOf(MachineState machine, {AccountDevice? device}) =>
+      linkWords(
+        machine.machine.displayName,
+        machine.linkAsk,
+        // One removed from here may still be on a list read before.
+        device: machine.removedHere ? null : device,
+        here: localMachineState?.machine.displayName ?? 'this computer',
+        shared: machine.machine.isSharedMachine,
+        review: deviceListNeedsReview,
+        tooMany: deviceListTooMany,
+      );
 
   // -- a viewer refused for want of trust ([_onLocalFailure]) --------------------------------------
 
@@ -9688,7 +9704,7 @@ class AppNotifier extends ChangeNotifier {
   static const _trustSettleRounds = 2;
 
   /// How long one settling round waits for the machine's key to land before dialling again: two
-  /// rounds, about fifteen seconds, before a password is asked for.
+  /// rounds, about fifteen seconds, before the refusal is shown.
   @visibleForTesting
   Duration trustSettleRound = const Duration(milliseconds: 7500);
 
@@ -9706,7 +9722,7 @@ class AppNotifier extends ChangeNotifier {
   /// One round of settling [machineId]'s refusal ([reason]: `NO_PEER_LINK`, no key here for it, or
   /// `E2E_DENIED`, the machine does not know this app's): put this app into the account's device log
   /// and read it, then dial again — at once when the machine's key just landed, after a moment for a
-  /// machine that has to read the log itself. A frozen log can settle nothing: the password it is.
+  /// machine that has to read the log itself. A frozen log can settle nothing: the refusal is shown.
   Future<void> _settleTrust(String machineId, String reason) async {
     final log = _deviceLog;
     if (log == null) return;
@@ -9731,7 +9747,7 @@ class AppNotifier extends ChangeNotifier {
           'link',
           '$short refused ($reason): the device list is frozen',
         );
-        // The machine's password prompt says so (deviceListNeedsReview), from the listing.
+        // The machine's page says so (deviceListNeedsReview), from the listing.
         unawaited(_syncDeviceListState());
         _trustRounds[machineId] = _trustSettleRounds;
         _endTrustSettle(machineId);
@@ -9808,7 +9824,7 @@ class AppNotifier extends ChangeNotifier {
     _connectMachine(machine);
   }
 
-  /// The device log changed: a machine waiting on trust — being settled, or asking for its password —
+  /// The device log changed: a machine waiting on trust — being settled, or refused —
   /// that this app now holds a key for is dialled again at once rather than on the next retry tick.
   Future<void> _redialPinnedMachines() async {
     final revision = _authRevision;
@@ -9910,6 +9926,15 @@ class AppNotifier extends ChangeNotifier {
     );
   }
 
+  /// [machine] can be opened. The daemon tells nobody that this changed its list of the devices, so an
+  /// open one is read again: once, where it said otherwise.
+  void _letIn(String machineId, MachineState machine) {
+    final waited = _listedWaiting.contains(machineId) || machine.needsLink;
+    machine.needsLink = false;
+    _stopLinkRetry(machineId);
+    if (waited) devicesRevision++;
+  }
+
   void _onConnectionStatus(String machineId, ConnectionStatus nextStatus) {
     final machine = machineStates[machineId];
     if (machine == null) return;
@@ -9917,8 +9942,7 @@ class AppNotifier extends ChangeNotifier {
     if (machine.linkAsk != null &&
         nextStatus == ConnectionStatus.reconnecting &&
         _connectionOf(machineId)?.isParked == true) {
-      machine.needsLink = false;
-      _stopLinkRetry(machineId);
+      _letIn(machineId, machine);
     }
     // A refusal being settled against the device log ([_settleTrust]) is still connecting.
     final settling =
@@ -10517,7 +10541,7 @@ class AppNotifier extends ChangeNotifier {
         if (!machinesAreStale) {
           _noteSharingEnded(entry.value.machine);
           if (entry.value.linkAsk == LinkAsk.removed) {
-            _removedMachines[entry.key] = entry.value.linkAskLine!;
+            _removedMachines[entry.key] = linkWordsOf(entry.value).line;
           }
         }
         _clearMachineActivity(entry.value);
@@ -10992,7 +11016,8 @@ class AppNotifier extends ChangeNotifier {
     try {
       await _pool?.closeMachine(machineId);
       if (!current()) return false;
-      _connectMachine(state);
+      // A person asked: the daemon really dials, and doesn't wait out the last refusal as for a link retry.
+      _connectMachine(state, redial: true);
       settle();
       final connected = await done.future;
       if (!current()) return false;
@@ -11033,7 +11058,6 @@ class AppNotifier extends ChangeNotifier {
         state.needsLink;
     bool busy() =>
         _trustedConnections.containsKey(machineId) ||
-        pendingMachineLink(machineId) != null ||
         state.connectionStatus == ConnectionStatus.connecting ||
         state.connectionStatus == ConnectionStatus.reconnecting ||
         state.connectionStatus == ConnectionStatus.connected;
@@ -11383,80 +11407,6 @@ class AppNotifier extends ChangeNotifier {
     return _pollOfflineMachine(machineId);
   }
 
-  /// Runs `harness link connect <machineId> --stdin --json` (via [CliLink]) for a machine the
-  /// relay reported `NO_PEER_LINK` for, then reconnects it. Returns null on success, or an error
-  /// message to show inline. The app never sees the password's cryptographic use — this just
-  /// pipes it to the CLI on stdin, the same as typing it at a terminal prompt would.
-  Future<String?> connectWithPassword(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-  }) {
-    final pending = pendingMachineLink(machineId);
-    if (pending != null) return pending;
-    if (password.isEmpty) {
-      return Future.value('Enter the remote password first');
-    }
-    if (_disposed) {
-      return Future.value('This connection request is no longer active.');
-    }
-    final attempt = _MachineLinkAttempt(_authRevision);
-    _machineLinks[machineId] = attempt;
-    notifyListeners();
-    unawaited(_connectWithPassword(machineId, password, attempt, onProgress));
-    return attempt.result.future;
-  }
-
-  Future<void> _connectWithPassword(
-    String machineId,
-    String password,
-    _MachineLinkAttempt attempt,
-    void Function(String)? onProgress,
-  ) async {
-    final measureLink = productMeasurement.begin(ProductFlow.computerLink);
-    String? error;
-    try {
-      final result = await peerLinks.connect(
-        machineId,
-        password,
-        onProgress: (stage) {
-          if (!_authWorkCurrent(attempt.authRevision)) return;
-          attempt.stage = stage;
-          onProgress?.call(stage);
-          notifyListeners();
-        },
-        displayName: machineStates[machineId]?.machine.displayName,
-      );
-      error = result.error;
-      if (!_authWorkCurrent(attempt.authRevision)) {
-        error ??= 'This connection request is no longer active.';
-        return;
-      }
-      if (error != null) return;
-      final targetId = result.linkedMachineId ?? machineId;
-      final state = machineStates[targetId];
-      if (state != null) {
-        state.needsLink = false;
-        state.agentLoadStatus = AgentLoadStatus.idle;
-        notifyListeners();
-        // NO_PEER_LINK permanently closes the old socket. Dial a fresh one.
-        await _pool?.closeMachine(targetId);
-        if (_authWorkCurrent(attempt.authRevision)) _connectMachine(state);
-      }
-      // One password, the whole group: this machine learns this device's other machines, and they it.
-      unawaited(_syncGroup(targetId, spread: true));
-    } catch (_) {
-      error = 'Could not link this machine. Try again.';
-    } finally {
-      measureLink(error == null ? ProductOutcome.ok : ProductOutcome.failed);
-      if (identical(_machineLinks[machineId], attempt)) {
-        _machineLinks.remove(machineId);
-      }
-      attempt.result.complete(error);
-      if (_authWorkCurrent(attempt.authRevision)) notifyListeners();
-    }
-  }
-
   // -- the account's devices: the device key log (viewer/device_log_sync.dart) --------------------
 
   /// Viewer builds only: this app's copy of the account's device key log. A desktop build's daemon
@@ -11488,7 +11438,7 @@ class AppNotifier extends ChangeNotifier {
   bool get baselineSeenLocally => _baselineSeenLocally;
 
   /// Viewer builds only: this app's copy of the device log is frozen, so it pins no machine from it
-  /// until someone reviews the list (Machines). A machine asking for its password says so.
+  /// until someone reviews the list (Machines). A machine that can't be opened says so.
   bool get deviceListNeedsReview => _deviceListFrozen;
   bool _deviceListFrozen = false;
 
@@ -11499,7 +11449,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// The backend refused this device a place on the account: it has too many devices (`TOO_MANY`).
-  /// A machine asking for its password says so, beside [deviceListNeedsReview].
+  /// A machine that can't be opened says so, beside [deviceListNeedsReview].
   bool get deviceListTooMany => _deviceListTooMany;
   bool _deviceListTooMany = false;
 
@@ -11537,6 +11487,9 @@ class AppNotifier extends ChangeNotifier {
 
   /// Bumped whenever the account's devices may have changed; the Devices list re-reads on it.
   int devicesRevision = 0;
+
+  /// The computers the list needed a new sign-in of when it was last read ([_letIn]).
+  Set<String> _listedWaiting = {};
 
   void _initDeviceLog() {
     final services = viewer;
@@ -11711,11 +11664,26 @@ class AppNotifier extends ChangeNotifier {
     return saved;
   }
 
-  /// [d] was set up again and waits for its link here: "It's mine" would not let it in. One that is
-  /// suspended waits for that first.
+  /// [d] needs a new sign-in: "It's mine" would not let it in. One that is suspended waits for that
+  /// first.
   bool waitsForLink(AccountDevice d) =>
+      d.heldBack ||
       !d.suspended &&
-      (d.waits ?? machineStates[d.machineId]?.linkAsk == LinkAsk.setUpAgain);
+          d.waits == null &&
+          machineStates[d.machineId]?.linkAsk == LinkAsk.setUpAgain;
+
+  /// What [d] is called wherever it is named: a computer by its machine record, as everywhere else in
+  /// the app, not by the host name on the list. One in this computer's place keeps the list's name.
+  String deviceName(AccountDevice d) {
+    final machine = d.isMachine ? machineStates[d.machineId] : null;
+    if (machine != null &&
+        (d.self ||
+            !machine.isLocalMachine && d.machineId != ownDaemonMachineId)) {
+      return machine.machine.displayName;
+    }
+    final label = d.label.trim();
+    return label.isEmpty ? 'Unnamed device' : label;
+  }
 
   /// "It's mine" on [pub]: the account's other devices are told, and stop showing it as new. Only where
   /// its suspension is shown does it lift one ([liftSuspension]).
@@ -11815,17 +11783,79 @@ class AppNotifier extends ChangeNotifier {
 
   /// The account's devices, from whichever end verified the log. Null when it cannot be read.
   Future<AccountDevices?> loadDevices() async {
-    final asked = {
-      for (final MapEntry(:key, :value) in _removalsAsked.entries)
-        if (value == null) key,
-    };
+    final asked = {..._removalsAsked};
+    final removed = [
+      for (final machine in machineStates.values)
+        if (machine.removedHere) machine,
+    ];
     final list = _deviceLog == null
         ? AccountDevices.fromDaemon(await api.daemonDevices())
         : AccountDevices.fromListing(await _deviceLog!.list())
               .withLastSeen(await api.deviceKeysSeen());
     if (list != null) {
-      for (final pub in asked) {
-        if (_removalsAsked.containsKey(pub)) _removalsAsked[pub] ??= list.head;
+      final waiting = {
+        for (final d in list.devices)
+          if (d.isMachine && d.heldBack) d.machineId,
+      };
+      // Let in while this was being read: read once more.
+      final landed = waiting
+          .difference(_listedWaiting)
+          .any(
+            (id) =>
+                machineStates[id]?.connectionStatus ==
+                ConnectionStatus.connected,
+          );
+      _listedWaiting = waiting;
+      if (landed) {
+        devicesRevision++;
+        notifyListeners();
+      }
+      for (final MapEntry(key: pub, value: since) in asked.entries) {
+        if (!_removalsAsked.containsKey(pub)) continue;
+        if (since == null) {
+          _removalsAsked[pub] ??= list.head;
+        } else if (_removalsAsked[pub] == since &&
+            !removalUnderWay(pub) &&
+            list.devices.any((d) => d.pub == pub) &&
+            !removalAsked(pub, list)) {
+          // Another change came first: that ask is over, and a removal after it is somebody else's.
+          _removalsAsked.remove(pub);
+          computersAsked.removeWhere((_, key) => key == pub);
+        }
+      }
+      // A frozen list proves nothing.
+      if (list.frozenReason == null && !list.neverRead) {
+        for (final machine in removed) {
+          final id = machine.machine.machineId;
+          if (list.devices.any((d) => d.isMachine && d.machineId == id)) {
+            machine.removedHere = false;
+          }
+        }
+        // Asked for from here, and done after all. Only an ask from before this read: it held at the one
+        // before, or it was dropped above.
+        for (final MapEntry(key: id, value: pub)
+            in computersAsked.entries.toList()) {
+          if (!asked.containsKey(pub) ||
+              removalUnderWay(pub) ||
+              list.devices.any((d) => d.pub == pub)) {
+            continue;
+          }
+          final machine = machineStates[id];
+          final stays =
+              _removalsAsked.containsKey(pub) &&
+              machine != null &&
+              !machine.isLocalMachine &&
+              id != ownDaemonMachineId &&
+              id != list.self?.machineId &&
+              // Signed in again since, waiting or not.
+              !list.devices.any((d) => d.isMachine && d.machineId == id);
+          // Its connection outlives its key for a moment: the read after that tells.
+          if (stays && machine.connectionStatus == ConnectionStatus.connected) {
+            continue;
+          }
+          computersAsked.remove(id);
+          if (stays) computerRemovedHere(id);
+        }
       }
     }
     return list;
@@ -11853,11 +11883,17 @@ class AppNotifier extends ChangeNotifier {
   /// The computers among them, by machine id: a list that has lost the key can't say whose it was.
   var computersAsked = <String, String>{};
 
-  /// Whether the removal of [pub] is not confirmed yet, as [list] has it. One that waits can be taken only
-  /// as the list's next change: with any other on it, it is over. Off the list, it is done, unless the
-  /// list is frozen, which proves nothing.
+  /// How many removals of each key wait for their answer.
+  final _removalsUnderWay = <String, int>{};
+
+  /// Whether the answer to a removal of [pub] is on its way.
+  bool removalUnderWay(String pub) => _removalsUnderWay.containsKey(pub);
+
+  /// Whether the removal of [pub] is not confirmed yet, as [list] has it: not while its answer is on its way.
+  /// One that waits can be taken only as the list's next change: with any other on it, it is over. Off the
+  /// list, it is done, unless the list is frozen, which proves nothing.
   bool removalAsked(String pub, AccountDevices? list) {
-    if (!_removalsAsked.containsKey(pub)) return false;
+    if (removalUnderWay(pub) || !_removalsAsked.containsKey(pub)) return false;
     if (list == null) return true;
     if (!list.devices.any((d) => d.pub == pub)) {
       return list.frozenReason != null;
@@ -11871,15 +11907,50 @@ class AppNotifier extends ChangeNotifier {
   Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     // This account's, also when the answer comes after a sign-out.
     final asked = _removalsAsked, computers = computersAsked;
-    final error = _deviceLog != null
-        ? await _deviceLog!.remove(pub)
-        : await api.daemonRemoveDevice(pub);
-    if (error == removalUnconfirmed) {
-      asked[pub] = null;
-      if (machineId.isNotEmpty) computers[machineId] = pub;
-    } else if (error != 'UNAVAILABLE') {
-      // One that asked nobody says nothing of an earlier one.
-      asked.remove(pub);
+    final earlier = asked.containsKey(pub), since = asked[pub];
+    final earlierKey = computers[machineId];
+    // Noted before it is asked: another page may ask for the same while this one waits for its answer.
+    asked[pub] = null;
+    if (machineId.isNotEmpty) computers[machineId] = pub;
+    _removalsUnderWay.update(pub, (n) => n + 1, ifAbsent: () => 1);
+    String? error = 'UNAVAILABLE';
+    try {
+      error = _deviceLog != null
+          ? await _deviceLog!.remove(pub)
+          : await api.daemonRemoveDevice(pub);
+    } catch (failure) {
+      appLog.warn(
+        'devices',
+        'Removing a device failed: ${apiFailureKind(failure)}',
+      );
+      rethrow;
+    } finally {
+      final left = _removalsUnderWay[pub]! - 1;
+      if (left == 0) {
+        _removalsUnderWay.remove(pub);
+      } else {
+        _removalsUnderWay[pub] = left;
+      }
+      if (error == removalUnconfirmed) {
+        asked[pub] = null;
+      } else {
+        // One that asked nobody says nothing of an earlier one.
+        if (error == 'UNAVAILABLE' && earlier) {
+          asked[pub] = since;
+        } else {
+          asked.remove(pub);
+        }
+        if (earlierKey == null) {
+          computers.remove(machineId);
+        } else {
+          computers[machineId] = earlierKey;
+        }
+      }
+    }
+    if (error != null && error != removalUnconfirmed) {
+      // A code, or it is somebody's own words.
+      final code = RegExp(r'^[A-Z0-9_]+$').hasMatch(error) ? error : 'OTHER';
+      appLog.warn('devices', 'Removing a device failed: $code');
     }
     // One that was new did not leave before anyone looked.
     if (error == null && await _left(pub)) {
@@ -11927,18 +11998,17 @@ class AppNotifier extends ChangeNotifier {
   static const _groupResync = Duration(minutes: 5);
 
   /// Viewer builds only: swaps trust-group rosters with [machineId] (`viewer/group_sync.dart`), at
-  /// most every few minutes per machine. With [spread] (a machine was just linked) or when the swap
-  /// taught this device a new machine, every other linked machine hears of it straight away. A
-  /// machine waiting for its password that the group now vouches for is picked up by its link retry.
-  /// No layout store means a test, which must not dial.
-  Future<void> _syncGroup(String machineId, {bool spread = false}) async {
+  /// most every few minutes per machine. When the swap taught this device a new machine, every other
+  /// linked machine hears of it straight away. A refused machine that the group now vouches for is
+  /// picked up by its link retry. No layout store means a test, which must not dial.
+  Future<void> _syncGroup(String machineId) async {
     // Only the app's own [DirectLink] dials for it: a CLI build's daemon keeps the group itself, and
     // a test hands over fake links.
     final links = peerLinks;
     if (links is! DirectLink || _paneLayout == null) return;
     final now = DateTime.now();
     final last = _groupSyncedAt[machineId];
-    if (!spread && last != null && now.difference(last) < _groupResync) return;
+    if (last != null && now.difference(last) < _groupResync) return;
     // Not stamped while the device log is still the last account's (DirectLink.syncGroup skips it
     // then): stamped, a machine reached right after an account switch went five minutes unsynced.
     if (await _deviceLog?.ownsLog() == false) return;
@@ -11951,7 +12021,7 @@ class AppNotifier extends ChangeNotifier {
         machineId,
         label: label,
       );
-      if (!spread && outcome.pinned.isEmpty) return;
+      if (outcome.pinned.isEmpty) return;
       for (final other in [...machineStates.keys]) {
         if (other == machineId || machineStates[other]?.nodeOnline == false) {
           continue;
@@ -11970,126 +12040,6 @@ class AppNotifier extends ChangeNotifier {
   String? linkedMachinesError;
   Future<void>? _linkedMachinesRequest;
   final _unlinkRequests = <String, Future<String?>>{};
-  _RemotePasswordChange? _remotePasswordChange;
-  int _remotePasswordRevision = 0;
-
-  /// A password change survives closing its prompt. Reopening observes the
-  /// same operation without retaining another copy of the password.
-  Future<RemotePasswordStatus>? get pendingRemotePasswordChange {
-    final change = _remotePasswordChange;
-    return change != null && _authWorkCurrent(change.authRevision)
-        ? change.result.future
-        : null;
-  }
-
-  bool get clearingRemotePassword =>
-      pendingRemotePasswordChange != null && _remotePasswordChange!.clearing;
-
-  /// Sets (or replaces) THIS machine's persistent remote password (`harness remote-password
-  /// set --stdin --json`) — another machine later connects with `connectWithPassword` using the
-  /// same password, no token copy/paste involved.
-  Future<RemotePasswordSetResult> setRemotePassword(String password) async {
-    final status = await _changeRemotePassword(password);
-    return RemotePasswordSetResult(
-      error: status.error,
-      fingerprint: status.fingerprint,
-    );
-  }
-
-  /// Queries THIS machine's remote-password state (`harness remote-password status --json`).
-  Future<RemotePasswordStatus> remotePasswordStatus() async {
-    if (pendingRemotePasswordChange case final pending?) return pending;
-    final authRevision = _authRevision;
-    final passwordRevision = _remotePasswordRevision;
-    if (!_authWorkCurrent(authRevision)) {
-      return const RemotePasswordStatus(
-        error: 'This request is no longer active.',
-      );
-    }
-    RemotePasswordStatus result;
-    try {
-      result = await cliLink.remotePasswordStatus();
-    } catch (_) {
-      result = const RemotePasswordStatus(
-        error: 'Could not read this computer’s password status. Try again.',
-      );
-    }
-    if (!_authWorkCurrent(authRevision)) {
-      return const RemotePasswordStatus(
-        error: 'This request is no longer active.',
-      );
-    }
-    // A slow read must not replace a password changed while it was running.
-    if (passwordRevision != _remotePasswordRevision) {
-      return remotePasswordStatus();
-    }
-    return result;
-  }
-
-  /// Clears THIS machine's remote password (`harness remote-password clear --json`). Returns null
-  /// on success.
-  Future<String?> clearRemotePassword() async =>
-      (await _changeRemotePassword(null)).error;
-
-  Future<RemotePasswordStatus> _changeRemotePassword(String? password) {
-    if (_disposed) {
-      return Future.value(
-        const RemotePasswordStatus(error: 'This request is no longer active.'),
-      );
-    }
-    if (pendingRemotePasswordChange != null) {
-      return Future.value(
-        const RemotePasswordStatus(
-          error: 'A password change is already in progress.',
-        ),
-      );
-    }
-    final change = _RemotePasswordChange(
-      _authRevision,
-      clearing: password == null,
-    );
-    _remotePasswordChange = change;
-    _remotePasswordRevision++;
-    notifyListeners();
-    unawaited(_runRemotePasswordChange(change, password));
-    return change.result.future;
-  }
-
-  Future<void> _runRemotePasswordChange(
-    _RemotePasswordChange change,
-    String? password,
-  ) async {
-    RemotePasswordStatus result;
-    try {
-      if (password == null) {
-        result = RemotePasswordStatus(
-          error: await cliLink.clearRemotePassword(),
-        );
-      } else {
-        final set = await cliLink.setRemotePassword(password);
-        result = RemotePasswordStatus(
-          error: set.error,
-          hasPassword: set.error == null,
-          fingerprint: set.fingerprint,
-          setAt: set.error == null ? DateTime.now() : null,
-        );
-      }
-    } catch (_) {
-      result = RemotePasswordStatus(
-        error: change.clearing
-            ? 'Could not clear the password. Try again.'
-            : 'Could not set the password. Try again.',
-      );
-    }
-    if (!_authWorkCurrent(change.authRevision)) {
-      result = const RemotePasswordStatus(
-        error: 'This request is no longer active.',
-      );
-    }
-    if (identical(_remotePasswordChange, change)) _remotePasswordChange = null;
-    change.result.complete(result);
-    if (_authWorkCurrent(change.authRevision)) notifyListeners();
-  }
 
   /// Refreshes the "machines this one trusts" list (`harness link list`).
   Future<void> refreshLinkedMachines() {
@@ -12288,8 +12238,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Viewer builds: a machine this app holds no key for may only be missing from its copy of the
   /// device log — a computer signed in after this app did — so the log is read first, briefly,
-  /// rather than dialling a refusal. Machines with a key, and ones already asking for a password,
-  /// dial at once.
+  /// rather than dialling a refusal. Machines with a key, and ones already refused, dial at once.
   Future<void> _connectAfterDeviceLog(
     ViewerDeviceLog log,
     List<MachineState> states,
@@ -12454,7 +12403,7 @@ class AppNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _connectMachine(MachineState machine) {
+  void _connectMachine(MachineState machine, {bool redial = false}) {
     if (machine.machine.isShared) return;
     // A row the daemon has refused as "not the machine I serve" is retired until a machine list
     // re-keys it (_onLocalMachineMismatch): the offline poll and the 15s refresh both reconnect
@@ -12467,7 +12416,8 @@ class AppNotifier extends ChangeNotifier {
     // and disables every agent even though the transport is still ready.
     if (_pool != null &&
         (!machine.isLocalMachine || machine.usesLocalTransport)) {
-      _conn(machine.machine.machineId);
+      final connection = _conn(machine.machine.machineId);
+      if (redial) connection.redialRelay();
     }
   }
 
@@ -17502,8 +17452,20 @@ class AppNotifier extends ChangeNotifier {
           edit.machine.machine.displayName,
         );
       } else {
-        await api.deleteMachine(machineId: machineId);
-        if (!_machineWorkCurrent(edit.machine, edit.authRevision)) {
+        try {
+          await api.deleteMachine(machineId: machineId);
+        } catch (failure) {
+          // Gone already, by the account's word or its list's: that is what was asked for.
+          if (apiFailureKind(failure) != 404 &&
+              machineStates.containsKey(machineId)) {
+            rethrow;
+          }
+        }
+        if (!_authWorkCurrent(edit.authRevision) ||
+            !identical(
+              machineStates[machineId] ?? edit.machine,
+              edit.machine,
+            )) {
           error = 'The machine changed while deleting. Refresh to check its status.';
           return;
         }
@@ -17541,9 +17503,17 @@ class AppNotifier extends ChangeNotifier {
         }
       }
     } catch (failure) {
-      error = failure is ApiException
-          ? '${edit.name == null ? 'Delete' : 'Rename'} failed: ${failure.message}'
-          : 'Could not ${edit.name == null ? 'delete' : 'rename'} the machine. Try again.';
+      if (edit.name == null) {
+        appLog.warn(
+          'machines',
+          'Deleting a machine failed: ${apiFailureKind(failure)}',
+        );
+        error = removalFailedMessage(edit.machine.machine.displayName);
+      } else {
+        error = failure is ApiException
+            ? 'Rename failed: ${failure.message}'
+            : 'Could not rename the machine. Try again.';
+      }
     } finally {
       if (identical(_machineEdits[machineId], edit)) {
         _machineEdits.remove(machineId);

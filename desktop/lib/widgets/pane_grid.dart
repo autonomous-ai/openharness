@@ -29,7 +29,7 @@ import '../clipboard/native_clipboard.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/appearance_prefs_store.dart';
 import '../shortcuts/app_shortcuts.dart';
-import '../state/account_devices.dart' show registerRefusalSentence;
+import '../state/account_devices.dart' show LinkAsk, LinkStep, LinkWords;
 import '../state/app_state.dart';
 import '../state/desk_sync.dart' show deskMaxArrangedTiles;
 import '../state/harness_activity.dart';
@@ -56,8 +56,7 @@ import 'cloud_chat_pane.dart';
 import 'harness_join_guide_screen.dart';
 import 'link_machine_screen.dart';
 import 'new_agent_dialog.dart';
-import 'device_list_review.dart'
-    show DeviceListReviewLine, showDeviceListReview;
+import 'device_list_review.dart' show showDeviceListReview;
 import 'delete_agent_dialog.dart';
 import 'restart_agent_action.dart';
 import 'terminal_panel.dart';
@@ -2537,6 +2536,29 @@ class _PaneContent extends StatelessWidget {
     );
   }
 
+  /// A tile has room for one line of [words]: its button opens the rest of them, or the list they send
+  /// the person to. Null where there is nothing to do: its page would only say the same again.
+  ({String label, VoidCallback run})? _linkAction(
+    BuildContext context,
+    LinkWords? words,
+  ) {
+    if (words == null || words.steps.isEmpty) return null;
+    if (words.title == null && words.steps.first == LinkStep.devices) {
+      return (
+        label: LinkStep.devices.label,
+        run: () => showDeviceListReview(context, notifier),
+      );
+    }
+    return (
+      label: 'Details',
+      run: () => showLinkMachineScreenDialog(
+        context,
+        notifier,
+        pane.machineId,
+      ).ignore(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     TerminalFontScope.watch(context);
@@ -2822,43 +2844,24 @@ class _PaneContent extends StatelessWidget {
               : 'Waiting for this machine. Retained output is read only.',
         );
       } else if (needsLink) {
-        // A frozen device list — or an account with no room for this device —
-        // may be why it asks: the band says so, beside the password.
-        final review =
-            notifier.deviceListNeedsReview || notifier.deviceListTooMany;
-        final full = machine.noRoom;
-        final ask = full
-            ? 'Remove ones you no longer use.'
-            : machine.linkAskLine;
+        final full = machine.linkAsk == LinkAsk.tooMany;
+        final words = notifier.whyNotOpened(pane.machineId, device: null);
+        final action = _linkAction(context, words);
         notice = terminalNotice(
-          label: full ? 'Too many devices' : 'Link required',
+          label: full ? 'Too many devices' : machine.outOfReach().join(' · '),
           icon: AppIcons.unlink,
-          detail: review
-              ? [
-                  ask ?? '${machine.machine.displayName} needs linking.',
-                  if (notifier.deviceListNeedsReview)
-                    'Your device list needs a review.',
-                  if (notifier.deviceListTooMany && !full)
-                    registerRefusalSentence('TOO_MANY'),
-                ].join(' ')
-              : ask ??
-                    '${machine.machine.displayName} needs linking. Retained output is read only.',
+          // Only off: its state says it all.
+          detail: full
+              ? 'Remove ones you no longer use.'
+              : words?.line ?? 'Retained output is read only.',
           // A tile still showing its last screen gets the same way out as an
-          // empty one — the band's button asks for the remote password.
-          // Where the account has no room for the machine, a password makes none.
-          actionLabel: full ? 'Machines' : 'Link…',
-          onAction: () => full
-              ? showDeviceListReview(context, notifier)
-              : showLinkMachineScreenDialog(
-                  context,
-                  notifier,
-                  pane.machineId,
-                ).ignore(),
-          secondaryLabel: review && !full ? 'Machines' : null,
-          onSecondary: review && !full
-              ? () => showDeviceListReview(context, notifier)
-              : null,
-          banner: review || ask != null,
+          // empty one.
+          actionLabel: action?.label,
+          onAction: action?.run,
+          banner:
+              machine.linkAsk != null ||
+              notifier.deviceListNeedsReview ||
+              notifier.deviceListTooMany,
         );
       } else if (reach != null) {
         notice = terminalNotice(
@@ -3088,31 +3091,23 @@ class _PaneContent extends StatelessWidget {
       );
     }
     if (needsLink) {
-      final full = machine.noRoom;
+      final words = notifier.whyNotOpened(pane.machineId, device: null);
+      final action = _linkAction(context, words);
       return _PaneStatus(
         activity: activityMark,
         title: title,
         icon: AppIcons.unlink,
-        message:
-            machine.linkAskLine ??
-            '${machine.machine.displayName} is not linked to this computer yet. '
-                'Link it with the remote password set on that machine.',
+        message: words == null
+            ? machine.outOfReach().join(' · ')
+            : [
+                words.line,
+                if (machine.nodeOnline == false) 'Offline',
+              ].join('\n'),
         onClose: single && !swarmMode ? null : close,
-        // The way out, where the dead end was: the same card the Machines
-        // panel's Connect row opens, asking for that machine's remote
-        // password. It closes itself the moment the link lands, and this tile
-        // goes back to attaching.
-        actionLabel: full ? 'Machines' : 'Link…',
-        onAction: () => full
-            ? showDeviceListReview(context, notifier)
-            : showLinkMachineScreenDialog(
-                context,
-                notifier,
-                pane.machineId,
-              ).ignore(),
-        footer: full
-            ? null
-            : DeviceListReviewLine(notifier: notifier, center: true),
+        // The page closes itself the moment the machine lets this computer in, and this tile goes back
+        // to attaching.
+        actionLabel: action?.label,
+        onAction: action?.run,
       );
     }
     if (reach != null) {
@@ -3831,7 +3826,6 @@ class _PaneStatus extends StatelessWidget {
     this.busy = false,
     this.actionLabel,
     this.onAction,
-    this.footer,
     this.singleLine = false,
   });
 
@@ -3850,10 +3844,6 @@ class _PaneStatus extends StatelessWidget {
   /// reporting a failure the user can retry does, and it reads the same as the error strip's RETRY.
   final String? actionLabel;
   final VoidCallback? onAction;
-
-  /// Anything more under the way out — a machine asking for its password:
-  /// a device list to review.
-  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -3909,7 +3899,6 @@ class _PaneStatus extends StatelessWidget {
                     const SizedBox(height: 4),
                     TextButton(onPressed: onAction, child: Text(actionLabel!)),
                   ],
-                  ?footer,
                 ],
               ),
             ),

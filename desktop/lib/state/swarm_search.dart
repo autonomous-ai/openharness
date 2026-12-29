@@ -2101,7 +2101,16 @@ class SwarmSearchController extends ChangeNotifier {
       id: row.id,
       title: row.title,
       detail: [
-        row.detail,
+        switch (app.stateOf(row.machineId!)) {
+          final machine? => machineRowDetail(
+            machine,
+            row.members.length,
+            // The list may know that it needs a new sign-in before Tim was refused there.
+            waits: !local && device != null && app.waitsForLink(device),
+            mark: devices.mark(device),
+          ),
+          null => row.detail,
+        },
         if (local) ...[
           'This computer',
           if (code.isNotEmpty) 'code $code…',
@@ -2113,11 +2122,6 @@ class SwarmSearchController extends ChangeNotifier {
             addedAt: device.addedAt,
             now: now,
           ),
-        if (device != null)
-          if (device.suspended)
-            'Suspended'
-          else if (devices.isNew(device))
-            'New',
       ].join(' · '),
       machineId: row.machineId,
       swarmId: row.swarmId,

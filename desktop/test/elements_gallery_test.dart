@@ -2004,8 +2004,8 @@ const _leftInPrompt = (
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
 /// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit, or the others
 /// paused; a switch that waits, for the turn or for an open question ([_waitsAtMenu]), with commands its Now stops or
-/// can't count, goes on, may not have gone on (one that went through says nothing, #5852), or was made by a Now, also with
-/// a command that outlived it; and each reason for none.
+/// can't count, goes on, may not have gone on (one that went through says nothing, #5852), or left a command running that
+/// its Now didn't stop; and each reason for none.
 const _atMenu = 'at-menu';
 const _waitsAtMenu = 'waiting-at-menu';
 final _accountStates = () {
@@ -2045,8 +2045,7 @@ final _accountStates = () {
     'waiting-commands': state('waiting', stop: null, commands: 2),
     'waiting-uncounted': {...state('waiting', stop: null), 'uncounted': true},
     'moving': state('moving'),
-    'moved-now': {...state('moved'), 'stoppedTurn': true},
-    'moved-now-survivors': {
+    'moved-command-left': {
       ...state('moved', commands: 2),
       'stoppedTurn': true,
       'survivors': 1,

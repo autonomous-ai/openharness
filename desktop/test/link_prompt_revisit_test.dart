@@ -1,6 +1,6 @@
 // A dismissed link prompt opens again when asked for.
 //
-// Reported from the desk: on the welcome's Machines list, "Link required" popped once, and after
+// Reported from the desk: on the welcome's Machines list, the prompt popped once, and after
 // Cancel a second click did nothing at all. Cancel marks the machine dismissed so the reactive gates
 // stop insisting; the dialog's own "still needed?" check read that mark and closed itself on the
 // first frame. The row stayed dead for the rest of the run.

@@ -1293,6 +1293,13 @@ class WsConn {
         onStatus(ConnectionStatus.disconnected);
         return;
       }
+      if (channel.closeReason == 'E2EE_WELCOME_INVALID') {
+        // The daemon reached a computer that answers with another key: told as a 4404 is, never redialled.
+        _closing = true;
+        onLocalFailure?.call(4404, channel.closeReason!);
+        onStatus(ConnectionStatus.disconnected);
+        return;
+      }
       if (code == 4404 || (observerShareId != null && code == 4403)) {
         _closing = true;
         // needsLink first: AppNotifier's onStatus handler reads machine.needsLink
@@ -1456,6 +1463,10 @@ class WsConn {
     );
     onStatus(ConnectionStatus.disconnected);
   }
+
+  /// Has the select of the dial that has just begun ask the daemon to dial the machine now, and not to
+  /// answer with what refused it a moment ago.
+  void redialRelay() => _forceRelayReconnect = true;
 
   /// Forces a fresh upstream relay dial for this machine — the transport itself can stay technically
   /// "connected" (ping/pong healthy) while the *application*-level session behind it is dead, e.g. the

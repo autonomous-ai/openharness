@@ -38,15 +38,6 @@ class _Links implements PeerLinkClient {
   }
 
   @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-    String? label,
-  }) async => const CliLinkConnectResult(error: 'not used');
-
-  @override
   Future<CliLinkListResult> list() async =>
       const CliLinkListResult(machines: []);
 
@@ -55,7 +46,7 @@ class _Links implements PeerLinkClient {
 }
 
 /// Signed in from a scanned "Add phone" QR: the computer it named shows up locked, and the phone
-/// pairs with the QR's code instead of asking for its password.
+/// pairs with the QR's code by itself.
 void main() {
   Future<AppNotifier> pumpHome(WidgetTester tester, _Links links) async {
     final app = AppNotifier(
@@ -89,9 +80,7 @@ void main() {
     return app;
   }
 
-  testWidgets('pairs by the code, no password, and the computer unlocks', (
-    tester,
-  ) async {
+  testWidgets('pairs by the code, and the computer unlocks', (tester) async {
     final links = _Links(const CliLinkConnectResult(linkedMachineId: 'mac'));
     final app = await pumpHome(tester, links);
 
@@ -120,12 +109,12 @@ void main() {
     await tester.pump();
 
     expect(find.text(tooManyDevices), findsOneWidget);
-    // Neither the code nor the password can link it: the list first, Scan again under it.
+    // No code can link it: the list first, Scan again under it.
     final buttons = tester.widgetList<TtyPrimaryButton>(
       find.byType(TtyPrimaryButton),
     );
     expect(buttons.map((b) => b.label), ['Your devices']);
-    expect(find.text('Use its password instead'), findsNothing);
+    expect(find.text('Not now'), findsNothing);
     expect(
       tester.getTopLeft(find.byKey(const ValueKey('pairing-scan-again'))).dy,
       greaterThan(tester.getBottomLeft(find.byType(TtyPrimaryButton)).dy),
@@ -139,26 +128,27 @@ void main() {
     await tester.pump(const Duration(seconds: 40));
   });
 
-  testWidgets('a code that fails says why, and the password is the way on', (
-    tester,
-  ) async {
-    final links = _Links(
-      const CliLinkConnectResult(
-        error: 'That code didn’t match. Scan the new one on MacBook Pro.',
-      ),
-    );
-    final app = await pumpHome(tester, links);
-    links.gate.complete();
-    await tester.pump();
-    await tester.pump();
+  testWidgets(
+    'a code that fails says why, and can be left for the page of the computer',
+    (tester) async {
+      final links = _Links(
+        const CliLinkConnectResult(
+          error: 'That code didn’t match. Scan the new one on MacBook Pro.',
+        ),
+      );
+      final app = await pumpHome(tester, links);
+      links.gate.complete();
+      await tester.pump();
+      await tester.pump();
 
-    expect(find.textContaining('didn’t match'), findsOneWidget);
-    await tester.tap(find.text('Use its password instead'));
-    await tester.pump();
-    expect(app.pendingPairing, isNull);
-    expect(find.byType(PairingWithCode), findsNothing);
+      expect(find.textContaining('didn’t match'), findsOneWidget);
+      await tester.tap(find.text('Not now'));
+      await tester.pump();
+      expect(app.pendingPairing, isNull);
+      expect(find.byType(PairingWithCode), findsNothing);
 
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 40));
-  });
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 40));
+    },
+  );
 }

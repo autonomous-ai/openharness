@@ -55,7 +55,7 @@ Commands use their real names and current shortcuts. Results remain virtualized;
 query changes and highlights do not rebuild the whole catalog. Selection is
 identified by stable resource identity through inventory changes.
 
-Machines keep Connect/Password, Rename, and Delete in their existing management
+Machines keep Try again, Rename, and Remove in their existing management
 preview. Inline changes do not cover search with a second dialog. Cancelling
 returns to that machine's controls. Pending requests survive editor dismissal;
 late responses cannot change a replacement editor. Destructive confirmations

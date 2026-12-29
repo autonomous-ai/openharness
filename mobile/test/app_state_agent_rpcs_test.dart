@@ -2213,10 +2213,12 @@ void main() {
       addTearDown(rig.app.dispose);
       await openAgent(rig, 'm', 'a');
 
-      rig.api.deleteFailure = StateError('403');
+      rig.api
+        ..devicesReadable = true
+        ..deleteFailure = StateError('403');
       expect(
         await rig.app.deleteMachine('m'),
-        startsWith('Could not remove it'),
+        allOf(startsWith('Couldn’t remove '), endsWith('. Try again.')),
       );
       rig.api.deleteFailure = null;
       expect(

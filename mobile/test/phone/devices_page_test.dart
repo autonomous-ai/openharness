@@ -220,7 +220,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await tester.pumpAndSettle();
 
-    expect(app.removed, [oldPub]);
+    expect(app.deleted, ['abcdef1234']);
     expect(find.byType(DeviceDetailPage), findsNothing);
     expect(find.byKey(ValueKey('account-device-$oldPub')), findsNothing);
   });

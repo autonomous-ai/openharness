@@ -27,15 +27,6 @@ class _Links implements PeerLinkClient {
   }
 
   @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-    String? label,
-  }) async => const CliLinkConnectResult(error: 'not used');
-
-  @override
   Future<CliLinkListResult> list() async =>
       const CliLinkListResult(machines: []);
 

@@ -1,5 +1,4 @@
 import '../auth/cli_link.dart';
-import '../auth/link_errors.dart';
 import '../auth/peer_link_client.dart';
 import '../core/config.dart';
 import '../e2ee/keys.dart';
@@ -9,15 +8,14 @@ import 'direct_auth_api.dart';
 import 'code_link.dart';
 import 'device_log_sync.dart';
 import 'group_sync.dart';
-import 'password_link.dart';
 import 'viewer_key_store.dart';
 
 /// What a link says when the account's list has no room for one more ([ViewerDeviceLog.hasRoom]).
 const tooManyDevices =
     'Your account has too many devices. Remove ones you no longer use.';
 
-/// `harness link connect/list/unlink` for a device with no harness CLI: the password exchange runs
-/// here ([linkWithPassword]) and the pin lands in [ViewerKeyStore] rather than `machinePeers.json`.
+/// The phone's links to machines: the exchange of an Add Phone code ([linkWithCode]) runs here, and
+/// the pin lands in [ViewerKeyStore].
 class DirectLink implements PeerLinkClient {
   DirectLink({
     required this.keys,
@@ -35,42 +33,6 @@ class DirectLink implements PeerLinkClient {
   /// machine shown a different log than this phone is found out (`device_log_sync.dart`).
   ViewerDeviceLog? deviceLog;
 
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-    String? label,
-  }) async {
-    final start = await _start(machineId);
-    if (start.failed != null) return start.failed!;
-    final result = await linkWithPassword(
-      machineId: machineId,
-      password: password,
-      identity: start.identity!,
-      accessToken: start.token!,
-      wsBaseUrl: config.wsBaseUrl,
-      autonomousEnv: config.autonomousEnv,
-      onProgress: (stage) => onProgress?.call(stage.wireName),
-      label: label,
-      socket: socket,
-    );
-    switch (result) {
-      case PasswordLinked(:final peerPub, :final fingerprint):
-        return _pin(machineId, peerPub, fingerprint);
-      case PasswordLinkFailed(:final code, :final retryAt):
-        // Named the way the CLI's `--name` names it: the id is all a stranger to this rail sees.
-        final name = displayName == null || displayName.isEmpty
-            ? machineId
-            : displayName;
-        return CliLinkConnectResult(
-          error: humanizeLinkError(code, name, retryAt: retryAt),
-        );
-    }
-  }
-
-  /// The QR's one-time code in place of the password: the same pin, from [linkWithCode].
   @override
   Future<CliLinkConnectResult> connectWithCode(
     String machineId,
@@ -91,9 +53,9 @@ class DirectLink implements PeerLinkClient {
       socket: socket,
     );
     switch (result) {
-      case PasswordLinked(:final peerPub, :final fingerprint):
+      case CodeLinked(:final peerPub, :final fingerprint):
         return _pin(machineId, peerPub, fingerprint);
-      case PasswordLinkFailed(:final code):
+      case CodeLinkFailed(:final code):
         final name = displayName == null || displayName.isEmpty
             ? 'the computer'
             : displayName;
@@ -101,8 +63,8 @@ class DirectLink implements PeerLinkClient {
     }
   }
 
-  // ⚠️ **Both links answer with a result, never an exception** — the same contract the desktop's
-  // CLI-backed link keeps. Their callers await them with nothing around them: the password form with its button
+  // ⚠️ **A link answers with a result, never an exception** — the same contract the desktop's
+  // CLI-backed link keeps. Its callers await it with nothing around it: the computer's page with its button
   // disabled until an answer comes, the QR's pairing screen under "Pairing…". A state file that
   // was locked or full threw straight through here, and left each of them waiting for good.
 
@@ -162,7 +124,7 @@ class DirectLink implements PeerLinkClient {
   }
 
   /// Swaps trust-group rosters with [machineId] ([syncTrustGroup]): the machines this phone learns of
-  /// are pinned — no password for them — and the machine learns this phone and whatever it linked.
+  /// are pinned, and the machine learns this phone and whatever it linked.
   /// [label] is this phone's name for itself. Never throws.
   Future<GroupSyncOutcome> syncGroup(
     String machineId, {

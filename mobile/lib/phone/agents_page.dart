@@ -11,7 +11,7 @@ import 'package:harness_mobile/state/app_state.dart';
 
 import 'agent_tile.dart';
 import 'delete_agent.dart';
-import 'link_page.dart';
+import 'welcome/unlock_computer.dart';
 import 'phone_card.dart';
 import 'phone_fab.dart';
 import 'new_agent_page.dart';
@@ -107,18 +107,6 @@ class AgentsPage extends StatelessWidget {
           label: 'Reload harnesses',
           onTap: () => unawaited(notifier.reloadMachineData(machineId)),
         ),
-        // Only where there is a link to replace. A machine that never had one reaches its form by
-        // being tapped, which is the same screen this would open.
-        if (linked)
-          PhoneSheetAction(
-            icon: LucideIcons.keyRound300,
-            label: 'Re-enter password…',
-            onTap: () => Navigator.of(context).push(
-              phoneRoute(
-                (_) => LinkPage(notifier: notifier, machineId: machineId),
-              ),
-            ),
-          ),
         if (linked)
           PhoneSheetAction(
             icon: LucideIcons.unlink300,
@@ -144,7 +132,7 @@ class AgentsPage extends StatelessWidget {
       icon: LucideIcons.unlink300,
       title: 'Unlink $name?',
       message:
-          'This phone will need $name\'s password again to open its harnesses. '
+          'This phone can\'t open its harnesses until you scan its code again. '
           'The machine itself is not changed, and its harnesses keep running.',
       confirmLabel: 'Unlink',
     );
@@ -175,19 +163,7 @@ class _AgentsBody extends StatelessWidget {
     final agents = machine.agents;
     final status = phoneMachineStatusOf(machine);
     if (status == PhoneMachineStatus.needsPassword) {
-      return EmptyState(
-        icon: LucideIcons.lockKeyhole300,
-        title: 'This machine needs its password',
-        message: 'Every machine has its own. Enter it once to link this phone.',
-        action: FilledButton(
-          onPressed: () => Navigator.of(context).pushReplacement(
-            phoneRoute(
-              (_) => LinkPage(notifier: notifier, machineId: _machineId),
-            ),
-          ),
-          child: const Text('Enter password'),
-        ),
-      );
+      return UnlockComputer(notifier: notifier, machineState: machine);
     }
     if (status == PhoneMachineStatus.offline) {
       return EmptyState(

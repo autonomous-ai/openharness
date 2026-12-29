@@ -249,11 +249,11 @@ available by name in **Cmd-Shift-P** command search.
     prompts and refresh. Try keyboard-only machine renaming if desired.
 29. **Link machine.** Search existing machines or open desktop/SSH setup.
     Copy controls, links, refresh, and back navigation should work without a
-    mouse. A machine's password prompt should accept typing immediately.
-30. **This computer's password / Links from this computer.** Open these via
-    Machines Manager. Review the wording and keyboard navigation; setting or
-    clearing a password and unlinking make real changes. Clear/unlink
-    confirmations start on Cancel and explain their scope.
+    mouse. A machine that can't be opened should say why and what to do.
+30. **Links from this computer.** Open it from this computer's row in
+    Machines → Connection settings…. Review the wording and keyboard
+    navigation; unlinking makes a real change. The unlink confirmation starts
+    on Cancel and explains its scope.
 31. **Keyboard shortcuts and Edit keybindings.** Find both through command
     search. Try a custom binding in `~/.config/harness/keybindings.jsonc`
     (or the shown XDG config path). Live hints and prompt behavior should follow

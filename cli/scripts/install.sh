@@ -13,7 +13,6 @@
 #   hn                            # Harness in this terminal: starts locally, no login required
 #   harness login
 #   harness start
-#   harness remote-password set   # so your other machines (and `harness remote`) can reach this one
 #
 # Downloads the self-contained CLI bundle from the public GCS manifest and installs a `harness` command.
 # Login and start are deliberately separate: login saves a native SSO session, while start launches the
@@ -1006,11 +1005,10 @@ else
   esac
   printf '      %-31s# start locally; no login required\n' "$hn_command"
   echo ""
-  echo "  Or set this computer up step by step — three commands, in this order:"
+  echo "  Or set this computer up step by step — two commands, in this order:"
   echo ""
   echo "      harness login                  # 1. sign in with your Autonomous account (opens a browser)"
   echo "      harness start                  # 2. connect this computer as a machine (runs in the background)"
-  echo "      harness remote-password set    # 3. let your OTHER machines reach this one (asked once, kept)"
   echo ""
   if [ "$(uname -s)" = Linux ] && login_entry_on; then
     echo "  Harness starts when you log in to the desktop."

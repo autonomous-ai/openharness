@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show clampDouble;
 
 import 'package:flutter/material.dart';
 
@@ -83,12 +84,12 @@ class MachineWindowChoice extends StatelessWidget {
   /// connection to it, it has to be linked again, or it reports itself offline.
   String? _unavailable(Machine machine) {
     final state = app.stateOf(machine.machineId);
-    if (state == null || state.needsLink) return 'Not connected';
-    if (state.nodeOnline == false) return 'Offline';
-    if (state.connectionStatus != ConnectionStatus.connected) {
-      return 'Not connected';
-    }
-    return null;
+    if (state == null) return notConnected;
+    final reach = state.outOfReach();
+    if (reach.isNotEmpty) return reach.join(' · ');
+    return state.connectionStatus == ConnectionStatus.connected
+        ? null
+        : notConnected;
   }
 
   @override
@@ -315,33 +316,47 @@ class _DeviceNotices extends StatelessWidget {
                 : () => unawaited(devices.removeUnused(hooks.confirm)),
           ),
         ),
-      if (devices.error case final error?)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Semantics(
-            liveRegion: true,
-            child: Text(
-              error,
-              key: const Key('account-devices-error'),
-              style: DesktopChrome.metadata(
-                color: devices.errorIsNotice
-                    ? grid.AppPalette.warn
-                    : Theme.of(context).colorScheme.error,
+    ];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // What became of the last press is said here alone, and never scrolls away.
+        if (devices.error case final error?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                error,
+                key: const Key('account-devices-error'),
+                style: DesktopChrome.metadata(
+                  color: devices.errorIsNotice
+                      ? grid.AppPalette.warn
+                      : Theme.of(context).colorScheme.error,
+                ),
               ),
             ),
           ),
-        ),
-    ];
-    if (notices.isEmpty) return const SizedBox.shrink();
-    // A long baseline must not take the list's room: the notices scroll on their own.
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 180),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: notices,
-        ),
-      ),
+        // The notices must not take the room of the list, nor of what the page beside it says first: they
+        // scroll on their own, in what a small window has over those (machines_small_window_test.dart).
+        if (notices.isNotEmpty)
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: clampDouble(
+                MediaQuery.sizeOf(context).height - 520,
+                54,
+                180,
+              ),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: notices,
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
