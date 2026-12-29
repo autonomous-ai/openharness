@@ -10,13 +10,15 @@
 // when its US layout lacks the character.
 const NO_SCANCODE = 'Unidentified';
 const XK_BackSpace = 0xff08;
+const XK_Tab = 0xff09;
 const XK_Return = 0xff0d;
 
 // noVNC's keysym table: Latin-1 is its own keysym, any other code point is
-// 0x01000000 plus the code point. A newline in the textarea is an Enter the
-// input method left to the field.
+// 0x01000000 plus the code point. A newline or a tab in the textarea is the
+// key the input method left to the field; X has no keysym for either character.
 function keysymOf(codePoint) {
   if (codePoint === 0x0a) return XK_Return;
+  if (codePoint === 0x09) return XK_Tab;
   if ((codePoint >= 0x20 && codePoint <= 0x7e) || (codePoint >= 0xa0 && codePoint <= 0xff)) return codePoint;
   return 0x01000000 + codePoint;
 }
