@@ -243,6 +243,7 @@ class Day:
             elif what < .72 and self.chief:
                 self.decide()
             elif what < .73 and self.chief:
+                self.cmd()   # what the Pro says until now is of a talk that is still on
                 self.talk = False
                 self.rx({"t": "chief.over"})
                 self.count("over elsewhere")
