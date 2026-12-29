@@ -1519,6 +1519,21 @@ describe('an answer, and something else behind it in the same breath', () => {
     expect(new Set(pieces.map(({ id }) => id)).size).toBe(1)
     expect(pieces.at(-1)!.more ?? false).toBe(false)
   })
+  // The first of it is done by then: with all of it the model could do that once more.
+  it.each([['Later. How many orders came in?', 'How many orders came in?'], ["I'm in a meeting. How many orders came in?", 'How many orders came in?'], ['Hold on. How many orders came in?', 'How many orders came in?'], ['Yes. How is Docs?', 'How is Docs?']])('of "%s" the model is asked the rest alone', async (words, rest) => {
+    await asks()
+    const from = asked.length
+    await say(words)
+    expect(asked.length).toBe(from + 1)
+    expect(asked.at(-1)).toContain(`They said: "${rest}"`)
+    expect(asked.at(-1)).not.toMatch(/They were just asked/)
+  })
+  it('and where code can do nothing with the first of it the model has it whole', async () => {
+    await asks()
+    await say('Maybe. How is Docs?')
+    expect(asked.at(-1)).toContain('They said: "Maybe. How is Docs?"')
+    expect(asked.at(-1)).toMatch(/They were just asked/)
+  })
   it('an order behind it goes to the one it names', async () => {
     const d = await asks()
     expect(await say('Later. Tell Docs to use euros.')).toBe("I'll remind you. Sent to Docs!")

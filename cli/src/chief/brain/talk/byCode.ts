@@ -225,10 +225,13 @@ export function openByCode(talk: Talking): ByCode {
   /** Busy now, or in so many minutes. A no is one, and a time alone ("tomorrow") may be the answer. */
   const isBusyNow = (heard: string): boolean => hasNoTime(heard) && !beginsNo(heard) && lastOf(heard) === undefined && !letsItBe(heard) && !asksLater(heard) && !saysWhen(heard)
   const holdOff = async (turn: Answering, d: Decision, line: string, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
-    const now = talk.now(), until = busyUntil(turn.heard, now), isMoment = isWait(turn.heard)
+    const now = talk.now(), until = busyUntil(turn.heard, now), isMoment = isWait(turn.heard), isAlone = !turn.rest
     talk.decisions.close(d.id, 'later', { until: talk.iso(until) }, 'they are busy, or want a moment')
     const isDone = await offThen(turn, isMoment ? SAID.sure[talk.tongue] : whenIn(turn.heard, now) === undefined ? SAID.later[talk.tongue] : thenSaid(until, now, talk.tongue), { asks: d.id }, line, did)
-    talk.table = { id: d.id, at: now, kept: talk.before?.text ?? '' }
+    // It is theirs to come back to, once what they said beside that is answered.
+    const keep = (): void => { if (isAlone || !talk.table) talk.table = { id: d.id, at: now, kept: talk.before?.text ?? '' } }
+    if (isDone) keep()
+    else turn.release.push(() => { if (!turn.signal.aborted) keep() })
     return isDone
   }
 
@@ -329,7 +332,9 @@ export function openByCode(talk: Talking): ByCode {
       Object.assign(turn, { heard: two.first, rest: two.then }, talk.looksLike(two.first, asked, undefined))
       turn.code.push('what they say to that, and what they say after it, are heard each by itself')
       if (await byCode(turn)) return true
-      // Not for code: the model has it whole.
+      // The first of it is done, and the model has the rest.
+      if (turn.rest === '') return false
+      // Nor was that for code: the model has it whole.
       Object.assign(turn, { heard, rest: '' }, talk.looksLike(heard, asked, undefined))
       return false
     }
