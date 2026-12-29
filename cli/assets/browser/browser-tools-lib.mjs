@@ -208,9 +208,11 @@ export function typeWithin({ targets, pages, open }, text, at, ms) {
       return targetInfo.targetId === id ? session : null
     })()).catch(() => null)
     ;(async () => {
-      const [list, all] = await Promise.all([look(targets()), pages()])
-      const ids = list.filter(target => target.type === 'page').map(target => target.id)
-      if (ids.length === 0 || ids.length > TABS_MAX || all.length > TABS_MAX) return 'refused'
+      // Counted first: past TABS_MAX, Chrome's list is not fetched at all.
+      const all = await pages()
+      if (all.length > TABS_MAX) return 'refused'
+      const ids = (await look(targets())).filter(target => target.type === 'page').map(target => target.id)
+      if (ids.length === 0 || ids.length > TABS_MAX) return 'refused'
       const tab = (await Promise.all(all.map(page => tabOf(ids[0], page)))).find(Boolean)
       if (!tab) return 'refused'
       const seen = await look((async () => {
