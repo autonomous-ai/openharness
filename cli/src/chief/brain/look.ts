@@ -3,10 +3,12 @@
  * to think, whether this is the person's to decide. How many of the three would bring it tells how sure it is
  * (measured on 99 real moments, 2026-12-29: one quick call without thinking caught 33 of 44, three with it 43).
  */
+import { setTimeout as sleep } from 'node:timers/promises'
+import { DECISION_KINDS, type DecisionKind, type ModelAccess } from '../types.js'
 import { prompt } from './prompts.js'
 
 /** Where the model is, and the key that is good now. [refused]: one that no longer is. */
-export interface LookAccess { baseUrl: string; model: string; key(refused?: string): Promise<string> }
+export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'>
 
 /** What one look makes of an agent. All after `why` is there only when it would bring it. */
 export interface Answer {
@@ -18,6 +20,8 @@ export interface Answer {
   question: string
   options: string[]
   pick: number
+  pick_why: string
+  kind: DecisionKind
   spoken: string
   /** What the person would ask next, each with its answer from the messages. */
   facts: string[]
@@ -33,7 +37,7 @@ const FACTS = 8
 
 /** Why a look gave no answer, in fixed words that are safe to log. */
 export class LookFailed extends Error {
-  constructor(readonly kind: 'cancelled' | 'timeout' | 'refused' | 'busy' | 'model' | 'unreachable' | 'unreadable') { super(`no answer from a look: ${kind}`) }
+  constructor(readonly kind: 'cancelled' | 'timeout' | 'refused' | 'used up' | 'model' | 'unreachable' | 'unreadable') { super(`no answer from a look: ${kind}`) }
 }
 
 const words = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
@@ -47,7 +51,8 @@ export function readAnswer(text: string): Answer | undefined {
   if (typeof said?.bring !== 'boolean') return undefined
   return {
     asks: words(said.asks), if_silent: words(said.if_silent), bring: said.bring, why: words(said.why), question: words(said.question),
-    options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, spoken: words(said.spoken), facts: list(said.facts).slice(0, FACTS),
+    options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
+    kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: words(said.spoken), facts: list(said.facts).slice(0, FACTS),
   }
 }
 
@@ -61,20 +66,28 @@ async function once(text: string, access: LookAccess, signal: AbortSignal): Prom
       system: prompt('think-look'), messages: [{ role: 'user', content: text }],
     }),
   })
-  let response: Response
   let body: { content?: Array<{ type: string; text?: string }> }
   try {
-    const key = await access.key()
-    response = await ask(key)
-    if (response.status === 401) response = await ask(await access.key(key))
+    let key = await access.key()
+    let response = await ask(key)
+    if (response.status === 401) {
+      await response.body?.cancel()
+      response = await ask(key = await access.key(key))
+    }
+    // Busy for a moment: asked again until its time is up. A day that is used up stays so.
+    while ((response.status === 429 || response.status === 529) && response.headers.get('x-should-retry') !== 'false') {
+      await response.body?.cancel()
+      await sleep(Math.min(Math.max(Number(response.headers.get('retry-after')) || 1, 1), 10) * 1000, undefined, { signal })
+      response = await ask(key)
+    }
     if (!response.ok) {
       await response.body?.cancel()
-      throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 || response.status === 529 ? 'busy' : 'model')
+      throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model')
     }
     body = await response.json() as typeof body
   } catch (error) {
     if (error instanceof LookFailed) throw error
-    throw new LookFailed(signal.aborted ? (signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled') : 'unreachable')
+    throw new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
   }
   const answer = readAnswer((body.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join(''))
   if (!answer) throw new LookFailed('unreadable')

@@ -35,7 +35,11 @@ export interface CloseInput {
 /** The decisions as they stand, one of each, and the time it is. */
 export interface World { reader: Reader; decisions: Decision[]; now: number }
 
-export type Refused = { ok: false; why: string }
+/**
+ * [why] is for the model. [because] is for code that opens one itself: `over`, nobody waits for it any more; `own`, the
+ * agent already waits in [ids]; `alike`, another agent's in [ids] looks the same; `words`, it cannot be put so.
+ */
+export type Refused = { ok: false; why: string; because?: 'over' | 'own' | 'alike' | 'words' | 'full'; ids?: string[] }
 /** [replaces]: the open decisions this one takes the place of, to be closed as moved on when it is stored. */
 export type Opened = { ok: true; decision: NewDecision; replaces: string[] }
 /** What `Decisions.close` is given. */
@@ -46,12 +50,14 @@ export const SPOKEN_CHARS = 180
 export const OPEN_LIMIT = 49
 /** How far back of the message its facts may come from. */
 const FACT_MESSAGES = 60
+const FACTS = 8
+const FACT_CHARS = 240
 /** Two agents that ask the same thing do it within a working day. */
 const SAME_MS = 12 * 60 * 60_000
 /** From here two questions are worth a second look; whether they are one is the model's to say. */
 const ALIKE = 0.6
 
-const no = (why: string): Refused => ({ ok: false, why })
+const no = (why: string, because?: Refused['because'], ids?: string[]): Refused => ({ ok: false, why, ...(because && { because }), ...(ids && { ids }) })
 const line = (value: unknown, most: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, most) : '')
 
 /** It waits for the person, put off or not. */
@@ -146,8 +152,8 @@ async function waiting(world: World, said: { agent: unknown; message: unknown })
   const message = near.find((m) => m.n === n)
   if (!message) return no(`${name} has no message #${line(String(said.message), 12)}. Use the number in front of the message.`)
   if (message.from === 'person' || message.from === 'other') return no(`#${n} was written to ${name}, not by it. Name the agent's own message that needs the person.`)
-  if (agent.state === 'gone' || agent.state === 'stopped') return no(`${name} is closed: nobody is there to take an answer. If it matters, it belongs on the page.`)
-  if (n <= agent.answered) return no(`${name} has had an answer since #${n}. Nothing is left to decide there.`)
+  if (agent.state === 'gone' || agent.state === 'stopped') return no(`${name} is closed: nobody is there to take an answer. If it matters, it belongs on the page.`, 'over')
+  if (n <= agent.answered) return no(`${name} has had an answer since #${n}. Nothing is left to decide there.`, 'over')
   return { ok: true, agent, name, near, message }
 }
 
@@ -170,29 +176,29 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
 
   if (!DECISION_KINDS.includes(input.kind as DecisionKind)) return no(`kind is one of ${DECISION_KINDS.join(', ')}.`)
   const question = line(input.question, 300)
-  if (!question) return no('question is empty.')
+  if (!question) return no('question is empty.', 'words')
   const options = (Array.isArray(input.options) ? input.options : []).map((o) => line(o, 80)).filter(Boolean)
-  if (options.length < 2 || options.length > 4 || new Set(options.map((o) => o.toLowerCase())).size !== options.length) return no('options: 2 to 4 different ones. With no real choice there is no decision to bring.')
+  if (options.length < 2 || options.length > 4 || new Set(options.map((o) => o.toLowerCase())).size !== options.length) return no('options: 2 to 4 different ones. With no real choice there is no decision to bring.', 'words')
   const pick = Number(input.pick)
   if (!Number.isInteger(pick) || pick < 0 || pick >= options.length) return no(`pick is the number of an option, 0 to ${options.length - 1}.`)
   const why = line(input.why, 400)
   if (!why) return no('why is empty: say why you would pick it.')
   const spoken = line(input.spoken, 1000)
   const bad = unspeakable(spoken)
-  if (bad) return no(bad)
+  if (bad) return no(bad, 'words')
   const known = sayable([...near.map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names].join('\n'))
   const invented = numbers(spoken).find((n) => !known.has(n))
-  if (invented) return no(`spoken says ${invented}, which is in none of ${names.join(' and ')}'s messages.`)
+  if (invented) return no(`spoken says ${invented}, which is in none of ${names.join(' and ')}'s messages.`, 'words')
 
   // The same choice is never brought twice. What only looks the same is the model's to tell apart, once it is told.
   const despite = new Set((Array.isArray(input.despite) ? input.despite : []).map((id) => line(id, 20)))
   const sides = new Set([agent.id, ...also.map((a) => a.agent)])
   const replaces: string[] = []
   for (const d of world.decisions) {
-    if (d.agent === agent.id && d.message === message.n) return no(`#${message.n} was already brought to the person, as ${d.id}.`)
+    if (d.agent === agent.id && d.message === message.n) return no(`#${message.n} was already brought to the person, as ${d.id}.`, 'own', [d.id])
     const itsOwn = sides.has(d.agent) || !!d.also?.some((a) => sides.has(a.agent))
     if (isOpen(d) && itsOwn) {
-      if (!despite.has(d.id)) return no(`${from.name} already waits on the person in ${d.id}: "${d.question}". If that still stands, leave it. If this takes its place, call again with despite ["${d.id}"].`)
+      if (!despite.has(d.id)) return no(`${from.name} already waits on the person in ${d.id}: "${d.question}". If that still stands, leave it. If this takes its place, call again with despite ["${d.id}"].`, 'own', [d.id])
       replaces.push(d.id)
       continue
     }
@@ -201,11 +207,14 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
     const theirs = handles(world.reader.agents()).get(d.agent) ?? 'an agent that is gone'
     return no(isOpen(d)
       ? `This looks like ${d.id}, already open for ${theirs}: "${d.question}". If one answer settles both, call again with also [{"agent":"${theirs}","message":${d.message}}] and despite ["${d.id}"], and say in spoken that both wait. If they are different choices, call again with despite ["${d.id}"] and a question that says what is different.`
-      : `The person decided this for ${theirs} in ${d.id}: "${line(d.words, 200) || d.options[d.call ?? -1] || 'answered'}". If ${from.name} needs an answer of its own, ask whether the same goes for it, with despite ["${d.id}"].`)
+      : `The person decided this for ${theirs} in ${d.id}: "${line(d.words, 200) || d.options[d.call ?? -1] || 'answered'}". If ${from.name} needs an answer of its own, ask whether the same goes for it, with despite ["${d.id}"].`, 'alike', [d.id])
   }
-  if (world.decisions.filter(isOpen).length - replaces.length >= OPEN_LIMIT) return no(`${OPEN_LIMIT} decisions are open. Close those that no longer matter first.`)
+  if (world.decisions.filter(isOpen).length - replaces.length >= OPEN_LIMIT) return no(`${OPEN_LIMIT} decisions are open. Close those that no longer matter first.`, 'full')
 
-  const facts = [...new Set((Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, 200)))].filter((f) => f && near.some((m) => factHolds(f, m))).slice(0, 5)
+  const facts: string[] = []
+  for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
+    if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= 0.8)) facts.push(fact)
+  }
   return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, ...(also.length ? { also } : {}), question, options, facts, spoken, pick, why } }
 }
 

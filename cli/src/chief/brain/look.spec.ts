@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AT_ONCE, lookAt, LOOKS, readAnswer, type LookAccess } from './look.js'
 
 const yes = {
-  asks: 'when it goes live', if_silent: 'it waits', bring: true, why: 'a release', question: 'Live tonight?', options: ['Tonight', 'After the sale'], pick: 1,
+  asks: 'when it goes live', if_silent: 'it waits', bring: true, why: 'a release', question: 'Live tonight?', options: ['Tonight', 'After the sale'], pick: 1, pick_why: 'the sale matters more', kind: 'ship' as const,
   spoken: 'The checkout is ready. Live tonight, or after the sale?', facts: ['Is it tested? Yes, every test passes.'],
 }
 
@@ -13,7 +13,7 @@ afterEach(async () => { server?.closeAllConnections(); await new Promise((done) 
 
 type Asked = { headers: Record<string, unknown>; body: { system: string; messages: Array<{ content: string }>; [key: string]: unknown } }
 /** A model that answers with what [say] returns for the call: a text, a status, or nothing at all. */
-async function model(say: (asked: Asked, n: number) => string | number | undefined | Promise<string | number | undefined>): Promise<{ access: LookAccess; asked: Asked[]; keys: string[] }> {
+async function model(say: (asked: Asked, n: number) => string | number | undefined | Promise<string | number | undefined>, headers: Record<string, string> = {}): Promise<{ access: LookAccess; asked: Asked[]; keys: string[] }> {
   const asked: Asked[] = []
   const keys = ['first']
   server = createServer((request, response) => {
@@ -23,7 +23,7 @@ async function model(say: (asked: Asked, n: number) => string | number | undefin
       asked.push(one)
       void Promise.resolve(say(one, asked.length)).then((said) => {
         if (said === undefined) return
-        if (typeof said === 'number') return response.writeHead(said).end('{"error":"secret words"}')
+        if (typeof said === 'number') return response.writeHead(said, headers).end('{"error":"secret words"}')
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ content: [{ type: 'thinking', thinking: '{"bring": false}' }, { type: 'text', text: said }] }))
       })
     })
@@ -41,7 +41,7 @@ describe('a look', () => {
     const { answers, failed } = await lookAt('=== shop\n| Live tonight?', access)
     expect(failed).toEqual([])
     expect(answers.filter((a) => a.bring)).toEqual([yes, yes])
-    expect(answers.find((a) => !a.bring)).toEqual({ asks: '', if_silent: 'nothing', bring: false, why: 'a report', question: '', options: [], pick: 0, spoken: '', facts: [] })
+    expect(answers.find((a) => !a.bring)).toEqual({ asks: '', if_silent: 'nothing', bring: false, why: 'a report', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: [] })
     expect(asked).toHaveLength(LOOKS)
     expect(asked[0]!.headers).toMatchObject({ 'x-api-key': 'first', authorization: 'Bearer first', 'anthropic-version': '2023-06-01' })
     expect(asked[0]!.body).toMatchObject({ model: 'a-model', max_tokens: 3500, temperature: 0.7, thinking: { type: 'enabled', budget_tokens: 2500 }, messages: [{ role: 'user', content: '=== shop\n| Live tonight?' }] })
@@ -63,6 +63,16 @@ describe('a look', () => {
     const never = await model(() => 401)
     expect((await lookAt('x', never.access)).failed).toEqual(['refused', 'refused', 'refused'])
     expect(never.asked).toHaveLength(2 * LOOKS)
+  })
+
+  it('asks again when the model is busy for a moment, and not when the day is used up', async () => {
+    const busy = await model((_, n) => (n <= 2 ? 529 : n === 3 ? 429 : JSON.stringify(yes)), { 'retry-after': '1' })
+    expect((await lookAt('x', busy.access)).answers).toHaveLength(LOOKS)
+    expect(busy.asked).toHaveLength(6)
+    await new Promise((done) => server!.close(done))
+    const over = await model(() => 429, { 'x-should-retry': 'false' })
+    expect((await lookAt('x', over.access)).failed).toEqual(['used up', 'used up', 'used up'])
+    expect(over.asked).toHaveLength(LOOKS)
   })
 
   it('stops when it is no longer wanted, and says when nobody is there', async () => {
@@ -99,7 +109,7 @@ describe('a look', () => {
 describe('an answer', () => {
   it('is read out of what is around it, and is none without a yes or a no', () => {
     expect(readAnswer(`Sure. ${JSON.stringify(yes)} Done.`)).toEqual(yes)
-    expect(readAnswer('{"bring": true, "why": 3, "options": "a", "pick": "1", "facts": [1, "Two? Yes."]}')).toEqual({ asks: '', if_silent: '', bring: true, why: '', question: '', options: [], pick: 0, spoken: '', facts: ['Two? Yes.'] })
+    expect(readAnswer('{"bring": true, "why": 3, "options": "a", "pick": "1", "facts": [1, "Two? Yes."]}')).toEqual({ asks: '', if_silent: '', bring: true, why: '', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: ['Two? Yes.'] })
     for (const none of ['', 'no', '{"bring": "yes"}', '{"bring": true', '[]', 'null']) expect(readAnswer(none)).toBeUndefined()
   })
 })
