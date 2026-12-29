@@ -97,10 +97,10 @@ const COMMON = new Set(('the an and or but of to in on at for from by with is ar
   + 'does did not no yes if then than so as we you he she they them our your my me can could will would should may might one all any '
   + 'now still only just there here what which who when how before after into out up down over about more most other some such').split(' '))
 
-/** The words of a text that carry its meaning, each by its first letters so "fails" and "failing" meet. */
+/** The words of a text that carry its meaning, each by its first letters so "passed" and "passes" meet. */
 function words(text: string): Set<string> {
   const found = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-  return new Set(found.filter((w) => w.length > 1 && !COMMON.has(w)).map((w) => (/^\d/.test(w) ? w : w.slice(0, 5))))
+  return new Set(found.filter((w) => w.length > 1 && !COMMON.has(w)).map((w) => (/^\d/.test(w) ? w : w.slice(0, 4))))
 }
 
 const numbers = (text: string): string[] => (text.match(/\d+(?:[.,:]\d+)*/g) ?? []).map((n) => n.replace(/,(?=\d{3}(?!\d))/g, ''))
@@ -118,14 +118,32 @@ export function alike(a: string, b: string): number {
   return [...x].filter((w) => y.has(w)).length / least
 }
 
-/** A message says this fact when it has each number in it and most of its words. */
+/** Words a question about any choice is asked in: they are Chief's, and say nothing about what the message holds. */
+const ASKING = new Set(('agent anything ask been done find found happen happens long made make makes many mean means message messages much need needs '
+  + 'person report say says said stated take takes tell tells undo undone work works yet you').split(' ').map((w) => w.slice(0, 4)))
+/** "Can it be undone? Yes": the answer that costs most when it is wrong, so a message must speak of a way back. */
+const UNDOES = /\b(?:und(?:o|one)|revers\w*|revert\w*|(?:tak|chang|roll|switch|go|gone|put|get)\w* back|restor\w*)\b/i
+const NOT = /\b(?:no|not|none|never|cannot|nothing|\w+n['’]t)\b/i
+/** "The messages do not say" is no fact. */
+const UNSAID = /\b(?:not (?:stated|said|mentioned|given|known|clear)|(?:do|does|did)(?: not|n['’]t) (?:say|tell|mention|state)|unclear|unknown)\b/i
+const WAY_BACK = /\b(?:und(?:o|one)|revers\w*|revert\w*|roll\w* ?back|\w+ back|backups?|restor\w*|kept|keeps?|flag|switch|toggle)\b|\b[A-Z]+_[A-Z_]+\b/
+
+/**
+ * A message says this fact when it has each number in it, and most words of its answer or half of all of them. What is
+ * worked out from a message in its own words passes too: no program can tell, and the prompt forbids it.
+ */
 export function factHolds(fact: string, message: Pick<ChiefMessage, 'text' | 'at'>): boolean {
   const source = `${message.text} ${stamp(message.at)}`
   const known = sayable(source)
-  if (!numbers(fact).every((n) => known.has(n))) return false
+  if (UNSAID.test(fact) || !numbers(fact).every((n) => known.has(n))) return false
+  const [, answer = fact] = /^[^?]*\?\s*(.+)$/s.exec(fact) ?? []
+  if (UNDOES.test(fact) && !NOT.test(answer) && !WAY_BACK.test(message.text)) return false
   const has = words(source)
-  const said = [...words(fact)]
-  return said.length > 0 && said.filter((w) => has.has(w)).length / said.length >= 0.6
+  const share = (text: string) => {
+    const said = [...words(text)].filter((w) => !ASKING.has(w))
+    return said.length ? said.filter((w) => has.has(w)).length / said.length : 0
+  }
+  return share(answer) >= 0.66 || share(fact) >= 0.5
 }
 
 /** Why [spoken] cannot be said aloud to the person, or undefined when it can. */
@@ -213,7 +231,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
 
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
-    if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= 0.8)) facts.push(fact)
+    if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
   return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, ...(also.length ? { also } : {}), question, options, facts, spoken, pick, why } }
 }

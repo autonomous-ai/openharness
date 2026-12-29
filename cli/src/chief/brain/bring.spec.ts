@@ -22,6 +22,7 @@ function desk(said: Record<string, string>): Desk & { made: Decision[] } {
     all: () => made, get: (id: string) => made.find((d) => d.id === id),
     add: (d: NewDecision) => { made.push({ ...d, id: `d${made.length + 1}`, t: new Date(NOW).toISOString(), machine: 'm', by: 'x' }); return made.at(-1)! },
     close: (id: string, how: Decision['how']) => Object.assign(made.find((d) => d.id === id)!, { how }),
+    join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
   } as unknown as Decisions
   return { reader: clock(kept, NOW).reader, decisions, now: () => NOW, made }
 }
@@ -72,8 +73,9 @@ describe('bringing it', () => {
     const d = await bring(seen(at, 'shop', [yes, yes]), at)
     expect(await bring(seen(at, 'site', [yes, yes]), at)).toMatchObject({ id: 'd2', agent: 'site' })
     at.made.pop()
-    expect(await join(seen(at, 'site', [yes, yes]), d!, at)).toMatchObject({ agent: 'site', also: [{ agent: 'shop', message: 1 }], spoken: `Two agents wait on this. ${yes.spoken}` })
-    expect(at.made[0]!.how).toBe('moved_on')
+    // The same decision, so nothing is told to the person twice.
+    expect(await join(seen(at, 'site', [yes, yes]), d!, at)).toMatchObject({ id: 'd1', agent: 'shop', also: [{ agent: 'site', message: 1 }], spoken: `Two agents wait on this. ${yes.spoken}` })
+    expect(at.made).toHaveLength(1)
   })
 
   it('is not put together with a choice that has nothing in common, whatever Think says', async () => {
@@ -88,7 +90,7 @@ describe('bringing it', () => {
     const at = desk({ clean: 'Removed `/v1/profile` again. Restore it or keep it removed?', phone: 'The old app calls `/v1/profile`; it was deleted twice.' })
     const d = await bring(seen(at, 'clean', [{ ...yes, question: 'Restore it?', options: ['Restore it', 'Keep it removed'], spoken: 'An old address was removed. Restore it, or keep it removed?', facts: [] }]), at)
     const other = { ...yes, question: 'Stop the other agent?', options: ['Yes, stop it', 'No'], spoken: 'Old phones are logged out again. Stop the other agent?', facts: [] }
-    expect(await join(seen(at, 'phone', [other]), d!, at)).toMatchObject({ also: [{ agent: 'clean' }] })
+    expect(await join(seen(at, 'phone', [other]), d!, at)).toMatchObject({ agent: 'clean', also: [{ agent: 'phone' }] })
   })
 })
 

@@ -189,6 +189,33 @@ describe('names', () => {
   })
 })
 
+describe('a fact', () => {
+  const at = new Date(2026, 11, 29, 14, 5).toISOString()
+  const disk = { at, text: 'I freed 21 GB of build caches and old logs, so we are at 91% instead of 97%. That buys about a week. `recordings/2024`: 340 GB of raw interview recordings. '
+    + 'Nothing has opened them since March, and I could not find a backup anywhere. If I delete them they are gone for good. Copying takes around three hours. I have not touched them.' }
+  const checkout = { at, text: '- Kept the old flow behind `LEGACY_CHECKOUT`\n- `pnpm test`: 212 passed\n- `pnpm e2e`: 18 passed\n- Paid with a test card on staging\n\nProduction is untouched.' }
+  const plan = { at, text: 'Move to the 32 GB plan: $412 a month instead of $110, done in ten minutes. Or rewrite the export, two days. I haven\'t changed the plan since that\'s your bill.' }
+
+  it.each([
+    ['Can deleting be undone? No, the agent found no backup.', disk],
+    ['Has anything been deleted yet? No, the agent has not touched the recordings.', disk],
+    ['How much room does the server have now? 91% full after freeing 21 GB of build caches and old logs.', disk],
+    ['How long until the disk is full again? About a week.', disk],
+    ['Can it be undone? The old checkout is kept behind a switch, so it can come back.', checkout],
+    ['Is production touched yet? No, production is untouched.', checkout],
+    ['Has anything been changed? No, the agent has not changed the plan.', plan],
+  ])('holds: %s', (fact, message) => expect(factHolds(fact, message)).toBe(true))
+
+  it.each([
+    ['How big are they? 430 GB.', disk],
+    ['Who owns the interviews? The studio in Berlin does.', disk],
+    ['Can the bigger plan be undone? Yes, the price goes back to $110 a month.', plan],
+    ['Can it be undone? Yes, the plan can be changed back.', plan],
+    ['Is it tested on phones? Yes, on four of them.', checkout],
+    ['Is the old flow kept? The messages do not say when it goes.', checkout],
+  ])('does not hold: %s', (fact, message) => expect(factHolds(fact, message)).toBe(false))
+})
+
 describe('likeness', () => {
   it('meets in other words, not in other numbers', () => {
     expect(alike('Open the beta to everyone tonight?', 'Should the beta open to everyone this evening?')).toBeGreaterThanOrEqual(0.6)

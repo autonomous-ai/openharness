@@ -71,6 +71,7 @@ function open(of: Kept, { looks = () => three(0), answer, ...more }: Partial<Thi
     all: () => made, get: (id: string) => made.find((d) => d.id === id),
     add: (d: NewDecision) => { made.push({ ...d, id: `d${made.length + 1}`, t: new Date(at.now()).toISOString(), machine: 'm', by: 'model' }); return made.at(-1)! },
     close: (id: string, how: Decision['how']) => { Object.assign(made.find((d) => d.id === id)!, { how }) },
+    join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
   } as unknown as Decisions
   const notes = { page: () => page, writePage: (text: string) => { page = text }, rules: () => rules } as unknown as Notes
   think = openThink({
@@ -217,14 +218,14 @@ describe('what two of three looks would bring', () => {
   it('is one decision for two agents in one turn, when Think names the other', async () => {
     const { turn, made } = open(kept({ shop, site: shop }), { looks: () => three(3), answer: () => 'shop: same as site\nsite: same as shop' })
     await turn(0)
-    expect(made.filter((d) => d.how === undefined)).toMatchObject([{ agent: 'shop', also: [{ agent: 'site' }] }])
+    expect(made).toMatchObject([{ agent: 'site', also: [{ agent: 'shop' }] }])
   })
 
   it('is one decision for two agents that need the same answer', async () => {
     const { turn, made } = open(kept({ shop, pay: pay.map(([m, ...rest]) => [m + 5, ...rest] as Said) }), { looks: () => three(3), answer: (batch) => (batch.includes('=== pay') ? '**pay**: same as d1' : 'shop: bring') })
     await turn(0)
     await turn(5)
-    expect(made).toMatchObject([{ agent: 'shop', how: 'moved_on' }, { agent: 'pay', message: 4, also: [{ agent: 'shop', message: 2 }], spoken: `Two agents wait on this. ${yes.spoken}` }])
+    expect(made).toMatchObject([{ agent: 'shop', message: 2, also: [{ agent: 'pay', message: 4 }], spoken: `Two agents wait on this. ${yes.spoken}` }])
   })
 
   it('is held back only by a message the looks were not shown', async () => {
@@ -254,16 +255,17 @@ describe('what two of three looks would bring', () => {
         await vi.waitFor(() => expect(made).toHaveLength(1))
         write('shop: bring\ndocs: same as d1')
         await new Promise(setImmediate)
+        // d1 could still become d12.
+        expect(made[0]!.also).toBeUndefined()
         during = made.length
         write('Now the page.')
-        await vi.waitFor(() => expect(made).toHaveLength(2))
+        await vi.waitFor(() => expect(made[0]!.also).toHaveLength(1))
         return 'The page is written.'
       },
     })
     await turn(0)
-    // d1 could still have become d12.
     expect(during).toBe(1)
-    expect(made).toMatchObject([{ agent: 'shop', how: 'moved_on' }, { agent: 'docs', also: [{ agent: 'shop' }] }])
+    expect(made).toMatchObject([{ agent: 'shop', also: [{ agent: 'docs' }] }])
   })
 
   it('is not opened once the person answered, or for the question they have already', async () => {

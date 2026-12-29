@@ -29,4 +29,4 @@ spoken is heard out of nowhere, with their mind on something else. One or two sh
   Bad: checkout-2 finished PR 412 on feat/checkout-v2, 212 specs green. Merge?
   Bad: The checkout is ready. I would wait until after the sale.
 
-facts: up to 8, the next things the person would ask about this choice, each with its answer from the messages, close to their words: "Can it be undone? No, there is no backup." Leave out what the messages do not say.
+facts: up to 8, the next things the person would ask about this choice, each with its answer from the messages, close to their words: "Can it be undone? No, there is no backup." Leave out what the messages do not say, and never work an answer out yourself: whether it can be undone, only when they tell.

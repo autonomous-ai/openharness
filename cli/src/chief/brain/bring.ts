@@ -104,16 +104,10 @@ async function isLike(seen: Seen, d: Decision, { reader }: Desk): Promise<boolea
 
 /** Puts it with [d], open for another agent and the same choice: the person is asked once, and both get the answer. */
 export async function join(seen: Seen, d: Decision, desk: Desk): Promise<Decision | undefined> {
-  const { reader, decisions, now } = desk
-  if (!await isLike(seen, d, desk)) return undefined
+  const { reader, decisions } = desk
+  if (!await isLike(seen, d, desk) || (reader.agent(seen.agent.id)?.answered ?? Infinity) > seen.message) return undefined
   const both = `Two agents wait on this. ${d.spoken}`
-  const checked = await checkOpen({
-    ...d, agent: seen.agent.id, message: seen.message, also: [{ agent: d.agent, message: d.message }, ...(d.also ?? [])],
-    spoken: /^(?:two|both|three)\b/i.test(d.spoken) || unspeakable(both) ? d.spoken : both, despite: [d.id],
-  }, { reader, decisions: decisions.all(), now: now() })
-  if (!checked.ok) return undefined
-  for (const id of checked.replaces) decisions.close(id, 'moved_on')
-  return decisions.add(checked.decision)
+  return decisions.join(d.id, { agent: seen.agent.id, message: seen.message }, /^(?:two|both|three)\b/i.test(d.spoken) || unspeakable(both) ? d.spoken : both)
 }
 
 /** What Think says of one the looks would bring. [as]: a decision that is open, or an agent that waits on the same choice. */
