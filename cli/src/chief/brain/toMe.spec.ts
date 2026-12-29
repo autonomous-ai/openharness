@@ -2,7 +2,7 @@
  * "Tell me more." to "Tell them the date?": the agent had "Yes, tell them", for the one word that both have (the end-to-end walk,
  * 2026-12-29). What asks Chief for something chooses nothing.
  */
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -145,4 +145,26 @@ it.each([
   await say(words)
   expect(last()).toMatch(said)
   expect(devices.sends).toHaveLength(1)
+})
+
+describe('when they just talk', () => {
+  it('what waits is not brought up, whatever the model adds to its answer', async () => {
+    await ask(ASKS.give)
+    mind = () => '<say>[playful] La, la, la. The key for the painters is still waiting, though. Give it to them?</say>'
+    await say('can you sing me something')
+    expect(last()).toBe('La, la, la.')
+    mind = () => '<say>[happy] You are sweet. One thing is still waiting for you.</say>'
+    await say('you look tired, you should rest tonight')
+    expect(last()).toBe('You are sweet.')
+    // It is before them all the same.
+    await say('yes')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('and with nothing before them the first that waits is not put to them for it', async () => {
+    decisions.add({ kind: 'other', agent: van.id, message: reader.write(van, 'agent', ASKS.give.question).n, ...ASKS.give, facts: [], pick: 0, why: 'They asked twice.', topic: 'Gate key', yes: 0, no: 1 })
+    talk.line({ touch: 'talk' })
+    mind = () => '<say>[reassuring] A long one. The gate key for the painters still waits.</say>'
+    await say('what a day, I am so done')
+    expect(last()).toBe('A long one.')
+  })
 })

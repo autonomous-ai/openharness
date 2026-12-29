@@ -2,10 +2,10 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { echoes, answersIt, asksBackground, asksPicture, asksStatus, content, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, plain, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
+import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksView, content, doubts, echoes, isForChief, isOrder, isQuestion, leavesIt, ordersIt, plain, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
-import { inWords } from '../picking.js'
+import { inWords, wantsTopic } from '../picking.js'
 import { SessionFailed, type Run } from '../session.js'
 import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims } from '../speech.js'
 import { undoneIn, undoneSaid } from '../undone.js'
@@ -15,6 +15,12 @@ import { BACK_LETTERS, heardFirst, inSay, STILL_MS, type Talking, type Answering
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
 const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?question (?:is )?(?:still )?(?:is )?(?:whether )?:?|^câu hỏi (?:vẫn )?(?:là|còn)(?: là)?:?/iu
+/** Words of small talk: Chief itself, a joke, the day. It is known by these and never by what is missing: "tell me about it" speaks of
+ *  what they were asked, and so does whatever says "it" with a question before them. */
+const OF_THE_DAY = /(?:^| )(?:you|yourself|jokes?|songs?|sing|dance|story|weather|weekend|holiday|birthday|coffee|beer|lunch|dinner|tired|exhausted|bored|hungry|(?:what a|long|rough|bad|good|great|busy|hell of a) (?:day|night|week|evening)|i am (?:so )?done|i m (?:so )?done|em|chief|hát|bài hát|chuyện cười|thời tiết|cà phê|mệt|đói|chán|cuối tuần)(?= |$)/u
+const OF_IT = /(?:^| )(?:it|its|that|this|they|them|these|those|more|nó|cái đó|cái này|vụ này|vụ đó|thêm)(?= |$)/u
+/** Something still waits for them. */
+const WAITING = /\b(?:still|all|patiently)? ?(?:waits?|waiting|pending)\b|(?:^|\s)(?:đang|còn|vẫn) (?:chờ|đợi)(?=[\s,.!?]|$)/iu
 /** From here on an answer is what they had just heard. */
 const SAME_AGAIN = 0.7
 
@@ -108,6 +114,11 @@ export function openByModel(talk: Talking): ByModel {
     if (turn.mayBeCall) told.text += `\nThis may be a call beside the Pro, or somebody else in the room, as it is in another language than they talk to you in: then write <say></say> and nothing more. Only where it answers what you had just asked, or speaks to you, is it yours.`
     talk.unheard = []
     const isPicture = asksPicture(heard), isOwners = !acting && !background && !told.view && (isPicture || asksStatus(heard))
+    /** They speak of none of their work: a song, the day, how Chief is. What waits is not brought up in a moment like that: they had asked
+     *  for a song, and heard that a note was still waiting (2026-12-29). */
+    const isChat = !acting && !maybe && !isPicture && !asksStatus(heard) && !asksView(heard) && !asksDecided(heard) && !asksBackground(heard) && !wantsMore(heard) && !turn.isRefused
+      && !mentioned(talk.reader.agents(), heard).length && wantsTopic(talk.waits(), heard) === undefined && talk.brief.near(heard, 2) === undefined
+      && !(asked && shares(heard.replace(/\b(?:now|today|tonight|tomorrow)\b/giu, ' '), `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')} ${asked.topic ?? ''}`)) && OF_THE_DAY.test(plain(heard)) && !(asked && OF_IT.test(plain(heard)))
     /** Its own view, once it has said it: what a "do that" is to. */
     const itsView = (said: string): Put | undefined => (told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
     /** It had nothing to say to words that nothing says were for it: "A lamb. No." It gave the room back to itself, and heard it for longer. */
@@ -261,7 +272,7 @@ export function openByModel(talk: Talking): ByModel {
     // Nor one that they have just said they do not need.
     if (!asked && !did() && !background && !turn.spoken && !turn.stands.opens && reply.text && !saysNot(heard) && !offersToAsk(questionsIn(reply.text))) {
       const open = talk.decisions.open(), asks = questionsIn(reply.text), [d] = asks && nearTo(open, asks, 2).length ? nearTo(open, asks, 2) : nearTo(open, `${turn.words} ${reply.text}`, 3)
-      const isTheirs = d !== undefined && (!(isQuestion(heard) || isForChief(heard)) || shares(heard, `${d.topic ?? ''} ${d.question} ${talk.nameOf(d.agent)}`))
+      const isTheirs = d !== undefined && !isChat && (!(isQuestion(heard) || isForChief(heard)) || shares(heard, `${d.topic ?? ''} ${d.question} ${talk.nameOf(d.agent)}`))
       const without = (of: Decision): string => sentences(reply.text).filter((one) => !one.endsWith('?') && !nearTo([of], one, 2).length).join(' ')
       if (d && isTheirs && await talk.still(d.id, STILL_MS)) {
         code.push(`its answer came near "${d.topic ?? d.question}", which nobody had put to them: that is put in its own words, by code`)
@@ -284,10 +295,10 @@ export function openByModel(talk: Talking): ByModel {
     // beside the Pro, and heard three times what the question still was (2026-12-29).
     if (asked && reply.text && !did() && !turn.spoken && !told.view) {
       const isAsking = isQuestion(heard) || isForChief(heard) || doubts(heard) || leavesIt(heard) || turn.isRefused === true || answersIt(heard, asked) === true, wordsOf = `${asked.spoken} ${asked.question} ${asked.options.join(' ')}`
-      const isIts = (one: string): boolean => (one.endsWith('?') && within(one.replace(STILL, ''), wordsOf)) || (STILL.test(one) && nearTo([asked], one, 2).length > 0)
+      const isIts = (one: string): boolean => (one.endsWith('?') && within(one.replace(STILL, ''), wordsOf)) || ((STILL.test(one) || isChat) && nearTo([asked], one, 2).length > 0) || (isChat && WAITING.test(one))
       const all = sentences(reply.text), rest = all.filter((one) => !isIts(one)).join(' ')
-      if (rest.length < reply.text.length && (talk.put.has(asked.id) || !isAsking)) {
-        code.push(isAsking ? 'the question was put to them again already: it is left out' : 'they gave no answer to it, so the question is not put again')
+      if (rest.length < reply.text.length && (talk.put.has(asked.id) || !isAsking || isChat)) {
+        code.push(isChat ? 'they just talk: what waits is not brought up' : isAsking ? 'the question was put to them again already: it is left out' : 'they gave no answer to it, so the question is not put again')
         reply.text = rest
         if (!rest && !turn.words) { turn.spoken = true; return await talk.devices.end(isAsking || undefined) }
       } else if (rest.length < reply.text.length) talk.put.add(asked.id)
@@ -319,7 +330,7 @@ export function openByModel(talk: Talking): ByModel {
       if (!whole && !turn.isAgain) return await onceMore(turn)
       if (!whole) reply.text = talk.unseen(heard).text
     }
-    if (!acting && saysUnseen(whole)) reply.text = turn.words ? talk.unseen(heard, '').text.trim() : talk.unseen(heard, reply.text).text
+    if (!acting && !isChat && saysUnseen(whole)) reply.text = turn.words ? talk.unseen(heard, '').text.trim() : talk.unseen(heard, reply.text).text
     await talk.finish(turn, reply.text || (turn.clip || turn.sent.length ? '' : turn.did ? SAID.okay[talk.tongue] : SAID.sorry[talk.tongue]), { heardBySession: true, put: !reply.text && !turn.words ? undefined : turn.unclear !== undefined && reply.text.endsWith('?') ? { option: turn.unclear, how: 'back' } : put, view: told.view, ...(background && { asks: asked!.id }) })
   }
 
