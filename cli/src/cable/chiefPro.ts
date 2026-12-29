@@ -19,7 +19,9 @@ export const CHIEF = '@chief'
 const PART_BYTES = 4_096
 /** A frame is acknowledged in a few milliseconds. One that is not within this is sent once more. */
 const ACK_MS = 1_000
-/** How long a clip may stand still: a lost frame sent again, or a clip before it still leaving the speaker. */
+/** How long a clip may wait for its first frame to be taken: one lost and sent again, or a clip before it still leaving the
+ *  speaker. One the Pro has begun goes on for as long as the Pro waits for more (NEXT_MS): given up sooner, it sits there with
+ *  half a clip, says nothing else and hears nobody. */
 const STILL_MS = 2 * ACK_MS
 /** A Pro that holds no more than before is asked again this much later: its speaker still has the clip before. */
 const AGAIN_MS = 100
@@ -777,7 +779,7 @@ export class ChiefPro {
       await this.port.sound(frameOf(id, from, last ? speech.length : 0, speech.pcm.subarray(from, to)))
       await next
       if (held > from) moved = performance.now()
-      else if (!isHeld && !over && performance.now() - moved >= STILL_MS) return 'not taken'
+      else if (!isHeld && !over && performance.now() - moved >= (held ? NEXT_MS : STILL_MS)) return 'not taken'
     }
     while (!over) {
       // One that came as they record a note to an agent is spoken once that has gone.

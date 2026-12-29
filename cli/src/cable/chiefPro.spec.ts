@@ -673,6 +673,22 @@ describe('a clip on its way', () => {
     expect(desk.say(clip({ id: 8 }))).toBe(true)
   })
 
+  // Given up after two seconds, the Pro sat with half a clip for 25 s: a light that thinks, no microphone, and every new clip
+  // refused as it still spoke (a loaded computer, 2026-12-29).
+  it('goes on where it was after a time in which nothing got through, for as long as the Pro waits for more', async () => {
+    const stall = (seconds: number) => (fake: FakePro) => {
+      const ack = fake.ack.bind(fake)
+      fake.ack = (id, offset) => { if (offset === 12_288) fake.lostFrames = seconds; ack(id, offset) }
+    }
+    const { lines, pro, sound } = await spoken(stall(12))
+    expect(pro.starts.filter((at) => at === 12_288)).toHaveLength(13)
+    expect(pro.spoken!.equals(sound)).toBe(true)
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+    const gone = await spoken(stall(1_000), 1, 25_500)
+    expect(said(gone.lines)).toEqual([{ said: { id: 7, ok: false } }])
+    expect(gone.desk.say(clip({ id: 8 }))).toBe(true)
+  })
+
   it('goes on from what the Pro holds, also when that is less than was sent', async () => {
     const { pro, sound } = await spoken((fake) => { fake.short = 1 })
     expect(pro.starts.slice(0, 3)).toEqual([0, 2_048, 6_144])
