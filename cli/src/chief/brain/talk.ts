@@ -328,7 +328,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return await talk.whom({ heard: turn.whole ?? turn.heard, past: saidHere(), ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
   }
   const isForUs = async (turn: Answering): Promise<boolean> => {
-    if ((turn.isNamed || callsChief(turn.heard, turn.whole) || /(?:^| )chief(?= |$)/.test(plain(turn.heard))) && turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
+    if ((callsChief(turn.heard, turn.whole) || /(?:^| )chief(?= |$)/.test(plain(turn.heard))) && turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
     if (turn.isGuess || talk.isOut()) return true
     // Code itself is sure whose they are.
     const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)

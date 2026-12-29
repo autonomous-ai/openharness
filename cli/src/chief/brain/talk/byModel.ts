@@ -112,6 +112,13 @@ export function openByModel(talk: Talking): ByModel {
     const isStated = !isQuestion(heard) && !isForChief(heard) && !asksStatus(heard) && !asksPicture(heard) && !wantsMore(heard) && !asksBackground(heard)
     const sentBefore = isQuestion(heard) && talk.past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
+    /** The model had nothing to say: whether they are for Chief all the same. Where code was sure for the name of an agent, which may be a shelf as
+     *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
+    const isMeant = async (): Promise<boolean> => {
+      if (isGreeting(heard)) return false
+      if (!turn.isMine && turn.isSure) { const odds = await talk.oddsOf(turn); if (odds === undefined ? turn.isNamed : odds >= 0) turn.isMine = true }
+      return turn.isMine === true
+    }
     const background = asked && asksWhatFor(heard) ? await backgroundOf(asked) : undefined
     const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, tongue: talk.tongue, behind: talk.behind(), background, isBare: talk.now() < talk.bareUntil })
     const told = talk.brief.compose(turn, talked())
@@ -309,7 +316,7 @@ export function openByModel(talk: Talking): ByModel {
       if (rest.length < reply.text.length && (talk.put.has(asked.id) || !isAsking || isChat)) {
         code.push(isChat ? 'they just talk: what waits is not brought up' : isAsking ? 'the question was put to them again already: it is left out' : 'they gave no answer to it, so the question is not put again')
         reply.text = rest
-        if (!rest && !turn.words && (turn.clip || (turn.isMine && (isQuestion(heard) || isForChief(heard))))) {
+        if (!rest && !turn.words && (turn.clip || ((isQuestion(heard) || isForChief(heard)) && await isMeant()))) {
           code.push('and nothing is left of its answer: they hear what code knows of it')
           reply.text = await talk.known(turn) ?? talk.unseen(heard).text
         } else if (!rest && !turn.words) { turn.spoken = true; return await talk.listenOn(isAsking || undefined) }
@@ -325,9 +332,7 @@ export function openByModel(talk: Talking): ByModel {
     // judge says so, and with a name out of what Chief has just said. A greeting in the middle of a talk may be for whoever came in.
     const speaks = speaksOfIt(turn.before, heard, talk.reader.agents())
     const isMute = !reply.text && reply.isMarked && isBare() && !acting && !turn.isRefused && !turn.mayBeCall
-    // Code was sure of it for want of anybody else in the room, and asked nobody: that is asked now, before Chief speaks into two people's talk.
-    if (isMute && !turn.isMine && turn.isSure && !isGreeting(heard) && (await talk.oddsOf(turn) ?? -1) >= 0) turn.isMine = true
-    if (isMute && ((turn.isMine && !isGreeting(heard)) || (speaks && !turn.clip))) {
+    if (isMute && (await isMeant() || (speaks && !turn.clip))) {
       code.push(speaks ? 'they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer' : 'that was for Chief, and the model had nothing to say to it: it is asked for an answer')
       reply = await ask(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
       if (!reply.text) code.push('and nothing again: they hear what code knows of it')

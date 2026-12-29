@@ -108,8 +108,11 @@ it('nor does it speak into the talk of two others right after a question of its 
   expect(await say('Did you see the match last night?')).toBe('')
   odds = -4
   expect(await say('Did you hear about the new bakery?')).toBe('')
-  // What names an agent needs no judge.
+  // An agent may be called as a thing is: the judge is asked, and where there is none it is the agent.
+  expect(await say('did you put it on the shelf')).toBe('')
+  odds = undefined
   expect(await say('why is Shelf so slow today')).toMatch(/Shelf/)
+  expect(await say('Chief, what do you think of the weather')).not.toBe('')
 })
 it('and with a model that is late they hear that there is no answer', async () => {
   mind = async () => { throw new SessionFailed('timeout', true) }

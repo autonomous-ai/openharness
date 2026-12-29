@@ -92,8 +92,8 @@ export interface Answering extends Turn {
   isFar?: true
   /** They name an agent, or what waits. */
   isNamed?: boolean
-  /** They are for Chief, and nobody doubts it: they name it, an agent or what waits, or the model that is asked whose they are says so
-   *  (toWhom.ts). What is for Chief never ends in silence. */
+  /** They are for Chief, and nobody doubts it: they name it, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
+   *  never ends in silence. */
   isMine?: true
   /** The first they say after they stopped Chief with a touch. */
   isAfterStop?: boolean
