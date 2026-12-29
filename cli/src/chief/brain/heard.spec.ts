@@ -431,3 +431,9 @@ describe('a goodbye, with what people say around it', () => {
   it.each(["I'm good, thanks. Bye.", 'Thanks, talk to you later.', "Okay, that's all, thank you.", 'Cool, see you.', 'Got it, bye.', 'Nice. Bye bye.', 'Okay Chief, good night.', "That's it for now, thanks.", 'Bye for now.', "We're good, thanks. Bye.", 'Nothing else, thanks. Bye.', 'All right then, bye.', "That's all I need, thanks.", "That's everything, thank you.", 'Okay, bye for today.', 'Thanks for your help, bye.', 'Thank you very much, goodbye.', 'See you at lunch.', 'See you on Monday.', 'Have a nice evening.', 'Cảm ơn, chào nhé.', 'Ok em, thế thôi nhé.', 'Anh đi đây, chào.', 'Thôi nhé, chào Chief.'])('"%s" is one', (words) => { expect(saysBye(words)).toBe(true) })
   it.each(['Tell them bye from me', 'say goodbye to the old page', 'The goodbye letter is ready', "I'm good with that", 'that is all wrong', 'see you later is the title', 'nothing else works', 'Nothing else.', "I'm done with the page", "I'm good, thanks.", 'Thanks for the help.', 'Okay, good.', 'chào em', 'All of it, thanks.'])('"%s" is none', (words) => { expect(saysBye(words)).toBe(false) })
 })
+
+// "Say it." after "Shall I tell Van …?" had the offer again: it was read as "say it again" (2026-12-30).
+describe('they want it said again, or said', () => {
+  it.each(['Say it again.', 'Say that once more please.', 'Can you say that again slowly?', 'Could you say it slower for me?', 'Say it for me one more time.', 'Repeat that for me please.', 'Repeat it.', 'Once more please.', 'Pardon me?', 'Nói lại xem nào.', 'Nhắc lại đi em.'])('"%s": again', (words) => { expect(asksAgain(words)).toBe(true) })
+  it.each(['Say it.', 'Say that.', 'Say it, please.', 'Say it for me.', 'Please say that.', 'Nói đi.'])('"%s" does not ask for it again', (words) => { expect(asksAgain(words)).toBe(false) })
+})
