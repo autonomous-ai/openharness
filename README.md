@@ -26,10 +26,10 @@ Claude Code, Codex, Cursor, OpenCode, Devin, Amp, Copilot and seven more.
 
 ### Every machine, side by side
 
-Your laptop, home server and GPU box in one window. Link each one with a password.
+Your laptop, home server and GPU box in one window. Sign in to the same account on each.
 No SSH keys. No Tailscale. No port forwarding.
 
-<p align="center"><img src=".github/assets/readme/machines.gif" width="960" alt="A new GPU box runs four setup commands and comes online. The app links it with its password, then starts Claude Code there."></p>
+<p align="center"><img src=".github/assets/readme/machines.gif" width="960" alt="A new GPU box installs Harness, signs in and starts. It comes up in Machines by itself, and Claude Code starts there."></p>
 
 ### Keyboard first
 
@@ -126,12 +126,11 @@ The [architecture guide](docs/architecture.md) has the details.
 
 **[Download the app](https://harness.autonomous.ai/download?utm_source=github&utm_medium=readme)** for macOS or Linux.
 
-Add a machine. Run this on it, then **Machines → Link Machine** in the app:
+Add a machine. Run this on it; signed in to the same account, it shows up in **Machines**:
 
 ```bash
 curl -fsSL https://harness.autonomous.ai/cli/install.sh | bash
 harness login
-harness remote-password set
 harness start
 ```
 

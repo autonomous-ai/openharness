@@ -5,10 +5,10 @@ import 'package:flutter/material.dart';
 
 import '../core/fuzzy_match.dart';
 import '../shortcuts/app_keymap.dart';
+import '../state/account_devices.dart' show notConnected;
 import '../state/app_state.dart';
 import '../terminal/terminal_text.dart';
 import 'box_chrome.dart';
-import 'link_machine_dialog.dart';
 import 'link_machine_screen.dart';
 import 'machine_actions.dart';
 import 'swarm_dialogs.dart';
@@ -66,13 +66,13 @@ class _MachinesManagerState extends State<_MachinesManager> {
 
   String _status(MachineState machine) => [
     if (machine.isLocalMachine) 'this computer',
+    if (machine.needsLink) notConnected.toLowerCase(),
     if (machine.nodeOnline == true)
       'online'
     else if (machine.nodeOnline == false)
       'offline'
     else
       'checking',
-    if (machine.needsLink) 'link required',
     if (machine.machine.isShared) 'view only',
     if (machine.agentLoadStatus == AgentLoadStatus.loaded ||
         machine.agents.isNotEmpty)
@@ -85,11 +85,7 @@ class _MachinesManagerState extends State<_MachinesManager> {
       if (machine == null || machine.machine.isShared) return [];
       return [
         if (machine.needsLink && !machine.isLocalMachine)
-          const _Entry(
-            'link',
-            'Link this machine',
-            'Enter its remote password',
-          ),
+          _Entry('link', 'Details', app.linkWordsOf(machine).line),
         _Entry(
           'rename',
           'Rename',
@@ -97,18 +93,12 @@ class _MachinesManagerState extends State<_MachinesManager> {
               ? 'Saving name…'
               : 'Change the name in your account',
         ),
-        if (machine.isLocalMachine)
-          const _Entry(
-            'password',
-            'This computer’s password',
-            'Let another machine connect here',
-          ),
         if (!machine.isLocalMachine)
           _Entry(
             'delete',
-            'Delete machine…',
+            'Remove…',
             app.pendingMachineDelete(_machineId!) != null
-                ? 'Deleting machine…'
+                ? 'Removing…'
                 : 'Remove from your account and close its panes here',
             danger: true,
           ),
@@ -320,7 +310,7 @@ class _MachinesManagerState extends State<_MachinesManager> {
             machine!.machine.displayName,
           );
         case 'delete':
-          await confirmDeleteMachine(
+          await confirmRemoveComputer(
             context,
             app,
             machineId: id!,
@@ -329,12 +319,10 @@ class _MachinesManagerState extends State<_MachinesManager> {
           if (mounted && app.stateOf(id) == null) {
             setState(() {
               _machineId = null;
-              _message = '${machine.machine.displayName} deleted.';
+              _message = '${machine.machine.displayName} removed.';
               _error = false;
             });
           }
-        case 'password':
-          await showLinkMachineDialog(context, app);
         case 'link':
           await showLinkMachineScreenDialog(context, app, id!);
           if (mounted && app.stateOf(id)?.needsLink == false) {

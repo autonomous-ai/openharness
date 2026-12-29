@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/widgets/app_menu.dart';
 import 'package:harness/shared/widgets/app_select_field.dart';
+import 'package:harness/widgets/transient_menus.dart';
 
 /// [top] puts the field at the top of the window instead of its middle.
 ///
@@ -50,6 +51,29 @@ Future<void> _open(WidgetTester tester) async {
 
 void main() {
   tearDown(() => grid.AppTheme.brightness.value = Brightness.light);
+
+  testWidgets('select menus reserve the foreground and release on disposal', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        AppSelectField<String?>(
+          value: null,
+          options: _options,
+          onChanged: (_) {},
+        ),
+      ),
+    );
+    await _open(tester);
+    expect(transientMenusVisible.value, isTrue);
+    dismissTransientMenus();
+    await tester.pumpAndSettle();
+    expect(transientMenusVisible.value, isFalse);
+    await _open(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(transientMenusVisible.value, isFalse);
+  });
 
   testWidgets('accessible selector announces purpose, value and open state', (
     tester,

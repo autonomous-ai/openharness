@@ -121,11 +121,12 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
       read: async (_session: RegisteredSession, capture: string, text: string) => {
         const { box, dialog } = JSON.parse(capture) as typeof pane
         const own = box !== '' && box === text
-        return { draft: own, composer: !dialog, nativeDraft: own ? 'pending' : 'clear', box: dialog ? 'unreadable' : !box ? 'empty' : own ? 'own' : 'other' }
+        return { draft: own, composer: !dialog, nativeDraft: own ? 'pending' : 'clear', box: dialog ? 'unreadable' : !box ? 'empty' : own ? 'own' : 'other', ...(own && !dialog && { exact: true }) }
       } },
     terminal: {
       validateTerminal: async () => { await later(slow); return row !== undefined },
       captureTerminal: async () => { await later(slow); return pane.readable ? JSON.stringify(pane) : null },
+      captureSized: async () => { await later(slow); return pane.readable ? { text: JSON.stringify(pane) } : null },
       submitTerminalAction,
       keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean) => {
         const its = process()

@@ -38,6 +38,7 @@ import '../widgets/close_children_dialog.dart';
 import '../widgets/resting_section.dart'
     show confirmStopInUse, confirmSwitchAnyway;
 import '../widgets/finger_target.dart';
+import '../widgets/native_webview_host.dart';
 import '../widgets/session_close_dialog.dart';
 import '../notify/system_notifications.dart';
 import '../widgets/account_device_detail.dart';
@@ -60,6 +61,7 @@ import '../shortcuts/keymap_commands.dart';
 import '../shortcuts/keymap_host.dart';
 import '../shortcuts/keymap_native.dart';
 import '../shortcuts/keymap_settings.dart';
+import '../state/account_devices.dart' show notConnected;
 import '../state/account_phones.dart';
 import '../state/app_state.dart';
 import '../state/harness_share_status.dart';
@@ -2440,7 +2442,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
               // /`linkRequired` is the trailing slot: the peer link/trust
               // between this computer and the machine. They are orthogonal, so
               // an unlinked machine whose node is up reads BOTH "Online" and
-              // "Link required" instead of the link state masking presence.
+              // "Not connected" instead of the link state masking presence.
               'presence': machine.nodeOnline == true
                   ? 'Online'
                   : machine.nodeOnline == false
@@ -2451,7 +2453,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
               // drop out here (the agent count fills the slot). Only the link
               // state and the still-connecting case need the trailing edge.
               'status': machine.needsLink
-                  ? 'Link required'
+                  ? notConnected
                   : machine.nodeOnline == null
                   ? 'Connecting…'
                   : '',
@@ -2790,10 +2792,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
         }
       case 'deleteMachine':
         final machine = args['id'] is String ? app.stateOf(args['id']) : null;
-        if (machine != null && !machine.isLocalMachine) {
+        if (machine != null &&
+            !machine.isLocalMachine &&
+            machine.machine.machineId != app.ownDaemonMachineId) {
           unawaited(
             _dialog(
-              () => confirmDeleteMachine(
+              () => confirmRemoveComputer(
                 context,
                 app,
                 machineId: machine.machine.machineId,
@@ -3706,7 +3710,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     search.addListener(listener);
   }
 
-  /// A way in from outside the workspace (Add Phone, a review line under a password prompt)
+  /// A way in from outside the workspace (Add Phone, the page of a machine that can't be opened)
   /// asked for Machines ([AppNotifier.requestMachines]): opened once nothing else holds the window.
   void _maybeOpenMachinesRequest() {
     _openHeldTaskLater();
@@ -4137,6 +4141,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
     final content = _newHarnessContent();
     _newHarnessOverlay = _workspaceOverlay(
+      coversNative: () => !_newHarnessHidden,
       // Hidden, not removed, while a dialog ROUTE is up — see
       // [_withNewHarnessHidden]. The form keeps its State and its draft.
       builder: (context) => Offstage(
@@ -5687,6 +5692,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _closeDaemonPreview();
     _closeDaemonHint();
     _daemonHintOverlay = _workspaceOverlay(
+      // A note comes by itself: it never blanks the page someone is reading.
+      coversNative: () => false,
       builder: (context) {
         final cell = workspaceBarCellSizeOf(context);
         return Positioned(
@@ -6338,7 +6345,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
       },
     );
     _search!.addListener(_syncSearch);
-    _searchOverlay = _workspaceOverlay(builder: _buildSearchOverlay);
+    // Native surfaces must yield to this non-route picker. Search owns dismissal;
+    // scope shortcuts reuse its controller rather than closing and recreating it.
+    _searchOverlay = _workspaceOverlay(
+      coversNative: () => _pickerModalDepth == 0,
+      builder: _buildSearchOverlay,
+    );
     Overlay.of(context).insert(_searchOverlay!);
     _syncSearch();
     // The overlay and focus nodes update independently of the retained canvas.
@@ -7900,8 +7912,17 @@ class _SwarmScreenState extends State<SwarmScreen> {
       WorkspaceChromeScope(chrome: widget.chrome, child: child);
 
   /// An overlay of this workspace, under its host chrome ([_inChrome]).
-  OverlayEntry _workspaceOverlay({required WidgetBuilder builder}) =>
-      OverlayEntry(builder: (context) => _inChrome(builder(context)));
+  /// Native viewers draw above Flutter on Linux and Windows, so it hides them
+  /// while [coversNative] answers true.
+  OverlayEntry _workspaceOverlay({
+    required WidgetBuilder builder,
+    bool Function()? coversNative,
+  }) => OverlayEntry(
+    builder: (context) => NativeWebViewCover(
+      active: coversNative?.call() ?? true,
+      child: _inChrome(builder(context)),
+    ),
+  );
 
   /// Search, notifications and Store, for the right end of the Linux title
   /// bar — the same three the tab strip draws on every other host.

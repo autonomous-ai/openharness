@@ -13,16 +13,12 @@ import '../core/wire_counter.dart';
 /// one is exactly how two frames end up sealed under the same nonce.
 
 const _sha256 = DartSha256();
-const _sha512 = DartSha512();
 const _hmacSha256 = DartHmac(DartSha256());
 const _aead = DartChacha20.poly1305Aead();
 const _aeadTagBytes = 16;
 
 Uint8List sha256(List<int> data) =>
     Uint8List.fromList(_sha256.hashSync(data).bytes);
-
-Uint8List sha512(List<int> data) =>
-    Uint8List.fromList(_sha512.hashSync(data).bytes);
 
 Uint8List hmacSha256(List<int> key, List<int> data) => Uint8List.fromList(
   _hmacSha256

@@ -3,7 +3,8 @@
  * - to a Terminal, whose shell is PowerShell (terminalMessage.e2e.ts, #6067);
  * - one that waits when Harness restarts (messageOverRestart.e2e.ts, #6058): its sender hears what became of it, it is typed
  *   once at most, and words Harness left in a box are never sent joined to the next message. `harness stop` is a message to the
- *   daemon there, not a signal. Command Code, which takes no typing mid-turn, is a stand-in; Codex is the fake engine.
+ *   daemon there, not a signal. The message whose words those are goes once when it is sent again (#6394). Command Code, which
+ *   takes no typing mid-turn, is a stand-in; Claude Code and Codex are the fake engines.
  *   Nothing is proved absent by a wait: the app's connection has closed, or a later message has been typed.
  *
  * Windows only: the Linux and macOS e2e runs find this file and skip it.
@@ -314,6 +315,31 @@ describe.runIf(process.platform === 'win32')('a message that waits when Harness 
     await d.kill()
     saysNoWord()
     await neverJoined()
+  })
+
+  // Pasted and short of its Enter as Harness goes: the same message sent again was typed behind its own words, or waited for them (#6394).
+  it.each(['claude', 'codex'] as const)('in %s\'s box, its Enter held back, `harness stop` or ended by pid: sent again it goes once, and the next one goes', async (engine) => {
+    const { d, close } = await startWindowsAccounts(() => engine === 'claude' ? { email: 'ada@example.invalid', orgId: 'org-ada', orgName: 'Ada', subscriptionType: 'max' }
+      : { accountId: 'ada', rateLimits: {} }, { agents: true })
+    opened.push(close)
+    const app = await new App(d).connect(), id = await app.create(engine), sent = (): string[] => linesOf(join(d.root, 'submitted-prompts'))
+    await app.client.turn(id, 'hello')
+    for (const [round, goes] of [() => app.stop(), () => d.kill()].entries()) {
+      const message = `${MESSAGE} ${round}`, after = `${AFTER} ${round}`, before = sent()
+      writeFileSync(join(d.root, 'composer.hide'), '')
+      await app.waits(app.send(id, message))
+      await goes()
+      expect(sent(), 'not entered before Harness went').toEqual(before)
+      writeFileSync(join(d.root, 'composer.show'), '')
+      await d.start()
+      await app.back(id)
+      const again = app.send(id, message)
+      await until('the app told that it went', () => app.outcomes(again).length > 0, 60_000, 50)
+      expect(app.outcomes(again)).toEqual([{ state: 'sent' }])
+      app.send(id, after)
+      await until('the next message typed', () => sent().some((line) => line.includes(after)), 60_000, 50)
+      expect(sent()).toEqual([...before, message, after])
+    }
   })
 
   it('for a Terminal\'s pane, `harness stop`: is refused once, and never typed', async () => {

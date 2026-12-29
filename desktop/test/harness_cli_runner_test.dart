@@ -139,7 +139,7 @@ void main() {
     );
   });
 
-  test('remote-password status invokes cli.js as direct argv and reads its JSON result', () async {
+  test('link list invokes cli.js as direct argv and reads its rows', () async {
     final home = Directory('${scratch.path}/home')..createSync();
     final harnessHome = Directory('${home.path}/.harness')..createSync();
     final node = File('${harnessHome.path}/runtime/node-v22/bin/node')
@@ -162,20 +162,19 @@ void main() {
           return ProcessResult(
             42,
             0,
-            '{"hasPassword":true,"fingerprint":"1234ABCD",'
-                '"setAt":1700000000000}\n',
+            '  1. build-box 1234ABCD (linked 2026-09-19 12:00)\n',
             '',
           );
         },
       ),
-    ).remotePasswordStatus();
+    ).list();
 
     expect(executable, node.path);
-    expect(arguments, [cli.path, 'remote-password', 'status', '--json']);
+    expect(arguments, [cli.path, 'link', 'list']);
     expect(result.error, isNull);
-    expect(result.hasPassword, isTrue);
-    expect(result.fingerprint, '1234ABCD');
-    expect(result.setAt, DateTime.fromMillisecondsSinceEpoch(1700000000000));
+    expect(result.machines.single.machineId, 'build-box');
+    expect(result.machines.single.fingerprint, '1234ABCD');
+    expect(result.machines.single.linkedAt, '2026-09-19 12:00');
   });
 
   test('reads the XDG variables of the environment it is handed', () {

@@ -36,7 +36,7 @@ describe('submission transport', () => {
   })
 
   it('takes no reading a worker could not have made: a span outside the text, malformed facts, an oversized reply', async () => {
-    const capability = { version: 3, submission: 3, engine: 'codex' }
+    const capability = { version: 4, submission: 4, engine: 'codex' }
     const fine = { draft: true, composer: true, nativeDraft: 'clear', box: 'empty', pictures: null }
     for (const [method, answer] of [
       ['echo', { start: 0, end: 6 }], ['echo', { start: 3, end: 2 }], ['echo', { start: -1, end: 2 }], ['echo', { start: 0, end: 1.5 }],
@@ -44,7 +44,7 @@ describe('submission transport', () => {
       ['read', { ...fine, nativeDraft: 'gone' }], ['read', { ...fine, box: undefined }], ['read', { ...fine, box: 'full' }],
       ['read', { ...fine, pictures: undefined }], ['read', { ...fine, box: 'own', exact: false }], ['read', { ...fine, note: 'x'.repeat(SUBMISSION_REPLY_BYTES) }],
     ] as const) {
-      const transport = createSubmissionTransport({ call: async (_s, name) => name === SUBMISSION_CAPABILITIES ? capability : { version: 3, answer } })
+      const transport = createSubmissionTransport({ call: async (_s, name) => name === SUBMISSION_CAPABILITIES ? capability : { version: 4, answer } })
       transport.connected('engine-codex')
       await expect(method === 'echo' ? transport.echo('codex', 'hello') : transport.read('codex', capture, 'hello')).rejects.toThrow('ENGINE_INVALID_REPLY')
     }

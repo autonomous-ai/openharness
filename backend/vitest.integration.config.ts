@@ -18,6 +18,7 @@ export default defineConfig({ test: {
     'integration/pushDevices.test.ts',
     'integration/swarmDataRemoval.test.ts',
     'integration/dialUsageReview.test.ts',
+    'integration/dailyAccountReview.test.ts',
     'integration/oldDeviceHello.test.ts',
     'integration/agentMessageTabLeaders.test.ts',
     'integration/sendLaneMachinePlans.test.ts',

@@ -201,6 +201,9 @@ export interface ScreenReading {
   question: PaneView
   messageHold: MessageHold | null
   teamHold: string | null
+  /** Present, and `true`, only where [teamHold] names a draft over Claude Code's wait for a limit's reset, which an Enter would end
+   *  (#5661, #6394). */
+  limitWait?: true
   /** The dialog on screen that waits on the person; null under a question, which is answered as one. */
   dialog: PersonDialog | null
   /** Present, and `true`, only beside a dialog of a kind the engine draws before it takes a first prompt (#5640): the

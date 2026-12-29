@@ -28,10 +28,12 @@ void _publishVisibility() {
 }
 
 /// Close callbacks for every overlay menu currently on screen.
-final List<void Function()> _open = <void Function()>[];
+final List<void Function()?> _open = <void Function()?>[];
 
-/// Register [close] while a menu is showing. The returned callback deregisters it.
-void Function() registerTransientMenu(void Function() close) {
+/// Register a Flutter overlay while it is showing. The returned callback releases it.
+/// Omit [close] when the owner manages dismissal itself, such as the search picker
+/// whose scope shortcuts must preserve its controller.
+void Function() registerTransientMenu([void Function()? close]) {
   _open.add(close);
   _publishVisibility();
   var registered = true;
@@ -46,7 +48,7 @@ void Function() registerTransientMenu(void Function() close) {
 /// Close every overlay menu. Safe to call when none are open.
 void dismissTransientMenus() {
   // Over a COPY: each close deregisters itself, which would otherwise mutate the list being walked.
-  for (final close in List<void Function()>.of(_open)) {
-    close();
+  for (final close in List<void Function()?>.of(_open)) {
+    close?.call();
   }
 }

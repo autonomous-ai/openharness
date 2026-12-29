@@ -45,7 +45,7 @@ The daemon answers on loopback at `http://127.0.0.1:18473` (`harness status` pri
 `/api/status` gives its health, this machine's fingerprint and its paired clients. It serves no web
 page and never a transcript. Configuration is environment
 variables (`BACKEND_WS_URL`, `WEB_URL`, `ADAPTER_DATA_DIR`, `ADAPTER_COMPUTER_ID`, `PORT`, and the
-per-engine home directories); [`cli/README.md`](cli/README.md) has the full table and the
+per-engine home directories); [`cli/README.md`](../cli/README.md) has the full table and the
 `.env.example`.
 
 ## Where Harness keeps its files
@@ -746,7 +746,7 @@ Phones & apps).
   confirmation itself: it counts only when signed by a device that device already trusts — not one
   that is itself new, suspended or removed there — and it never lifts a suspension. Reviewing
   (`harness devices dismiss` with no device) marks every one seen on this machine only.
-  A computer that was set up again and waits for its link stays `new` whatever is dismissed: remove
+  A computer whose access a device you haven't confirmed took out stays `new` whatever is dismissed: remove
   it (`harness machines delete <machineId>`) and sign in on it again. It comes back as a new computer.
 - **Already on your account.** The first time a device reads the log it announces nothing; the apps
   show the devices that were already there once, until you press Got it.

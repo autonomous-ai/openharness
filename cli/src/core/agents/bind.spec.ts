@@ -1762,6 +1762,7 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       byAgent: rows,
       terminal: {
         captureTerminal: vi.fn(async () => shown()),
+        captureSized: async () => ({ text: await shown() }),
         validateTerminal: vi.fn(async () => true),
         terminalGone: async () => false,
         submitTerminalAction: vi.fn(async (_id: string, text: string) => { typed.push(text); return done }),
@@ -2188,6 +2189,7 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       byAgent: rows,
       terminal: {
         captureTerminal: vi.fn(async () => shown),
+        captureSized: async () => ({ text: shown }),
         validateTerminal: vi.fn(async () => true),
         terminalGone: async () => false,
         submitTerminalAction: vi.fn(async (_id: string, text: string) => { typed.push(text); return done }),

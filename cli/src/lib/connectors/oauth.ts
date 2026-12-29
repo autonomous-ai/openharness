@@ -1,7 +1,7 @@
 /**
  * Sign in to an MCP server from this computer: MCP OAuth with dynamic client registration (RFC 7591),
  * PKCE S256 and a 127.0.0.1 redirect (Grid's `dcr` path). No client secret ships with Harness: each
- * computer registers its own public client with the service and keeps it in clients.json.
+ * computer registers its own public client with the service, and keeps it with the connection it signed in.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -166,7 +166,7 @@ export function pkce(): { verifier: string, challenge: string } {
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
 }
 
-/** This computer's OAuth client for the issuer, registered once and reused. */
+/** This computer's OAuth client for the issuer: the one its connection was signed in with, or a new one, saved only with the sign-in (`finish`). */
 async function register(vault: Store, meta: OAuthMeta, redirectUri: string): Promise<Client> {
   const known = vault.client(meta.issuer)
   if (known?.client_id && known.redirect_uri === redirectUri) return known
@@ -180,14 +180,12 @@ async function register(vault: Store, meta: OAuthMeta, redirectUri: string): Pro
     throw new SignInError('registration_refused')
   }
   const secret = typeof data.client_secret === 'string' ? data.client_secret : ''
-  const client: Client = {
+  return {
     client_id: data.client_id, client_secret: secret,
     token_endpoint_auth_method: typeof data.token_endpoint_auth_method === 'string' ? data.token_endpoint_auth_method : (secret ? 'client_secret_basic' : 'none'),
     authorization_endpoint: meta.authorization_endpoint, token_endpoint: meta.token_endpoint,
     redirect_uri: redirectUri, registered_at: Math.floor(Date.now() / 1000),
   }
-  vault.saveClient(meta.issuer, client)
-  return client
 }
 
 /**
@@ -227,6 +225,8 @@ function tokenFrom(data: Record<string, unknown>, mcpUrl: string, issuer: string
 }
 
 export interface SignIn {
+  /** The registration the token is issued to, saved with it; none for an open server or through the gateway. */
+  readonly client?: Client
   /** The address to open in a browser, or null when the server needs no sign-in. */
   prepare(): Promise<string | null>
   wait(cancelled?: () => boolean): Promise<Token>
@@ -238,7 +238,7 @@ export interface SignIn {
 export class LocalSignIn implements SignIn {
   private meta?: Probe
   private callback?: Callback
-  private client?: Client
+  client?: Client
   private verifier = ''
   private state = ''
   constructor(private readonly vault: Store, private readonly mcpUrl: string) { cleanUrl(mcpUrl) }
@@ -294,9 +294,8 @@ export class LocalSignIn implements SignIn {
   }
 }
 
-/** A renewed `dcr` token, through this computer's registered client. */
-export async function refresh(vault: Store, token: Token): Promise<Token> {
-  const client = vault.client(token.issuer ?? '')
+/** A renewed `dcr` token, through [client], the registration it was issued to. */
+export async function refresh(token: Token, client: Client | undefined): Promise<Token> {
   // A code of its own, so the log tells this computer's want of a client or a refresh token from the service's refusal.
   if (!client || !token.refresh_token || !token.mcp_entry) throw new SignInError('grant_gone', { code: 'NO_CLIENT_OR_REFRESH_TOKEN' })
   const mcpUrl = token.mcp_entry.url

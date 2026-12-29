@@ -431,12 +431,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump();
       expectMachines();
-      await tester.tap(
-        find.byKey(const ValueKey('resource-action:picker.resource_connect')),
-      );
-      await tester.pump();
       expect(
-        find.byKey(const ValueKey('remote-password-connect-field')),
+        find.byKey(const ValueKey('resource-action:picker.resource_connect')),
         findsOneWidget,
       );
       expect(input, findsOneWidget);

@@ -10,8 +10,8 @@ typedef PhoneSummary = ({String label, PhoneTone tone});
 
 /// What a machine's row says, and so where a tap on it goes.
 enum PhoneMachineStatus {
-  /// Reachable, but this device holds no link to it yet. A tap asks for THAT machine's remote
-  /// password — every machine sets its own.
+  /// Reachable, but this device can't open it. A tap says why, and what to do
+  /// (`welcome/unlock_computer.dart`).
   needsPassword,
 
   /// Harness is not running there, so none of its agents can be reached until it is.
@@ -27,15 +27,15 @@ enum PhoneMachineStatus {
 PhoneMachineStatus phoneMachineStatusOf(MachineState machine) {
   // ⚠️ Offline FIRST. A machine that is switched off is almost always also unlinked from here — the
   // relay refuses the dial before the other computer is ever reached — so asking about the link
-  // first called a powered-down machine "Needs its password" and offered a form that could only
-  // fail. The password is worth asking for once there is something to give it to, which is what the
+  // first called a powered-down machine locked and offered a page that could only
+  // fail. The link is worth asking about once there is something to link to, which is what the
   // desktop's "Offline · Link required" already says.
   if (machine.nodeOnline == false) return PhoneMachineStatus.offline;
   // Another account's machine (#5592): this phone holds no socket or link to it, so its owner's
   // computer being up, as the shares read says, is all there is to know.
   if (machine.machine.shared) return PhoneMachineStatus.ready;
   // Its key not in the account's log yet ([MachineState.awaitingKey]): late, not locked. It comes
-  // in by itself once the key lands; only a wait that runs out asks for its password.
+  // in by itself once the key lands; only a wait that runs out locks it.
   if (machine.needsLink) {
     return machine.awaitingKey
         ? PhoneMachineStatus.connecting
@@ -103,8 +103,8 @@ bool phoneMachineListsAgents(MachineState machine) =>
 /// ⚠️ **One word per state.** Computers and Profile said "asleep" and "locked" while the New form
 /// and a computer's page said "Offline" and "Needs its password": one computer, two names a screen
 /// apart. "offline" is the desktop's word. "locked" is kept over the desktop's "Link required"
-/// because the phone's way in is Unlock — the row's "tap to unlock", the sheet's "Unlock…", the
-/// Unlock page — and its first way is a scanned code, not a password.
+/// because the phone's way in is Unlock — the sheet's "Unlock…", the
+/// Unlock page — and its first way is a scanned code.
 String phoneMachineWord(PhoneMachineStatus status) => switch (status) {
   PhoneMachineStatus.ready => 'ready',
   PhoneMachineStatus.connecting => 'connecting',

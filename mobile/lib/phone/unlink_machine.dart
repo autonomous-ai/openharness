@@ -4,8 +4,8 @@ import 'package:harness_mobile/state/app_state.dart';
 
 /// Drops this phone's pairing with [machine], and says so only if it fails.
 ///
-/// ⚠️ No confirmation, by decision. The usual argument for one holds here — the pairing cannot be
-/// rebuilt without that machine's password, so a mistaken tap costs a trip to find it — and it was
+/// ⚠️ No confirmation, by decision. The usual argument for one holds here — a computer unlinked here is
+/// not opened again until its code is scanned — and it was
 /// weighed and declined: the act is two taps deep inside a sheet nobody opens by accident, and the
 /// row moving to "Needs your attention" is itself the report that it happened.
 ///

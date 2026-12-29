@@ -39,7 +39,7 @@ flutter build web --release --no-wasm-dry-run --no-web-resources-cdn
 python3 scripts/serve-web.py --port 3000  # optional local release preview
 flutter test --platform=chrome --dart-define=HARNESS_TEST=true \
   test/web test/browser_login_test.dart test/observer_codec_test.dart \
-  test/wire_counter_test.dart test/password_stretch_test.dart \
+  test/wire_counter_test.dart \
   test/terminal_binary_test.dart test/e2ee/strict_down_test.dart
 ```
 

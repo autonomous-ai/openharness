@@ -100,7 +100,7 @@ async function connectHere(vault: Store, raw: string, io: Output): Promise<numbe
     io.out(`Opening the sign-in page. If it does not open, visit:\n${url}\n`)
     openInBrowser(url)
   }
-  await finish(vault, code, await signIn.wait())
+  await finish(vault, code, await signIn.wait(), signIn.client)
   io.out(`${items[code].label} connected. Agents can use it now.\n`)
   return 0
 }

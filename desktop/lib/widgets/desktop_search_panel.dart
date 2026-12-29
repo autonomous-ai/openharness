@@ -322,7 +322,9 @@ class DesktopSearchPanel extends StatelessWidget {
                         // The scope control already explains the empty search.
                         // Give results the full width until there is a preview.
                         showPreview: !search.showsTypeHints,
-                        sideBySideMinWidth: 800,
+                        // Under this computer's notices the smallest window has no
+                        // height for a machine's page below the list.
+                        sideBySideMinWidth: search.isMachineMode ? 740 : 800,
                         previewBuilder: previewBuilder,
                       ),
                     ),

@@ -23,6 +23,8 @@ import 'package:harness_mobile/state/waiting_messages_store.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/viewer/device_ack.dart';
+import 'package:harness_mobile/viewer/device_log.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart';
 import 'package:harness_mobile/viewer/direct_auth.dart';
 import 'package:harness_mobile/viewer/direct_auth_api.dart';
 import 'package:harness_mobile/viewer/direct_link.dart';
@@ -218,6 +220,23 @@ class FakeApi extends ApiClient {
     sharesFetches++;
     return onShares();
   }
+
+  /// Whether the account's device list can be read: it is empty then.
+  bool devicesReadable = false;
+
+  @override
+  Future<DeviceLogFetched?> deviceKeys(int since, {String? self}) async =>
+      devicesReadable
+      ? (
+          acct: 'acct-1',
+          head: DevLogState.empty('acct-1').head,
+          entries: const [],
+        )
+      : null;
+
+  @override
+  Future<DeviceLogAppendAnswer?> appendDeviceKey(DevLogEntry entry) async =>
+      null;
 
   // No acknowledgements ("It's mine" said on another device) unless a test serves some: never the network.
   @override
@@ -420,32 +439,14 @@ class FakeViewer implements ViewerServices {
 
 /// Links to machines, answered by the test.
 class FakeLinks implements PeerLinkClient {
-  CliLinkConnectResult connectResult = const CliLinkConnectResult();
   CliLinkConnectResult codeResult = const CliLinkConnectResult();
   CliLinkListResult listResult = const CliLinkListResult();
   String? unlinkError;
 
-  final List<(String, String)> passwords = [];
   final List<(String, String, String)> codes = [];
   final List<String> unlinked = [];
 
-  /// What each password pairing named this phone ("Dee's iPhone").
-  final List<String?> labels = [];
   int lists = 0;
-
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-    String? label,
-  }) async {
-    passwords.add((machineId, password));
-    labels.add(label);
-    onProgress?.call('connecting');
-    return connectResult;
-  }
 
   @override
   Future<CliLinkConnectResult> connectWithCode(

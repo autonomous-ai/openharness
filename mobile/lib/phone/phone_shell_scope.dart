@@ -3,7 +3,7 @@ import 'package:flutter/widgets.dart';
 /// What a page deep inside one tab can ask of the shell around all three.
 ///
 /// The pages live in per-tab navigators, so none of them can switch tabs or push onto another tab's
-/// stack by itself. A password form finishing is the one moment that has to: the form is on the
+/// stack by itself. A computer's page finishing is the one moment that has to: the page is on the
 /// Machines tab, and what the person came for is the agent, on the Agents tab.
 class PhoneShellScope extends InheritedWidget {
   const PhoneShellScope({
@@ -13,7 +13,7 @@ class PhoneShellScope extends InheritedWidget {
     required super.child,
   });
 
-  /// Called once a machine's password has been accepted — the shell takes the person to that
+  /// Called once a machine has been unlocked — the shell takes the person to that
   /// machine's first agent as soon as the machine answers.
   final void Function(String machineId) onMachineLinked;
 

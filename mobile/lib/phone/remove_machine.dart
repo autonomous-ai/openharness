@@ -2,20 +2,38 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/link_words.dart';
 
 import 'phone_sheet.dart';
 
-/// The one "remove this computer from the account" confirmation on the phone — Settings ▸ Computers.
-/// Its own file for the reason `delete_agent.dart` and `unlink_machine.dart` give: one wording of one
-/// irreversible act, and one way of reporting that it failed.
+/// The one question before a computer leaves the account, wherever its Remove is: Settings ▸
+/// Computers, its device page, and the page of one that needs a new sign-in. What a yes does is
+/// [AppNotifier.deleteMachine]: its key off the account's list, then its machine record.
 ///
-/// ⚠️ **Not "Unlink this phone", and the sentence has to say so.** Unlinking drops this phone's own
-/// pin and leaves the computer as it was. This takes the computer off the ACCOUNT
-/// (`AppNotifier.deleteMachine`): its key leaves Your devices, so no device of the account trusts it
-/// any more, and its machine record goes, which signs Harness out there. What it does not touch is
-/// the computer's disk — the projects stay — and signing in there again adds it back as a new device.
-///
-/// Says something only when it fails: the row leaving the list is the report that it worked.
+/// ⚠️ **Not "Unlink this phone".** Unlinking drops this phone's own pin and leaves the computer as
+/// it was. What this does not touch is the computer's disk: the projects stay.
+Future<bool> askRemoveMachine(
+  BuildContext context,
+  AppNotifier notifier,
+  String machineId, {
+  required String name,
+}) {
+  final hostname = notifier.stateOf(machineId)?.machine.hostname?.trim() ?? '';
+  return confirmPhoneAction(
+    context,
+    // The Remove row's own icon — see [confirmPhoneAction].
+    icon: LucideIcons.trash2300,
+    title: removeComputerTitle(name),
+    // What the computer calls itself, when the account's name for it differs — two computers
+    // renamed alike are still told apart at the one step that removes one.
+    detail: hostname.isEmpty || hostname == name ? null : hostname,
+    message: removeComputerMessage(name),
+    confirmLabel: 'Remove',
+  );
+}
+
+/// Asks, then removes. Says something only when it fails: the computer leaving the list is the report
+/// that it worked.
 Future<void> confirmRemoveMachine(
   BuildContext context,
   AppNotifier notifier,
@@ -23,26 +41,17 @@ Future<void> confirmRemoveMachine(
 ) async {
   final machine = notifier.stateOf(machineId)?.machine;
   if (machine == null) return;
-  final name = machine.displayName;
-  final hostname = machine.hostname?.trim() ?? '';
-  final confirmed = await confirmPhoneAction(
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final confirmed = await askRemoveMachine(
     context,
-    // The Remove row's own icon — see [confirmPhoneAction].
-    icon: LucideIcons.trash2300,
-    title: 'Remove $name?',
-    // What the computer calls itself, when the account's name for it differs — two computers
-    // renamed alike are still told apart at the one step that removes one.
-    detail: hostname.isEmpty || hostname == name ? null : hostname,
-    message:
-        'It leaves your account and Your devices, and Tim on that computer is signed out. '
-        'Its projects stay there. Signing in on it again adds it back as a new device.',
-    confirmLabel: 'Remove',
+    notifier,
+    machineId,
+    name: machine.displayName,
   );
-  if (!confirmed || !context.mounted) return;
+  if (!confirmed) return;
   final error = await notifier.deleteMachine(machineId);
-  if (error == null || !context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)
-      ?.showSnackBar(SnackBar(content: Text(error)));
+  if (error == null || messenger == null || !messenger.mounted) return;
+  messenger.showSnackBar(SnackBar(content: Text(error)));
 }
 
 /// "Try again" on a computer that reads offline or is stuck connecting — see
