@@ -37,6 +37,7 @@ static voice_buffer_t s_buffer;
 static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_done, s_mic_tried, s_heard;
 static atomic_uint s_level;
 static atomic_bool s_speaking;
+static atomic_bool s_settled;   // the microphone's own start is over: what is in the ring may go
 static atomic_uint s_envelope;   // the meter's, beside its 0..4 level: one read, both published
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_agent[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];   // s_reply: a Needs you row's id
@@ -45,7 +46,9 @@ static char s_agent[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];  
 static enum { UPLOAD_CLOSED, UPLOAD_SENDING, UPLOAD_ENDED } s_phase;
 static char s_discarded[24];
 static uint32_t s_produced, s_high_water, s_read_max_us;
-static unsigned s_room;   // the capture task's: how loud the room is with nobody speaking (voice_activity_t)
+// The capture task's. The room it learnt stays for the next recording.
+static voice_activity_t s_activity;
+static struct { int bang_first, bang_last; unsigned forgot, clipped; } s_start;   // samples: the full scale at the start, what went with it, and any after it
 
 static void capture(void *unused)
 {
@@ -55,8 +58,10 @@ static void capture(void *unused)
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         voice_gate_t gate = {0};
         voice_level_t meter = {0};
-        voice_activity_t activity;
-        voice_activity_start(&activity, s_room);
+        voice_start_t start = {0};
+        const unsigned room = s_activity.room;
+        voice_activity_start(&s_activity, room);
+        memset(&s_start, 0, sizeof s_start);
         unsigned failures = 0;
         const bool opened = audio_capture_start();
         atomic_store(&s_mic_tried, true);
@@ -80,11 +85,27 @@ static void capture(void *unused)
                     break;
                 }
                 if (atomic_load(&s_abort)) break;
+                if (voice_start_feed(&start, pcm, (size_t)n / 2)) {   // no gate, meter or room learns from it, and it is not sent
+                    gate = (voice_gate_t){0};
+                    meter = (voice_level_t){0};
+                    voice_activity_start(&s_activity, room);
+                    voice_buffer_forget(&s_buffer);
+                    s_start.bang_first = start.first;
+                    s_start.bang_last = start.last;
+                    s_start.forgot = start.seen;
+                    s_produced = 0;
+                    atomic_store(&s_speaking, false);
+                    atomic_store_explicit(&s_level, 0, memory_order_relaxed);
+                    atomic_store_explicit(&s_envelope, 0, memory_order_relaxed);
+                    if (start.over) atomic_store(&s_settled, true);
+                    continue;
+                }
+                for (int i = 0; i < n / 2; i++) s_start.clipped += pcm[i] >= 32000 || pcm[i] <= -32000;
                 voice_gate_feed(&gate, pcm, (size_t)n / 2, AUDIO_SAMPLE_RATE);
-                atomic_store(&s_speaking, voice_activity_feed(&activity, pcm, (size_t)n / 2));
+                atomic_store(&s_speaking, voice_activity_feed(&s_activity, pcm, (size_t)n / 2));
                 atomic_store_explicit(&s_level, voice_level_feed(&meter, pcm, (size_t)n / 2), memory_order_relaxed);
                 atomic_store_explicit(&s_envelope, meter.envelope, memory_order_relaxed);
-                atomic_store(&s_heard, gate.heard);
+                atomic_store(&s_heard, gate.heard || s_activity.heard);
                 if (!voice_buffer_write(&s_buffer, (uint8_t *)pcm, (size_t)n)) {
                     ESP_LOGE(TAG, "cable stalled beyond the PCM buffer; discarding utterance");
                     atomic_store(&s_abort, true);
@@ -93,11 +114,10 @@ static void capture(void *unused)
                 s_produced += (uint32_t)n;
                 const uint32_t used = voice_buffer_used(&s_buffer);
                 if (used > s_high_water) s_high_water = used;
-                if (used >= VOICE_CHUNK) xTaskNotifyGive(s_sender_task);   // it sends whole chunks only: no wake before
-
+                if (start.over) atomic_store(&s_settled, true);
+                if (start.over && used >= VOICE_CHUNK) xTaskNotifyGive(s_sender_task);   // it sends whole chunks only: no wake before
             }
             audio_capture_stop();
-            s_room = activity.room;
         }
         atomic_store(&s_speaking, false);
         atomic_store_explicit(&s_level, 0, memory_order_relaxed);
@@ -143,7 +163,7 @@ static void sender(void *unused)
             // whatever their size; until then only whole chunks do.
             const bool done = atomic_load_explicit(&s_capture_done, memory_order_acquire);
             const uint8_t *data;
-            const size_t n = voice_buffer_peek(&s_buffer, &data, VOICE_CHUNK);
+            const size_t n = done || atomic_load(&s_settled) ? voice_buffer_peek(&s_buffer, &data, VOICE_CHUNK) : 0;
             if (!n && done) break;
             if (n < VOICE_CHUNK && !done) {
                 ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
@@ -177,11 +197,12 @@ static void sender(void *unused)
         if (aborted && !atomic_load(&s_quiet)) (void)pro_cable_voice_abort(upload, "capture or cable interrupted");
         ESP_LOGI(TAG,
                  "voice_ms=%lu produced=%lu delivered=%lu ring_peak=%lu read_max_us=%lu send_max_us=%lu "
-                 "rx_overruns=%lu aborted=%d heard=%d room=%u stack_rx=%u stack_tx=%u",
+                 "rx_overruns=%lu aborted=%d heard=%d room=%u bang_ms=%d-%d forgot_ms=%u clipped=%u stack_rx=%u stack_tx=%u",
                  (unsigned long)((esp_timer_get_time() - began) / 1000), (unsigned long)s_produced,
                  (unsigned long)delivered, (unsigned long)s_high_water, (unsigned long)s_read_max_us,
                  (unsigned long)send_max_us, (unsigned long)audio_capture_overruns(), aborted,
-                 atomic_load(&s_heard), s_room / 16, (unsigned)uxTaskGetStackHighWaterMark(s_capture_task),
+                 atomic_load(&s_heard), s_activity.room / 16, s_start.bang_first / 16, s_start.bang_last / 16, s_start.forgot / 16,
+                 s_start.clipped, (unsigned)uxTaskGetStackHighWaterMark(s_capture_task),
                  (unsigned)uxTaskGetStackHighWaterMark(NULL));
         // The next utterance cannot reuse the metadata or the ring until capture and finalisation finished.
         atomic_store_explicit(&s_active, false, memory_order_release);
@@ -233,6 +254,7 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
     voice_buffer_init(&s_buffer, s_storage, BUFFER_BYTES);
     atomic_store(&s_heard, false);
     atomic_store(&s_speaking, false);
+    atomic_store(&s_settled, false);
     atomic_store(&s_level, 0);
     atomic_store(&s_envelope, 0);
     atomic_store(&s_stop, false);

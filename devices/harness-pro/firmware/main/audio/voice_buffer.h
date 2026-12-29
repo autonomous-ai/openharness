@@ -14,6 +14,7 @@ void voice_buffer_init(voice_buffer_t *b, uint8_t *storage, uint32_t capacity);
 bool voice_buffer_write(voice_buffer_t *b, const uint8_t *data, size_t size);
 size_t voice_buffer_peek(voice_buffer_t *b, const uint8_t **data, size_t limit);
 void voice_buffer_consume(voice_buffer_t *b, size_t size);
+void voice_buffer_forget(voice_buffer_t *b);   // the producer's: all it wrote, while the consumer has not looked yet
 uint32_t voice_buffer_used(voice_buffer_t *b);
 
 typedef struct {
@@ -27,8 +28,19 @@ void voice_gate_feed(voice_gate_t *gate, const int16_t *pcm, size_t samples, uns
 typedef struct { uint32_t envelope; } voice_level_t;
 unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t samples);
 
+// The microphone's own start: as its codec powers up, most recordings begin with 64 to 77 ms at full scale, somewhere in their
+// first tenth of a second (22 recordings of 2026-12-29). It taught whoever listened a wrong room, and came before the first word.
+typedef struct { unsigned seen; int first, last; bool bang, over; } voice_start_t;   // first, last: at full scale, in samples from 1
+bool voice_start_feed(voice_start_t *start, const int16_t *pcm, size_t samples);   // true: forget this and all before it
+
 // Whether somebody speaks: Chief's end-of-utterance signal, independent of the visual meter. The threshold follows the room:
-// `room`, how loud it is with nobody speaking, is kept from one recording to the next.
-typedef struct { unsigned warm, energy, level, room, lowest, blocks; int x, y; } voice_activity_t;
+// `room`, how loud it is with nobody speaking, is kept from one recording to the next. `heard`: a voice was in this one.
+enum { VOICE_HUM = 160 };   // 40 ms at 4 kHz
+typedef struct {
+    unsigned energy, level, room, lowest, blocks, hum, gap;
+    int x, y;
+    bool heard;
+    int16_t low[VOICE_HUM];
+} voice_activity_t;
 void voice_activity_start(voice_activity_t *state, unsigned room);   // the last recording's, 0 before the first
-bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples);   // at most 10 ms at 16 kHz
+bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples);   // 10 ms at 16 kHz

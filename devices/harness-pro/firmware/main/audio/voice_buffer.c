@@ -42,6 +42,10 @@ void voice_buffer_consume(voice_buffer_t *b, size_t size)
     assert(size <= voice_buffer_used(b));
     atomic_fetch_add_explicit(&b->tail, (unsigned)size, memory_order_release);
 }
+void voice_buffer_forget(voice_buffer_t *b)
+{
+    atomic_store_explicit(&b->head, atomic_load_explicit(&b->tail, memory_order_acquire), memory_order_release);
+}
 uint32_t voice_buffer_used(voice_buffer_t *b)
 {
     // Called by either owner for telemetry, never to decide overwrite permission.
@@ -65,12 +69,51 @@ void voice_gate_feed(voice_gate_t *gate, const int16_t *pcm, size_t samples, uns
         gate->heard = true;
 }
 
-// The codec can emit a clipped pulse as the mic takes over from the speaker. Keep the PCM intact for
-// transcription and count clean speech immediately, including a short "yes" at mic open.
+enum { FULL_SCALE = 32000, START_MOST = 16 * 250, START_CLEAR = 16 * 20, START_NEVER = 16 * 1000 };
+
+bool voice_start_feed(voice_start_t *start, const int16_t *pcm, size_t samples)
+{
+    if (start->over || !samples) return false;
+    unsigned full = 0;
+    for (size_t i = 0; i < samples; i++) {
+        if (pcm[i] < FULL_SCALE && pcm[i] > -FULL_SCALE) continue;
+        full++;
+        start->last = (int)(start->seen + i) + 1;
+        if (!start->first) start->first = start->last;
+    }
+    start->seen += (unsigned)samples;
+    if (full * 4 >= samples) start->bang = true;   // no voice does that for 10 ms
+    start->over = start->bang ? start->seen - (unsigned)start->last >= START_CLEAR || start->seen >= START_NEVER : start->seen >= START_MOST;
+    return start->bang;
+}
+
 // An office holds 190 to 380 units of mean amplitude by itself. A threshold of 275 whatever the room heard somebody speak in
 // that without end, and in a quiet one missed who speaks low. Twice the room passes no noise, not one that swells either; in a
 // loud one a step above it does, as its hiss is steady (2026-12-29: ten sentences over three kinds of noise, 60 to 473 rms).
 enum { ROOM_FIRST = 250, ROOM_MOST = 400, VOICE_LEAST = 130, VALLEY = 120 };
+
+// A desk's own noise is as loud as who sits at it: 473 rms nobody, 473 and 668 a sentence and a "Hi." (2026-12-29). But a voice
+// hums: its sound comes back 75 to 360 times a second, as good as the same. A knock, a key and paper do not, or not for long.
+// 80 ms of it: thirty short words and ten sentences at 473 to 1,000 rms pass but for one in eight of the words, one knock in
+// a hundred, and no typing.
+enum { HUM_NOW = 96, HUM_LEAST = 11, HUM_MOST = 53, HEARD = 16 * 80, HUM_GAP = 3 };
+_Static_assert(HUM_NOW + HUM_MOST <= VOICE_HUM, "the longest period is looked back to");
+
+static bool hums(const int16_t *low)
+{
+    const int16_t *now = low + VOICE_HUM - HUM_NOW;
+    float own = 1;
+    for (int i = 0; i < HUM_NOW; i++) own += (float)now[i] * now[i];
+    for (int back = HUM_LEAST; back <= HUM_MOST; back++) {
+        float both = 0, then = 1;
+        for (int i = 0; i < HUM_NOW; i++) {
+            both += (float)now[i] * now[i - back];
+            then += (float)now[i - back] * now[i - back];
+        }
+        if (both > 0 && both * both >= .64f * own * then) return true;
+    }
+    return false;
+}
 
 void voice_activity_start(voice_activity_t *state, unsigned room)
 {
@@ -80,22 +123,22 @@ void voice_activity_start(voice_activity_t *state, unsigned room)
 bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples)
 {
     if (!samples || samples > 160) return false;
-    unsigned sum = 0, clipped = 0;
+    unsigned sum = 0;
+    const size_t fours = samples / 4;
+    memmove(state->low, state->low + fours, (VOICE_HUM - fours) * sizeof state->low[0]);
+    int four = 0;
     for (size_t i = 0; i < samples; i++) {
-        if (pcm[i] >= 32000 || pcm[i] <= -32000) clipped++;
-        state->y = pcm[i] - state->x + state->y * 61 / 64;   // under 120 Hz it is a hum or an offset, no voice
+        state->y = pcm[i] - state->x + state->y * 61 / 64;   // under 120 Hz it is a hum of the room or an offset, no voice
         state->x = pcm[i];
         sum += (unsigned)(state->y < 0 ? -state->y : state->y);
-    }
-    const unsigned level = sum / (unsigned)samples;
-    if (state->warm < 16 * 180) {
-        if (!state->warm) state->level = level;
-        state->warm += (unsigned)samples;
-        if (clipped * 8 >= samples) {   // the finger's knock on the glass
-            state->energy = 0;
-            return false;
+        four += state->y;
+        if (i % 4 == 3) {
+            state->low[VOICE_HUM - fours + i / 4] = (int16_t)(four / 8);   // twice the full scale fits
+            four = 0;
         }
     }
+    const unsigned level = sum / (unsigned)samples;
+    if (!state->level) state->level = level;
     // The room, in sixteenths: down to what is quieter within a tenth of a second. Up to what has been the least for 1.2 s, as
     // a voice always has its valleys in that time.
     state->level = (state->level * 7 + level) / 8;
@@ -109,10 +152,18 @@ bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t sam
     }
     if (state->room > ROOM_MOST * 16) state->room = ROOM_MOST * 16;
     const unsigned room = state->room / 16, least = room < 250 ? room * 2 : room + 250;
-    // Require 100 ms of activity, allowing brief gaps within a word. The release on this signal is at most 100 ms.
-    if (level >= (least > VOICE_LEAST ? least : VOICE_LEAST)) {
+    const bool loud = level >= (least > VOICE_LEAST ? least : VOICE_LEAST);
+    if (loud && hums(state->low)) {
+        state->hum += (unsigned)samples;
+        state->gap = 0;
+        if (state->hum >= HEARD) state->heard = true;
+    } else if (++state->gap > HUM_GAP) {
+        state->hum = 0;
+    }
+    // Require 100 ms of activity, allowing brief gaps within a word. It is over 20 ms after the last.
+    if (loud) {
         state->energy += (unsigned)samples;
-        if (state->energy > 16 * 200) state->energy = 16 * 200;
+        if (state->energy > 16 * 120) state->energy = 16 * 120;
     } else state->energy = state->energy > samples ? state->energy - (unsigned)samples : 0;
     return state->energy >= 16 * 100;
 }

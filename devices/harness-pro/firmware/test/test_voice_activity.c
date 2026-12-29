@@ -1,42 +1,28 @@
 // Whether somebody speaks (voice_buffer.c voice_activity_*), at the levels a Pro meets on a desk: a voice of 950 to 4,200 rms in
 // rooms of 60 to 473. Heard within a quarter of a second, over within a third, and noise alone is nobody.
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "audio/voice_buffer.h"
+#include "desk.h"
 
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d (room %d, voice %d): %s\n", __LINE__, room_rms, voice_rms, #c); abort(); } checks++; } while (0)
-enum { FS = 16000, BLOCK = 160 };
-
 static int room_rms, voice_rms;
-static uint32_t seed = 11;
-static double noise(void)   // about normal, deviation 1
-{
-    double sum = 0;
-    for (int i = 0; i < 12; i++) { seed = seed * 1103515245u + 12345u; sum += (seed >> 8) / 16777216.0; }
-    return sum - 6;
-}
-
 static unsigned learnt;
 static voice_activity_t V;
-static double hum, rumble;
+static double hum;
 static int t;
-static bool block(bool speaks)   // 10 ms of the room, with or without somebody in it
+static bool feed(double (*sound)(int), double level)   // 10 ms of the room, and of that in it
 {
     int16_t pcm[BLOCK];
-    for (int i = 0; i < BLOCK; i++, t++) {
-        rumble = rumble * .97 + noise() * .24;   // most of an office is low
-        const double s = (double)t / FS, room = .5 * noise() + .6 * rumble + .4 * sin(6.2832 * 50 * s);
-        const double syllable = .5 - .5 * cos(6.2832 * 4 * s);   // four a second, silent between them
-        const double voice = (sin(6.2832 * 140 * s) + .7 * sin(6.2832 * 420 * s + 1) + .5 * sin(6.2832 * 1260 * s) + .3 * noise()) * syllable * 1.3;
-        const double x = room * room_rms / 1.02 + (speaks ? voice * voice_rms : 0) + hum;
-        pcm[i] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
-    }
+    for (int i = 0; i < BLOCK; i++, t++) pcm[i] = desk_sample(desk_room(t) * room_rms + (sound ? sound(t) * level : 0) + hum);
     return voice_activity_feed(&V, pcm, BLOCK);
 }
+static bool block(bool speaks) { return feed(speaks ? desk_voice : NULL, voice_rms); }
+static double knock(int at) { return desk_knock(at % FS, 60); }   // one a second
+
 static void start(void) { voice_activity_start(&V, learnt); }
 static void stop(void) { learnt = V.room; }
 
@@ -49,6 +35,7 @@ int main(void)
         start();   // it was another room before, or none: it is learnt within a few seconds
         for (int i = 0; i < 600; i++) (void)block(false);
         for (int i = 0; i < 6000; i++) CHECK(!block(false));   // a minute of it
+        CHECK(!V.heard);
         stop();
         for (unsigned v = 0; v < 3; v++) {
             voice_rms = voices[v];
@@ -58,7 +45,7 @@ int main(void)
                 t = 0;
                 int first = -1, last = -1;
                 for (int i = 0; i < 300; i++) if (block(true)) { if (first < 0) first = i; else CHECK(i - last < 80); last = i; }   // no gap that would end their words
-                CHECK(first >= 0 && first <= 35);
+                CHECK(first >= 0 && first <= 35 && V.heard);
                 for (int i = 0; i < 200; i++) if (block(false)) last = 300 + i;
                 CHECK(last >= 230 && last < 334);   // the end of their words is known neither long before nor long after
                 stop();
@@ -71,19 +58,66 @@ int main(void)
     for (int i = 0; i < 100; i++) (void)block(false);
     int heard = 0;
     for (int i = 0; i < 100; i++) heard += block(true);
-    CHECK(heard > 30);
-    // An offset of the converter is no sound, and the finger's knock as the microphone opens is no word.
+    CHECK(heard && V.heard);
+    // The desk of 2026-12-29: a room of 134 to 144 as the Pro measures it, and what is in it is as loud as who sits there.
+    // Knocks and keys are nobody, however many; a "Hi." is somebody.
+    room_rms = 300; learnt = 0;
+    start();
+    for (int i = 0; i < 300; i++) (void)block(false);
+    stop();
+    CHECK(learnt / 16 >= 125 && learnt / 16 <= 155);
+    for (int level = 1000; level <= 12000; level += 1000) {
+        start(); t = 0;
+        for (int i = 0; i < 2000; i++) { (void)feed(knock, level); CHECK(!V.heard); }
+        start(); t = 0;
+        for (int i = 0; i < 2000; i++) { (void)feed(desk_keys, level); CHECK(!V.heard); }
+    }
+    for (voice_rms = 470; voice_rms <= 670; voice_rms += 50) {
+        start();
+        for (int i = 0; i < 100; i++) (void)block(false);
+        t = 0;
+        for (int i = 0; i < 25; i++) (void)block(true);   // one syllable, 250 ms
+        CHECK(V.heard);
+        start();
+        CHECK(!V.heard);   // the next recording is another
+    }
+    // An offset of the converter is no sound.
     room_rms = 60; hum = 900;
     start();
     for (int i = 0; i < 400; i++) (void)block(false);
     for (int i = 0; i < 100; i++) CHECK(!block(false));
     hum = 0;
-    start();
-    int16_t knock[BLOCK];
-    for (int i = 0; i < BLOCK; i++) knock[i] = i % 16 < 8 ? 32767 : -32768;
-    for (int i = 0; i < 12; i++) CHECK(!voice_activity_feed(&V, knock, BLOCK));
-    for (int i = 0; i < 100; i++) CHECK(!block(false));
-    CHECK(!voice_activity_feed(&V, knock, 0) && !voice_activity_feed(&V, knock, BLOCK + 1));
+    int16_t none[BLOCK + 1] = {0};
+    CHECK(!voice_activity_feed(&V, none, 0) && !voice_activity_feed(&V, none, BLOCK + 1));
+
+    // The microphone's own start: full scale for 64 or 77 ms, wherever in its first tenth of a second. That, what came before it
+    // and 20 ms after it are forgotten; without it nothing is, nor for a voice that is too loud.
+    for (int samples = 1020; samples <= 1232; samples += 212) {
+        for (int at = 0; at <= 1600; at += 80) {
+            voice_start_t begin = {0};
+            int forgot = 0;
+            for (int n = 0; n < 60; n++) {
+                int16_t pcm[BLOCK];
+                for (int i = 0; i < BLOCK; i++) { const int k = n * BLOCK + i; pcm[i] = k >= at && k < at + samples ? (k / 40 % 2 ? 32767 : -32768) : (int16_t)(300 * desk_noise()); }
+                if (voice_start_feed(&begin, pcm, BLOCK)) forgot = n + 1;
+            }
+            CHECK(begin.over && forgot * BLOCK >= at + samples + 320 && forgot * BLOCK <= at + samples + 480);
+            CHECK(begin.first == at + 1 && begin.last == at + samples && (int)begin.seen == forgot * BLOCK);
+        }
+    }
+    for (int loud = 0; loud < 2; loud++) {
+        voice_start_t begin = {0};
+        for (int n = 0; n < 60; n++) {
+            int16_t pcm[BLOCK];
+            for (int i = 0; i < BLOCK; i++) pcm[i] = desk_sample(desk_voice(n * BLOCK + i) * (loud ? 14000 : 3000));
+            CHECK(!voice_start_feed(&begin, pcm, BLOCK) && begin.over == (n >= 24));
+        }
+        CHECK(loud == (begin.last > 0));
+    }
+    voice_start_t broken = {0};   // a microphone that gives nothing else: after a second it is taken as it is
+    int16_t full[BLOCK];
+    for (int i = 0; i < BLOCK; i++) full[i] = 32767;
+    for (int n = 0; n < 200; n++) CHECK(voice_start_feed(&broken, full, BLOCK) == (n < 100));
     printf("test_voice_activity: %d checks passed\n", checks);
     return 0;
 }

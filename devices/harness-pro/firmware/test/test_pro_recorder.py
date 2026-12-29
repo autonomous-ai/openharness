@@ -18,6 +18,7 @@ code = r'''
 #include "audio/pro_recorder.h"
 #include "audio/voice_buffer.h"
 #include "cable/cable_frame.h"
+#include "desk.h"
 #include <assert.h>
 #include <pthread.h>
 #include <sched.h>
@@ -115,8 +116,11 @@ static void *ram_psram_alloc(size_t bytes, const char *owner) { (void)owner; ret
 static void heap_caps_free(void *p) { free(p); }
 
 // The microphone: HEALTHY stops by itself after stop_at reads (65: 20 whole frames and 320 B); HELD records until the
-// test stops or discards it.
-enum { HEALTHY, HELD };
+// test stops or discards it. DESK: a talk on a real desk (2026-12-29), all of it in one recording: the codec's bang at the start,
+// twenty seconds of knocks, keys and far voices, then a low "Hi." and a second of the room.
+enum { HEALTHY, HELD, DESK };
+enum { BANG_AT = 240, BANG = 1232, HI_AT = 2050, HI = 25, DESK_READS = HI_AT + HI + 110 };
+static unsigned last_heard_speaking;   // the last block of the desk with somebody speaking
 static unsigned mode, reads, begins, ends, aborts, stop_at = 65;
 static atomic_bool start_gate, first_read;
 static atomic_uint reads_seen;   // `reads`, for the test thread to watch
@@ -160,7 +164,11 @@ code += source
 code += r'''
 // #5475: whole VOICE_CHUNK frames while the clip runs, ~31 a second instead of 100; only its last may be shorter.
 static bool pro_cable_voice_pcm(const uint8_t *pcm, size_t n) {
-    (void)pcm; assert(begins == 1 && n && n <= VOICE_CHUNK);
+    assert(begins == 1 && n && n <= VOICE_CHUNK);
+    for (size_t i = 0; mode == DESK && i < n; i += 2) {
+        int16_t v; memcpy(&v, pcm + i, sizeof v);
+        assert(v < 32000 && v > -32000);   // the bang is not sent
+    }
     assert(!short_frames);   // a short frame was the clip's last
     if (n < VOICE_CHUNK) short_frames++;
     frames++; pcm_bytes += n;
@@ -172,6 +180,25 @@ static int audio_capture_read(uint8_t *out, int capacity) {
     while (voice_buffer_used(&s_buffer) > BUFFER_BYTES - (unsigned)capacity) {
         if (atomic_load(&s_stop)) return 0;
         sched_yield();
+    }
+    if (mode == DESK) {
+        const int at = (int)reads, ms = (at - 100) / 100 % 3;   // a second of knocks, one of keys, one of somebody far away
+        assert(pro_rec_recording() && !ends);
+        assert(at < HI_AT ? !pro_rec_heard() : at < HI_AT + HI + 1 || pro_rec_heard());   // each block after what was made of the last
+        if (pro_rec_speaking()) last_heard_speaking = reads - 1;
+        for (int i = 0; i < BLOCK; i++) {
+            const int t = at * BLOCK + i;
+            double x = desk_room(t) * 300;
+            if (at >= 100 && at < HI_AT - 50) x += ms == 0 ? desk_knock(t % (FS / 2), 60) * 9000 : ms == 1 ? desk_keys(t) * 7000 : desk_voice(t) * 150;
+            if (at >= HI_AT && at < HI_AT + HI) x += desk_voice(t - HI_AT * BLOCK) * 600;
+            int16_t v = desk_sample(x);
+            if (t >= BANG_AT && t < BANG_AT + BANG) v = t / 40 % 2 ? 32767 : -32768;
+            memcpy(out + i * 2, &v, sizeof v);
+        }
+        reads++; atomic_store(&reads_seen, reads);
+        if (reads == DESK_READS) atomic_store(&s_stop, true);
+        sched_yield();
+        return capacity;
     }
     // A steady tone, 2,000 peak to peak: the meter's envelope (pro_rec_envelope) reads it while the mic is open.
     for (int i = 0; i + 1 < capacity; i += 2) {
@@ -286,8 +313,19 @@ int main(void) {
         start(HEALTHY, recorded); atomic_store(&start_gate, true); wait_idle();
         assert(ends == 2 && aborts == 1 && !end_fails);
     }
+    for (int again = 0; again < 3; again++) {
+        char desk[24];
+        start(DESK, desk); atomic_store(&start_gate, true); wait_idle();
+        assert(begins == 1 && ends == 1 && !aborts);
+        // What came before the bang, the bang and 20 ms after it are nowhere: not on the wire, not in the room. All else is.
+        assert(s_start.bang_first == BANG_AT + 1 && s_start.bang_last == BANG_AT + BANG && !s_start.clipped);
+        assert(s_start.forgot >= BANG_AT + BANG + 320 && s_start.forgot <= BANG_AT + BANG + 480);
+        assert(pcm_bytes == (DESK_READS * BLOCK - s_start.forgot) * 2 && s_produced == pcm_bytes);
+        assert(s_activity.room / 16 >= 125 && s_activity.room / 16 <= 170);
+        assert(last_heard_speaking >= HI_AT + HI - 10 && last_heard_speaking <= HI_AT + HI + 3);
+    }
     vTaskDelete(s_capture_task); vTaskDelete(s_sender_task); free(s_storage);
-    puts("Pro recorder: 1100 offline clips; PCM in whole 1024 B frames until the clip's last, none empty, a part chunk never after a discard; a frame the cable refuses aborts the clip; a voice.end or discard it refuses is tried once more, an end refused twice aborts the clip; one voice.abort per discard, before the next voice.begin or alone, none for a closed, older or missing clip or a dead cable; each voice.begin names its own reply or none; the envelope none at the start, the tone's while read, none after PASS");
+    puts("Pro recorder: 1100 offline clips; PCM in whole 1024 B frames until the clip's last, none empty, a part chunk never after a discard; a frame the cable refuses aborts the clip; a voice.end or discard it refuses is tried once more, an end refused twice aborts the clip; one voice.abort per discard, before the next voice.begin or alone, none for a closed, older or missing clip or a dead cable; each voice.begin names its own reply or none; the envelope none at the start, the tone's while read, none after; the codec's bang neither sent nor learnt from; twenty seconds of a desk's noise nobody, and a low Hi in it somebody PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-pro-recorder-') as d:
@@ -296,9 +334,9 @@ with tempfile.TemporaryDirectory(prefix='harness-pro-recorder-') as d:
     # -fno-sanitize-recover=all: a sanitizer report aborts the test; by default UBSan prints it and exits 0.
     subprocess.run(['cc', '-std=c11', '-D_DEFAULT_SOURCE', '-Wall', '-Wextra', '-Werror', '-O1', '-g', '-pthread',
                     '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'), '-fno-sanitize-recover=all',
-                    '-I', str(main),
+                    '-I', str(main), '-I', str(Path(__file__).resolve().parent),
                     '-I', str(main / 'audio'), str(out / 'recorder.c'), str(main / 'audio' / 'voice_buffer.c'),
-                    '-o', str(out / 'recorder')], check=True)
+                    '-o', str(out / 'recorder'), '-lm'], check=True)
     # run.sh has no per-file bound (the dial's CI gives each threaded test 120 s): a lost wakeup fails here, not at the
     # job's timeout.
     subprocess.run([str(out / 'recorder')], check=True, timeout=120)
