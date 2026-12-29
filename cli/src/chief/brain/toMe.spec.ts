@@ -247,3 +247,30 @@ describe('an order for another agent, with a question before them', () => {
     expect(devices.sends).toEqual([])
   })
 })
+
+/** "No, leave it.", right after an order for somebody else was sent: the model took it for a question that waited and that nobody had put to
+ *  them, and its agent had "No, leave them". A no closes a question as well as a yes. */
+describe('a question that nobody has put to them', () => {
+  const waiting = (): Decision => decisions.add({ kind: 'other', agent: van.id, message: reader.write(van, 'agent', 'Remove the old signs?').n, question: 'Remove the old signs by the gate?', options: ['Yes, remove them', 'No, leave them'], facts: [], spoken: 'The old signs are still up. Remove them?', pick: 0, why: 'They are wrong.', topic: 'Old signs', yes: 0, no: 1 })
+  it.each(['No, leave it.', 'No, leave them.', 'leave them', 'Yes, remove them.', 'remove it', 'Yes, do that.', 'Okay, fine.', 'No.', 'thôi, để đó đi'])('gets no answer, whatever the model takes it for: "%s"', async (words) => {
+    const d = waiting()
+    talk.line({ touch: 'talk' })
+    await say('tell Shelf to use the short title')
+    devices.sends.length = 0
+    for (const option of d.options) {
+      mind = async () => { await delivery.decide(talk.turn(), { decision: d.id, option, words: talk.turn()!.heard, clear: true }); return '<say></say>' }
+      await say(words)
+    }
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  it.each(['the old signs, leave them', 'the signs can go, remove them', 'no, the signs by the gate stay, leave them'])('but where they name it: "%s"', async (words) => {
+    const d = waiting()
+    talk.line({ touch: 'talk' })
+    await say('tell Shelf to use the short title')
+    devices.sends.length = 0
+    mind = async () => { await delivery.decide(talk.turn(), { decision: d.id, words: talk.turn()!.heard, clear: true }); return '<say></say>' }
+    await say(words)
+    expect(devices.sends.length + (/\?$/.test(last()) ? 1 : 0)).toBeGreaterThan(0)
+  })
+})

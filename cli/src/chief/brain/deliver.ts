@@ -8,7 +8,7 @@ import { isOpen } from './check.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
-import { against, agrees, answersIt, asksOfChief, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within, type Put } from './heard.js'
+import { against, agrees, answersIt, asksOfChief, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { isSame, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone } from './letgo.js'
@@ -299,7 +299,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // Of its own words, and not only its agent's name: "no, Docs is fine" and 26 like it went to Docs as the answer to what it
       // asked. Or they said yes to what Chief offered to tell its agent, in the words they had for it.
       const called = new Set(content(`${name} ${d.topic ?? ''}`)), own = said.turn.heard.split(/\s+/).filter((word) => !content(word).some((one) => called.has(one))).join(' ')
-      const speaksOfIt = isAbout(own, `${d.question} ${d.options.join(' ')}`)
+      // And of a thing in it: "No, leave it" went to one that nobody had put to them, for the "leave" in its options.
+      const its = `${d.question} ${d.options.join(' ')}`, speaksOfIt = isAbout(own, its) && namesThing(own, `${its} ${d.topic ?? ''}`)
       // Who says the one, or its topic, and then something, answers that question: "the docs one, use topics".
       const names = handles(reader.agents()), isIt = (one: Decision): boolean => saidOfIt(said.turn.heard, { topic: one.topic ?? '', agent: names.get(one.agent) ?? '', asks: `${one.question} ${one.options.join(' ')}` })?.isIt === true
       const isNamed = said.turn.isOffered === true || (isIt(d) && decisions.open().every((one) => one.id === d.id || !isIt(one))) || speaksOfIt && how(d) > 0 && decisions.open().every((one) => one.id === d.id || how(one) < how(d))
