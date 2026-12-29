@@ -26,6 +26,9 @@ const SHAPES = new RegExp([
   /(?<![A-Za-z0-9])AGE-SECRET-KEY-1[0-9A-Z]{50,}/,
   /(?<![A-Za-z0-9])\d{8,10}:AA[\w-]{33}/,
   /(?<![A-Za-z0-9])[MNO][\w-]{23,25}\.[\w-]{6}\.[\w-]{27,}/,
+  // `<whose>_` and 32 or more of hex, as a service of one's own makes them: how random it looks goes by the letters of the word
+  // before it, and one of two such keys was kept as it was (2026-12-29). With a `-` it is an agent's name.
+  /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{1,15}_(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{32,128}(?![A-Za-z0-9])/,
 ].map((shape) => shape.source).join('|'), 'g')
 
 /** An AWS secret key in brackets or a list, which the CLI's mask takes only between spaces and quotes. */
@@ -59,6 +62,8 @@ const FLAG = new RegExp(String.raw`((?<![\w-])--?[\w-]{0,30}(?:${PASSWORD}|token
 /** `IDENTIFIED BY '…'`, `PASSWORD '…'`; and what a person says: `the password is hunter2`, `mật khẩu là …`. */
 const SQL = /(\b(?:identified\s{1,3}by|password)\s{1,3})('[^'\n]{3,200}'|"[^"\n]{3,200}")/gi
 const SPOKEN = /((?:(?:\b(?:password|passcode|passphrase)|mật khẩu)\s{1,3}(?:is|was|là)(?:\s{0,3}:)?|mật khẩu\s{0,3}:)\s{1,3})(["'`]?[^\s"'`]*\d[^\s"'`]*)/gi
+/** `here is the new key …`, `the token is …`, as a person says it before they paste one. */
+const PASTED = /((?:\b(?:key|token|secret)\b|khoá|khóa)(?:\s{1,3}(?:is|was|for|to|là|này|mới|here|now|below|[\w-]{1,20})){0,3}\s{0,3}:?\s{1,3}["'`]?)([\w~+/=-]{20,400})(?![\w~+/=-])/gi
 /** A user and a password on a command line: `curl -u name:…`, `mysql -p…`, `sshpass -p …`, `docker login -p …`, `redis-cli -a …`. */
 const COMMANDS = /(\bdocker\b[^\n]{0,200}?\slogin\b[^\n]{0,200}?\s-p[ =]?|\bredis-cli\b[^\n]{0,200}?\s-a\s{0,3}|\bcurl\b[^\n]{0,300}?\s(?:-u|--user)[ =]?["']?[^\s:"']{1,100}:|\bmysql\w{0,8}\b[^\n]{0,200}?\s-p(?=\S)|\bsshpass\s{1,3}-p\s{0,3})("[^"\n]+"|'[^'\n]+'|[^\s"']{3,200})/g
 const COOKIE = /(\bcookie["']?\s{0,3}:\s{0,3}["']?)([^\n"']{8,4000})/gi
@@ -134,6 +139,7 @@ export function redact(text: string): string {
     .replace(COMMANDS, (_all, head: string, value: string) => `${head}${quote(value)}${MASK}${quote(value)}`)
     .replace(SQL, (_all, head: string, value: string) => `${head}${quote(value)}${MASK}${quote(value)}`)
     .replace(SPOKEN, `$1${MASK}`)
+    .replace(PASTED, (all, head: string, value: string) => (!REFERENCE.test(value) && isMade(value, 0.2) ? head + MASK : all))
     .replace(FLAG, (all, head: string, value: string) => {
       const plain = unquoted(value)
       const secret = !WORD.test(plain) && !REFERENCE.test(plain) && (/pass|pwd/i.test(head) || isMade(plain, 0.1))
