@@ -9,8 +9,9 @@
  * From v5 on it holds one talk, as the firmware does: a touch or Chief begins it, the microphone is open after every clip and
  * sends the room, and twenty seconds in which nobody speaks end it. DECISIONS is there row by row, still under a finger.
  *
- * It takes a firmware update too (`fw`), as the board does: each slice in its place, the whole image by its sha256, and
- * its own version inside it held to the offer's (firmware/main/sys/fw_update.c), then it starts again on the new one.
+ * It takes a firmware update too (`fw`), as the board does: none while a voice is open, each slice in its place, the whole image by
+ * its sha256, and its own version inside it held to the offer's (firmware/main/sys/fw_update.c), then it starts again on the new
+ * one. Until then it shows that and nothing else: it says nothing, and no touch does anything.
  */
 import { createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -147,6 +148,13 @@ export class ChiefPro {
   readonly updates: string[] = []
   readonly refusedUpdates: string[] = []
   private image: { version: string; size: number; sha256: string; parts: Buffer[]; held: number } | null = null
+  /** How its flash takes an image: so long for each slice, and none after so many bytes, of which it says nothing: it gives up after ten
+   *  seconds, and that word is lost. */
+  flash = { sliceMs: 0, stopsAt: Infinity }
+  private written: Promise<void> = Promise.resolve()
+  /** So much of an image is there, 0 with none on its way, and when it refused one last. */
+  get isUpdating(): number { return this.image?.held ?? 0 }
+  refusedAt = 0
 
   /** The cable it is on: a new one each time it is plugged in. */
   dial!: FakeDial
@@ -222,6 +230,7 @@ export class ChiefPro {
   /** A tap on the light, which they go to first where they are elsewhere: what it does goes by what is on. A story is faster than a finger:
    *  one that comes right after a talk's end means the next. */
   touch(): void {
+    if (this.image) return
     if (this.screen !== 'light') this.swipe('light')
     if (this.wishes()) return
     this.seen()
@@ -479,6 +488,7 @@ export class ChiefPro {
     await dial.close()
   }
   private forget(): void {
+    this.image = null
     // A computer's Chief counts its clips from the start again (firmware/main/app/pro_app.c pro_app_chief_ready).
     this.over.clear()
     if (this.isTalker) this.ends('lost')
@@ -560,6 +570,7 @@ export class ChiefPro {
     }
     if (message.t !== 'chief.say') return
     const { id, answer } = message
+    if (this.image) this.broken.push('chief.say while an image is on its way')
     const listen = this.isTalker ? message.ends !== true : message.listen
     if (this.isTalker && 'listen' in message) this.broken.push('chief.say still says listen')
     if (!Number.isSafeInteger(id) || (id as number) <= 0) { this.broken.push(`chief.say id ${JSON.stringify(id)}`); return }
@@ -624,6 +635,13 @@ export class ChiefPro {
 
   private offered({ version, size, sha256 }: DialMessage): void {
     if (this.image || !this.greeting.ota) return
+    if (this.mic || this.recording || this.isNoting) {
+      this.refusedUpdates.push('busy')
+      this.dial.send({ t: 'fw.error', message: 'busy' })
+      return
+    }
+    if (this.clip) this.broken.push('an image began over what Chief was saying')
+    this.drop()
     this.image = { version: String(version), size: Number(size), sha256: String(sha256), parts: [], held: 0 }
     this.dial.send({ t: 'fw.accept' })
   }
@@ -632,8 +650,17 @@ export class ChiefPro {
     if (!image || frame.readUInt32LE(0) !== image.held) return
     image.parts.push(frame.subarray(4))
     image.held += frame.length - 4
-    this.dial.send({ t: 'fw.progress', written: image.held })
-    if (image.held < image.size) return
+    if (image.held > this.flash.stopsAt) {
+      setTimeout(() => { if (this.image === image) this.image = null }, 10_000)
+      return
+    }
+    if (!this.flash.sliceMs) return this.wrote(image, image.held)
+    const held = image.held
+    this.written = this.written.then(() => sleep(this.flash.sliceMs)).then(() => { if (this.image === image) this.wrote(image, held) })
+  }
+  private wrote(image: NonNullable<ChiefPro['image']>, held: number): void {
+    this.dial.send({ t: 'fw.progress', written: held })
+    if (held < image.size) return
     this.image = null
     const whole = Buffer.concat(image.parts)
     const inside = whole.subarray(0x30, 0x50).toString('latin1').split('\0')[0]
@@ -641,6 +668,7 @@ export class ChiefPro {
       : inside !== image.version ? 'image version does not match offer' : null
     if (why) {
       this.refusedUpdates.push(why)
+      this.refusedAt = Date.now()
       this.dial.send({ t: 'fw.error', message: why })
       return
     }

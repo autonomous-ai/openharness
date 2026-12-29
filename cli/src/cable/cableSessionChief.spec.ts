@@ -977,12 +977,130 @@ describe('a clip through the session', () => {
   })
 
   it('an update going over the cable has it to itself', async () => {
-    const { port, greet, desk, lines, logged } = await plugged({ firmwareFor: async () => ({ version: '9.9.9', image: Buffer.alloc(20_000), sha256: 'ab' }) } as Partial<CableHost>)
+    const { port, greet, desk, lines } = await plugged({ firmwareFor: async () => ({ version: '9.9.9', image: Buffer.alloc(20_000), sha256: 'ab' }) } as Partial<CableHost>)
     await greet({ ...PRO, ota: 'v1' })
     await vi.waitFor(() => expect(port.of('fw.offer')).toHaveLength(1))
-    expect(desk.say({ id: 42, text: 'The beta is ready.' })).toBe(true)
-    await vi.waitFor(() => expect(lines).toEqual([{ said: { id: 42, ok: false } }]))
-    expect(port.sound).toEqual([])
-    expect(logged).toContainEqual('cable: chief: not said · Error')
+    // Taken, and then never heard, it counted as said.
+    expect(desk.say({ id: 42, text: 'The beta is ready.' })).toBe(false)
+    await settle()
+    expect([lines, port.sound, port.of('chief.say')]).toEqual([[], [], []])
   })
 })
+
+// They plug it in in the morning and it is offered a new image: Chief began into that, no byte of it sounded, and what had waited all night
+// counted as said.
+describe('an image for a Pro with Chief', () => {
+  const IMAGE = { version: '9.9.9', image: Buffer.alloc(2_048, 9), sha256: 'x'.repeat(64) }
+  const NEW = { ...PRO, fw: '9.9.9', ota: 'v1' }, OLD = { ...PRO, ota: 'v1' }
+  let clips = 0
+  const opening = (): Parameters<ChiefDesk['say']>[0] => ({ id: ++clips, text: 'Two things need you.' })
+  const isThere = (states: Array<{ pro: boolean }>) => states.at(-1)?.pro === true
+  /** A Pro that is offered what [found] says, asked for as it greets. */
+  const offered = async (found: () => Promise<typeof IMAGE | null>, over: Partial<CableHost> = {}) => {
+    const firmwareFor = vi.fn(found), all = await plugged({ firmwareFor, ...over })
+    return { ...all, firmwareFor, offers: () => all.port.of('fw.offer').length }
+  }
+
+  it('Chief is told of the Pro once it is known that none comes, however long its lists take', async () => {
+    let known = (_none: null): void => {}, read = (): void => {}
+    const { desk, greet, states } = await offered(() => new Promise((resolve) => { known = resolve }), { onDialAttached: () => new Promise<void>((resolve) => { read = resolve }) } as Partial<CableHost>)
+    await greet(OLD)
+    expect([isThere(states), desk.say(opening())]).toEqual([false, false])
+    known(null)
+    await settle()
+    expect([isThere(states), desk.say(opening())]).toEqual([true, true])
+    read()
+  })
+
+  it('and after five seconds where nobody says whether one does', async () => {
+    const { port, states } = await offered(() => new Promise(() => {}))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.say(OLD)
+    await vi.advanceTimersByTimeAsync(4_900)
+    expect(isThere(states)).toBe(false)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(isThere(states)).toBe(true)
+  })
+
+  it('it begins nothing while one goes over, nor before the Pro is back', async () => {
+    const { desk, greet, offers, port, states } = await offered(async () => IMAGE)
+    await greet(OLD)
+    expect(offers()).toBe(1)
+    port.say({ t: 'fw.accept' })
+    port.say({ t: 'fw.progress', written: 1_024 })
+    // It greets on, as every Pro does.
+    await greet(OLD)
+    expect([isThere(states), desk.say(opening())]).toEqual([false, false])
+    port.say({ t: 'fw.done' })
+    await settle()
+    // One more from before it starts again.
+    await greet(OLD)
+    expect([isThere(states), desk.say(opening())]).toEqual([false, false])
+    await greet(NEW)
+    expect([isThere(states), desk.say(opening())]).toEqual([true, true])
+    expect(offers()).toBe(1)
+  })
+
+  it.each([['is refused', { t: 'fw.error', message: 'sha256 mismatch' }]] as const)('where it %s Chief speaks on the old one, and has a minute before the next', async (_how, end) => {
+    const now = vi.spyOn(performance, 'now')
+    onTestFinished(() => { now.mockRestore() })
+    const { desk, greet, offers, port, states } = await offered(async () => IMAGE)
+    await greet(OLD)
+    port.say(end)
+    await settle()
+    expect(isThere(states)).toBe(true)
+    await greet(OLD)
+    expect([offers(), isThere(states)]).toEqual([1, true])
+    const at = performance.now()
+    now.mockImplementation(() => at + 61_000)
+    await greet(OLD)
+    expect([offers(), isThere(states), desk.say(opening())]).toEqual([2, false, false])
+  })
+
+  it('none is offered into a talk, theirs or Chief\'s, nor over a note to an agent: it waits for the greeting after that', async () => {
+    let known = (_image: typeof IMAGE): void => {}
+    const { desk, greet, lines, logged, offers, port, states } = await offered(() => new Promise((resolve) => { known = resolve }))
+    await greet(OLD)
+    // They were first.
+    port.say({ t: 'chief.control', op: 'talk' })
+    await settle()
+    expect([lines.at(-1), isThere(states)]).toEqual([{ touch: 'talk' }, true])
+    known(IMAGE)
+    await settle()
+    expect(offers()).toBe(0)
+    expect(logged).toContain('cable: firmware 9.9.9 waits for the talk to end')
+    port.say({ t: 'chief.control', op: 'over', by: 'tap' })
+    await settle()
+    // Chief's own, from the moment it is taken.
+    expect(desk.say(opening())).toBe(true)
+    await greet(OLD)
+    known(IMAGE)
+    await settle()
+    expect(offers()).toBe(0)
+    port.say({ t: 'chief.ack', id: clips, offset: -1 })
+    await settle()
+    port.say({ t: 'voice.begin', agentId: 'a1', lang: 'en', sr: 16_000, uploadId: 'n1' })
+    await greet(OLD)
+    known(IMAGE)
+    await settle()
+    expect(offers()).toBe(0)
+    port.say({ t: 'voice.abort', uploadId: 'n1' })
+    await greet(OLD)
+    known(IMAGE)
+    await settle()
+    expect([offers(), isThere(states)]).toEqual([1, false])
+  })
+
+  it('a talk that the cable broke off goes on at once, whether one comes or not', async () => {
+    let known = (_image: typeof IMAGE): void => {}
+    const { desk, greet, offers, port, sound } = await offered(() => new Promise((resolve) => { known = resolve }))
+    desk.cutOff = { mac: PRO.mac, at: performance.now() }
+    await greet(OLD)
+    await vi.waitFor(() => expect(port.of('chief.say')).toHaveLength(1))
+    known(IMAGE)
+    await settle()
+    expect([offers(), sound.length > 0]).toEqual([0, true])
+  })
+})
+

@@ -112,8 +112,8 @@ describe('Chief is there at once', () => {
     await pro.dial.next((m) => m.t === 'chief.ready', 20_000, 'chief.ready', since)
     console.log(`welcomed ${welcomed} ms after it was asked, Chief there after ${Math.round(performance.now() - asked)}`)
     expect(welcomed).toBeLessThan(2_000)
-    // What it heard first of Chief: that the one it knew is gone.
-    expect(pro.dial.messages.slice(since).map(({ t }) => String(t)).filter((t) => t.startsWith('chief.')).slice(0, 2)).toEqual(['chief.gone', 'chief.control'])
+    // What it heard first of Chief: that the one it knew is gone, or that a talk it may be in is over where the next is there already.
+    expect(pro.dial.messages.slice(since).map(({ t }) => String(t)).filter((t) => t.startsWith('chief.')).slice(0, 2)).toEqual([expect.stringMatching(/^chief\.(gone|over)$/), 'chief.control'])
     await until('its sign-in to be there', () => backend.nodeUp(MACHINE.machineId) || null, 60_000)
     await talk('And now?', 'Here I am.')
   })

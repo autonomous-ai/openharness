@@ -93,6 +93,8 @@ export interface ChiefPort {
   loud(): number | undefined
   /** This computer is locked, so the glass is dark. */
   asleep: boolean
+  /** It has just greeted, and whether an image is to go over to it is not known yet. */
+  updates?: boolean
   /** Its microphone opens in a few seconds, after what it says now. */
   listens(): void
   /** The talk is over, or what was said after it: the cable is free for what waited. */
@@ -223,7 +225,7 @@ export class ChiefDesk {
     if (clip.id === this.newest) return false
     this.newest = clip.id
     if (clip.answers !== undefined) return pros.some((pro) => pro.say(clip))
-    const at = pros.find((pro) => pro.talks) ?? (this.deps.mayBegin() ? pros.at(-1) : undefined)
+    const at = pros.find((pro) => pro.talks) ?? (this.deps.mayBegin() ? pros.findLast((pro) => pro.isAwake) : undefined)
     return at?.say(clip) ?? false
   }
   private newest: number | undefined
@@ -315,7 +317,7 @@ export class ChiefDesk {
   }
 
   changed(): void {
-    const awake = this.outSince === undefined ? [...this.pros].filter((pro) => !pro.asleep) : []
+    const awake = this.outSince === undefined ? [...this.pros].filter((pro) => pro.isAwake) : []
     this.deps.lines.pro({ pro: awake.length > 0, quiet: awake.length > 0 && awake.every((pro) => pro.quiet) })
   }
 
@@ -364,6 +366,8 @@ interface Talk { began: 'they' | 'Chief'; at: number; turns: number; still?: Nod
 
 export class ChiefPro {
   asleep: boolean
+  /** An image goes over to it, or may: it shows that alone and starts again, so what Chief began now nobody would hear. */
+  private isUpdating: boolean
   quiet = false
   /** Its light is out, as it was told. */
   private isGone = false
@@ -404,8 +408,11 @@ export class ChiefPro {
 
   constructor(private readonly desk: ChiefDesk, private readonly port: ChiefPort) {
     this.asleep = port.asleep
+    this.isUpdating = port.updates === true
   }
 
+  /** Chief may begin at it. */
+  get isAwake(): boolean { return !this.asleep && !this.isUpdating }
   get thinks(): boolean { return this.thinking !== undefined }
   /** A talk is on at it. */
   get talks(): boolean { return this.talk !== undefined }
@@ -432,7 +439,16 @@ export class ChiefPro {
     const { cutOff } = this.desk
     if (cutOff?.mac !== this.port.mac) return
     this.desk.cutOff = undefined
-    if (performance.now() - cutOff.at <= BACK_MS) this.say({ id: ownId(), text: backSaid(this.port.lang()) }, { isOut: false })
+    if (performance.now() - cutOff.at > BACK_MS) return
+    // They are in a talk: an image waits for its end.
+    this.updates(false)
+    this.say({ id: ownId(), text: backSaid(this.port.lang()) }, { isOut: false })
+  }
+
+  updates(is: boolean): void {
+    if (this.isUpdating === is) return
+    this.isUpdating = is
+    this.desk.changed()
   }
 
   /** It greets a session that knows nothing of it, though it may be in a talk still: with the Harness from before this one, and nobody
@@ -508,7 +524,10 @@ export class ChiefPro {
       if (this.clip || this.thinking || this.port.talking()) this.goes(began)
       else this.over('lost')
     }, TALK_STILL_MS).unref()
-    if (isNew) this.desk.talking(this, true)
+    if (isNew) {
+      this.updates(false)
+      this.desk.talking(this, true)
+    }
     return talk
   }
 
@@ -893,7 +912,7 @@ export class ChiefPro {
   }
 
   private takes({ answers }: ChiefClip): boolean {
-    if (this.asleep || this.clip) return false
+    if (this.asleep || this.clip || (this.isUpdating && !this.talk)) return false
     if (answers !== undefined) return answers === this.perhaps?.id || answers === this.thinking?.note || (answers === this.late && this.talks && !this.madeOut)
     // Words of its own while the person waits for an answer to theirs would come out of nowhere: only a touch asks for any.
     if (this.thinking) return this.thinking.note === undefined

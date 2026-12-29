@@ -440,6 +440,8 @@ card or Talk comes up); and sends `hello`, `machines.list`, `agents.list`,
 Firmware offers: a hello with `board:"pro"` or `board:"max"` gets a `fw.offer` only when it also says `ota:"v1"`, from its
 own manifest entry (`harness-pro` or `harness-max`, `fwPush.ts` `otaKeyFor`); without `ota` it gets none (no manifest
 lookup, no transfer). A hello without `board` is offered as before, by its `hw`.
+A Pro with Chief is offered none in a talk, nor while a note is recorded, but at the greeting after it; and after one that failed or was
+refused none for a minute, but as it greets anew.
 
 ## 7. Losing bytes on the USB path: `seq` and `resync`
 

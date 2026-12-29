@@ -979,6 +979,12 @@ function readSettings(value: unknown): DeviceSettings | undefined {
 const PET_STALL_MS = 10_000
 /** A firmware transfer whose acked byte count has not advanced for this long is over (the dial aborts at 10 s itself). */
 const FW_STALL_MS = 30_000
+/** Chief waits this long at most to hear whether a Pro that greets anew gets an image: a server may never say. */
+const IMAGE_KNOWN_MS = 5_000
+/** After an image that failed or was refused, a Pro with Chief is offered none for so long: Chief has waited behind it. */
+const IMAGE_AGAIN_MS = 60_000
+/** A Pro starts again within this of an image that was installed. */
+const RESTART_MS = 10_000
 /** How long a pet.done outranks a greeting that does not list the pack (see petDoneAt). */
 const PET_DONE_TRUST_MS = 3_000
 /** A dial that refused a pack for memory right after we dropped another is given the room a moment to free. */
@@ -2196,6 +2202,8 @@ export class CableSession {
         const keepalive = mac === this.greetedMac && fw === this.greetedFw
         this.keptAlive = keepalive
         this.greetChief(msg, keepalive)
+        // Asked for at once, though it is offered after the lists: Chief begins nothing until it is known whether one comes.
+        const image = this.askImage(str('fw') ?? '', mac, keepalive)
         this.machinesAnswered = false
         if (settingsChanged && keepalive) this.report()
         if (!keepalive) {
@@ -2253,7 +2261,7 @@ export class CableSession {
         // Offered on every greeting, but only ONCE per version per session: accepting makes the dial erase
         // a flash slot before it answers, so a cadence of retries would spend erase cycles on the user's
         // hardware every fifteen seconds, and nothing about the next greeting changes what went wrong.
-        await this.maybeOfferFirmware(str('fw') ?? '', keepalive)
+        await this.offerImage(image, keepalive)
         // AFTER the firmware offer, so a pending image is already `this.transfer` and the pets wait for it.
         this.readPetHello(msg)
         await this.syncPets()
@@ -3109,6 +3117,7 @@ export class CableSession {
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().voice),
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
+      updates: this.host.firmwareFor !== undefined,
       listens: () => this.openAhead(),
       over: () => {
         this.ahead.drop()
@@ -3175,9 +3184,14 @@ export class CableSession {
     if (this.offeringKey) {
       if (installed) this.written.add(this.offeringKey)
       else this.offered.delete(this.offeringKey)
+      this.imageOverAt = performance.now()
     }
     this.offeringKey = ''
+    // Installed, the Pro starts again: Chief waits until it is back.
+    if (!installed) this.chief?.updates(false)
   }
+  /** When the last image was over, installed or not. */
+  private imageOverAt = -Infinity
 
   /** (Re)start the no-progress timer for the image in flight; a silently aborted one would block offers and pets forever. */
   private armFwStall(): void {
@@ -3196,26 +3210,54 @@ export class CableSession {
     this.fwStall.unref?.()
   }
 
-  private async maybeOfferFirmware(runningVersion: string, keepalive: boolean): Promise<void> {
+  /** The image for the device that greets, null for none, and Chief is told of a new Pro once that is known. */
+  private askImage(runningVersion: string, mac: string, keepalive: boolean): Promise<Awaited<ReturnType<NonNullable<CableHost['firmwareFor']>>>> {
+    const { chief } = this, asked = this.imageFor(runningVersion, mac, keepalive)
+    if (chief && !keepalive) {
+      const none = (): void => { if (this.chief === chief && !this.transfer) chief.updates(false) }
+      const late = setTimeout(none, IMAGE_KNOWN_MS).unref()
+      void asked.then((image) => {
+        clearTimeout(late)
+        if (!image) none()
+      })
+    }
+    return asked
+  }
+
+  private async imageFor(runningVersion: string, mac: string, keepalive: boolean): ReturnType<NonNullable<CableHost['firmwareFor']>> {
     // A pack in flight also holds it back: the reader task that writes flash is busy with the pack, and the
     // next hello (every fifteen seconds) asks again.
-    if (!this.host.firmwareFor || this.transfer || this.petTransfer || !runningVersion) return
+    if (!this.host.firmwareFor || this.transfer || this.petTransfer || !runningVersion) return null
+    // Chief has a minute for what waited behind one that failed. A Pro that starts again after one greets anew, not as before.
+    if (this.chief && keepalive && performance.now() - this.imageOverAt < IMAGE_AGAIN_MS) return null
     // Which manifest entry this device's image comes from is decided from its own hello, never defaulted —
     // see otaKeyFor. An unknown board, a Pro or Max that does not say `ota: "v1"` and an old Player-1 Pro get none.
     const key = otaKeyFor(this.greetedHw, this.greetedBoard, this.greetedOta)
     if (!key) {
-      const who = this.greetedMac ?? 'unknown'
-      if (!this.noChannelLogged.has(who)) {
-        this.noChannelLogged.add(who)
+      if (!this.noChannelLogged.has(mac)) {
+        this.noChannelLogged.add(mac)
         this.log(`cable: not offering firmware — board "${this.greetedBoard ?? this.greetedHw}" has no image channel`)
       }
-      return
+      return null
     }
     const link = this.link
     const ask = keepalive ? this.host.firmwareFor(runningVersion, key, true) : this.host.firmwareFor(runningVersion, key)
     const candidate = await ask.catch(() => null)
     // The read takes a while (a manifest fetch, a 2.7 MB image): a session stopped or a port closed meanwhile has no dial
     // to offer it to, and a transfer started then held its 30 s stall timer past the stop (CI, 2026-12-05).
+    return this.stopped || this.link !== link || !link?.isOpen ? null : candidate
+  }
+
+  private async offerImage(image: ReturnType<CableSession['askImage']>, keepalive: boolean): Promise<void> {
+    const { chief, link } = this
+    try { await this.offer(await image, link) } finally {
+      // Nothing goes over now. One more greeting right after an image was installed is from before the Pro starts again on it.
+      const isBack = !keepalive || performance.now() - this.imageOverAt > RESTART_MS
+      if (this.chief === chief && !this.transfer && isBack) chief?.updates(false)
+    }
+  }
+
+  private async offer(candidate: Awaited<ReturnType<CableSession['askImage']>>, link: CablePort | null): Promise<void> {
     if (this.stopped || this.link !== link || !link?.isOpen) return
     // A pet transfer may have started while that await was parked (petsChanged); never start an image beside it.
     if (this.petTransfer || this.transfer) return
@@ -3227,10 +3269,16 @@ export class CableSession {
     const mac = this.greetedMac ?? 'unknown'
     const offerKey = `${mac}:${candidate.version}`
     if (this.offered.has(offerKey)) return
+    // The Pro drops what is said as an image begins, refuses one while a voice is open, and starts again after it.
+    if (this.chief && (this.chief.hasCable || this.voice)) {
+      this.log(`cable: firmware ${candidate.version} waits for the talk to end`)
+      return
+    }
     if (!this.mayOffer(mac, candidate.version)) return
     this.offered.add(offerKey)
 
     this.log(`cable: offering firmware ${candidate.version} (${candidate.image.length} B)`)
+    this.chief?.updates(true)
     this.offeringTo = candidate.version
     this.offeringKey = offerKey
     this.fwAcked = 0

@@ -104,7 +104,9 @@ biggest feature"). `brain/opening.ts`:
 - As they come back after ten minutes away: at once, with what is new and with what nobody had answered.
 - To whoever did something at any of their computers within the hour. After ten minutes without a word to an agent they were
   "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost.
-- Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked.
+- Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked; nor into
+  an image that goes over to the Pro. As it is plugged in that goes first, and Chief begins once it is over. An image that comes
+  later waits for the end of a talk.
   A decision they never heard of is said as it comes, however short the last talk is ago. What they have heard of, and news, once
   in ten minutes at most, but for a time that they said, as they come back, or when it is urgent.
 - Urgent: an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago.
@@ -205,7 +207,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 
 | Line | Meaning |
 |---|---|
-| `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not. Sent as the stream opens and on each change. |
+| `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not. While an image goes over to it, it is not: from its greeting until it is known that none comes (5 s at most) or that it failed, or until it greets again on that image. Sent as the stream opens and on each change. |
 | `{"seen":true}` | They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. |
 | `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change. A development build, whose Pro stays on, says of no lock. |
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
