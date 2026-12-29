@@ -79,7 +79,7 @@ export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<W
     for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(name, () => over.abort())
     signal = over.signal
   }
-  const there = await findChief(await whereOf(folder), found)
+  const there = await findChief(await whereOf(folder), found, err)
   const watched = there ? watchElsewhere(there, err) : openWatcher(folder, err)
   try {
     if ('ready' in watched) { if (args[0]) await watched.ready } else err(`Chief runs on ${there!.name}.`)

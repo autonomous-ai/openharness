@@ -69,7 +69,7 @@ export function openTrace(folder: string, log: Log, limits: Partial<StoreLimits>
     }
   }
 
-  /** The file to write in now. Chief's folder itself is not made here: `harness chief forget` took it away. */
+  /** The file to write in now. Chief's own folder is not made here: it is the process's (chief/main.ts). */
   async function file(): Promise<{ path: string; size: number }> {
     const day = new Date(now()).toISOString().slice(0, 10)
     if (!open || open.day !== day || open.size >= part) {

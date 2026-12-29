@@ -190,9 +190,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   const readers: Record<string, () => Promise<void>> = {
     'state.json': async () => {
       const state = parse<{ machines?: Array<{ name: string; reachable: boolean }>; agents?: ChiefAgent[] }>(await readFile(join(folder, 'state.json'), 'utf8').catch(() => ''))
-      if (!state) return
-      agents = state.agents ?? []
-      computers = (state.machines ?? []).map(({ name, reachable }) => ({ name, reachable }))
+      agents = state?.agents ?? []
+      computers = (state?.machines ?? []).map(({ name, reachable }) => ({ name, reachable }))
     },
     'decisions.jsonl': async () => {
       // The person's word to Chief stands over any line after it (chief.md, "What is copied, and who wins").
@@ -222,7 +221,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   /** Reads what changed since the last time: a stat for each file that has not. */
   async function sweep(list: boolean): Promise<void> {
-    if (!existsSync(folder)) { if (order.length || agents.length) forgotten(); return }
+    // Its folder stays, with nothing of what was in it (`harness chief forget`).
+    if (order.length && !existsSync(dir)) { forgotten(); return }
     if (list || !stepFiles.length) stepFiles = (await stepsFiles(dir)).slice(-2)
     let changed = false
     const look = async (path: string, name: string, take: () => Promise<void>): Promise<void> => {

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -70,7 +70,8 @@ describe('the steps', () => {
     mkdirSync(join(none, 'steps'), { recursive: true })
     writeFileSync(join(none, 'steps', '2026-12-29.jsonl'), `${JSON.stringify({ id: 'a', at: '2026-12-29T10:00:00.000Z', kind: 'page', title: 'Wrote the page' })}\n`)
     await vi.waitFor(() => expect(told.at(-1)?.now?.steps).toBe(1), { timeout: 5_000 })
-    renameSync(none, `${none}.forgotten`)
+    // `harness chief forget`: the folder stays, and all in it goes.
+    rmSync(join(none, 'steps'), { recursive: true })
     await vi.waitFor(() => expect(told.at(-1)).toMatchObject({ again: true, now: { steps: 0 } }), { timeout: 5_000 })
     expect(await one.ask({ get: 'step', id: 'a' })).toHaveProperty('error')
   })

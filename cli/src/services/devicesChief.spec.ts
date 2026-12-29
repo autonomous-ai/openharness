@@ -53,6 +53,16 @@ describe('its code', () => {
   })
 })
 
+it('answers a computer that watches this one\'s Chief, and reads none of the engine for it', async () => {
+  const heard = vi.spyOn(Share.prototype, 'heard')
+  const { sharing } = setup()
+  copy()
+  expect(await sharing.heard('b', { watch: { find: true } })).toEqual({ ok: true, runs: false, wrote: 0 })
+  expect(await sharing.heard('b', { watch: { ask: { get: 'now' } } })).toEqual({ ok: true, gz: expect.any(String) })
+  expect(heard).not.toHaveBeenCalled()
+  sharing.stop()
+})
+
 describe('what happens here', () => {
   it('goes on to the engine: Chief that came and went, what it wrote, what it asks for, and the other computers', async () => {
     const did: string[] = []

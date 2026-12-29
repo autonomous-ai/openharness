@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { chiefFolder } from '../chief/folder.js'
 import type { Share } from '../chief/shared/share.js'
 import type { ChiefLine } from '../chief/types.js'
+import type { WatchDesk } from '../chief/watch/remote.js'
 import type { MachineListCache } from '../device/machineList.js'
 import { linkedMachines } from '../lib/accountDial.js'
 import { errorKind } from '../lib/log.js'
@@ -70,6 +71,9 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
       return source === 'signed-out' ? null : linkedMachines(machines, deps.linked).map(({ machineId }) => ({ id: machineId, isOn: deps.machines.find(machineId)?.state !== 'offline' }))
     },
   }))
+  /** For the person who watches this computer's Chief from another (chief/watch/remote.ts): read at the first question. */
+  let desk: Promise<WatchDesk> | undefined
+  const loadDesk = (): Promise<WatchDesk> => desk ??= import('../chief/watch/remote.js').then(({ createWatchDesk }) => createWatchDesk(folder, (line) => deps.log(`[chief] watch: ${line}`)))
   const failed = (error: unknown): void => deps.log(`[chief] share: ${errorKind(error)}`)
   /** In the order they came, also those that came while the code was read. */
   const run = (what: (share: Share) => void): void => { load().then(what).catch(failed) }
@@ -95,7 +99,10 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
         return { ok: false }
       }
     },
-    heard: async (from, payload) => (await load()).heard(from, payload),
+    heard: async (from, payload) => {
+      if (typeof payload === 'object' && payload !== null && 'watch' in payload) return (await loadDesk()).heard(payload.watch)
+      return (await load()).heard(from, payload)
+    },
     listed: () => there((share) => share.listed()),
     back(machineId) {
       lost.delete(machineId)
@@ -107,6 +114,9 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
       there((share) => share.gone(machineId))
     },
     isWaiting: () => share?.isWaiting ?? false,
-    stop: () => there((share) => share.stop()),
+    stop() {
+      there((share) => share.stop())
+      void desk?.then((one) => one.close()).catch(() => {})
+    },
   }
 }

@@ -42,8 +42,10 @@ const packed = async (value: unknown): Promise<Payload> => ({ ok: true, gz: (awa
 
 interface Desk { folder: string; watcher: Watcher; name: string; count: number; changed: Map<string, number>; now?: Now; waiting: Set<() => void> }
 
-/** The devices process's part, on the computer Chief runs on. [heard]: the `watch` of a computer it accepted. */
-export function createWatchDesk(folderNow: () => string | null, log: Log): { heard(watch: unknown): Promise<Payload>; close(): void } {
+/** The devices process's part, on the computer Chief runs on. `heard`: the `watch` of a computer it accepted. */
+export interface WatchDesk { heard(watch: unknown): Promise<Payload>; close(): void }
+
+export function createWatchDesk(folderNow: () => string | null, log: Log): WatchDesk {
   let open: Desk | null = null
   let idle: NodeJS.Timeout | undefined
 
@@ -169,21 +171,22 @@ export function watchElsewhere(there: Elsewhere, log: Log = () => {}): Watched {
 export interface Found { computers(): Promise<Array<{ id: string; name: string }>>; open(id: string): Promise<Omit<Elsewhere, 'name'>> }
 
 /** The computer whose Chief wrote last, among [found] and the one here; null for this one. */
-export async function findChief(here: Where, found: Found): Promise<Elsewhere | null> {
-  const computers = await found.computers().catch(() => [])
+export async function findChief(here: Where, found: Found, log: Log = () => {}): Promise<Elsewhere | null> {
+  const computers = await found.computers().catch((error: unknown) => { log(`Your other computers could not be asked: ${errorKind(error)}`); return [] })
   const asked = await Promise.all(computers.map(async ({ id, name }) => {
     let late: NodeJS.Timeout | undefined
     const opening = (async () => {
       const line = await found.open(id)
       try {
         const { runs, wrote } = await line.ask(watching({ find: true }), FIND_MS)
+        // One from before this, or with no Chief, answers something else.
         if (runs === true) return { name, wrote: typeof wrote === 'number' ? wrote : 0, ...line }
-      } catch { /* one from before this, or none that answers */ }
+      } catch (error) { line.close(); throw error }
       line.close()
       return null
-    })().catch(() => null)
+    })().catch((error: unknown) => { log(`${name} does not answer: ${errorKind(error)}`); return null })
     try {
-      return await Promise.race([opening, new Promise<null>((done) => { late = setTimeout(() => { done(null); void opening.then((line) => line?.close()) }, FIND_MS) })])
+      return await Promise.race([opening, new Promise<null>((done) => { late = setTimeout(() => { log(`${name} does not answer: timeout`); done(null); void opening.then((line) => line?.close()) }, FIND_MS) })])
     } finally { clearTimeout(late) }
   }))
   const running = asked.flatMap((one) => one ?? []).sort((a, b) => b.wrote - a.wrote)
