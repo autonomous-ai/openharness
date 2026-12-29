@@ -239,7 +239,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await again('begun again after forty minutes')
   }, { clock: true, ms: 420_000 })
 
-  story('after “later” Chief comes back in an hour or more, once, and asks for a minute before it asks anything else', async (it) => {
+  for (const isOld of [false, true]) story(`after “later” Chief comes back in an hour or more, once, and asks for a minute before it asks anything else${isOld ? ', also when they said it before an update' : ''}`, async (it) => {
     const site = await it.agent('site')
     await it.plug()
     it.pro.swipe('light')
@@ -248,6 +248,15 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(/later|okay/i)
     await until('the talk to be over', () => it.pro.talks.at(-1)!.over, 40_000, 50)
+    if (isOld) {
+      // Until the afternoon of 29 December 2026 it was written down with no time.
+      await it.daemon.stop()
+      const talk = join(it.folder, 'talk.jsonl'), lines = readFileSync(talk, 'utf8')
+      expect(lines).toMatch(/"busy":"/)
+      writeFileSync(talk, lines.replace(/"busy":"[^"]*"/g, '"busy":true'))
+      await it.daemon.start()
+      await it.reconnect()
+    }
     it.later(50 * MINUTE)
     it.pro.swipe('decisions')
     await sleep(30_000)

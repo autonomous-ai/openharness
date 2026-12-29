@@ -43,6 +43,9 @@ const LEAD_MS = 2_500
 /** A light that thinks for so long is answered by nobody; and a tap so soon after a pause ended their words means only that pause. */
 const THINK_MS = 60_000
 const LATE_TAP_MS = 1_000
+/** What it draws beside Chief, none of which comes in a talk; and so long after one began, what comes was on its way. */
+const LISTS = new Set(['machines.begin', 'machine', 'machines.end', 'machine.updated', 'swarms', 'agents.begin', 'agent', 'agents.end', 'apps', 'notif.replace', 'needs', 'clock'])
+const ON_ITS_WAY_MS = 2_000
 /** The most rows of DECISIONS a frame has, the most there are, and what a row holds, in bytes. */
 const ROWS = { page: 12, most: 49, id: 24, words: 48 }
 
@@ -308,7 +311,7 @@ export class ChiefPro {
     clearInterval(mic.room)
     clearTimeout(mic.lead)
     this.mic = null
-    this.dial.send({ t: how, uploadId: mic.uploadId })
+    this.dial.send({ t: how, uploadId: mic.uploadId, ...(how === 'voice.end' && { heard: mic.isHeard }) })
   }
 
   setQuiet(quiet: boolean): void {
@@ -441,6 +444,8 @@ export class ChiefPro {
       this.dial.reboot()
     }
     if (message.t === 'fw.offer') return this.offered(message)
+    // Too much at once resets the real one, and a talk is over with that (#4851).
+    if (this.isTalker && this.talk && Date.now() - this.talk.at > ON_ITS_WAY_MS && LISTS.has(String(message.t))) this.broken.push(`${message.t} in the middle of a talk`)
     // Words for the glass are in no frame of Chief's but DECISIONS.
     if (typeof message.t === 'string' && message.t.startsWith('chief.') && ['text', 'say', 'question'].some((key) => key in message)) this.broken.push(`${message.t} carries text`)
     if (message.t === 'chief.list') this.listed(message)

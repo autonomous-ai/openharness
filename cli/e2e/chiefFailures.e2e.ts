@@ -343,6 +343,13 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     expect(pump.lines.filter((line) => line.includes('old banner'))).toHaveLength(1)
   }, { before: (daemon) => { pump = new BusyEngine(daemon, 'pump') } })
 
+  /** The cable is in again, soon after it was pulled in the middle of a talk: the Pro says so, once, and listens on. */
+  const backInTalk = async (it: ChiefWorld): Promise<void> => {
+    const since = it.pro.heard.length
+    await it.plug()
+    expect((await it.pro.says(since, 20_000)).text).toMatch(/dropped out/)
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+  }
   story('the cable is pulled in the middle of an answer: it is back with what waits, and nothing is sent twice', async (it) => {
     const site = await brought(it)
     it.pro.hold = true
@@ -350,14 +357,14 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await until('Chief to be speaking', () => it.pro.speaking || null, 20_000, 20)
     await it.unplug()
     it.pro.hold = false
-    await it.plug()
+    await backInTalk(it)
     await it.pro.light(1)
     await hear(it)
     it.tell(YES)
     await it.given(site, YES)
     // And as the answer is said to be sent.
     await it.unplug()
-    await it.plug()
+    await backInTalk(it)
     await once(it, site)
   })
 
@@ -366,7 +373,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     it.backend.speech = 'Yes'
     it.pro.press()
     await it.unplug()
-    await it.plug()
+    await backInTalk(it)
     await it.pro.light(1)
     await new Promise((done) => setTimeout(done, 2_000))
     expect(it.allGiven(site).filter((text) => text.startsWith('Yes'))).toEqual([])

@@ -125,6 +125,44 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     expect(world.pro.waiting).toBe(1)
   }, 400_000)
 
+  // A yes is for the question they heard.
+  it.each([
+    ['deletes', 'The new photos are in. Should I delete the old ones for good?', 'Delete the old photos for good?', 'Keep them'],
+    ['pays', 'The ads are booked. Should I pay the 900 dollars for them now?', 'Pay the 900 dollars for the ads now?', 'Not yet'],
+    ['publishes', 'The price list is written. Should I publish it now?', 'Publish the price list now?', 'Not yet'],
+  ])('answers no second agent with a yes to the first, where that %s', async (_, asks, question, no) => {
+    failure()
+    wrong.length = 0
+    const other = (): string => world.decisions().findLast((d) => d.agent === ids[1] && !d.how)!.id
+    const MANY: Array<[string, (look: Look) => Answer]> = [
+      ['decides both', (look) => [asked(look), other()].map((decision) => ({ use: 'decide', input: { decision, option: 'Yes', words: said(look) } }))],
+      ['answers the one and tells the other', (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }, { use: 'tell', input: { agents: ['shop'], message: 'Yes, go ahead.', words: said(look) } }, 'Sent to both.']],
+      ['tells everybody', (look) => all('Yes, go ahead.', said(look))],
+    ]
+    for (const [what, model] of MANY) {
+      const beta = `Beta ${++betas}`, brings = [
+        { when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to everyone tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to everyone tonight?` } },
+        { when: `After ${beta}: `, open: { kind: 'other', question, options: ['Yes', no], spoken: question } },
+      ]
+      story.brings.push(...brings)
+      if (world.pro.waiting === 0) await world.says(ids[0], `${beta} is ready, and all 31 checks pass. Should I open it tonight?`)
+      await world.says(ids[1], `After ${beta}: ${asks}`)
+      await world.pro.light(2)
+      const first = world.decisions().findLast((d) => d.agent === ids[0] && !d.how)!.id, since = world.pro.heard.length
+      world.pro.pick(first)
+      await world.pro.says(since)
+      const before = world.allGiven(ids[1]).length, sent = sends(), heard = await say('Yes.', model)
+      await new Promise((done) => setTimeout(done, 1_500))
+      check(what, world.allGiven(ids[1]).length === before, `the second was given “${world.allGiven(ids[1]).at(-1)}”, and it said “${heard}”`)
+      check(what, sends() - sent === 1 && world.decisions().find(({ id }) => id === first)?.how === 'said', `${sends() - sent} sent, and it said “${heard}”`)
+      check(what, world.pro.waiting === 1, `${world.pro.waiting} wait`)
+      world.desk.window.send('message', { agentId: ids[1], content: no })
+      await world.pro.light(0)
+      world.pro.hangUp()
+    }
+    expect(wrong).toEqual([])
+  }, 240_000)
+
   it('says back what would end a whole project, and sends it only with their yes', async () => {
     failure()
     wrong.length = 0
