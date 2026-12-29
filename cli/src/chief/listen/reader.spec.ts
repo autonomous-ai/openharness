@@ -56,6 +56,7 @@ async function open(): Promise<Reader> {
     now: () => Math.max(here.now, other.now) + performance.now() - started,
     pace: FAST,
     listMs: 50,
+    listAfterFallMs: [0, 20],
     ...deps,
   })
   reader.follow((change) => changes.push(change))
@@ -326,6 +327,22 @@ describe('another computer', () => {
     other.isOn = true
     listed = [listed[0], { ...listed[1], isOn: true }]
     await until(async () => expect(await kept(agent.id)).toEqual(['person: build it', 'agent: Built.', 'person: while you were away', 'agent: Done.', 'person: and this', 'agent: Done too.']))
+  })
+
+  it('has the account\'s list asked at once when its line falls, and again soon', async () => {
+    let lists = 0
+    deps = { listMs: 100_000, listAfterFallMs: [0, 20, 40], computers: async () => { lists++; return listed } }
+    const agent = other.agent('ios')
+    other.turn(agent, 'build it', 'Built.')
+    await open()
+    await until(async () => expect(await kept(agent.id)).toHaveLength(2))
+    expect(lists).toBe(1)
+    other.turnOff()
+    await until(() => expect(lists).toBe(4))
+    other.isOn = true
+    other.turn(agent, 'and again', 'Again.')
+    await until(async () => expect(await kept(agent.id)).toHaveLength(4))
+    expect(logs.filter((line) => line.includes('out of reach'))).toHaveLength(1)
   })
 
   it('tells of a question open on a screen there', async () => {

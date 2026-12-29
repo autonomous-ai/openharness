@@ -20,6 +20,9 @@ import { Slots } from './slots.js'
 const READS_AT_ONCE = 8
 /** How often the account's computers are asked for: a new one, a name, one that is on again. */
 const LIST_MS = 5 * 60_000
+/** And after a computer fell. Most are back in a minute (an update, a blink of the network), and the relay asks for one
+ *  only now and then, for up to 5 minutes, unless a list has it on again (lib/remoteRelay.ts OFFLINE_BACKOFF_MAX_MS). */
+const LIST_AFTER_FALL_MS = [0, 15_000, 45_000, 120_000]
 const PRUNE_MS = 6 * 60 * 60_000
 const SAVE_MS = 1_000
 /** How long a reader of one agent waits for what it is writing now. */
@@ -40,6 +43,7 @@ export interface ReaderDeps {
   now(): number
   pace: Pace
   listMs: number
+  listAfterFallMs: readonly number[]
 }
 
 /** The account's own computers, as the daemon has them: `sharedMachines` beside them are other accounts'. */
@@ -69,6 +73,7 @@ function realDeps(): ReaderDeps {
     now: Date.now,
     pace: PACE,
     listMs: LIST_MS,
+    listAfterFallMs: LIST_AFTER_FALL_MS,
   }
 }
 
@@ -80,6 +85,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   const kept = new Kept(folder), reads = new Slots(READS_AT_ONCE), stateFile = join(folder, 'state.json')
   const computers = new Map<string, Computer>(), followers = new Set<(change: ChiefChange) => void>()
   const timers = new Set<NodeJS.Timeout>()
+  let afterFall: NodeJS.Timeout[] = []
   let isClosed = false, saving: NodeJS.Timeout | null = null, written = ''
 
   const agents = (): ChiefAgent[] => [...computers.values()].flatMap((computer) => [...computer.agents.values()].map(({ agent }) => agent))
@@ -95,10 +101,14 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   }
   const moved = (): void => { if (!isClosed) saving ??= setTimeout(save, SAVE_MS) }
 
+  const fell = (): void => {
+    for (const timer of afterFall) clearTimeout(timer)
+    afterFall = deps.listAfterFallMs.map((ms) => setTimeout(() => void list(), ms))
+  }
   const roster = deps.roster(() => computers.get(deps.where.machineId)?.soon())
   const add = (id: string, name: string): Computer => {
     const computer = new Computer(id, name, {
-      where: deps.where, open: deps.open, kept, reads, roster, starterOf: deps.starterOf, ownFolder: folder, log, now: deps.now, pace: deps.pace, moved, fell: () => void list(),
+      where: deps.where, open: deps.open, kept, reads, roster, starterOf: deps.starterOf, ownFolder: folder, log, now: deps.now, pace: deps.pace, moved, fell,
       changed: (change) => {
         moved()
         for (const follower of [...followers]) try { follower(change) } catch (error) { log(`[chief] listen: a change was not taken · ${errorKind(error)}`) }
@@ -162,7 +172,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
       if (isClosed) return
       save()
       isClosed = true
-      for (const timer of timers) clearInterval(timer)
+      for (const timer of [...timers, ...afterFall]) clearTimeout(timer)
       roster.close()
       for (const computer of computers.values()) computer.close()
       followers.clear()

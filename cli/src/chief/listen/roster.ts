@@ -34,7 +34,7 @@ export function watchRoster(dataDir: string, changed: () => void): Roster {
     seen = now
     if (isNew) changed()
   }
-  const fileNow = (): number => { try { return statSync(path).ino } catch { return 0 } }
+  const fileNow = (): bigint => { try { return statSync(path, { bigint: true }).ino } catch { return 0n } }
   const lookIn = (ms: number): void => { if (!isOver) timer ??= setTimeout(() => { timer = null; arm(); read() }, ms) }
   /** Every write puts another file in its place, which ends a watch; so each is followed by a new one, and only then
    *  read. A watch takes hold at the loop's next turn, and one whose file was replaced before that hears nothing ever
