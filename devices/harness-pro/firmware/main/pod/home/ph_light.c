@@ -10,12 +10,14 @@
 
 enum { LARGE=400, SMALL=216, TILE=156, DOT=PH_DOT, NIGHT=0x03060B };
 enum { THREADS = PH_OFF + 1, THEMES, STATES = PH_LIGHT_SPEAK + 1 };   // THREADS: the green of three layers, with less haze between them
-// A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores
-// an angle in its high byte and distance in its low byte; `between` how far the pixel is on its way to the next angle, of 32.
+// A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores an angle in its high byte, of 256 in this half of
+// the picture, and the distance in its low byte. Outside its row's two spans, left and right of the hole, the picture is dark.
 static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], inset[SMALL*SMALL], tile[TILE*TILE], dot[DOT*DOT];
-static EXT_RAM_BSS_ATTR uint8_t full_between[LARGE*LARGE], inset_between[SMALL*SMALL], tile_between[TILE*TILE], dot_between[DOT*DOT];
-// The whole light of this frame along its 256 spokes: every layer, glint and glow. A pixel only looks it up.
-static EXT_RAM_BSS_ATTR uint16_t spun[256*256];
+typedef struct { int16_t from, hole, on, to; } span_t;
+static EXT_RAM_BSS_ATTR span_t full_spans[LARGE], inset_spans[SMALL], tile_spans[TILE], dot_spans[DOT];
+// The whole light of this frame along its spokes: every layer, glint and glow. A pixel only looks it up. The odd spokes are the
+// mean of their neighbours, so a thread that swings has no steps.
+static EXT_RAM_BSS_ATTR uint16_t spun[512*256];
 static EXT_RAM_BSS_ATTR uint16_t frame[LARGE*LARGE], dot_frame[DOT*DOT];
 // `soft`: the same, each texel the mean of the nine around it on its spoke. A pixel of the small light is as wide as those.
 static EXT_RAM_BSS_ATTR uint16_t strands[THEMES][256*256], soft[THEMES][256*256];
@@ -89,17 +91,26 @@ void ph_off_light(ht_scene_t *s, uint32_t age)   // nobody is there: grey and st
 // The rim's radius at a shift of 0. The large picture has room around it, for a ring that stands open and its glow.
 static float unit(int side) { return side==LARGE ? 133.6f : side*.365f; }
 
-static void map_ring(uint16_t *map, uint8_t *between, int side)
+static void map_ring(uint16_t *map, span_t *spans, int side)
 {
-    // The rightmost point of the ring is always a populated map entry.
-    if (map[side/2*side+(int)(side*.5f+unit(side))]) return;
-    for (int y=0; y<side; y++) for (int x=0; x<side; x++) {
-        const float dx=x-side*.5f, dy=y-side*.5f;
-        const int distance = (int)(sqrtf(dx*dx+dy*dy) * (256.f/unit(side)) - 127.5f);
-        if (distance<=0 || distance>255) continue;
-        const float angle=atan2f(dy,dx)*(256.f/TAU)+256.f;
-        map[y*side+x]=(uint16_t)(((int)angle&255)*256+distance);
-        between[y*side+x]=(uint8_t)((angle-(int)angle)*32);
+    if (spans[side/2].to) return;
+    for (int y=0; y<side; y++) {
+        span_t *span=&spans[y];
+        *span=(span_t){(int16_t)side,(int16_t)side,(int16_t)side,(int16_t)side};
+        bool lit=false;
+        for (int x=0; x<side; x++) {
+            const float dx=x+.5f-side*.5f, dy=y+.5f-side*.5f;
+            const int distance = (int)(sqrtf(dx*dx+dy*dy) * (256.f/unit(side)) - 127.5f);
+            const bool in=distance>0 && distance<=255;
+            if (in) {   // of 512 spokes the lower half of the picture has the first 256, the upper half the others
+                const int angle=(int)(atan2f(dy,dx)*(512.f/TAU)+.5f+(y<side/2 ? 256 : 0));
+                map[y*side+x]=(uint16_t)((angle<0 ? 0 : angle>255 ? 255 : angle)*256+distance);
+            }
+            if (in && !lit) { if (span->from==side) span->from=(int16_t)x; else span->on=(int16_t)x; }
+            if (!in && lit) { if (span->hole==side && x<side/2) span->hole=(int16_t)x; else span->to=(int16_t)x; }
+            lit=in;
+        }
+        if (span->on==side) span->hole=span->to;   // above and below the hole there is one
     }
 }
 
@@ -231,23 +242,35 @@ static void shape(const ring_t *ring, const float *much)
     }
 }
 
-// Light on light, as of two lamps: never more than all of it. Each colour of b goes through its own table first.
-typedef struct { uint8_t five[32], six[64]; } lamp_t;
-static void lamp(lamp_t *l, float much)
+// Light on light, as of two lamps: 1-(1-a)(1-b), never more than all of it. As logarithms of what each leaves dark they only add
+// up. Ten bits for each colour, 64 to the e, at most 250: the sum of four lamps fits.
+typedef struct { uint32_t red[32], green[64], blue[32]; } lamp_t;
+static uint16_t red_of[1024], green_of[1024], blue_of[1024];   // the light that a sum is
+static uint32_t dark(float light) { return light>=.98f ? 250 : (uint32_t)(-64*logf(1-light)+.5f); }
+static void lamp(lamp_t *l, float much)   // what each colour of a layer adds, with this much of it
 {
-    for (int i=0; i<32; i++) l->five[i]=(uint8_t)(much*i+.5f);
-    for (int i=0; i<64; i++) l->six[i]=(uint8_t)(much*i+.5f);
+    for (int i=0; i<32; i++) { l->red[i]=dark(much*i/31.f); l->blue[i]=l->red[i]<<20; }
+    for (int i=0; i<64; i++) l->green[i]=dark(much*i/63.f)<<10;
+    if (blue_of[1023]) return;
+    for (int i=0; i<1024; i++) {
+        const float light=1-expf(-i/64.f);
+        red_of[i]=(uint16_t)((unsigned)(31*light+.5f)<<11);
+        green_of[i]=(uint16_t)((unsigned)(63*light+.5f)<<5);
+        blue_of[i]=(uint16_t)(31*light+.5f);
+    }
 }
-static inline uint16_t joined(uint16_t a, uint16_t b, const lamp_t *l)
-{
-    const unsigned ar=a>>11, ag=(a>>5)&63, au=a&31, br=l->five[b>>11], bg=l->six[(b>>5)&63], bu=l->five[b&31];
-    const unsigned r=ar+br-(ar*br>>5), g=ag+bg-(ag*bg>>6), u=au+bu-(au*bu>>5);
-    return (uint16_t)((r-(r>>5))<<11 | (g-(g>>6))<<5 | (u-(u>>5)));   // two full ones are one too many by a step
-}
+static inline uint32_t adds(const lamp_t *l, uint16_t colour) { return l->red[colour>>11]+l->green[(colour>>5)&63]+l->blue[colour&31]; }
 // A texture's row laid out from `shift` on, as far as the picture goes.
 enum { STRANDS_END = 216 };
 static inline int starts(int shift) { return shift<1 ? 1 : shift; }
 static inline int stops(int shift, int last) { return shift+STRANDS_END<last+1 ? shift+STRANDS_END : last+1; }
+
+static void lay(uint16_t *to, const uint16_t *row, int shift, int last)
+{
+    memset(to,0,256*sizeof *to);
+    const int from=starts(shift), end=stops(shift,last);
+    if (end>from) memcpy(to+from,row+from-shift,(size_t)(end-from)*sizeof *to);
+}
 
 // The light of this frame, spoke by spoke.
 static void spin(const ring_t *ring, const float *much, int last)
@@ -273,20 +296,19 @@ static void spin(const ring_t *ring, const float *much, int last)
     // rim with their voice.
     const float theirs=much[PH_LIGHT_LISTEN];
     const unsigned turned=(unsigned)(ring->now%9000*256/9000);
-    static lamp_t two, three, all_of;
-    static uint16_t pour[256];
-    int poured=0;
+    static lamp_t one, two, three;
+    static uint32_t pour[256];
+    static uint16_t first[256], second[256], third[256];   // a spoke of each layer
     if (theirs>0) {
+        lamp(&one,1);
         lamp(&two,theirs*(.42f+.34f*ring->level));
         lamp(&three,theirs*.34f);
-        lamp(&all_of,1);
         const float reach=128+stands(ring), waves=.62f*ease(ring->level*3>1 ? 1 : ring->level*3), run=ring->now%1047*(TAU*2/1047.f);
-        for (int i=0; i<=last && i<reach; i++) {
+        for (int i=0; i<256; i++) {
             const float in=reach-i, fall=i/reach;
-            float light=theirs*(.05f+.8f*ring->level)*fall*fall*ease(in>46 ? 1 : in/46)*(1+waves*sinf(in*.145f-run));
+            float light=in<=0 ? 0 : theirs*(.05f+.8f*ring->level)*fall*fall*ease(in>46 ? 1 : in/46)*(1+waves*sinf(in*.145f-run));
             if (light>1) light=1;
-            pour[i]=ht_rgb((unsigned)(36*light)<<16 | (unsigned)(235*light)<<8 | (unsigned)(150*light));
-            poured=i;
+            pour[i]=dark(light*36/255)+(dark(light*235/255)<<10)+(dark(light*150/255)<<20);
         }
         bake(THREADS);
     }
@@ -300,21 +322,22 @@ static void spin(const ring_t *ring, const float *much, int last)
     const int dims=bright<.999f ? 1 : last-44;
     for (int i=0; i<256; i++) {
         const spoke_t *p=&spokes[i];
-        uint16_t *row=spun+i*256;
-        for (int r=0; r<=last; r++) row[r]=ground;
+        uint16_t *row=spun+i*512, *base=theirs>0 ? first : row;
+        for (int r=0; r<=last; r++) base[r]=ground;
         const int from=starts(p->shift), to=stops(p->shift,last);
-        if (to>from) memcpy(row+from,texture[0]+i*256+from-p->shift,(size_t)(to-from)*sizeof *row);
+        if (to>from) memcpy(base+from,texture[0]+i*256+from-p->shift,(size_t)(to-from)*sizeof *base);
         for (unsigned k=1; k<textures; k++) {
             const uint16_t *t=texture[k]+i*256-p->shift;
-            for (int r=from; r<to; r++) row[r]=ht_pro_over(t[r],row[r],over[k]);
+            for (int r=from; r<to; r++) base[r]=ht_pro_over(t[r],base[r],over[k]);
         }
         if (theirs>0) {
             const uint16_t *woven=(side==DOT ? soft : strands)[THREADS];
-            const uint16_t *t=woven+((i+96+turned)&255)*256-p->inner;
-            for (int r=starts(p->inner), end=stops(p->inner,last); r<end; r++) row[r]=joined(row[r],t[r],&two);
-            t=woven+((i-70-2*turned)&255)*256-p->third;
-            for (int r=starts(p->third), end=stops(p->third,last); r<end; r++) row[r]=joined(row[r],t[r],&three);
-            for (int r=1; r<=poured; r++) row[r]=joined(row[r],pour[r],&all_of);
+            lay(second,woven+((i+96+turned)&255)*256,p->inner,last);
+            lay(third,woven+((i-70-2*turned)&255)*256,p->third,last);
+            for (int r=1; r<=last; r++) {
+                const uint32_t sum=adds(&one,first[r])+adds(&two,second[r])+adds(&three,third[r])+pour[r];
+                row[r]=red_of[sum&1023]|green_of[(sum>>10)&1023]|blue_of[sum>>20];
+            }
         }
         for (int r=1; r<28; r++) row[r]=ht_pro_over(row[r],ground,(unsigned)r*9);   // drawn in, its inner edge would be cut
         if (p->opacity) for (int r=p->trace>63 ? p->trace-63 : 1; r<=last && r<p->trace+64; r++)
@@ -330,26 +353,33 @@ static void paint(ring_t *ring)
     ring->pending=false;
     const int side=ring->side;
     if (side==ring->painted_side && ring->revision==ring->painted) return;   // a still light is painted once
+    // A colour takes a while to bake. All are, one with each frame of the light at rest, before a talk needs them.
+    static int ahead;
+    if (ring->motion==PH_LIGHT_IDLE && ring->painted && ahead<THEMES) bake(ahead++);
+    uint16_t *map=side==LARGE ? full : side==SMALL ? inset : side==TILE ? tile : dot, *out=side==DOT ? dot_frame : frame;
+    span_t *spans=side==LARGE ? full_spans : side==SMALL ? inset_spans : side==TILE ? tile_spans : dot_spans;
+    map_ring(map,spans,side);
+    if (side!=ring->painted_side) for (int i=0; i<side*side; i++) out[i]=ht_rgb(NIGHT);   // what is outside the spans stays so
     moves(ring);
     ring->painted=ring->revision;
     ring->painted_side=side;
-    uint16_t *map=side==LARGE ? full : side==SMALL ? inset : side==TILE ? tile : dot, *out=side==DOT ? dot_frame : frame;
-    uint8_t *between=side==LARGE ? full_between : side==SMALL ? inset_between : side==TILE ? tile_between : dot_between;
-    map_ring(map,between,side);
     float much[STATES], all=0;
     for (int i=0; i<STATES; i++) all+=much[i]=ease(ring->state[i]);
     for (int i=0; i<STATES; i++) much[i]/=all;
     shape(ring,much);
-    spin(ring,much,side==LARGE ? 255 : 223);
-    // Between two spokes a pixel is of both: a thread that swings has no steps.
-    const uint16_t ground=ht_rgb(NIGHT);
-    for (int i=0; i<side*side; i++) {
-        const unsigned word=map[i];
-        if (!word) { out[i]=ground; continue; }
-        const unsigned a=spun[word], b=spun[(word+256)&0xffff];
-        if (a==b) { out[i]=(uint16_t)a; continue; }
-        const uint32_t apart=0x07E0F81F, x=(a|a<<16)&apart, y=(b|b<<16)&apart, z=(x+((y-x)*between[i]>>5))&apart;
-        out[i]=(uint16_t)(z|z>>16);
+    const int last=side==LARGE ? 255 : 223;
+    spin(ring,much,last);
+    for (int i=0; i<256; i++) {
+        const uint32_t *a=(const uint32_t *)(spun+i*512), *b=(const uint32_t *)(spun+((i+1)&255)*512);
+        uint32_t *mean=(uint32_t *)(spun+i*512+256);
+        for (int r=0; r<=last/2; r++) mean[r]=(a[r]&b[r])+(((a[r]^b[r])&0xF7DEF7DE)>>1);   // two texels at once
+    }
+    for (int y=0; y<side; y++) {
+        const uint16_t *half=y<side/2 ? spun+256*256 : spun, *at=map+y*side;
+        uint16_t *to=out+y*side;
+        const span_t span=spans[y];
+        for (int x=span.from; x<span.hole; x++) to[x]=half[at[x]];
+        for (int x=span.on; x<span.to; x++) to[x]=half[at[x]];
     }
 }
 

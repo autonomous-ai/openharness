@@ -816,11 +816,15 @@ static bool decisions_follow(pod_ui_t *u, uint32_t now_ms)
 
 static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
 {
-    // A light that is off does not move, but for its small "no".
+    // A light that is off does not move, but for its small "no" and on the way there.
     const struct pod_chief *c = &u->model.chief;
-    uint32_t edge = u->nav.screen == POD_LIGHT && !c->ready && !(c->refused_at && now_ms - c->refused_at < CHIEF_NO_MS)
-                        ? 1000 : POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;
-    if (u->nav.screen == POD_DECISIONS && decisions_moving(&u->model.decisions, now_ms) && edge > 30) edge = 30;
+    // The light in a talk, and on its way out of one, has thirty pictures a second. A late one is drawn for its own time.
+    enum { TALKS_MS = 33 };
+    const bool shakes = c->refused_at && now_ms - c->refused_at < CHIEF_NO_MS, light = u->nav.screen == POD_LIGHT;
+    const bool goes = (c->over_at && now_ms - c->over_at < CHIEF_FADE_MS) || (c->gone_at && now_ms - c->gone_at < CHIEF_FADE_MS);
+    const uint32_t step = light && (c->talk || goes || shakes || (c->sent_at && now_ms - c->sent_at < CHIEF_SENT_MS)) ? TALKS_MS : POD_PH_ANIM_MS;
+    uint32_t edge = light && !c->ready && !c->talk && !goes && !shakes ? 1000 : step - now_ms % step;
+    if (u->nav.screen == POD_DECISIONS && (shakes || decisions_moving(&u->model.decisions, now_ms)) && edge > 30) edge = 30;
     if (u->notice_on) {   // a notice clears on time, not at the pet's next step
         int32_t left = (int32_t)(u->notice_until - now_ms);
         if (left < 1) left = 1;

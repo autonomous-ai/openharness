@@ -1978,7 +1978,7 @@ void pro_app_start(void)
     pro_app_bump_activity();
     atomic_store(&s_change_ms, ms());
     (void)fw_update_unconfirmed();   // the image's state, read here at boot rather than by the first beep's task
-    BaseType_t ok = xTaskCreatePinnedToCore(render_task, "pro_render", STACK_RENDER, NULL, 5, &s_renderer, 1);
+    BaseType_t ok = xTaskCreatePinnedToCore(render_task, "pro_render", STACK_RENDER, NULL, 3, &s_renderer, 1);   // after every task of sound, touch and cable
     assert(ok == pdPASS);
     (void)ok;
     ESP_LOGI(TAG, "app up: Pod, render stack %d B", STACK_RENDER);

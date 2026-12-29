@@ -165,7 +165,9 @@ typedef struct {
         uint32_t over_at;                // when a talk ended at the open microphone: the green fades from here
         uint32_t sent_until;             // Live: the note's tile says Sent until then
         uint32_t sent_at;                // when a decision reached its agent: the green light
-        uint32_t refused_at;             // when a touch found the light off: its small "no"
+        uint32_t gone_at;                // when he went: the light turns grey
+        uint32_t refused_at;             // when a touch found nobody there: the small "no" of the light, or of the row `refused`
+        char refused[DEC_ID_MAX];
     } chief;
     decisions_t decisions;               // the screen left of the light
     pod_link_hint_t hint;                // the first screen draws it only while unlinked
