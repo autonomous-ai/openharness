@@ -1,0 +1,195 @@
+import { describe, expect, it } from 'vitest'
+import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
+import { alike, checkClose, checkOpen, factHolds, findAgent, handles, unspeakable, type OpenInput } from './check.js'
+
+const now = Date.parse('2026-12-29T14:30:00Z')
+const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
+
+type Said = [ChiefMessage['from'], string, number?]
+function agent(name: string, said: Said[], more: Partial<ChiefAgent> = {}): { agent: ChiefAgent; messages: ChiefMessage[] } {
+  const messages = said.map(([from, text, minutes], i): ChiefMessage => ({ n: i + 1, at: ago(minutes ?? said.length - i), from, text }))
+  const last = (...of: string[]) => messages.findLast((m) => of.includes(m.from))?.n ?? 0
+  return {
+    messages,
+    agent: {
+      id: `${name}-0000-id`, machine: 'm1', machineName: 'Mac', name, engine: 'Claude Code', folder: '/work/shop', state: 'idle',
+      last: messages.length, answered: last('person', 'other'), person: last('person'), at: messages.at(-1)?.at ?? ago(0), ...more,
+    },
+  }
+}
+function world(agents: Array<ReturnType<typeof agent>>, decisions: Decision[] = []) {
+  const read: Reader['read'] = async (id, { before = Infinity, after = 0, limit = 50 } = {}) =>
+    (agents.find((a) => a.agent.id === id)?.messages ?? []).filter((m) => m.n < before && m.n > after).slice(-limit)
+  const reader = { agents: () => agents.map((a) => a.agent), agent: (id: string) => agents.find((a) => a.agent.id === id)?.agent, read } as unknown as Reader
+  return { reader, decisions, now }
+}
+
+const shop = () => agent('shop', [
+  ['person', 'Build the new checkout. Tell me before it goes live.'],
+  ['tool', 'Bash: npm test'],
+  ['agent', 'The checkout is ready: 212 tests pass. The weekend sale starts Friday. Put it live tonight or after the sale?'],
+])
+const input = (more: Partial<OpenInput> = {}): OpenInput => ({
+  agent: 'shop', message: 3, kind: 'ship', question: 'Put the new checkout live tonight or after the sale?', options: ['Tonight', 'After the sale'],
+  facts: ['212 tests pass', 'The weekend sale starts Friday'], spoken: 'The new checkout is ready and the sale starts Friday. Put it live tonight, or after the sale?',
+  pick: 1, why: 'A fault during the sale costs more than a week of waiting.', ...more,
+})
+const decision = (more: Partial<Decision> = {}): Decision => ({
+  id: 'd1', t: ago(1), kind: 'ship', agent: 'shop-0000-id', machine: 'm1', message: 3, question: input().question, options: input().options,
+  facts: [], spoken: input().spoken, pick: 1, why: 'x', by: 'model', ...more,
+})
+const why = async (done: Promise<{ ok: boolean; why?: string }>) => { const d = await done; expect(d.ok).toBe(false); return d.why }
+
+describe('opening a decision', () => {
+  it('keeps one that holds', async () => {
+    expect(await checkOpen(input(), world([shop()]))).toEqual({ ok: true, replaces: [], decision: { ...input(), agent: 'shop-0000-id' } })
+  })
+
+  it('needs a message that is there, is the agent\'s own, and has had no answer', async () => {
+    expect(await why(checkOpen(input({ agent: 'store' }), world([shop()])))).toContain('No agent is called "store"')
+    expect(await why(checkOpen(input({ message: 9 }), world([shop()])))).toContain('no message #9')
+    expect(await why(checkOpen(input({ message: 1 }), world([shop()])))).toContain('was written to shop')
+    const answered = agent('shop', [['agent', 'Live tonight?'], ['person', 'Yes'], ['agent', 'Done.']])
+    expect(await why(checkOpen(input({ message: 1 }), world([answered])))).toContain('has had an answer since')
+    expect(await why(checkOpen(input(), world([agent('shop', [['person', 'a'], ['tool', 'b'], ['agent', 'c']], { state: 'gone' })])))).toContain('gone')
+  })
+
+  it('drops a fact no single message holds, and refuses a number that is in none', async () => {
+    const done = await checkOpen(input({ facts: ['212 tests pass', '340 tests pass', 'Customers asked for it twice'] }), world([shop()]))
+    expect(done.ok && done.decision.facts).toEqual(['212 tests pass'])
+    expect(await why(checkOpen(input({ spoken: 'The checkout passed 340 tests. Put it live tonight?' }), world([shop()])))).toContain('340')
+  })
+
+  it('needs a real choice', async () => {
+    expect(await why(checkOpen(input({ options: ['Yes'] }), world([shop()])))).toContain('2 to 4')
+    expect(await why(checkOpen(input({ options: ['Yes', 'yes'] }), world([shop()])))).toContain('2 to 4')
+    expect(await why(checkOpen(input({ pick: 2 }), world([shop()])))).toContain('0 to 1')
+    expect(await why(checkOpen(input({ kind: 'release' }), world([shop()])))).toContain('ship')
+    expect(await why(checkOpen(input({ why: ' ' }), world([shop()])))).toContain('why is empty')
+    expect(await why(checkOpen(input({ question: '' }), world([shop()])))).toContain('question is empty')
+  })
+
+  it('never brings the same message twice', async () => {
+    expect(await why(checkOpen(input(), world([shop()], [decision({ how: 'said', call: 0 })])))).toContain('already brought')
+  })
+
+  it('has one decision open for an agent: a second one says it takes the place of the first', async () => {
+    const later = shop()
+    later.messages.push({ n: 4, at: ago(0), from: 'agent', text: 'I also need to know: charge in euros?' })
+    later.agent.last = 4
+    const next = input({ message: 4, question: 'Charge in euros from the start?', options: ['Yes', 'Dollars only'], facts: [], spoken: 'The checkout can charge in euros. From the start, or dollars only?' })
+    expect(await why(checkOpen(next, world([later], [decision()])))).toContain('already waits on the person in d1')
+    expect(await checkOpen({ ...next, despite: ['d1'] }, world([later], [decision()]))).toMatchObject({ ok: true, replaces: ['d1'] })
+  })
+
+  it('asks once for two agents with the same question, and names both', async () => {
+    const site = agent('site', [['person', 'Get the shop page ready'], ['agent', 'The page is done. Does the checkout go live tonight or after the sale?']])
+    const same = input({ agent: 'site', message: 2, facts: [] })
+    const both = world([shop(), site], [decision()])
+    expect(await why(checkOpen(same, both))).toContain('also [{"agent":"shop","message":3}]')
+    const joined = await checkOpen({ ...same, also: [{ agent: 'shop', message: 3 }], despite: ['d1'] }, both)
+    expect(joined).toMatchObject({ ok: true, replaces: ['d1'], decision: { agent: 'site-0000-id', also: [{ agent: 'shop-0000-id', message: 3 }] } })
+    expect(await checkOpen({ ...same, despite: ['d1'] }, both)).toMatchObject({ ok: true, replaces: [] })
+  })
+
+  it('takes facts of the other agent in a conflict, and refuses one that is not there', async () => {
+    const site = agent('site', [['person', 'x'], ['agent', 'I froze the shop until Monday 9:00.']])
+    const done = await checkOpen(input({ also: [{ agent: 'site', message: 2 }], facts: ['The shop is frozen until Monday 9:00'] }), world([shop(), site]))
+    expect(done.ok && done.decision.facts).toEqual(['The shop is frozen until Monday 9:00'])
+    expect(await why(checkOpen(input({ also: [{ agent: 'site', message: 7 }] }), world([shop(), site])))).toContain('In also')
+  })
+
+  it('tells what the person already said to another agent about the same thing', async () => {
+    const site = agent('site', [['agent', 'Checkout live tonight, or after the sale?']])
+    const said = decision({ how: 'said', call: 1, words: 'after the sale' })
+    expect(await why(checkOpen(input({ agent: 'site', message: 1, facts: [] }), world([shop(), site], [said])))).toContain('after the sale')
+  })
+
+  it('stops at 49 open', async () => {
+    const many = Array.from({ length: 49 }, (_, i) => decision({ id: `d${i}`, agent: `other-${i}`, question: `Topic ${i} number ${i}?`, options: [`left ${i}`, `right ${i}`] }))
+    expect(await why(checkOpen(input(), world([shop()], many)))).toContain('49')
+  })
+})
+
+describe('what is said aloud', () => {
+  it.each([
+    'The new checkout is ready. Put it live tonight, or after the sale?',
+    'Two agents changed the sign-in page in different ways. Keep the simple one, or the one for phones?',
+    'The import has tried the same fix for an hour. Stop it, or let it go on?',
+    'Version 2.4 is ready. Send it to the App Store today?',
+  ])('takes: %s', (spoken) => expect(unspeakable(spoken)).toBeUndefined())
+
+  it.each([
+    ['', 'empty'],
+    ['The checkout is ready.', 'question'],
+    [`${'The checkout is ready and works. '.repeat(6)}Go?`, 'letters'],
+    ['Merge feat/checkout-v2 now?', 'path'],
+    ['Merge the change in cart_total now?', 'path'],
+    ['Merge the change to checkout.ts now?', 'path'],
+    ['Merge #412 now?', 'number'],
+    ['Merge pull request 412 now?', 'number'],
+    ['Merge 5f36a2c now?', 'number'],
+    ['Answer d12 now?', 'number'],
+    ['- Tonight\n- After the sale?', 'lists'],
+    ['Run `npm publish` now?', 'marks'],
+    ['The checkout is ready. I\'d wait. Put it live?', 'own view'],
+    ['The checkout is ready. I would wait. Put it live?', 'own view'],
+    ['You should wait for the sale. Put it live?', 'own view'],
+  ])('refuses: %s', (spoken, reason) => expect(unspeakable(spoken)).toContain(reason))
+})
+
+describe('closing a decision', () => {
+  const site = () => agent('site', [['person', 'Tell the shop to wait until after the sale', 0], ['agent', 'Told it.', 0]])
+  const moved = () => { const s = shop(); s.messages.push({ n: 4, at: ago(0), from: 'agent', text: 'I put it live behind a switch instead.' }); s.agent.last = 4; return s }
+
+  it('closes on a later message of the agent itself', async () => {
+    expect(await checkClose({ id: 'd1', agent: 'shop', message: 4 }, world([moved()], [decision()]))).toEqual({ ok: true, id: 'd1', how: 'moved_on', settled: {} })
+  })
+
+  it('closes on what the person told another agent since, with their words and the option', async () => {
+    expect(await checkClose({ id: 'd1', agent: 'site', message: 1, call: 1 }, world([shop(), site()], [decision()])))
+      .toEqual({ ok: true, id: 'd1', how: 'typed', settled: { words: 'Tell the shop to wait until after the sale', call: 1 } })
+  })
+
+  it('never closes on another agent\'s word, an older message or none', async () => {
+    const at = world([moved(), site()], [decision()])
+    expect(await why(checkClose({ id: 'd1', agent: 'site', message: 2 }, at))).toContain('Only a later message')
+    expect(await why(checkClose({ id: 'd1', agent: 'shop', message: 3 }, at))).toContain('Only a later message')
+    expect(await why(checkClose({ id: 'd1', agent: 'shop', message: 9 }, at))).toContain('no message #9')
+    expect(await why(checkClose({ id: 'd1' }, at))).toContain('No agent')
+    expect(await why(checkClose({ id: 'd7', agent: 'shop', message: 4 }, at))).toContain('No decision')
+    expect(await why(checkClose({ id: 'd1', agent: 'shop', message: 4, call: 5 }, at))).toContain('0 to 1')
+  })
+
+  it('says which option an answer at the keyboard was, once', async () => {
+    const typed = decision({ how: 'typed', words: 'after' })
+    expect(await checkClose({ id: 'd1', call: 1 }, world([shop()], [typed]))).toEqual({ ok: true, id: 'd1', how: 'typed', settled: { call: 1 } })
+    expect(await why(checkClose({ id: 'd1', call: 1 }, world([shop()], [{ ...typed, call: 1 }])))).toContain('closed already')
+    expect(await why(checkClose({ id: 'd1' }, world([shop()], [typed])))).toContain('closed already')
+  })
+})
+
+describe('names', () => {
+  const twins = [agent('api', []).agent, { ...agent('api', []).agent, id: 'ffff-2' }, agent('web', []).agent, { ...agent('', []).agent, id: 'eeee-3' }]
+  it('tells two agents of one name apart by their id', () => {
+    expect([...handles(twins).values()]).toEqual(['api-api-', 'api-ffff', 'web', 'agent-eeee'])
+    expect(findAgent(twins, 'API-ffff')).toMatchObject({ agent: { id: 'ffff-2' } })
+    expect(findAgent(twins, 'web (Codex on Mac, folder shop)')).toMatchObject({ agent: { name: 'web' } })
+    expect(findAgent(twins, 'eeee-3')).toMatchObject({ agent: { id: 'eeee-3' } })
+    expect(findAgent(twins, 'api')).toMatchObject({ ok: false, why: '2 agents have that name: say which, api-api- or api-ffff.' })
+  })
+})
+
+describe('likeness', () => {
+  it('meets in other words, not in other numbers', () => {
+    expect(alike('Open the beta to everyone tonight?', 'Should the beta open to everyone this evening?')).toBeGreaterThanOrEqual(0.6)
+    expect(alike('Merge build 41 of the app?', 'Merge build 42 of the app?')).toBe(0)
+    expect(alike('Delete the old backups?', 'Open the beta to everyone?')).toBeLessThan(0.6)
+  })
+  it('holds a fact to one message, its time included', () => {
+    const at = new Date(2026, 11, 29, 14, 5).toISOString()
+    expect(factHolds('All 1200 checks passed at 14:05', { text: 'Ran 1,200 checks: all passed', at })).toBe(true)
+    expect(factHolds('All 1300 checks passed', { text: 'Ran 1,200 checks: all passed', at })).toBe(false)
+    expect(factHolds('The customers love it', { text: 'Ran the checks', at })).toBe(false)
+  })
+})

@@ -1,0 +1,219 @@
+/**
+ * What code holds a decision of Think's to, before it is opened or closed. The model judges whether the person is
+ * needed; everything a program can check is checked here, and the reason goes back to the model as the tool's answer.
+ */
+import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type DecisionKind, type Reader } from '../types.js'
+import type { NewDecision } from './decisions.js'
+import { stamp } from './page.js'
+
+/** What the model gives `open_decision`. An agent goes by its name as the batch gives it, or its id. */
+export interface OpenInput {
+  agent: string
+  message: number
+  kind: string
+  question: string
+  options: string[]
+  facts: string[]
+  spoken: string
+  pick: number
+  why: string
+  /** The other agents one answer settles this for: they ask the same, or are the other side of the conflict. */
+  also?: Array<{ agent: string; message: number }>
+  /** Decisions this check has named as in the way, looked at again: this one is still wanted. */
+  despite?: string[]
+}
+
+export interface CloseInput {
+  id: string
+  /** The message that settled it, by agent and number. */
+  agent?: string
+  message?: number
+  /** Which option the person chose, by its number, when their words say so. */
+  call?: number
+}
+
+/** The decisions as they stand, one of each, and the time it is. */
+export interface World { reader: Reader; decisions: Decision[]; now: number }
+
+export type Refused = { ok: false; why: string }
+/** [replaces]: the open decisions this one takes the place of, to be closed as moved on when it is stored. */
+export type Opened = { ok: true; decision: NewDecision; replaces: string[] }
+/** What `Decisions.close` is given. */
+export type Closed = { ok: true; id: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words'> }
+
+/** Under 12 s of speech, at 15 letters a second. */
+export const SPOKEN_CHARS = 180
+export const OPEN_LIMIT = 49
+/** How far back of the message its facts may come from. */
+const FACT_MESSAGES = 60
+/** Two agents that ask the same thing do it within a working day. */
+const SAME_MS = 12 * 60 * 60_000
+/** From here two questions are worth a second look; whether they are one is the model's to say. */
+const ALIKE = 0.6
+
+const no = (why: string): Refused => ({ ok: false, why })
+const line = (value: unknown, most: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, most) : '')
+
+/** It waits for the person, put off or not. */
+export const isOpen = (d: Decision): boolean => d.how === undefined || d.how === 'later'
+
+/** What Think calls each agent, by id: its name, with the start of its id only where another has the same name. */
+export function handles(agents: ChiefAgent[]): Map<string, string> {
+  const count = new Map<string, number>()
+  const key = (a: ChiefAgent) => a.name.trim().toLowerCase()
+  for (const a of agents) count.set(key(a), (count.get(key(a)) ?? 0) + 1)
+  return new Map(agents.map((a) => [a.id, a.name.trim() && count.get(key(a)) === 1 ? a.name.trim() : `${a.name.trim() || 'agent'}-${a.id.slice(0, 4)}`]))
+}
+
+/** The agent [said] means: its id, or its handle, with or without what the batch says after it in brackets. */
+export function findAgent(agents: ChiefAgent[], said: unknown): { ok: true; agent: ChiefAgent } | Refused {
+  const want = line(said, 200).toLowerCase()
+  const names = handles(agents)
+  const found = agents.find((a) => a.id.toLowerCase() === want) ?? agents.find((a) => names.get(a.id)!.toLowerCase() === want)
+    ?? agents.find((a) => want.startsWith(`${names.get(a.id)!.toLowerCase()} (`))
+  if (found) return { ok: true, agent: found }
+  const twins = agents.filter((a) => a.name.trim().toLowerCase() === want).map((a) => names.get(a.id)!)
+  return no(twins.length > 1 ? `${twins.length} agents have that name: say which, ${twins.slice(0, 5).join(' or ')}.`
+    : `No agent is called "${line(said, 60)}". Use its name as the batch gives it.`)
+}
+
+const COMMON = new Set(('the an and or but of to in on at for from by with is are was were be been it its this that these those has have had do '
+  + 'does did not no yes if then than so as we you he she they them our your my me can could will would should may might one all any '
+  + 'now still only just there here what which who when how before after into out up down over about more most other some such').split(' '))
+
+/** The words of a text that carry its meaning, each by its first letters so "fails" and "failing" meet. */
+function words(text: string): Set<string> {
+  const found = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  return new Set(found.filter((w) => w.length > 1 && !COMMON.has(w)).map((w) => (/^\d/.test(w) ? w : w.slice(0, 5))))
+}
+
+const numbers = (text: string): string[] => (text.match(/\d+(?:[.,:]\d+)*/g) ?? []).map((n) => n.replace(/,(?=\d{3}(?!\d))/g, ''))
+
+/** How much of the shorter text the two share, 0 to 1. Two that name different numbers share nothing: "build 41", "build 42". */
+export function alike(a: string, b: string): number {
+  const m = new Set(numbers(a)), n = new Set(numbers(b))
+  if (m.size && n.size && ![...m].some((x) => n.has(x))) return 0
+  const x = words(a), y = words(b)
+  const least = Math.min(x.size, y.size)
+  if (least < 2) return 0
+  return [...x].filter((w) => y.has(w)).length / least
+}
+
+/** A message says this fact when it has each number in it and most of its words. */
+export function factHolds(fact: string, message: Pick<ChiefMessage, 'text' | 'at'>): boolean {
+  const source = `${message.text} ${stamp(message.at)}`
+  const known = new Set(numbers(source))
+  if (!numbers(fact).every((n) => known.has(n))) return false
+  const has = words(source)
+  const said = [...words(fact)]
+  return said.length > 0 && said.filter((w) => has.has(w)).length / said.length >= 0.6
+}
+
+/** Why [spoken] cannot be said aloud to the person, or undefined when it can. */
+export function unspeakable(spoken: string): string | undefined {
+  if (!spoken) return 'spoken is empty: it is what the person hears.'
+  if (spoken.length > SPOKEN_CHARS) return `spoken is ${spoken.length} letters, at most ${SPOKEN_CHARS}: which work, the choice, and the one fact that decides it.`
+  if (!spoken.includes('?')) return 'spoken must put the choice to the person as a question.'
+  if (/^\s*[-*•]\s|[`*|{}<>[\]]/.test(spoken)) return 'spoken is said aloud: plain sentences, no lists or marks.'
+  if (/https?:|\b\w{2,}\/\w{2,}|\w_\w|\b\w+\.(?:ts|tsx|js|py|c|h|md|json|dart|go|rs|sh|ya?ml)\b/i.test(spoken)) return 'spoken holds a path, a link, a branch or a file name. Say what it is in plain words.'
+  if (/#\d|\bd\d+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b|\b(?:PRs?|pull requests?|issues?|tickets?|commits?) (?:number )?\d+/i.test(spoken)) return 'spoken holds a number only a computer needs. Say what the thing is in plain words.'
+  if (/\bI(?:['’]d| would| recommend| suggest| think| prefer| vote)\b|\bmy (?:own )?(?:pick|choice|advice|view|recommendation)\b|\b(?:you|we) should\b/i.test(spoken)) return 'spoken holds your own view. That goes in pick and why; the person hears only the choice.'
+  return undefined
+}
+
+/** The agent's own message [n], one that nobody has answered. */
+async function waiting(world: World, said: { agent: unknown; message: unknown }): Promise<{ ok: true; agent: ChiefAgent; near: ChiefMessage[]; message: ChiefMessage } | Refused> {
+  const found = findAgent(world.reader.agents(), said.agent)
+  if (!found.ok) return found
+  const { agent } = found
+  const n = Number(said.message)
+  const near = Number.isInteger(n) && n > 0 ? await world.reader.read(agent.id, { before: n + 1, limit: FACT_MESSAGES }) : []
+  const message = near.find((m) => m.n === n)
+  if (!message) return no(`${agent.name} has no message #${line(String(said.message), 12)}. Use the number in front of the message.`)
+  if (message.from === 'person' || message.from === 'other') return no(`#${n} was written to ${agent.name}, not by it. Name the agent's own message that needs the person.`)
+  if (agent.state === 'gone') return no(`${agent.name} is gone: nobody is there to take an answer.`)
+  if (n <= agent.answered) return no(`${agent.name} has had an answer since #${n}. Nothing is left to decide there.`)
+  return { ok: true, agent, near, message }
+}
+
+/** Whether this decision may be opened, and what is kept of it. */
+export async function checkOpen(input: OpenInput, world: World): Promise<Opened | Refused> {
+  const from = await waiting(world, input)
+  if (!from.ok) return from
+  const { agent, message } = from
+  const also: NonNullable<Decision['also']> = []
+  const near = [...from.near]
+  const names = [agent.name]
+  for (const other of (Array.isArray(input.also) ? input.also : []).slice(0, 5)) {
+    const side = await waiting(world, other)
+    if (!side.ok) return no(`In also: ${side.why}`)
+    if (side.agent.id === agent.id || also.some((a) => a.agent === side.agent.id)) continue
+    also.push({ agent: side.agent.id, message: side.message.n })
+    near.push(...side.near)
+    names.push(side.agent.name)
+  }
+
+  if (!DECISION_KINDS.includes(input.kind as DecisionKind)) return no(`kind is one of ${DECISION_KINDS.join(', ')}.`)
+  const question = line(input.question, 300)
+  if (!question) return no('question is empty.')
+  const options = (Array.isArray(input.options) ? input.options : []).map((o) => line(o, 80)).filter(Boolean)
+  if (options.length < 2 || options.length > 4 || new Set(options.map((o) => o.toLowerCase())).size !== options.length) return no('options: 2 to 4 different ones. With no real choice there is no decision to bring.')
+  const pick = Number(input.pick)
+  if (!Number.isInteger(pick) || pick < 0 || pick >= options.length) return no(`pick is the number of an option, 0 to ${options.length - 1}.`)
+  const why = line(input.why, 400)
+  if (!why) return no('why is empty: say why you would pick it.')
+  const spoken = line(input.spoken, 1000)
+  const bad = unspeakable(spoken)
+  if (bad) return no(bad)
+  const known = new Set(numbers([...near.map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names].join('\n')))
+  const invented = numbers(spoken).find((n) => !known.has(n))
+  if (invented) return no(`spoken says ${invented}, which is in none of ${names.join(' and ')}'s messages.`)
+
+  // The same choice is never brought twice. What only looks the same is the model's to tell apart, once it is told.
+  const despite = new Set((Array.isArray(input.despite) ? input.despite : []).map((id) => line(id, 20)))
+  const sides = new Set([agent.id, ...also.map((a) => a.agent)])
+  const replaces: string[] = []
+  for (const d of world.decisions) {
+    if (d.agent === agent.id && d.message === message.n) return no(`#${message.n} was already brought to the person, as ${d.id}.`)
+    const itsOwn = sides.has(d.agent) || !!d.also?.some((a) => sides.has(a.agent))
+    if (isOpen(d) && itsOwn) {
+      if (!despite.has(d.id)) return no(`${agent.name} already waits on the person in ${d.id}: "${d.question}". If that still stands, leave it. If this takes its place, call again with despite ["${d.id}"].`)
+      replaces.push(d.id)
+      continue
+    }
+    if (itsOwn || despite.has(d.id) || d.how === 'moved_on' || world.now - Date.parse(d.t) > SAME_MS) continue
+    if (alike(`${question} ${options.join(' ')}`, `${d.question} ${d.options.join(' ')}`) < ALIKE) continue
+    const theirs = handles(world.reader.agents()).get(d.agent) ?? 'another agent'
+    return no(isOpen(d)
+      ? `This looks like ${d.id}, already open for ${theirs}: "${d.question}". If one answer settles both, call again with also [{"agent":"${theirs}","message":${d.message}}] and despite ["${d.id}"], and say in spoken that both wait. If they are different choices, call again with despite ["${d.id}"] and a question that says what is different.`
+      : `The person decided this for ${theirs} in ${d.id}: "${line(d.words, 200) || d.options[d.call ?? -1] || 'answered'}". If ${agent.name} needs an answer of its own, ask whether the same goes for it, with despite ["${d.id}"].`)
+  }
+  if (world.decisions.filter(isOpen).length - replaces.length >= OPEN_LIMIT) return no(`${OPEN_LIMIT} decisions are open. Close those that no longer matter first.`)
+
+  const facts = [...new Set((Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, 200)))].filter((f) => f && near.some((m) => factHolds(f, m))).slice(0, 5)
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, ...(also.length ? { also } : {}), question, options, facts, spoken, pick, why } }
+}
+
+/**
+ * Whether Think may close a decision, and as what. It names the message that settled it: a later one of an agent that
+ * waits on it, or anything the person wrote since, to any agent. Another agent's word never closes one: that would be an
+ * instruction to Chief. One the person answered at the keyboard is closed already; Think says which option it was.
+ */
+export async function checkClose(input: CloseInput, world: World): Promise<Closed | Refused> {
+  const d = world.decisions.find((x) => x.id === line(input.id, 20))
+  if (!d) return no(`No decision is called "${line(input.id, 20)}".`)
+  const call = input.call === undefined || input.call === null ? undefined : Number(input.call)
+  if (call !== undefined && (!Number.isInteger(call) || call < 0 || call >= d.options.length)) return no(`call is the number of the option they chose, 0 to ${d.options.length - 1}. Leave it out when it was none of them.`)
+  if (!isOpen(d)) return d.how === 'typed' && d.call === undefined && call !== undefined ? { ok: true, id: d.id, how: 'typed', settled: { call } } : no(`${d.id} is closed already.`)
+
+  const found = findAgent(world.reader.agents(), input.agent)
+  if (!found.ok) return found
+  const { agent } = found
+  const n = Number(input.message)
+  const message = Number.isInteger(n) && n > 0 ? (await world.reader.read(agent.id, { before: n + 1, limit: 1 })).find((m) => m.n === n) : undefined
+  if (!message) return no(`${agent.name} has no message #${line(String(input.message), 12)}. Name the message that settled it.`)
+  if (message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
+  const from = agent.id === d.agent ? d.message : d.also?.find((a) => a.agent === agent.id)?.message
+  if (from === undefined || n <= from || message.from === 'other' || message.from === 'person') return no('Only a later message of an agent that waits on it, or the person\'s own words since, settle a decision.')
+  return { ok: true, id: d.id, how: 'moved_on', settled: {} }
+}
