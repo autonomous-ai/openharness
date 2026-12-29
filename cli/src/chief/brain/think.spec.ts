@@ -230,13 +230,16 @@ describe('what two of three looks would bring', () => {
 
   it('is held back only by a message the looks were not shown', async () => {
     const lead: Said[] = [[-40, 'person', 'The shop goes live after the sale, tell everyone'], [-1, 'agent', 'I will.']]
+    // Its first two are older than what a look is shown.
+    const long: Said[] = [[-900, 'person', 'Never before the sale ends'], [-899, 'agent', 'After the sale it is.'], [-800, 'person', 'Build it'], [-700, 'person', 'Test it'], ...shop.slice(1)]
     const cases: Array<[string, number]> = [
+      ['long: settled by long #1', 0], ['long: settled by long #2', 1],
       ['shop: settled by lead #1', 0], ['- `shop`: settled by lead, #2', 0],
       // The looks saw what it was asked; it cannot settle itself; and nobody said a #9.
       ['shop: settled by shop #1', 1], ['shop: settled by shop #2', 1], ['shop: settled by lead #9', 1], ['shop: settled by nobody #1', 1], ['shop: same as d9', 1],
     ]
     for (const [line, opened] of cases) {
-      const { turn, made } = open(kept({ shop, lead }), { looks: (text) => three(text.includes('=== shop') ? 3 : 0), answer: () => line })
+      const { turn, made } = open(kept(line.startsWith('long') ? { long } : { shop, lead }), { looks: (text) => three(/=== (shop|long)/.test(text) ? 3 : 0), answer: () => line })
       await turn(0)
       expect([line, made.length]).toEqual([line, opened])
       await think!.close()
@@ -339,6 +342,21 @@ describe('what the session is told', () => {
   it('keeps what came while it was told for the next turn', async () => {
     const all = open(kept({ a: [[0, 'agent', 'One.'], [1, 'person', 'And?'], [2, 'agent', 'Two.']] }), { answer: () => { all.go(2); return 'ok' } })
     expect((await all.turn(0))!.batch).toMatch(/\| One\.[^]*THE PERSON:\n\| And\?[^]*\| Two\./)
+  })
+
+  it('keeps what came while it was put together for the next turn', async () => {
+    const at = clock(kept({ a: [[0, 'agent', 'One.'], [1, 'person', 'And?'], [2, 'agent', 'Two.']] }), START - MINUTE)
+    let reads = 0
+    // The look reads once, and what the session is told is read after it.
+    const all = open(kept({}), { now: at.now, reader: { ...at.reader, read: (...args) => { if (++reads === 2) at.go(START + 2 * MINUTE); return at.reader.read(...args) } } })
+    at.go(START)
+    await think!.turn()
+    await think!.turn()
+    expect(all.asked).toHaveLength(2)
+    expect(all.asked[0]).toContain('| One.')
+    expect(all.asked[0]).not.toContain('| Two.')
+    expect(all.asked[1]).toMatch(/THE PERSON:\n\| And\?[^]*\| Two\./)
+    expect(all.looked).toHaveLength(2)
   })
 
   it('has nothing of one that is gone', async () => {

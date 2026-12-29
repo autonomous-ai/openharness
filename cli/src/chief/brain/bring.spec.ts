@@ -68,6 +68,15 @@ describe('bringing it', () => {
     expect(await bring(seen(at, 'shop', [wrong, wrong, yes]), at)).toMatchObject({ spoken: yes.spoken, facts: ['Is it tested? Yes, 212 tests pass.'] })
   })
 
+  it('is not opened when the answer came while it was checked', async () => {
+    const said = (n: number, minute: number, from: 'agent' | 'person', text: string) => ({ n, at: new Date(NOW + minute * 60_000).toISOString(), from, text })
+    const at = desk({ shop: ready })
+    const live = clock({ machines: [], agents: at.reader.agents(), messages: new Map([['shop', [said(1, 0, 'agent', ready), said(2, 1, 'person', 'Tonight')]]]) }, NOW)
+    const reader = { ...live.reader, read: async (...args: Parameters<typeof live.reader.read>) => { const read = await live.reader.read(...args); live.go(NOW + 60_000); return read } }
+    expect(await bring(seen(at, 'shop', [yes]), { ...at, reader })).toBeUndefined()
+    expect(at.made).toHaveLength(0)
+  })
+
   it('stands beside one that only looks alike, and is one with it when Think says so', async () => {
     const at = desk({ shop: ready, site: 'The page is done. Live tonight or after the sale?', repo: 'Which name for the repository?' })
     const d = await bring(seen(at, 'shop', [yes, yes]), at)
