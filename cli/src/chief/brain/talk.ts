@@ -820,7 +820,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       }
     }
     // "Not now", where that is one of the options, is the answer: it was taken for later, and the agent heard nothing.
-    const isOption = asked !== undefined && optionOf(asked.options, heard) !== undefined
+    // "Leave it", to "Fix it, or leave it?", is what they choose too, and no wish to have it wait.
+    const isOption = asked !== undefined && (optionOf(asked.options, heard) !== undefined || (letsItBe(heard) && shares(heard, `${asked.spoken} ${asked.options.join(' ')}`)))
     if (saysTheRest(heard) && putsOff(heard, now()) && !isOrder(heard) && waits().every(({ id }) => id === asked?.id)) {
       return did('they put off the rest, and there is none', () => finish(turn, asked ? onlyThisSaid(questionsIn(asked.spoken) || asked.spoken, tongue) : SAID.noneLeft[tongue], { asks: asked?.id }))
     }

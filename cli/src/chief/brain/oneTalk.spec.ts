@@ -680,3 +680,26 @@ describe('the talk', () => {
     await second.close()
   })
 })
+
+describe('"leave it", to a question that offers just that', () => {
+  it.each<[string, string[], string, string]>([
+    ['Fix it, or leave it?', ['Fix it', 'Leave it'], 'just leave it', 'leave'], ['Fix it, or leave it?', ['Fix it', 'Leave it'], 'no, leave it', 'leave'], ['Fix it now, or skip it?', ['Fix it now', 'Skip it'], 'not worth it, skip it', 'skip'], ['Fix it now, or skip it?', ['Fix it now', 'Skip it'], 'yes, skip it', 'skip'],
+    ['Should I skip it?', ['Yes, skip it', 'No, fix it'], 'skip it', 'skip'], ['Sửa hay bỏ qua?', ['Sửa', 'Bỏ qua'], 'thôi bỏ qua đi', 'bỏ qua'],
+  ])('is the answer, or is asked back, and never only kept in the list: "%s" %j, "%s"', async (question, options, words, chosen) => {
+    await talk.close()
+    const d = waits('Old import', { question, options, spoken: `The old import is broken. ${question}` })
+    await start()
+    talk.line({ touch: 'next', decision: d.id })
+    await pass(50)
+    const text = await say(words)
+    if (devices.sends.length) expect(devices.sends[0].text.split('\n')[0].toLowerCase()).toContain(chosen)
+    else expect(text).toMatch(/\?$/)
+  })
+  it('and where nobody offered it, it stays in the list', async () => {
+    const [prices] = await there('Phone prices')
+    talk.line({ touch: 'next', decision: prices.id })
+    await pass(50)
+    expect(await say("I'm not really sure. Let's skip this for now.")).toContain('stays in the list')
+    expect([devices.sends.length, decisions.get(prices.id)!.how]).toEqual([0, undefined])
+  })
+})
