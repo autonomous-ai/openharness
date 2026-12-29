@@ -135,12 +135,11 @@ describe('the Windows release workflows', () => {
     expect(release).toContain('PTY_SIGNED_ZIPS: ${{ needs.pty-signatures.outputs.signed_zips }}')
     expect(release).toContain('signed_zips: ${{ steps.check.outputs.signed_zips }}')
     // A promote-only dispatch builds nothing: the bytes are already published, and the bucket refuses a republish.
-    expect(release).toMatch(/publish:\n\s+needs: \[version, preflight, process-images\]\n(?:\s+#[^\n]*\n)*\s+if: \$\{\{ !inputs\.promote_pty \}\}/)
+    expect(release).toMatch(/publish:\n\s+needs: \[version, preflight, build-cli, typecheck\]\n(?:\s+#[^\n]*\n)*\s+if: \$\{\{ !inputs\.promote_pty \}\}/)
     expect(release).toMatch(/pty-build:\n\s+needs: version\n\s+if: \$\{\{ !inputs\.promote_pty \}\}/)
     expect(release).toContain('bash cli/scripts/promote-pty-payload.sh')
     expect(release).toMatch(/windows-staging:\n\s+needs: \[version, preflight, publish, pty-build, pty-sign\]/)
     expect(release).toMatch(/github-release:\n\s+needs: \[version, publish\]/)
-    expect(release).toMatch(/publish:\n\s+needs: \[version, preflight, process-images\]/)
     expect(release).not.toMatch(/METADATA_PATH=harness\/pty\/metadata\.json/)
     // The production installer goes up only in promote-pty, after the host it installs, and only for the live CLI's
     // version: never on a tag push.

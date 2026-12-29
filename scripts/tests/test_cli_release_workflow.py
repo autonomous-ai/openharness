@@ -1,7 +1,9 @@
 """release.yml, read from its text as test_desktop_release_workflow.py reads Desktop's: the CLI takes only the macOS
-helper its job recorded, the Windows signing job signs only the terminal host's files the build recorded, and staging
-takes only those the job before it recorded. The bash steps run here, on files made up for them."""
+helper its job recorded, publish uploads only the bundle its job recorded and compares what is served with it, the
+Windows signing job signs only the terminal host's files the build recorded, and staging takes only those the job before
+it recorded. The bash steps run here, on files made up for them."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -9,11 +11,13 @@ import subprocess
 import tempfile
 import unittest
 
-from test_desktop_release_workflow import OWN_NAMES, READ_ONLY, dotted, expression, header, jobs, leg_outputs, run_step, steps
+from test_desktop_release_workflow import (OWN_NAMES, READ_ONLY, code, dotted, expression, header, jobs, leg_outputs,
+                                           needed, ran, run_step, steps)
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
 HOST = ("harness-pty.exe", "harness-launch.exe", "harness.exe", "conpty.dll", "OpenConsole.exe", "harness-serial.exe")
+BUNDLE = ("cli.js", "notify.mjs", "inbox.mjs")
 FILES = [f"harness-pty-windows-{arch}/{file}" for arch in ("x64", "arm64") for file in HOST]
 AGAIN = "start a new run; a release goes out as the next version"
 
@@ -49,14 +53,26 @@ class CliReleaseWorkflowTests(unittest.TestCase):
             return run_step(step, folder, **env)
 
     def test_a_failed_job_never_counts_as_done(self):
-        for name in ("process-images", "publish", "pty-build", "pty-sign", "windows-staging"):
+        for name in ("process-images", "build-cli", "typecheck", "publish", "pty-build", "pty-sign", "windows-staging"):
             with self.subTest(job=name):
                 self.assertNotIn("    continue-on-error: ", self.release[name].split("\n    steps:\n")[0])
 
     def test_the_jobs_that_only_build_or_read_may_only_read(self):
-        for name in ("version", "process-images"):
+        for name in ("version", "process-images", "build-cli", "typecheck", "pty-signatures"):
             with self.subTest(job=name):
                 self.assertRegex(self.release[name], READ_ONLY)
+
+    def test_a_job_signs_in_only_by_its_own_permission(self):
+        text = code((WORKFLOWS / "release.yml").read_text())
+        self.assertIn("\npermissions:\n  contents: read\n\n", text)
+        signing_in = {name for name, job in self.release.items()
+                      if "google-github-actions/auth@" in job or "actions/windows-signing\n" in job}
+        self.assertEqual(signing_in, {"preflight", "publish", "pty-sign", "windows-staging", "promote-pty"})
+        for name, job in self.release.items():
+            with self.subTest(job=name):
+                own = "\n    permissions:\n      contents: read\n      id-token: write\n" in f"\n{header(job)}\n"
+                self.assertEqual(own, name in signing_in)
+                self.assertEqual(job.count("id-token"), int(name in signing_in))
 
     def test_windows_checks_the_script_out_as_bash_reads_it(self):
         lines = (ROOT / ".gitattributes").read_text().splitlines()
@@ -73,7 +89,7 @@ class CliReleaseWorkflowTests(unittest.TestCase):
                 ("harness/desktop/metadata.json", None, None), ("harness/cli/metadata", None, None)):
             with self.subTest(given=given), tempfile.TemporaryDirectory() as folder:
                 done, output = run_step(step, folder, REF_NAME="main", INPUT_VERSION="1.5.4", INPUT_METADATA_PATH=given,
-                                        GITHUB_STEP_SUMMARY=os.devnull)
+                                        PROMOTE_PTY="false", GITHUB_STEP_SUMMARY=os.devnull)
                 if written is None:
                     self.assertNotEqual(done.returncode, 0)
                     self.assertEqual(output, "")
@@ -81,6 +97,22 @@ class CliReleaseWorkflowTests(unittest.TestCase):
                 else:
                     self.assertEqual(done.returncode, 0, done.stderr)
                     self.assertEqual(output, f"version=1.5.4\nmetadata_path={written}\nstaging_prefix={staging}\n")
+
+    def test_a_promotion_is_refused_for_another_manifest(self):
+        job = self.release["version"]
+        step = steps(job)[self.step(job, "id: resolve")]
+        self.assertIn("          PROMOTE_PTY: ${{ inputs.promote_pty }}\n", step)
+        # A pushed tag has no inputs: PROMOTE_PTY is empty.
+        for promote, given, passes in (("true", "", True), ("true", "harness/cli/metadata.json", True),
+                                       ("true", "harness/cli/metadata-test.json", False),
+                                       ("false", "harness/cli/metadata-test.json", True), ("", "", True)):
+            with self.subTest(promote=promote, given=given), tempfile.TemporaryDirectory() as folder:
+                done, output = run_step(step, folder, REF_NAME="main", INPUT_VERSION="1.5.4", INPUT_METADATA_PATH=given,
+                                        PROMOTE_PTY=promote, GITHUB_STEP_SUMMARY=os.devnull)
+                self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
+                if not passes:
+                    self.assertEqual(output, "")
+                    self.assertIn("::error::promote_pty", done.stdout)
 
     def test_a_release_uses_nothing_an_earlier_run_kept(self):
         # The local actions it uses: test_desktop_release_workflow.py.
@@ -109,14 +141,120 @@ class CliReleaseWorkflowTests(unittest.TestCase):
             Path(temp, "process-images.json").write_text("the helper")
             done, output = run_step(steps(job)[record], temp, RUNNER_TEMP=temp)
         self.assertEqual((done.returncode, output), (0, f"recorded={recorded(files)}\n"), done.stderr)
-        job = self.release["publish"]
+        job = self.release["build-cli"]
         compare = self.step(job, "name: Check the file is the one process-images recorded\n")
         self.assertEqual(compare, self.step(job, "uses: actions/download-artifact@") + 1)
         self.assertLess(compare, self.step(job, "run: npm ci\n"))
-        self.assertLess(compare, self.step(job, "uses: google-github-actions/auth@"))
         step = steps(job)[compare]
         self.assertIn("RECORDED: ${{ needs.process-images.outputs.recorded }}\n", step)
-        self.compares(step, files, "process-images", "uploaded", under=".process-images")
+        self.compares(step, files, "process-images", "bundled", under=".process-images")
+
+    def test_the_bundle_is_recorded_after_its_checks_and_handed_on_whole(self):
+        job = self.release["build-cli"]
+        self.assertEqual(needed(job), ["version", "process-images"])
+        self.assertIn("    outputs:\n      recorded: ${{ steps.record.outputs.recorded }}", header(job))
+        bundle = self.step(job, 'run: bash cli/scripts/bundle-cli.sh "$VERSION"\n')
+        record = self.step(job, "id: record\n")
+        self.assertEqual((bundle + 1, record + 1), (record, self.step(job, "uses: actions/upload-artifact@")))
+        self.assertEqual(record + 2, len(steps(job)))
+        self.always(steps(job)[bundle])
+        self.always(steps(job)[record])
+        upload = steps(job)[record + 1]
+        self.assertIn("          path: |\n" + "".join(f"            cli/dist/{name}\n" for name in BUNDLE), upload)
+        self.assertIn("          if-no-files-found: error\n", upload)
+        files = {name: f"the bytes of {name}" for name in BUNDLE}
+        done, output = self.run_on(steps(job)[record], files, under="cli/dist")
+        self.assertEqual((done.returncode, output), (0, f"recorded={recorded(files)}\n"), done.stderr)
+        # A file the bundle lacks is no empty sum handed on.
+        done, output = self.run_on(steps(job)[record], {name: files[name] for name in BUNDLE[:2]}, under="cli/dist")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(output, "")
+
+    def test_publish_uploads_only_the_bundle_its_job_recorded(self):
+        job = self.release["publish"]
+        self.assertEqual(needed(job), ["version", "preflight", "build-cli", "typecheck"])
+        compare = self.step(job, "name: Check the files are the ones build-cli recorded\n")
+        self.assertEqual(compare, self.step(job, "uses: actions/download-artifact@") + 1)
+        self.assertLess(compare, self.step(job, "uses: google-github-actions/auth@"))
+        step = steps(job)[compare]
+        self.assertIn("RECORDED: ${{ needs.build-cli.outputs.recorded }}\n", step)
+        self.compares(step, {name: f"the bytes of {name}" for name in BUNDLE}, "build-cli", "uploaded", under="cli/dist")
+        # It makes nothing and starts nothing of the bundle.
+        for text in ("npm ", "npx ", "bundle-cli", "cli.js version", "child_process", "node cli/"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, job)
+        upload = self.step(job, 'run: bash cli/scripts/upload-cli.sh "$VERSION"\n')
+        self.assertGreater(upload, compare)
+        self.assertEqual(self.step(job, "name: Verify the published release"), upload + 1)
+        self.assertLess(upload + 1, self.step(job, "name: Publish and verify the CLI installer\n"))
+
+    def test_a_cli_whose_types_do_not_check_is_not_published(self):
+        job = self.release["typecheck"]
+        check = steps(job)[self.step(job, "run: npm run typecheck\n")]
+        self.always(check)
+        # A promotion's own two jobs: no other needs them.
+        listed = {name: job for name, job in self.release.items() if name not in ("pty-signatures", "promote-pty")}
+        values = {"inputs.promote_pty": False, "vars.WINDOWS_SIGNING": "required", "github.event_name": "push",
+                  "github.ref": "refs/tags/v1.2.3_cli"}
+        after = {"publish", "windows-staging", "github-release"}
+        self.assertEqual(ran(listed, values), set(listed))
+        for failed in ("build-cli", "typecheck", "process-images", "preflight"):
+            with self.subTest(failed=failed):
+                self.assertFalse(after & ran(listed, values, {failed}))
+        # A promotion builds nothing.
+        promoted = {**values, "inputs.promote_pty": True, "github.event_name": "workflow_dispatch"}
+        self.assertFalse(({"build-cli", "typecheck", "pty-build"} | after) & ran(listed, promoted))
+
+    def test_what_is_served_is_the_bundle_that_was_recorded(self):
+        job = self.release["publish"]
+        step = steps(job)[self.step(job, "name: Verify the published release")]
+        self.always(step)
+        self.assertIn("RECORDED: ${{ needs.build-cli.outputs.recorded }}\n", step)
+        files = {name: f"the bytes of {name}" for name in BUNDLE}
+
+        def entry(served, version="1.2.3"):
+            return {"cli": {"version": version, **{
+                name.split(".")[0]: {"url": f"https://served/{name}", "size": len(data),
+                                     "sha256": hashlib.sha256(data.encode()).hexdigest()}
+                for name, data in served.items()}}}
+
+        def verify(served, manifest, given=recorded(files)):
+            with tempfile.TemporaryDirectory() as folder:
+                bin_ = Path(folder, "bin")
+                bin_.mkdir()
+                Path(folder, "manifest").write_text(json.dumps(manifest))
+                Path(folder, "served.json").write_text(json.dumps(served))
+                (bin_ / "curl").write_text('#!/bin/bash\nwhile [[ "$1" != -o ]]; do shift; done\n'
+                                           f'cp "{folder}/manifest" "$2"\n')
+                (bin_ / "curl").chmod(0o755)
+                Path(folder, "fetch.cjs").write_text(
+                    f"const served = require({json.dumps(folder + '/served.json')})\n"
+                    "globalThis.fetch = async (url) => { const body = served[url.split('/').pop()]\n"
+                    "  return { ok: body !== undefined, status: body === undefined ? 404 : 200,\n"
+                    "           arrayBuffer: async () => new TextEncoder().encode(body).buffer } }\n")
+                done, _ = run_step(step, folder, PATH=f"{bin_}{os.pathsep}{os.environ['PATH']}",
+                                   NODE_OPTIONS=f"--require {folder}/fetch.cjs", VERSION="1.2.3", RECORDED=given,
+                                   GCS_BUCKET="b", METADATA_PATH="harness/cli/metadata.json",
+                                   GITHUB_STEP_SUMMARY=os.devnull)
+                return done
+
+        done = verify(files, entry(files))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        other = {**files, "notify.mjs": "other bytes"}
+        for why, served, manifest, given, says in (
+                # A manifest and a file that agree with each other, but are not what build-cli made.
+                ("other bytes, named right", other, entry(other), recorded(files),
+                 "notify.mjs: not the file build-cli recorded"),
+                ("other bytes", other, entry(files), recorded(files), "notify: sha256"),
+                ("a file not served", {name: files[name] for name in BUNDLE[1:]}, entry(files), recorded(files), "404"),
+                ("another version", files, entry(files, "1.2.2"), recorded(files), "expected 1.2.3"),
+                ("no sums handed on", files, entry(files), "", "build-cli handed on no sha256 of cli.js"),
+                ("a sum missing", files, entry(files), recorded({name: files[name] for name in BUNDLE[:2]}),
+                 "build-cli handed on no sha256 of inbox.mjs")):
+            with self.subTest(why=why):
+                done = verify(served, manifest, given)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertRegex(done.stderr, f"::error::.*{re.escape(says)}")
 
     def test_the_host_is_the_files_the_publish_script_and_the_installer_take(self):
         self.assertIn(f"FILES=({' '.join(HOST)})\n", (ROOT / "cli/scripts/publish-pty-payload.sh").read_text())
