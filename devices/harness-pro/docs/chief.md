@@ -19,7 +19,7 @@ here is released.
 
 The core is unchanged and knows nothing of Chief. Chief's process is a tool client of the daemon, like the `harness`
 verbs (`agentClient/daemon.ts`), and a client of the devices' own listener (`services/devicesListener.ts`). With Chief
-down the Pro shows its light and says nothing, and every agent works as before.
+down the light is dim, Live works, and every agent works as before.
 
 The devices process starts Chief once a Pro whose hello says `chief` is on the cable (`chief/host.ts`), keeps it running
 when the Pro is unplugged, and stops it as it stops. One runs per computer, for the account that is signed in.
@@ -36,14 +36,15 @@ when the Pro is unplugged, and stops it as it stops. One runs per computer, for 
 
 ## On the cable
 
-The Pro's hello says `"chief":"v3"`. A computer without Chief never sends `chief.ready`, and the Pro stays the board it is
-today.
+The Pro's hello says `"chief":"v3"`. A computer without Chief never sends `chief.ready`: the light is dim and
+still, a touch on it gets the small "no" movement, and Live works in full.
 
 Computer to Pro:
 
 | Frame | Meaning |
 |---|---|
 | `chief.ready {}` | After the welcome: this computer runs Chief. Home is the light. `chief.light` and `chief.keys` follow it each time: a new session starts from nothing. |
+| `chief.gone {}` | Chief's process ended: the light is dim and still until the next `chief.ready`. |
 | `chief.light {waiting}` | 0 is blue. From 1 (at most 49) amber, with a small amber light for each after the first, five at most. |
 | `chief.say {id, answer, listen}` | A clip follows. `answer`: the reply to what was just said, taken only while the light thinks. Not an answer: Chief speaks first, refused while the person talks, touches or has set it quiet. A light that thinks after a touch (`next`) takes either, quiet or not. `listen`: open the microphone after it. Heard on Live too; the microphone opens on the light. |
 | speech bytes, type `CABLE_TYPE_PCM` | `u32 id, u32 offset, u32 total` little-endian, then at most 4,096 bytes of 16 kHz mono PCM16. At most 16 s a clip. |
