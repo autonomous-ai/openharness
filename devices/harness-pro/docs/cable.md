@@ -367,8 +367,10 @@ the locked minute, never because nobody touched it.
   the Pro notices, or from another computer) forgets the lock; the daemon's replay of its last word says `sleep` again
   when it has heard the computer lock since it started.
 - The Desktop on macOS and Windows tells the devices each lock and unlock (`desktop/lib/devices/devices_lock.dart`),
-  and the state again when a devices process starts listening; on Linux it tells neither. With no Desktop running, or
-  on Linux, nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose hello has no
+  and the state again when a devices process starts listening; on Linux it tells neither. Harness Device tells them the
+  same through `harness hardware watch` (`device-app/src-tauri/src/lock.rs`), on Linux too where the desktop's screen
+  saver says it on the session bus (KDE, GNOME, Cinnamon, MATE, Xfce). With neither app running, or on another Linux
+  desktop, nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose hello has no
   `glass` keeps its own idle sleep.
 
 The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass,
