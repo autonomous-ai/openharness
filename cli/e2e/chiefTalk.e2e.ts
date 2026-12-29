@@ -425,6 +425,27 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(without).toEqual([])
   })
 
+  // Where Chief stays silent the light stops thinking all the same, and they are listened to.
+  story('thanks, a hum and "nice" are met with nothing, and with the microphone', async (it, mind) => {
+    await it.agent('site')
+    await it.plug()
+    mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
+    const stuck: string[] = []
+    for (const finalMs of [20, 300, 700]) for (const words of ['Thanks.', 'Hmm.', 'Oh, nice.', 'Okay.']) {
+      it.backend.speechStream = { wordMs: 20, finalMs }
+      if (!it.pro.isListening) it.pro.touch()
+      await until('to be heard', () => it.pro.isListening || null, 5_000, 10)
+      await hears(it, () => it.tell('How many orders came in?'))
+      await until('it to listen', () => it.pro.isListening || null, 5_000, 10)
+      const at = Date.now(), since = it.pro.heard.length
+      it.tell(words)
+      await sleep(finalMs + 400)
+      await until('the light to rest', () => (it.pro.thinking === null && it.pro.isListening) || it.pro.heard.length > since || null, 6_000, 20).catch(() => { stuck.push(`“${words}”, made out after ${finalMs} ms: ${it.pro.thinking ? 'it thinks' : 'it does not listen'} after ${((Date.now() - at) / 1_000).toFixed(0)} s`) })
+      if (stuck.length) break
+    }
+    expect(stuck).toEqual([])
+  })
+
   // "Yes." to nothing, made out late: by its first letters the question of the talk before was put to them again, and then the same "Yes."
   // came as their last word, and was the answer to it (chiefHurry.e2e.ts, seed 7).
   for (const isPut of [true, false]) story(`one yes is one answer: said before the question, it is none to it, however late it is made out${isPut ? '' : ', and they had never heard that'}`, async (it) => {

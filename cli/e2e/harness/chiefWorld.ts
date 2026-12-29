@@ -185,10 +185,10 @@ export class ChiefWorld {
   }
 
   /** An agent in a pane of [desk]'s, on a conversation of its own. */
-  async agent(name: string, desk: Desk = this.desk): Promise<string> {
+  async agent(name: string, desk: Desk = this.desk, engine: 'claude' | 'codex' = 'claude'): Promise<string> {
     const cwd = join(desk.daemon.projectsDir, name)
     mkdirSync(cwd, { recursive: true })
-    const created = await desk.window.request('agent_create', { engine: 'claude', cwd, bypassPermission: true, name }, 90_000)
+    const created = await desk.window.request('agent_create', { engine, cwd, bypassPermission: true, name }, 90_000)
     if (created.error) throw new Error(`${name}: ${JSON.stringify(created)}`)
     await until(`${name} to have its conversation`, async () => {
       const { agents } = await desk.window.request<{ agents: Array<Record<string, any>> }>('agents_list', {}, 30_000)
