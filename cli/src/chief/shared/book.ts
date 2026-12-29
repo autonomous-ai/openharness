@@ -152,7 +152,7 @@ function isOne(kind: Kind, line: string): boolean {
   if (Buffer.byteLength(line) > LINE_BYTES || line.includes('\n')) return false
   const record = parsed(line)
   if (!record) return false
-  if (kind === 'decisions') return typeof record.id === 'string' && /^d\d{1,9}-[a-z0-9]{3}$/.test(record.id) && Array.isArray(record.options) && typeof record.agent === 'string'
+  if (kind === 'decisions') return typeof record.id === 'string' && /^[\w-]{1,40}$/.test(record.id) && ['t', 'agent', 'question', 'spoken', 'why'].every((key) => typeof record[key] === 'string') && Array.isArray(record.options) && Array.isArray(record.facts)
   if (kind === 'talk') return typeof record.t === 'string' && typeof record.heard === 'string' && typeof record.said === 'string'
   return typeof record.rule === 'string'
 }
@@ -170,9 +170,11 @@ export function holding<T>(folder: string, body: () => Promise<T> | T, waitMs: n
 export class Book {
   /** This folder's letters. */
   readonly me: string
+  /** Run once something of this computer's own was written. */
+  wrote?: () => void
   private readonly logs: Record<Kind, Log>
   /** Other computers' lines, read and not asked for yet. */
-  private pending: Array<{ kind: Kind; line: Line }> = []
+  private readonly pending: Record<Kind, Line[]> = { decisions: [], talk: [], rules: [] }
   private readonly mine: Record<Kind, Set<number>> = { decisions: new Set(), talk: new Set(), rules: new Set() }
 
   /** Makes the folder where there is none. [each]: told every line as it is read, in place of `news` keeping them. */
@@ -212,14 +214,14 @@ export class Book {
 
   // ── Reading ───────────────────────────────────────────────────────────────────────────────────────
 
-  private * steps(): Generator<void> {
-    for (const kind of KINDS) {
+  private * steps(kinds: readonly Kind[] = KINDS, give: (kind: Kind, line: Line) => void = (kind, line) => { this.pending[kind].push(line) }): Generator<void> {
+    for (const kind of kinds) {
       const log = this.logs[kind]
       yield* log.read((line, stamp) => {
         if (this.each) return this.each(kind, line, stamp)
         if (stamp.on === this.me && this.mine[kind].has(stamp.n)) return
         const record = parsed(line)
-        if (record) this.pending.push({ kind, line: record })
+        if (record) give(kind, record)
         else log.broken++
       })
     }
@@ -230,12 +232,11 @@ export class Book {
   /** The same, and lets the rest of the process run between two blocks. */
   async readOnSoon(): Promise<void> { for (const _ of this.steps()) await nextTurn() }
 
-  /** What is in the files that this process did not write, since it was last asked. The first time: all there is. */
-  news(): Array<{ kind: Kind; line: Line }> {
-    this.readOn()
-    const { pending } = this
-    this.pending = []
-    return pending
+  /** Gives each line of [kind] that this process did not write, since it was last asked, in the file's order. The first time
+   *  that is all there is: a year of them is never held at once. */
+  news(kind: Kind, each: (line: Line) => void): void {
+    for (const line of this.pending[kind].splice(0)) each(line)
+    for (const _ of this.steps([kind], (_kind, line) => each(line))) { /* a block at a time */ }
   }
 
   /** How many lines of [kind] could not be read. */
@@ -265,7 +266,7 @@ export class Book {
   write<T extends object>(kind: Kind, record: T, after?: string): T & Stamp {
     const log = this.logs[kind]
     const { on: _on, n: _n, w: _w, ...rest } = record as T & Partial<Stamp>
-    return this.lockedOrNot(() => {
+    const written = this.lockedOrNot(() => {
       this.readOn()
       const stamp: Stamp = { on: this.me, n: (log.have[this.me] ?? 0) + 1, w: writtenAt(this.now(), after) }
       this.mine[kind].add(stamp.n)
@@ -274,6 +275,8 @@ export class Book {
       this.readOn()
       return { ...rest, ...stamp } as unknown as T & Stamp
     })
+    this.wrote?.()
+    return written
   }
 
   /**
@@ -359,7 +362,10 @@ export class Book {
     try { return { w: new Date(statSync(file).mtimeMs).toISOString(), text: read.value } } catch { return null }
   }
 
-  writePage(text: string): void { atomicWriteFile(join(this.folder, 'page.md'), text, 'cache') }
+  writePage(text: string): void {
+    atomicWriteFile(join(this.folder, 'page.md'), text, 'cache')
+    this.wrote?.()
+  }
 
   /** Another computer's page, where it is newer. */
   takePage({ w, text }: Page): boolean {

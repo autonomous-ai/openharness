@@ -24,6 +24,9 @@ export interface DeviceNoticesDeps {
   self(): string
   /** An owner row of the devices' machine list. */
   listed(machineId: string): boolean
+  /** A computer of the account's asks that is not in that list: it is new in it, or this computer never read the list.
+   *  Read for the next time it asks. */
+  unlisted(): void
   /** Pinned here, and not as another account's share (lib/accountDial.ts linkedIn). */
   linked(machineId: string): boolean
   /** A dial host takes another computer's post (RemoteNotices.post). */
@@ -82,7 +85,9 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
   /** The computer that sent the frame, or null for one refused. */
   const senderOf = (asker: Asker): string | null => {
     const sender = noticeSender(asker, { self: deps.self(), listed: (id) => deps.listed(id), linked: (id) => deps.linked(id) })
-    return 'refused' in sender ? refused(sender.refused, null) : sender.machineId
+    if (!('refused' in sender)) return sender.machineId
+    if (sender.refused === 'unlisted') deps.unlisted()
+    return refused(sender.refused, null)
   }
   /** Each host's answers to the cards here, by host and card, oldest first, with when they came. */
   const answers = new Map<string, { at: number; outcome: Promise<NoticeAnswerOutcome> }>()

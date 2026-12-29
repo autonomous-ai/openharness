@@ -161,6 +161,8 @@ export class Share {
   chiefCame(): void {
     this.since = this.proAt ?? new Date(this.now()).toISOString()
     this.thinks = undefined
+    // It read its files before it could be told of what came into them meanwhile.
+    this.deps.tell({ shared: true })
     this.deps.changed?.()
     this.begin()
     if (!this.isSettled && !this.timers.has('first')) this.timers.set('first', setTimeout(() => { this.isSettled = true; this.decide() }, FIRST_MS))
@@ -197,6 +199,7 @@ export class Share {
   }
 
   back(machineId: string): void {
+    if (!this.deps.computers()?.some(({ id }) => id === machineId)) return
     const peer = this.peer(machineId)
     peer.isOld = false
     peer.failures = 0
@@ -234,7 +237,9 @@ export class Share {
       const owed = this.owed()
       this.exchangeAll(({ id }) => this.proAt !== undefined || this.since !== undefined || owed.includes(id))
     }, AGAIN_MS))
-    this.timers.set('prune', setInterval(() => { void this.alone(() => this.book()?.prune()).catch(() => { /* tomorrow */ }) }, PRUNE_MS))
+    const prune = (): void => { void this.alone(() => this.book()?.prune()).catch((error: unknown) => this.deps.log(`[chief] share: old talk was not taken out (${errorKind(error)})`)) }
+    this.timers.set('prune', setInterval(prune, PRUNE_MS))
+    prune()
   }
 
   // ── The files ─────────────────────────────────────────────────────────────────────────────────────

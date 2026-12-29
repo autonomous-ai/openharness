@@ -36,6 +36,7 @@ function setup(over: Partial<DeviceNoticesDeps> = {}) {
   const deps: DeviceNoticesDeps = {
     self: () => SELF,
     listed: (machineId) => [B, C, SELF].includes(machineId),
+    unlisted: vi.fn(),
     linked: (machineId) => machineId === B,
     posted: vi.fn(() => ({ taken: [ID], limited: [], dial: true })),
     synced: vi.fn(() => ({ post: { kind: 'post' as const, machineId: SELF, restored: true, cards: [], rows: [] }, gone: [ID], goneRows: [] })),
@@ -488,6 +489,19 @@ describe('laneAsks', () => {
     syncs.attached()
     await vi.advanceTimersByTimeAsync(0)
     expect(logs).toEqual(['[device] notice · post · NOT_ALLOWED', '[device] notice · sync · not_allowed'])
+  })
+})
+
+describe('a computer that is not in the list', () => {
+  it('has the list read, for the next time it asks; one that is refused for another reason does not', async () => {
+    const listed = new Set([B, C]), { deps, requests } = setup({ listed: (id) => listed.has(id), linked: () => true })
+    expect(await requests.notice_post(post(), from(C), never)).not.toEqual({ error: 'NOT_ALLOWED' })
+    expect(deps.unlisted).not.toHaveBeenCalled()
+    expect(await requests.notice_post(post({ machineId: 'machine-z' }), from('machine-z'), never)).toEqual({ error: 'NOT_ALLOWED' })
+    expect(await requests.notice_post(post(), { local: true, owner: true }, never)).toEqual({ error: 'NOT_ALLOWED' })
+    expect(deps.unlisted).toHaveBeenCalledOnce()
+    listed.add('machine-z')
+    expect(await requests.notice_post(post({ machineId: 'machine-z' }), from('machine-z'), never)).not.toEqual({ error: 'NOT_ALLOWED' })
   })
 })
 

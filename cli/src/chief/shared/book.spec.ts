@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FileLockBusy } from '../../lib/fileLock.js'
-import { Book, holding, KINDS, none, TALK_DAYS, writtenAt, type Have } from './book.js'
+import { Book, holding, KINDS, none, TALK_DAYS, writtenAt, type Have, type Line } from './book.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-book-'))
 let folders = 0, clock: number
@@ -14,8 +14,10 @@ const book = (at = folder()) => new Book(at, now)
 beforeEach(() => { clock = Date.parse('2026-12-29T03:00:00.000Z') })
 afterEach(() => { for (let i = 1; i <= folders; i++) rmSync(join(root, `f${i}`), { recursive: true, force: true }) })
 
-const decision = (id: string, more: object = {}) => ({ id, t: '2026-12-29T03:00:00.000Z', agent: 'a', options: ['Yes', 'No'], question: 'Tonight?', ...more })
+const decision = (id: string, more: object = {}) => ({ id, t: '2026-12-29T03:00:00.000Z', agent: 'a', options: ['Yes', 'No'], question: 'Tonight?', facts: [], spoken: 'Tonight?', why: 'x', ...more })
 const talk = (heard: string) => ({ t: new Date(clock).toISOString(), heard, said: 'ok' })
+/** What [b] has not told yet, of every kind. */
+const news = (b: Book): Line[] => { const lines: Line[] = []; for (const kind of KINDS) b.news(kind, (line) => lines.push(line)); return lines }
 const file = (b: Book, kind: string) => readFileSync(join(b.folder, `${kind}.jsonl`), 'utf8')
 const said = (b: Book) => file(b, 'talk').trim().split('\n').map((line) => (JSON.parse(line) as { heard: string }).heard)
 /** What [from] has and [to] lacks, given in pages of [bytes]; how many pages it took. */
@@ -36,7 +38,7 @@ describe('a line', () => {
     expect(written).toEqual({ ...decision('d1-abc'), on: a.me, n: 1, w: '2026-12-29T03:00:00.000Z' })
     expect(file(a, 'decisions')).toBe(`{"on":"${a.me}","n":1,"w":"2026-12-29T03:00:00.000Z",${JSON.stringify(decision('d1-abc')).slice(1)}\n`)
     if (process.platform !== 'win32') expect(statSync(join(a.folder, 'decisions.jsonl')).mode & 0o777).toBe(0o600)
-    expect(a.news()).toEqual([])
+    expect(news(a)).toEqual([])
     // What it was made from may hold the marks of an older line.
     expect(a.write('decisions', written)).toMatchObject({ on: a.me, n: 2 })
   })
@@ -54,7 +56,7 @@ describe('a line', () => {
     const again = new Book(a.folder, now)
     expect(again.write('talk', talk('two')).n).toBe(2)
     expect(again.broken('talk')).toBe(1)
-    expect(new Book(a.folder, now).news().map(({ line }) => line.heard)).toEqual(['one', 'two'])
+    expect(news(new Book(a.folder, now)).map((line) => line.heard)).toEqual(['one', 'two'])
   })
 })
 
@@ -88,8 +90,8 @@ describe('two copies', () => {
     chief.write('talk', talk('mine'))
     other.write('talk', talk('theirs'))
     give(other, devices)
-    expect(chief.news().map(({ kind, line }) => [kind, line.heard])).toEqual([['talk', 'theirs']])
-    expect(chief.news()).toEqual([])
+    expect(news(chief).map((line) => line.heard)).toEqual(['theirs'])
+    expect(news(chief)).toEqual([])
     chief.write('talk', talk('mine too'))
     devices.readOn()
     expect(devices.have().talk).toEqual({ [chief.me]: 2, [other.me]: 1 })
@@ -112,7 +114,7 @@ describe('two copies', () => {
     writeFileSync(join(a.folder, 'talk.jsonl'), '')
     const again = new Book(a.folder, now)
     give(b, again)
-    expect(again.news().map(({ line }) => line.heard)).toEqual(['1', '2'])
+    expect(news(again).map((line) => line.heard)).toEqual(['1', '2'])
     expect(again.write('talk', talk('3')).n).toBe(3)
   })
 
@@ -161,11 +163,11 @@ describe('talk', () => {
     clock += (TALK_DAYS + 1) * 86_400_000
     b.write('talk', talk('new'))
     const chief = new Book(b.folder, now)
-    chief.news()
+    news(chief)
     b.prune()
     expect(said(b)).toEqual(['old too', 'new'])
     // A process that had read it before hears nothing twice.
-    expect(chief.news()).toEqual([])
+    expect(news(chief)).toEqual([])
     expect(chief.have()).toEqual(b.have())
     give(a, b)
     expect(said(b)).toEqual(['old too', 'new'])
@@ -182,7 +184,7 @@ describe('what was there before', () => {
     writeFileSync(join(at, 'talk.jsonl'), `${JSON.stringify({ ...talk('yes'), table: 'd1' })}\n`)
     b.adopt()
     const x = b.me.slice(0, 3)
-    const lines = b.news().map(({ line }) => line)
+    const lines = news(b)
     expect(lines.map(({ on, n, w, id, table }) => [on === b.me, n, w, id ?? table])).toEqual([
       [true, 1, '2026-12-29T03:00:00.000Z', `d1-${x}`], [true, 2, '2026-12-29T03:00:00.000Z', `d2-${x}`],
       [true, 3, '2026-12-29T04:00:00.000Z', `d1-${x}`], [true, 4, '2026-12-29T04:00:00.001Z', `d1-${x}`], [true, 1, '2026-12-29T03:00:00.000Z', `d1-${x}`]])
@@ -272,7 +274,7 @@ describe('forget', () => {
     } else writeFileSync(join(a.folder, 'book.json'), JSON.stringify({ me: a.me, forgot: { w: new Date(clock).toISOString(), have: none(), told: [] }, isHalf: true }))
     const again = new Book(a.folder, now)
     expect(left(a.folder)).toEqual([])
-    expect(again.news()).toEqual([])
+    expect(news(again)).toEqual([])
     again.write('talk', talk('new'))
     expect(said(new Book(a.folder, now))).toEqual(['new'])
   })

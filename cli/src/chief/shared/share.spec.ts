@@ -55,11 +55,11 @@ class Computer {
     await quiet()
     return this
   }
-  run(): void { this.starts++; this.chief = new Book(this.folder, () => Date.now() + this.skew); this.chief.news(); this.share.chiefCame() }
+  run(): void { this.starts++; this.chief = new Book(this.folder, () => Date.now() + this.skew); this.share.chiefCame() }
   /** Everything in its folder, as text. */
   get all(): string { return existsSync(this.folder) ? readdirSync(this.folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8')).join('\n') : '' }
   write(heard: string): void { this.chief!.write('talk', { t: new Date(Date.now()).toISOString(), heard, said: '' }); this.share.wrote() }
-  decide(id: string, more: object = {}): void { this.chief!.write('decisions', { id, t: '', agent: 'a', options: [], ...more }); this.share.wrote() }
+  decide(id: string, more: object = {}): void { this.chief!.write('decisions', { id, t: '', agent: 'a', question: '', spoken: '', why: '', facts: [], options: [], ...more }); this.share.wrote() }
   get talk(): string[] { return this.file('talk').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { heard: string }).heard).sort() }
   file(kind: string): string { const path = join(this.folder, `${kind}.jsonl`); return existsSync(path) ? readFileSync(path, 'utf8') : '' }
   get thinks(): boolean | undefined { return this.told.findLast((line): line is { thinks: boolean } => 'thinks' in line)?.thinks }
@@ -184,6 +184,15 @@ describe('what is written on one computer', () => {
     expect(Math.max(...sent.map((one) => one.bytes)) * 4 / 3).toBeLessThan(250 * 1024)
   }, 60_000)
 
+  it('is asked of no computer but the account\'s others: the lane tells of each that is there, this one too', async () => {
+    const [desk] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    sent = []
+    desk.share.back('desk'); desk.share.back('a stranger')
+    await quiet()
+    expect(sent).toEqual([])
+  })
+
   it('is asked for again soon where no answer came, less and less often, and never of one that is off', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     // It is on, and does not answer yet: its devices are starting.
@@ -238,7 +247,8 @@ describe('the one that thinks', () => {
     const desk = new Computer('desk')
     desk.share.proCame(); desk.run()
     await quiet()
-    expect(desk.told).toEqual([{ thinks: true }])
+    // What came into its files while it opened them is told of first.
+    expect(desk.told).toEqual([{ shared: true }, { thinks: true }])
   })
 
   it('is the one whose Pro came last, from where the one before had thought to, and back again', async () => {
