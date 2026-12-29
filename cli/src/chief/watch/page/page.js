@@ -212,21 +212,28 @@ function days() {
   }
 }
 
+/** What comes while another view is being asked for: it is put there once that stands. */
+let meanwhile
 async function load(older = false) {
   if (isMarks) { if (!older) void marks(); return }
+  if (older && meanwhile) return
   const turn = ++asking, stream = $('stream')
+  if (!older) meanwhile = []
   const last = older ? [...stream.querySelectorAll('.event')].at(-1)?.dataset.id : undefined
   try {
     const { only, agent, words } = filter
     const answer = await ask({ get: 'events', limit: 150, ...(only ? { only } : {}), ...(agent ? { agent } : {}), ...(words ? { words } : {}), ...(last ? { before: last } : {}) })
+    const top = older ? null : await about()
     if (turn !== asking) return
-    if (!older) { events.clear(); unseen = 0; $('fresh').hidden = true; stream.replaceChildren(...[await about()].filter(Boolean)) }
+    if (!older) { events.clear(); unseen = 0; $('fresh').hidden = true; stream.replaceChildren(...[top].filter(Boolean)) }
     stream.querySelector('.older')?.remove()
     put(answer.events, false)
     more = answer.more
     if (more) stream.append(h('button.older.button', { onclick: () => void load(true) }, 'Older'))
     if (!events.size) stream.append(h('.empty', h('h2', filter.words || filter.agent || filter.only ? 'Nothing here' : 'Nothing has come in yet'), h('p', filter.words || filter.agent || filter.only ? h('button.link', { onclick: () => choose({ only: '', agent: '', words: '' }) }, 'Show everything') : 'As an agent stops or you speak, it comes in here.')))
-  } catch (error) { if (turn === asking) stream.replaceChildren(h('.empty', h('h2', error.message))) }
+  } catch (error) { if (turn === asking) { events.clear(); stream.replaceChildren(h('.empty', h('h2', error.message))) } }
+  // Of two asked for one after the other the last one stands, and puts it.
+  if (turn === asking && meanwhile) { const came = meanwhile; meanwhile = undefined; if (came.length) told(came) }
 }
 
 /** Only one agent: why it stands where it does, now. */
@@ -321,6 +328,7 @@ async function listen() {
 
 function told(news) {
   if (isMarks) return
+  if (meanwhile) { meanwhile.push(...news); return }
   if (!filter.words) { $('stream').querySelector('.empty')?.remove(); put(news, true); return }
   // Only the server reads whole steps.
   put(news.filter((event) => events.has(event.id)), true)
@@ -509,6 +517,7 @@ async function marks() {
   unseen = 0
   $('fresh').hidden = true
   asking += 1
+  meanwhile = undefined
   $('stream').replaceChildren(h('.about', all.length ? `You marked ${count(all.length, 'step')}. ` : 'Nothing is marked yet. Open an event and say whether it was right. ', all.length > 0 && h('a.link', { href: 'marks.jsonl', download: '' }, 'Save them'), ' ', h('button.link', { onclick: () => choose({}) }, 'Back')),
     ...all.map((one) => h('article.event.loud', h('.row', h('span.time', one.brief ? clock(one.brief.at) : ''), h('.cell', h('p', one.brief?.title ?? 'It is no longer kept')), h('.cell', h('p', one.note || '')), h('.cell', h('span', h(`span.tag.${one.right ? 'closed' : 'failed'}`, one.right ? 'Right' : one.cause ? CAUSES[one.cause.what] : 'Wrong')))))))
 }

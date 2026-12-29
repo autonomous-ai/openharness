@@ -61,7 +61,9 @@ export async function openBrowser(path: string): Promise<Browser> {
   }
   const until = async (expression: string, ms = 10_000): Promise<void> => {
     const end = Date.now() + ms
-    while (!await run<boolean>(`!!(${expression})`)) {
+    // A page that loads itself again meanwhile has no answer yet.
+    const isTrue = (): Promise<boolean> => run<boolean>(`!!(${expression})`).catch((error: Error) => { if (/navigated or closed|context was destroyed|Cannot find context/.test(error.message)) return false; throw error })
+    while (!await isTrue()) {
       if (Date.now() > end) throw new Error(`Never true: ${expression}`)
       await new Promise((done) => setTimeout(done, 25))
     }

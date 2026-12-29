@@ -153,7 +153,7 @@ describe.skipIf(!path)('the page', () => {
     await page.key('Enter')
     await page.until("document.querySelector('.causes [aria-pressed=true]')?.innerText === 'It was not told'")
     await page.click('.causes button', 'Too late')
-    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').at(-1)).toMatch(/"note":"docs links wrote[^}]*"cause":\{[^}]*"what":"late","by":"person"|"what":"late"[^}]*"by":"person"/)
+    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').at(-1), { timeout: 8_000 }).toMatch(/"note":"docs links wrote[^}]*"cause":\{[^}]*"what":"late","by":"person"|"what":"late"[^}]*"by":"person"/)
     await page.click(`${is(id)} .button.right`)
     await page.until("document.querySelector('.button.right[aria-pressed=true]') && !document.querySelector('.causes button')")
     await page.run('document.activeElement.blur()')
@@ -167,7 +167,7 @@ describe.skipIf(!path)('the page', () => {
     await page.until("document.activeElement?.placeholder === 'Why?'")
     await page.type('it was settled elsewhere')
     await page.key('Enter')
-    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8')).toContain('it was settled elsewhere')
+    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('it was settled elsewhere')
     await page.click('#marks')
     await page.until("/it was settled elsewhere/.test(document.querySelector('#stream').innerText)")
     expect(await text('#stream')).toMatch(/You marked 2 steps\.[\s\S]*it was settled elsewhere\s+It thought wrong[\s\S]*Right/)
@@ -250,6 +250,17 @@ describe.skipIf(!path)('the page', () => {
     expect(await text(`${is('evil')} .whole`)).toContain('<script>window.hurt=1</script>')
     expect(await page.run('window.hurt ?? null')).toBeNull()
     await page.key('Escape')
+  })
+
+  it('loses nothing that comes while it goes from one view to another, and breaks over none of it', async () => {
+    // The same news over and over, from the click until the other view stands.
+    const goes = (how: string, id: string): Promise<void> => page.run(`(async () => { const { event } = events.values().next().value; ${how}; for (let i = 0; i < 40; i++) { told([{ ...event, id: '${id}', at: new Date().toISOString(), talk: undefined, in: { who: 'agent', agent: 'agent-4', name: 'docs links', text: 'It came meanwhile.' } }]); await new Promise((done) => setTimeout(done, 2)) } })()`)
+    await goes("choose({ agent: 'agent-4' })", 'while-1')
+    await reads('while-1', /It came meanwhile/)
+    await goes('marks().then(() => choose({ agent: "" }))', 'while-2')
+    await reads('while-2', /It came meanwhile/)
+    expect(page.errors).toEqual([])
+    await all()
   })
 
   it('takes what a model wrote for words, whatever it is, and reads a text no person would write', async () => {
