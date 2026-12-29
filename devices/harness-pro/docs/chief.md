@@ -70,11 +70,20 @@ The owner's words, 2026-12-29.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
   whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).
 
-**Chief begins**, on the Pro they touched or stood at last and on no other, as a decision opens (it waits 20 s for others,
-and opens once for all) or as they come back after ten minutes away to something new. "Later": nothing for an hour. No
-answer: it stays in the list, and Chief never begins a talk for that one again. Never while they speak, record or are in a
-talk, nor within 60 s of one; never quiet, asleep or with the computer locked. Once in ten minutes at most, unless an
-agent stands still on it with a time within the hour.
+**Chief begins**, on the Pro they touched or stood at last and on no other. That it comes to them, so that nobody goes from
+agent to agent to see what waits, is what it is there for (the owner, 2026-12-29: "proactively reaching out is gonna be the
+biggest feature"). `brain/opening.ts`:
+
+- As a decision opens: it waits 20 s for others, and opens once for all. One that waited while Chief was not running, and that
+  they never heard of, counts as opened.
+- Again, for as long as it waits: an hour after it was last put to them, then two, four and so on up to a day. "Later" and
+  "not now" are an hour, a time they say is that time ("one second" is two minutes): then it comes back by itself.
+- As they come back after ten minutes away: at once, with what is new and with what nobody had answered.
+- To whoever did something at any of their computers within the hour. After ten minutes without a word to an agent they were
+  "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost.
+- Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked.
+  Once in ten minutes at most, but for a time that they said, as they come back, or when an agent stands still on it with a
+  time within the hour.
 
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 
@@ -452,8 +461,8 @@ the talk gives it at once, so it is there 50 ms after the tap, before they have 
 has it too. Each line is written after those it follows, whatever the clock there says, so the last is known: by clocks
 alone a yes went to the question before it.
 
-When Chief last began a talk, for which decisions, and until when they said "later" is read from the lines too: once in
-ten minutes is once on all of them. While a talk is on, looks give way on every computer.
+When Chief last began a talk, what became of each decision that was put to them, and until when they want none is read from the
+lines too: once in ten minutes is once on all of them. While a talk is on, looks give way on every computer.
 
 **Never twice.** Before words for a decision go to an agent, the other Chiefs at work are asked for it, 700 ms at most, and
 hold it from then on. Of two at the same moment the earlier goes, and the other tells the person that it is answered. A

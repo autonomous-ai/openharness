@@ -112,6 +112,8 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     if (page.ok) notes.writePage(page.page)
   }
   for (const { agent, ...d } of DECISIONS) decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last })
+  // They have heard of these a while ago: Chief begins a talk only with the one that comes.
+  new Book(folder).write('talk', { t: new Date(now - 15 * MINUTE).toISOString(), heard: '', said: '', over: true, began: decisions.all().map(({ id }) => id) })
 
   let sent: Array<{ name: string; text: string }> = []
   let heard: (said: ChiefClip | 'missed' | 'ended') => void = () => {}
