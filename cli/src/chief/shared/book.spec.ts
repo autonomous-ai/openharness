@@ -1,8 +1,9 @@
 // Chief's files as every computer has them: two copies that join, whoever writes and whatever cuts in.
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { open, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileLockBusy } from '../../lib/fileLock.js'
 import { Book, empty, holding, KINDS, none, TALK_DAYS, writtenAt, type Have, type Line } from './book.js'
 
@@ -76,6 +77,33 @@ it('a time that is none is no line', () => {
   const b = book()
   b.take({ ...empty(), decisions: [`{"on":"zzzzzzzz","n":1,"w":"2026-13-99T99:99:99.999Z",${JSON.stringify(decision('d1-abc')).slice(1)}`] }, none())
   expect(news(b)).toEqual([])
+})
+
+describe('what is given away', () => {
+  it('is on the disk first: each file that has grown, once, whoever wrote in it', async () => {
+    const chief = book(), devices = book(chief.folder)
+    chief.write('talk', talk('one'))
+    const handle = await open(join(chief.folder, 'talk.jsonl'), 'r+')
+    const synced = vi.spyOn(Object.getPrototypeOf(handle) as FileHandle, 'datasync')
+    await handle.close()
+    // Nothing is known of it before it was read.
+    await devices.kept()
+    expect(synced).toHaveBeenCalledTimes(0)
+    devices.readOn()
+    await devices.kept(); await devices.kept()
+    expect(synced).toHaveBeenCalledTimes(1)
+    chief.write('talk', talk('two')); chief.write('rules', { rule: 'x', kept: true })
+    devices.readOn()
+    await devices.kept()
+    expect(synced).toHaveBeenCalledTimes(3)
+    // Written anew, as talk is after a month.
+    const text = file(chief, 'talk')
+    rmSync(join(chief.folder, 'talk.jsonl')); writeFileSync(join(chief.folder, 'talk.jsonl'), text)
+    devices.readOn()
+    await devices.kept()
+    expect(synced).toHaveBeenCalledTimes(4)
+    synced.mockRestore()
+  })
 })
 
 describe('two copies', () => {

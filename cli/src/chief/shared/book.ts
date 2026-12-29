@@ -15,6 +15,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, utimesSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { isLevel } from '../../cable/chiefVolume.js'
@@ -74,6 +75,8 @@ class Log {
   private marks: Array<{ at: number; have: Record<string, number> }> = []
   private at = 0
   private file = 0n
+  /** How far it is known to be on the disk. */
+  private kept = 0
   /** It ends in a line that a crash cut. */
   isCut = false
   /** Lines that are none: left out, and counted for the log. */
@@ -94,7 +97,7 @@ class Log {
     try {
       const { ino, size: bytes } = fstatSync(fd, { bigint: true }), size = Number(bytes)
       const before = this.file === ino && size >= this.at ? null : this.have
-      if (before) { this.have = {}; this.marks = []; this.at = 0; this.file = ino }
+      if (before) { this.have = {}; this.marks = []; this.at = this.kept = 0; this.file = ino }
       for (let length = BLOCK; this.at < size;) {
         const block = Buffer.alloc(Math.min(length, size - this.at))
         readSync(fd, block, 0, block.length, this.at)
@@ -121,6 +124,15 @@ class Log {
       }
       this.isCut = this.at < size
     } finally { closeSync(fd) }
+  }
+
+  /** Until all that was read of it is on the disk, whoever wrote it. */
+  async keep(): Promise<void> {
+    const { at, file } = this
+    if (at <= this.kept) return
+    const handle = await open(this.path, 'r+')
+    try { await handle.datasync() } finally { await handle.close() }
+    if (file === this.file) this.kept = at
   }
 
   /** The lines that come after [have], oldest first, until they are [most] bytes. `more`: there are others. */
@@ -252,6 +264,10 @@ export class Book {
   have(): Have {
     return Object.fromEntries(KINDS.map((kind) => [kind, { ...this.logs[kind].have }])) as Have
   }
+
+  /** Until every line that was read is on this disk. After a power cut one that is not is gone here, and its number is the next
+   *  line's: a computer that was given it never takes that one. */
+  async kept(): Promise<void> { for (const kind of KINDS) await this.logs[kind].keep() }
 
   /** What comes after [have] in each file, oldest first, [most] bytes in all. */
   after(have: Have, most: number): { lines: Lines; more: boolean } {

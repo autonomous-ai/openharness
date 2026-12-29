@@ -477,6 +477,7 @@ export class Share {
         const found = book.after(said.have, most), count = KINDS.reduce((sum, kind) => sum + found.lines[kind].length, 0)
         more = found.more
         if (!count && !givenPage.page) break
+        if (count) await book.kept()
         packed = (await pack(JSON.stringify({ ...(count && { lines: found.lines }), ...givenPage }))).toString('base64')
         if (packed.length <= PACK_BYTES || count <= 1) break
       }

@@ -236,6 +236,22 @@ describe('what is written on one computer', () => {
     expect(mini.talk).toEqual(['new'])
   })
 
+  it('is on this disk before another computer is given it: a power cut would have its number used for the next line, which nobody took', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    let keep = (): void => {}
+    const kept = vi.spyOn(Book.prototype, 'kept').mockImplementationOnce(() => new Promise<void>((done) => { keep = done }))
+    desk.write('one')
+    await vi.advanceTimersByTimeAsync(SOON_MS)
+    await vi.waitFor(() => expect(kept).toHaveBeenCalled())
+    for (let i = 0; i < 20; i++) await new Promise((next) => setImmediate(next))
+    expect(laptop.talk).toEqual([])
+    keep()
+    await quiet()
+    expect(laptop.talk).toEqual(['one'])
+    kept.mockRestore()
+  })
+
   it('is said in no log line', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     await desk.plug()
