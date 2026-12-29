@@ -5,6 +5,7 @@
  *
  * `CHIEF_NIGHT=<file>` keeps what it said.
  */
+import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { StoryMind } from './harness/chiefMind.js'
@@ -45,7 +46,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief after a night', () => {
     await until('it to be told', () => pro.heard.length > 0 || null, 45_000, 50)
     pro.hangUp()
     await world.unplug()
-    const evening = Date.now()
+    const evening = Date.now(), asked = world.relay.looks.length
     let passed = 0
     for (let turn = 1; turn <= TURNS; turn++) {
       world.later(20 * MINUTE)
@@ -63,6 +64,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief after a night', () => {
     }
     const left = QUESTIONS.filter(({ end }) => !end).map(({ thing }) => thing), over = QUESTIONS.filter(({ end }) => end).map(({ thing }) => thing)
     await until('the four that are left', () => world.decisions().filter((d) => !d.how).length === left.length || null, 60_000, 100)
+    // What a night costs: so often the model was asked, and so much memory Chief and its two Claude Codes have.
+    const { chief, sessions } = world.chiefPids(), mb = (pids: number[]): string => pids.map((pid) => `${Math.round(Number(execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' })) / 1_024)} MB`).join(' and ')
+    note(`the model was asked ${world.relay.looks.length - asked} times for ${TURNS} turns; Chief has ${mb(chief)}, its sessions ${mb(sessions)}`)
     // Morning.
     const from = pro.heard.length
     await world.plug()

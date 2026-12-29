@@ -215,8 +215,10 @@ export class ChiefPro {
   }
   later(): void { this.dial.send({ t: 'chief.control', op: 'later', id: 0 }) }
 
-  /** A tap on the light, which they go to first where they are elsewhere: what it does goes by what is on. The real one takes a tap within
-   *  0.4 s of a talk's end for that talk; a story is faster than a finger, and means the next. */
+  /** The second tap of two, as one does by habit: where the first has just ended the talk, it was for that one too (POD_SAW_MS). */
+  touchAgain(): void { if (this.talk || Date.now() - (this.talks.at(-1)?.overAt ?? 0) > 400) this.touch() }
+  /** A tap on the light, which they go to first where they are elsewhere: what it does goes by what is on. A story is faster than a finger:
+   *  one that comes right after a talk's end means the next. */
   touch(): void {
     if (this.screen !== 'light') this.swipe('light')
     if (this.wishes()) return

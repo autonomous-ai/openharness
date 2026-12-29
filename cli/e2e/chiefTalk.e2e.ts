@@ -419,7 +419,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.pro.press(true)
     it.pro.touch()
     await sleep(250)
-    it.pro.touch()
+    it.pro.touchAgain()
     await isDeaf(it)
     expect(it.pro.heard.length, 'said to the room').toBe(heard)
     expect(it.allGiven(site).length).toBe(given)
