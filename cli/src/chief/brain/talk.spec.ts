@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
@@ -41,7 +41,7 @@ const trace: Trace = (step) => {
 }
 const story = (): string[] => [...steps.values()].map((step) => `${step.id} ${step.kind}${step.from?.length ? ` from ${step.from.join(' ')}` : ''}: ${step.title}`)
 const start = (): Talk => talk = openTalk({
-  folder: dir, reader, decisions, notes, delivery, devices, session, log: () => {}, trace,
+  folder: dir, reader, decisions, notes, delivery, devices, session, log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
   reason: (given) => new Promise((found, failed) => { thoughts.push({ ...given, found: (text) => found({ text, ms: 1 }), failed }) }),
 })
 const hear = (text: string): string => {
@@ -626,6 +626,117 @@ it('gives its view when they leave it to Chief, and sends it only at their next 
   mind = () => 'Nobody waits for you.'
   await say("I don't know")
   expect(asked.at(-1)).not.toContain('They ask what you would do')
+})
+
+describe('an answer is over within twelve seconds of their last word', () => {
+  /** What the model did until it was stopped: it wrote nothing, and looked, or did not even that. */
+  const never = (tools: NonNullable<Step['runs']>[number]['tools']) => (_: string, { signal, timeoutMs }: AskOptions): Promise<string> => new Promise((_done, failed) => {
+    const run = { out: '', tools, ms: 1 }
+    signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true, run)))
+    setTimeout(() => failed(new SessionFailed('timeout', true, run)), timeoutMs)
+  })
+  const searching = never([{ name: 'search', in: '{}', out: 'No message has all of: token limit.', ms: 3 }])
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  beforeEach(async () => { vi.useFakeTimers({ now: Date.now() }); await talk.close(); start() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('at six with no word yet it is told to answer, and at twelve code says that nothing was seen, and whom to ask (the owner\'s worst moment)', async () => {
+    reader.write(site, 'agent', 'I write the page about the limit of each plan.')
+    mind = searching
+    talk.line({ heard: { id: 'v', text: "How's the limit? Are we at risk?", ms: 400 } })
+    await pass(5_500)
+    expect(asked).toHaveLength(1)
+    await pass(200)
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toMatch(/^Answer now, in one short sentence, with what you have seen\. Call no tool\./)
+    expect(talk.turn()).toMatchObject({ isLate: true })
+    await pass(5_700)
+    expect(devices.clips).toEqual([])
+    await pass(300)
+    expect(devices.clips).toMatchObject([{ text: 'I have not seen anything about that. Shall I ask Site?', listen: true, answers: 'v' }])
+    // A yes to that asks it, in their own words, with no model.
+    hear('yes please')
+    await pass(10)
+    expect(devices.clips.at(-1)).toMatchObject({ text: 'Sent to Site.' })
+    expect(devices.sends).toEqual([{ agentId: site.id, text: expect.stringMatching(/^How's the limit\? Are we at risk\?/) }])
+    expect(asked).toHaveLength(2)
+  })
+
+  it('names nobody when nobody is near it, and never says that it cannot think', async () => {
+    mind = searching
+    for (const [words, text] of [["what's the weather", 'I have not seen anything about that.'], ['how much did we spend this month', 'I have not seen anything about that.'], ['tháng này tốn bao nhiêu tiền', 'Chưa thấy gì về việc đó.']] as const) {
+      hear(words)
+      await pass(12_000)
+      expect(devices.clips.at(-1), words).toMatchObject({ text, listen: false })
+    }
+  })
+
+  it('leaves it be when a word came in time, and takes what it says when it is told to', async () => {
+    mind = (_, { onText }) => new Promise((done) => { setTimeout(() => onText?.('The beta is'), 5_000); setTimeout(() => done('The beta is ready.'), 8_000) })
+    hear('how is the beta')
+    await pass(8_000)
+    expect(devices.clips.at(-1)).toMatchObject({ text: 'The beta is ready.' })
+    expect(asked).toHaveLength(1)
+    mind = (text, options) => (text.startsWith('Answer now') ? 'Nobody has said how much.' : searching(text, options))
+    hear('how much did we spend this month')
+    await pass(6_010)
+    expect(devices.clips.at(-1)).toMatchObject({ text: 'Nobody has said how much.' })
+  })
+
+  it('says that it cannot think only when there was no sign of the model at all', async () => {
+    mind = never([])
+    hear('how is the beta')
+    await pass(12_000)
+    expect(devices.clips.at(-1)).toMatchObject({ text: 'I cannot think right now. Try again in a minute.' })
+  })
+})
+
+describe('a yes is to what Chief asked last', () => {
+  const beta = { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
+
+  it('and not to the decision before that, when it was a question of its own', async () => {
+    const d = open(site, 'Open the beta to everyone tonight?', beta)
+    await tap()
+    mind = () => 'Nobody has said. Shall I ask Docs?'
+    await say('were the euro prices tested')
+    expect((await say('yes')).text).toBe('Sent to Docs.')
+    expect(devices.sends).toEqual([{ agentId: docs.id, text: 'were the euro prices tested' }])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    // "For the US only?", and yes: the agent gets that, whichever option the model takes it for.
+    mind = () => 'For the US only?'
+    await tap()
+    await say('what about just the US')
+    mind = async () => ((await decide(d.id, 'yes', 'Yes, open it')).ok ? '-' : 'Say which?')
+    expect((await say('yes')).text).toBe('Sent.')
+    expect(devices.sends[1].text).toBe('"For the US only?" yes\n\nThat is my answer to "The beta is ready. Open it to everyone tonight?" What I said aloud to Chief: "yes"')
+    expect(decisions.get(d.id)).toMatchObject({ call: null, words: 'yes' })
+  })
+
+  it('and to the decision when it was that again, in a few of its words', async () => {
+    const d = open(site, 'Open the beta to everyone tonight?', beta)
+    await tap()
+    mind = () => 'All 31 passed. Open it tonight?'
+    await say('how many checks did it pass')
+    const before = asked.length
+    expect((await say('yes')).text).toBe('Sent.')
+    expect(asked).toHaveLength(before)
+    expect(decisions.get(d.id)).toMatchObject({ call: 0 })
+  })
+})
+
+it('asks an agent what nobody had seen, when they say yes to that', async () => {
+  for (const [words, offer, yes, said] of [['how many people signed up', 'Nobody has said. Shall I ask Docs?', 'yes', 'Sent to Docs.'], ['bao nhiêu người đăng ký rồi', 'Chưa ai nói. Hỏi Docs nhé?', 'ừ hỏi đi', 'Đã gửi cho Docs.']] as const) {
+    mind = () => offer
+    expect(await say(words)).toMatchObject({ text: offer, listen: true })
+    const before = asked.length
+    expect((await say(yes)).text).toBe(said)
+    expect(asked).toHaveLength(before)
+    expect(devices.sends.at(-1)).toMatchObject({ agentId: docs.id, text: expect.stringContaining(words) })
+  }
+  mind = () => 'Nobody has said. Shall I ask Docs?'
+  await say('how many people signed up')
+  expect(await say('no')).toMatchObject({ text: 'Okay.', listen: false })
+  expect(devices.sends).toHaveLength(2)
 })
 
 describe('how loud it is', () => {

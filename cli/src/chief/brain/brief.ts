@@ -56,6 +56,8 @@ export interface Brief {
   compose(turn: Turn, talked: Talked): { text: string; view: boolean }
   /** One agent's line, as the model reads it. */
   line(agent: ChiefAgent): string
+  /** The agent that most likely knows: the one they name, else the one whose name and last words have most of theirs. */
+  near(heard: string): ChiefAgent | undefined
   /** The session is a new one, or did not get the last: all of it is told again. */
   fresh(): void
   close(): void
@@ -127,6 +129,14 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
 
   return {
     line: (agent) => agentLine(agent, namesOf(reader.agents()).get(agent.id)!),
+    near(heard) {
+      const agents = listed()
+      const [sure] = named(agents, heard).one
+      if (sure) return sure.agent
+      const words = new Set(content(heard))
+      const [best] = agents.map((agent) => ({ agent, shared: new Set(content(`${agent.name} ${lastWords.get(agent.id)?.text ?? ''}`).filter((word) => words.has(word))).size })).sort((a, b) => b.shared - a.shared)
+      return best?.shared ? best.agent : undefined
+    },
     compose(turn, { asked, past, unheard, tongue, behind, background }) {
       const at = now()
       const all = reader.agents()

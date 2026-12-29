@@ -171,6 +171,15 @@ export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' }
   return last.how === 'has' ? `Yes, ${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `Not yet: ${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `No, it did not reach ${who}.`
 }
 
+/** The agent that may know, offered: a yes to this asks it. */
+export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
+const OFFERS = /\b(?:shall|should|can|could|want me to|like me to) (?:I )?(?:go (?:and )?)?ask\b|(?:^|[^\p{L}])hỏi (?=.*(?:nhé|nha|không|chứ)\?$)/iu
+/** [question] offers to ask an agent. */
+export const offersToAsk = (question: string): boolean => OFFERS.test(question)
+const UNSEEN = /^(?:(?:I|we) (?:have not|haven['’]t|have) (?:seen|heard|read) (?:anything|nothing)|(?:nobody|no one) has (?:said|told|written)|(?:em |tôi |mình )?(?:chưa|không) (?:thấy|nghe) (?:gì|ai|có gì)|chưa (?:có )?ai (?:nói|báo|viết))/iu
+/** [text] is that nobody has said it, and asks nothing. */
+export const saysUnseen = (text: string): boolean => UNSEEN.test(text) && !text.includes('?')
+
 /** What an owner listens to when they ask how work stands: two sentences, and time to say how many decisions wait before it. */
 const STATUS = { sentences: 2, letters: 165 }
 /** How work stands, when it is more than they listen to or in the words of those who build it: what is wrong with it. */
@@ -206,6 +215,7 @@ export const SAID = {
   later: { en: 'Later, then.', vi: 'Để sau vậy.' },
   sorry: { en: 'Say that once more?', vi: 'Nói lại giúp nhé?' },
   okay: { en: 'Okay.', vi: 'Rồi nhé.' },
+  unseen: { en: 'I have not seen anything about that.', vi: 'Chưa thấy gì về việc đó.' },
   /** After what one agent does, and only then. */
   calm: { en: 'It needs nothing from you.', vi: 'Không cần làm gì thêm.' },
   unknown: { en: 'I do not know that agent yet.', vi: 'Chưa biết agent đó.' },

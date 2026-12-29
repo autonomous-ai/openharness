@@ -89,6 +89,41 @@ describe('who may use what', () => {
   })
 })
 
+describe('looking things up for one answer', () => {
+  const NOW = 'Answer now with what you have, and say in a few words what you have not seen.'
+
+  it('ends with the third look, and a fourth is told the same (the owner asked for the token limit, and it searched 45 times)', async () => {
+    reader.write(site, 'agent', 'The limit of the letters is 2,000 people.')
+    saying("How's the token limit? Are we at risk?")
+    expect((await use('talk', 'search', { words: 'token limit' })).text).not.toContain(NOW)
+    expect((await use('talk', 'read_agent', { agent: 'Site' })).text).not.toContain(NOW)
+    const third = await use('talk', 'search', { words: 'limit' })
+    expect(third.refused).toBe(false)
+    expect(third.text).toMatch(/2,000 people\.\n\nAnswer now with what you have/)
+    for (const [name, args] of [['search', { words: 'quota' }], ['read_agent', { agent: 'Docs' }]] as const) expect(await use('talk', name, args)).toEqual({ text: NOW, refused: true })
+    // What they say next is another answer.
+    saying('and what is Docs doing')
+    expect(await use('talk', 'read_agent', { agent: 'Docs' })).toMatchObject({ refused: false })
+  })
+
+  it('answers the same look twice with that it has it already, whatever the order of its words', async () => {
+    reader.write(site, 'agent', 'Token limits reset on Friday.')
+    saying("How's the token limit? Are we at risk?")
+    await use('talk', 'search', { words: 'token limit' })
+    for (const words of ['token limit', 'limit token', 'Tokens, limits']) expect(await use('talk', 'search', { words })).toEqual({ text: `You have that already. ${NOW}`, refused: true })
+    await use('talk', 'read_agent', { agent: 'Site' })
+    expect(await use('talk', 'read_agent', { agent: 'site', limit: 12 })).toMatchObject({ refused: true })
+    // Further back is not the same.
+    expect(await use('talk', 'read_agent', { agent: 'Site', before: 1 })).toMatchObject({ refused: false })
+  })
+
+  it('is over once the answer is late, and binds Think in nothing', async () => {
+    saying("How's the token limit? Are we at risk?", { isLate: true })
+    expect(await use('talk', 'search', { words: 'token' })).toEqual({ text: NOW, refused: true })
+    for (let i = 0; i < 6; i++) expect((await use('think', 'search', { words: 'token' })).text).not.toContain(NOW)
+  })
+})
+
 describe('reading', () => {
   it('shows who wrote what, the newest last, within its room', async () => {
     reader.write(site, 'person', 'Get the beta ready')

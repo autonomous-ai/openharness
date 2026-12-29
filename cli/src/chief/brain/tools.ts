@@ -13,7 +13,7 @@ import type { ChiefAgent, ChiefMessage, Log, Reader, Trace } from '../types.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
-import { theirWords } from './heard.js'
+import { content, plain, theirWords } from './heard.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp, writeSection } from './page.js'
@@ -34,6 +34,8 @@ interface Tool {
   properties: Record<string, Property>
   required: string[]
   run(input: Input): Promise<string>
+  /** What it looks at, the same for the same look: for the tools that only read. */
+  looksAt?(input: Input): string
 }
 
 /** What a tool will not do, in words the model can act on. */
@@ -43,6 +45,9 @@ const BODY_BYTES = 1024 * 1024
 /** One answer to `read_agent` or `search`: Talk waits for it with the person, so it reads less. */
 const LETTERS = { think: 14_000, talk: 6_000 }
 const MESSAGE_LETTERS = 1_800
+/** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
+const MOST_LOOKS = 3
+const ANSWER_NOW = 'Answer now with what you have, and say in a few words what you have not seen.'
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '')
 const count = (value: unknown, least: number, most: number, otherwise: number): number => {
   const n = Math.floor(Number(value))
@@ -95,6 +100,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         limit: { type: 'integer', description: `How many messages, ${session === 'talk' ? 12 : 20} when left out, at most 60.` },
       },
       required: ['agent'],
+      looksAt: (input) => `${findAgent(reader.agents(), input.agent).ok ? agentOf(input.agent).id : plain(text(input.agent))} ${count(input.before, 1, Number.MAX_SAFE_INTEGER, 0)} ${count(input.limit, 1, 60, 12)}`,
       async run(input) {
         const agent = agentOf(input.agent)
         const limit = count(input.limit, 1, 60, session === 'talk' ? 12 : 20)
@@ -118,6 +124,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         hours: { type: 'integer', description: 'Only in the last so many hours.' },
       },
       required: ['words'],
+      looksAt: (input) => `${content(text(input.words)).sort().join(' ') || plain(text(input.words))} in ${plain(text(input.agent))} of ${count(input.hours, 1, 24 * 30, 0)}`,
       async run(input) {
         const words = text(input.words)
         const hours = count(input.hours, 1, 24 * 30, 0)
@@ -291,7 +298,25 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
   ]
 
-  const sets = { think: [...reading('think'), ...think], talk: [...reading('talk'), ...talking] }
+  /** A look for an answer that the person waits for: three of them, none twice, and none once it is late. */
+  const forAnswer = (tool: Tool): Tool => ({
+    ...tool,
+    async run(input) {
+      const turn = talk?.turn()
+      if (!turn) return tool.run(input)
+      const looks = turn.looks ??= []
+      if (turn.isLate || looks.length >= MOST_LOOKS) throw new Refused(ANSWER_NOW)
+      const look = `${tool.name} ${tool.looksAt!(input)}`
+      if (looks.includes(look)) throw new Refused(`You have that already. ${ANSWER_NOW}`)
+      looks.push(look)
+      const end = looks.length >= MOST_LOOKS ? `\n\n${ANSWER_NOW}` : ''
+      try {
+        return `${await tool.run(input)}${end}`
+      } catch (error) { throw error instanceof Refused ? new Refused(`${error.message}${end}`) : error }
+    },
+  })
+
+  const sets = { think: [...reading('think'), ...think], talk: [...reading('talk').map(forAnswer), ...talking] }
   const digest = (token: string): Buffer => createHash('sha256').update(token).digest()
   const keys = (['think', 'talk'] as const).map((session) => ({ session, token: randomBytes(32).toString('base64url') }))
   const digests = keys.map(({ session, token }) => ({ session, digest: digest(token) }))

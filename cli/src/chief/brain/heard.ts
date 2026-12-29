@@ -93,7 +93,10 @@ export const optionOf = (options: string[], words: string): number | undefined =
 
 const forms = (words: string): string[] => { const said = plain(words).replace(/(?:^| )let us(?= )/g, " let s").trim(), bare = said.replace(BEFORE, ''); return [said, bare, bare.replace(AFTER, '')] }
 const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.test(form) || ASSENT.test(form))
-const isNo = (words: string): boolean => forms(words).some((form) => SAID_NO.test(form))
+export const isNo = (words: string): boolean => forms(words).some((form) => SAID_NO.test(form))
+const ASK_IT = whole('(?:(?:yes|yeah|yep|ok|okay|sure|please|ừ|ờ|vâng|được|có) )*(?:go ahead (?:and )?)?(?:(?:do )?ask(?: (?:it|them|him|her|that|away))?|hỏi(?: (?:đi|nó|giúp|hộ|luôn|xem|thử))*)(?: (?:please|then|now|nhé|nha))*')
+/** Yes, ask it: to "Shall I ask Site?". */
+export const wantsAsked = (words: string): boolean => !isQuestion(words) && (isYes(words) || ASK_IT.test(plain(words)))
 /** Nothing but a yes or a no: it is about what was just put to them, and says nothing by itself. */
 export const isYesOrNo = (words: string): boolean => !isQuestion(words) && (isYes(words) || isNo(words))
 /** Words about the talk itself: "your idea", "the other one". Who did not hear it cannot follow them. */

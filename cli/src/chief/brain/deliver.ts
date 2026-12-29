@@ -31,6 +31,8 @@ export interface Turn {
   table?: string
   /** The option of it that Chief put forward last. */
   put?: Put
+  /** A question of Chief's own that came after it ("For the US only?"): a bare yes or no is to this, and not to the decision. */
+  question?: string
   /** Aborted by a cut-in: nothing more is sent. */
   signal: AbortSignal
   /** What the deliveries of this turn answered, in order. */
@@ -41,6 +43,9 @@ export interface Turn {
   step: string
   /** Something was done for them that is not a delivery: put off, a rule kept. */
   did?: boolean
+  /** What was looked up for the answer, and that it has taken long enough: nothing more is looked up then (tools.ts). */
+  looks?: string[]
+  isLate?: boolean
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string) => void
 }
@@ -147,6 +152,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       }
       // "Try again" is about what they answered before, when no agent took it.
       if (asked && isRetry(words) && d.words !== undefined && d.sent !== undefined) return give(said.turn, d, d.call ?? null, { first: typeof d.call === 'number' ? d.options[d.call] : d.words, heard: d.words, words })
+      // "Yes" to a question of Chief's own is that, whatever option the model takes it for: the agent gets both.
+      if (asked && said.turn.question && isYesOrNo(words)) return give(said.turn, d, null, { first: `"${said.turn.question}" ${words}`, heard: said.turn.heard, words, why: input.reason })
       // Their very words for one of the options stand over what the model made of them.
       const choice = asked ? understood(d, words, said.turn.put, said.turn.before) : undefined
       const exact = typeof choice === 'object' && choice.sure ? choice.option : optionOf(d.options, words)
@@ -204,7 +211,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const own = faithful ? message : earlier ?? words
       if (!faithful && !saysWhat(own)) return no(`message says what they did not, and "${words}" alone would tell the agent nothing. Nothing was sent. Say it back in their words, or ask what they want sent.`)
       const aloud = earlier ? `${earlier} … ${heard}` : heard
-      const text = plain(own) === plain(aloud) ? aloud : `${own}\n\nWhat I said aloud to Chief: "${aloud}"`
+      // A yes to "Shall I ask Site?" adds nothing to what is asked.
+      const text = plain(own) === plain(aloud) ? aloud : earlier && plain(own) === plain(earlier) && isBare(heard) ? own : `${own}\n\nWhat I said aloud to Chief: "${aloud}"`
       const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, text, { name: true })] }))))
       said.turn.onSent?.(words)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }

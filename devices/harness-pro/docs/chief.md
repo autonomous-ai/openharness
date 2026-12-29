@@ -145,6 +145,10 @@ Chief to devices:
   sentences, in the language they just spoke. With an answer or an order that no tool was called for, only a question of its
   is said. How work stands is told as to its owner: what they can use or see now, what comes next, what is stuck. An answer
   longer than a clip, or in the words of those who build it, is asked for again, not cut.
+- **An answer is over in twelve seconds** from their last word, and takes three looks (`read_agent`, `search`) at most: asked
+  for the token limit it once searched 45 times and never answered. With no word by the sixth second it is told to answer
+  with what it has. When nobody has said it, Chief says so and offers to ask the agent that may know; a yes sends that agent
+  the question. "I cannot think right now" is only for a model that gave no sign at all.
 - **A tap on an agent** is a question about that agent alone: its decision, else in one sentence what it does or did last,
   and that it needs nothing only where that is known. The session has 2.5 s for that sentence; then code says it from the
   agent's own last words.
