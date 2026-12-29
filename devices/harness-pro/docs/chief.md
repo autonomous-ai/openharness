@@ -98,8 +98,8 @@ biggest feature"). `brain/opening.ts`:
   "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost.
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked.
   A decision they never heard of is said as it comes, however short the last talk is ago. What they have heard of, and news, once
-  in ten minutes at most, but for a time that they said, as they come back, or when an agent stands still on it with a time
-  within the hour.
+  in ten minutes at most, but for a time that they said, as they come back, or when it is urgent.
+- Urgent: an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago.
 
 **Chief reports back** (`brain/report.ts`): what came of an order that went through it, or of an answer, in one sentence:
 "Shelf is done: the new photo is up.", or "Shelf could not do it: none of the sizes fits." So nobody goes from terminal to
@@ -133,7 +133,8 @@ terminal to see.
   away while it listens shuts it, as by a tap: what they said until then is sent and answered. Who does so while Chief thinks or
   speaks hears it to its end, and the talk is over with that, unless they are back on the light by then.
 - DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
-  ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent, and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
+  ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent (an agent stands still on it, and its time is within
+  the next 24 hours or was up to an hour ago), and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
 - LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE. The
   names over them run on to the edge of the glass, and travel under a finger.
@@ -294,8 +295,8 @@ Chief to devices:
   with none written yet, the model that talks says it.
 - **What it is called, and its place in the list** (`brain/list.ts`). `topic`: two to four words, its own among those that
   wait, the same for as long as it waits. `due`: a time today that a message names. `decisions.open()` is in the order of the
-  list: urgent (an agent stands still on it, and it has a time today), then what an agent stands still on, then what its agent
-  works on beside; of each the older first.
+  list: urgent (an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago), then what an
+  agent stands still on, then what its agent works on beside; of each the older first.
 - **Chief's own pick** is made once more when a decision is open, with the person's past calls beside the question
   ([Learning](#learning)), and written down before they answer. No look ever sees a past call.
 - **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or was answered

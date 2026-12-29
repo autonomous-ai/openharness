@@ -163,7 +163,7 @@ export interface TalkOptions {
   behind?: () => Behind
   /** Whether a decision still waits for them, asked for so many ms at most (think.ts). */
   still?: (decision: string, ms: number) => Promise<boolean>
-  /** An agent stands still on it, with a time within the hour. */
+  /** An agent stands still on it, and its time is within the next 24 hours or was up to an hour ago (list.ts). */
   isUrgent?: (d: Decision) => boolean
 }
 

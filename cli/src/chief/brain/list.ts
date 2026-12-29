@@ -15,7 +15,7 @@ type AgentOf = (id: string) => ChiefAgent | undefined
 /** Whether an agent that asked it does nothing until it is answered. */
 const standsStill = (d: Decision, agentOf: AgentOf): boolean => [d, ...d.also ?? []].some((side) => { const state = agentOf(side.agent)?.state; return state !== undefined && state !== 'working' })
 
-/** An agent stands still on it, and it has a time today. */
+/** What amber means on the Pro: an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago. */
 export const isUrgent = (d: Decision, agentOf: AgentOf, now: number): boolean => {
   if (!d.due) return false
   const due = Date.parse(d.due)

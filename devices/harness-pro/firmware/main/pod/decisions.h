@@ -14,7 +14,7 @@ enum { DEC_REST_MS = 8000 };       // untouched this long, and no talk on: the l
 typedef struct {
     char id[DEC_ID_MAX], topic[DEC_TEXT_MAX], agent[DEC_TEXT_MAX];
     uint32_t since;       // when it opened, in seconds since 1970; 0 not known
-    bool urgent;          // an agent stands still on it, and its time is within the hour
+    bool urgent;          // an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago
 } decision_t;
 
 typedef struct {
