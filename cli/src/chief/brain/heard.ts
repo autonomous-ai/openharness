@@ -795,7 +795,7 @@ export const buildersWords = (text: string, heard: string): string[] => { const 
 const BACKGROUND = whole([
   '(?:sorry )?what (?:are you|is this|s this|is it|s it|was this) (?:talking about|on about|asking about|all about|about|for)', '(?:sorry )?what(?: s| is) this(?: again| now)?', 'what do you mean(?: by that| exactly)?', '(?:what s |what is |give me |tell me |i need )?(?:some |more |the |a bit of )?(?:context|background)(?: please)?',
   'who(?: s| is) (?:this|that|asking|it)(?: for| from| about)?', 'why (?:are you|do you|is it|are they|does it|is this) (?:asking|ask|asks|coming)(?: me| to me)?(?: this| that)?', 'why me',
-  'i (?:don t|do not|didn t) (?:understand|get it|get that|follow|remember)(?: (?:that|this|it|the question|you))?', 'i (?:don t|do not) know what (?:this|that|it|you)(?: \\p{L}+){0,4}', 'i m (?:lost|confused)', 'which (?:one|project|agent|thing|task) is (?:this|that|it)(?: about)?', 'remind me what (?:this|that|it) (?:is|was)(?: about)?',
+  '(?:sorry )?i (?:(?:still|really|just) )*(?:don t|do not|didn t) (?:(?:really|quite) )?(?:understand|get it|get that|follow|remember)(?: (?:that|this|it|the question|you))?', 'i (?:don t|do not) know what (?:this|that|it|you)(?: \\p{L}+){0,4}', 'i m (?:lost|confused)', 'which (?:one|project|agent|thing|task) is (?:this|that|it)(?: about)?', 'remind me what (?:this|that|it) (?:is|was)(?: about)?',
   '(?:đang )?(?:nói|hỏi) (?:về )?(?:cái )?gì(?: vậy| thế| đấy| đó)?', '(?:cái |việc |chuyện )?(?:này|đó|đấy) là (?:cái |việc |chuyện )?(?:gì|sao)(?: vậy| thế)?', '(?:là|nghĩa là|ý là|tức là) (?:sao|gì)(?: vậy| thế)?', 'chuyện gì(?: vậy| thế| đấy)?', 'ai hỏi(?: vậy| thế)?', 'sao (?:lại )?hỏi(?: (?:tôi|mình|anh|em|chị))?(?: vậy)?', '(?:tôi |mình |anh |em |chị )?(?:không|chưa|chẳng) hiểu(?: gì| lắm| câu hỏi)?', '(?:cho )?(?:xin )?(?:thêm )?bối cảnh',
 ].join('|'))
 const WHICH_ONE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'stops'])}(?:(?:which|(?:which|what) (?:one|thing))(?: (?:is|was|s) (?:that|this|it))?(?: (?:again|now))*|(?:cái|vụ|việc|chuyện) nào(?: (?:vậy|thế|đó|đấy|ta|nhỉ|nữa))*)$`, 'u')
@@ -809,7 +809,10 @@ const WHAT_FOR = whole([
 ].join('|'))
 /** The same with a question before them, of a thing in it: "what's the test key for?", "what do you mean by the second one?". The names in it
  *  are misheard as often as not. */
-export const asksWhatFor = (text: string): boolean => asksBackground(text) || WHAT_FOR.test(meant(text).join(' ')) || WHAT_FOR.test(plain(text))
+export const asksWhatFor = (text: string): boolean => {
+  const is = (one: string): boolean => asksBackground(one) || WHAT_FOR.test(meant(one).join(' ')) || WHAT_FOR.test(plain(one)), all = parted(text)
+  return is(text) || (all.length > 1 && all.every((one) => is(one) || !content(one).length))
+}
 const OPTIONS = /\bwhat (?:are|were) (?:my|the|our) (?:options|choices)\b|\bwhat can i (?:choose|pick|say|answer)\b|\b(?:which|what) (?:options|choices)\b|\b(?:read|list|give|tell) (?:me )?(?:the|my) (?:options|choices)\b|(?:lựa chọn|phương án) (?:nào|gì)|(?:những|các) (?:lựa chọn|phương án)/iu
 /** They ask what they can choose from: only then are the options read to them. */
 export const asksOptions = (text: string): boolean => OPTIONS.test(text.normalize('NFC'))

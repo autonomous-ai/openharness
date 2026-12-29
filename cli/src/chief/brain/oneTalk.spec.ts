@@ -192,7 +192,7 @@ describe('"what is that for?"', () => {
     mind = () => '<say>[calm] Your shop takes real cards, and the tests must not.</say>'
     const d = await put(ABOUT)
     await say('what is that for')
-    expect(await say("I don't get it")).toBe('Your shop takes real cards, and the tests must not. Get it?')
+    for (const words of ["I don't get it", "I still don't get it, what is it for?", 'sorry, I really do not understand']) expect(await say(words), words).toBe('Your shop takes real cards, and the tests must not. Get it?')
     await say('yes')
     expect(decisions.get(d.id)!.call).toBe(0)
     // Not in another language than theirs.
@@ -462,7 +462,7 @@ describe('Chief begins', () => {
       const clips = devices.clips.length
       await pass(30 * 60_000); waits('Button edges'); talk.changed(); await pass(25_000)
       expect(devices.clips, words).toHaveLength(clips)
-      for (const d of decisions.open()) decisions.close(d.id, 'moot', {}, 'over')
+      for (const d of decisions.open()) decisions.close(d.id, 'moved_on')
       await pass(4 * 60 * 60_000)
     }
   })

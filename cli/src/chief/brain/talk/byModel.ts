@@ -229,7 +229,8 @@ export function openByModel(talk: Talking): ByModel {
       code.push(`it asked whether they mean ${talk.nameOf(only.id)}, and no other agent fits: it is told so`)
       reply = await askMore(`They mean ${talk.nameOf(only.id)}: no other agent fits what they said. Call tell with it now.`)
     }
-    if (!did() && turn.isRefused && !turn.spoken) {
+    // "Why?" is no order, whatever it wanted to send for that: its reason is heard.
+    if (!did() && turn.isRefused && !turn.spoken && !((isWhy || (asked && asksMore(heard))) && reply.text && !reply.claimed)) {
       // It was told no, and may say all the same that it was done: only what it asks is said, else code's own words.
       reply.text = questionsIn(reply.text)
       if (!reply.text && !turn.mayBeCall) {

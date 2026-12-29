@@ -608,6 +608,17 @@ it('gives its view when they leave it to Chief, and sends it only at their next 
   expect(asked.at(-1)).not.toContain('They ask what you would do')
 })
 
+it('asked why, it is heard though it wanted to send its view, which is refused: and "do that" is still to that view', async () => {
+  const sign = open(site, 'Put the warning sign up?', { kind: 'design', options: ['Yes, put it up', 'No, leave it off'], spoken: 'The door sticks. Put the warning sign up?', pick: 0, why: 'It costs little.' })
+  await tap()
+  await say('what do you think?')
+  mind = async () => { await decide(sign.id, 'why', 'Yes, put it up').catch(() => {}); return 'Two people pushed it too hard this week.' }
+  expect((await say('why')).text).toBe('Two people pushed it too hard this week.')
+  expect(devices.sends).toEqual([])
+  expect((await say('okay, do that')).text).toMatch(WENT)
+  expect(devices.sends.map((one) => one.text)).toEqual([expect.stringMatching(/^Yes, put it up\n/)])
+})
+
 it('a yes to a view of its own that is not the one it was given is asked back, and never sent as that one', async () => {
   const sign = open(site, 'Put the warning sign up?', { kind: 'design', options: ['Yes, put it up', 'No, leave it off'], spoken: 'The door sticks. Put the warning sign up?', pick: 0, why: 'It costs little.' })
   await tap()
