@@ -101,6 +101,7 @@ export function openByModel(talk: Talking): ByModel {
     const background = asked && asksBackground(heard) ? await backgroundOf(asked) : undefined
     const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, tongue: talk.tongue, behind: talk.behind(), background, isBare: talk.now() < talk.bareUntil })
     const told = talk.brief.compose(turn, talked())
+    if (turn.mayBeCall) told.text += `\nThis may be a call beside the Pro, or somebody else in the room, as it is in another language than they talk to you in: then write <say></say> and nothing more. Only where it answers what you had just asked, or speaks to you, is it yours.`
     talk.unheard = []
     const isPicture = asksPicture(heard), isOwners = !acting && !background && !told.view && (isPicture || asksStatus(heard))
     /** Its own view, once it has said it: what a "do that" is to. */
@@ -155,7 +156,7 @@ export function openByModel(talk: Talking): ByModel {
       reply = await ask(talk.brief.compose(turn, { ...talked(), unheard: talk.past.slice(-EXCHANGES) }).text)
     }
     // Told so already, it only thought on: what code knows comes sooner.
-    if (!reply.isMarked && !reply.isLost && !turn.spoken && !did() && !acting) {
+    if (!reply.isMarked && !reply.isLost && !turn.spoken && !did() && !acting && !turn.mayBeCall) {
       talk.log('talk: the model marked nothing to be heard')
       code.push('it marked nothing to be heard, so nothing of it is: it is asked once more')
       reply = await ask(`They heard nothing: only what is written as <say>[feeling] …</say> is spoken. Write your answer again ${inSay(talk.tongue)}`)
@@ -179,7 +180,7 @@ export function openByModel(talk: Talking): ByModel {
     if (!did() && turn.isRefused && !turn.spoken) {
       // It was told no, and may say all the same that it was done: only what it asks is said, else code's own words.
       reply.text = questionsIn(reply.text)
-      if (!reply.text) {
+      if (!reply.text && !turn.mayBeCall) {
         code.push('what it wanted to send was refused, and it asked nothing: code answers')
         return await talk.inOwnWords(turn)
       }
@@ -278,8 +279,9 @@ export function openByModel(talk: Talking): ByModel {
     if (turn.spoken && reply.text) code.push('what it wrote after that is not said')
     // It meant nothing to be heard, and there was nothing to do: they spoke to somebody else. That gets no answer, and what is
     // left of the time to speak goes on.
-    if (!whole && reply.isMarked && (!turn.clip || turn.clip.text === turn.held) && !turn.spoken && !did() && !acting && !turn.isRefused) {
+    if (!whole && (reply.isMarked || turn.mayBeCall) && (!turn.clip || turn.clip.text === turn.held) && !turn.spoken && !did() && !acting && (!turn.isRefused || turn.mayBeCall)) {
       turn.spoken = true
+      if (turn.mayBeCall) { talk.callAt = talk.now(); talk.tongue = turn.tongueWas ?? talk.tongue }
       if (turn.clip) {
         code.push('the model means that this was not for Chief: the clip ends, and the talk with it')
         return void await talk.speak({ text: '', ends: true, keeps: talk.before, from: [turn.step] }, turn.clip)

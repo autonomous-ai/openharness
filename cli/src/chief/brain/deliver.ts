@@ -86,6 +86,8 @@ export interface Turn {
   onSent?: (words: string) => void
   /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */
   isAside?: boolean
+  /** As long as a call beside the Pro, in another language than they talk in, and right after a question: the model tells which it is. */
+  mayBeCall?: true
   /** What the model took their words for and may not send: that is asked back, and never another. */
   meant?: number
   /** Told when their words were no answer that anyone can follow, with the option they may have been. */
@@ -282,6 +284,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const { question } = said.turn, off = leaving(d)
       const wanted = input.option === undefined || input.option === null || input.option === '' ? undefined : optionOf(d.options, String(input.option)) ?? (/^\d$/.test(String(input.option)) && d.options[Number(input.option) - 1] !== undefined ? Number(input.option) - 1 : undefined)
       if (asked && wanted !== undefined && !against(d.options[wanted], words)) said.turn.meant = wanted
+      if (said.turn.mayBeCall && !said.turn.isOffered) {
+        said.turn.onUnclear?.(d, wanted)
+        return no('That may have been a call beside the Pro. Nothing was sent. If it was said to you, say back in one short question, in their language, what they want; else say nothing.')
+      }
       if (asked && question && (isYesOrNo(words) || agrees_(words))) {
         // "So no note is needed?" is the option that leaves it, in other words. The agent reads both: that cannot turn round.
         const isOff = wanted !== undefined && wanted === off && ((saysNot(question) && shares(question, `${about} ${d.facts.join(' ')} ${d.topic ?? ''}`)) || letsGo(question.replace(/\?\s*$/, ''), d) !== undefined)
@@ -367,6 +373,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const { heard, before, earlier } = said.turn
       if (isBare(words) && !before.includes('?')) return no(`"${words}" answers nothing you asked. Nothing was sent. Ask what they want sent, and to whom.`)
       if (doubts(heard)) return no(`They are not sure yet: "${heard}" is no order. Nothing was sent.`)
+      if (said.turn.mayBeCall) return no('That may have been a call beside the Pro. Nothing was sent. If it was said to you, say back in one short question, in their language, what they want; else say nothing.')
       const names = handles(reader.agents())
       const nameOf = (agent: ChiefAgent): string => names.get(agent.id) ?? 'that agent'
       const to: ChiefAgent[] = []

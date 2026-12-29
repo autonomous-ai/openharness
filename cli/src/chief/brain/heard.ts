@@ -602,6 +602,10 @@ const PICTURE = new RegExp([
   '(?:có )?gì mới(?: không)?(?: rồi)?', 'có chuyện gì(?: không| vậy)?', 'tình hình(?: sao| thế nào| ra sao)?(?: rồi)?', 'mọi (?:thứ|việc|chuyện) (?:sao|thế nào|ra sao|tới đâu|đến đâu)(?: rồi)?', 'sao rồi', 'thế nào rồi', 'đang có gì', 'có gì hot', 'báo cáo(?: nhanh)?', 'tóm tắt(?: nhanh)?', 'cập nhật(?: đi)?',
 ].map((one) => `(?:${one})`).join('|'), 'u')
 const BYE = whole('(?:(?:ok|okay|alright|all right|great|good|cool|perfect|well|thanks|thank you|yeah|yes|no|nope|ừ|rồi|cảm ơn|được rồi) )*(?:that s (?:all|it)(?: (?:for now|then|thanks|for today))?|that will be all|that ll be all|we re done|i m done|(?:good ?)?bye(?: bye)?|goodbye|see you(?: later| soon)?|talk (?:to you )?(?:later|soon)|have a good (?:one|day|night)|good night|cheers|thanks bye|thế thôi|vậy thôi|thế là xong|xong rồi|hết rồi|tạm biệt|chào nhé|bye nhé|hẹn gặp lại)(?: (?:chief|thanks|thank you|bye|then|nhé|nha|cảm ơn|đó))*')
+const HUSH = '(?:stop|stop it|stop talking|be quiet|quiet|shut up|hush|enough|that s enough|im đi|im lặng|dừng|dừng lại|thôi đi)'
+const TO_HUSH = whole(`(?:(?:ok|okay|oh|please|no|hey|thôi) )*(?:chief(?: ơi)? (?:please )?${HUSH}|${HUSH} chief|stop talking|be quiet|shut up|hush|im đi|im lặng)(?: (?:please|now|thanks|đi|nhé|nha))*`)
+/** They tell Chief itself to stop: by its name, or by what nobody says to an agent. "Stop." alone may be for one. */
+export const wantsQuiet = (text: string): boolean => TO_HUSH.test(plain(text))
 /** They end the talk. */
 export const saysBye = (text: string): boolean => BYE.test(plain(text))
 const THANKS = whole('(?:(?:ok|okay|great|cool|perfect|good|nice) )*(?:thanks|thank you|many thanks|thanks a lot|thank you (?:so|very) much|cảm ơn|cám ơn)(?: (?:chief|a lot|so much|very much|nhiều|nhé|nha))*')

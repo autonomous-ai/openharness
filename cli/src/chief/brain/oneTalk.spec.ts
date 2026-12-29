@@ -93,6 +93,22 @@ it.each([['ask me about the page order on Friday', 'later'], ['come back to me i
   expect(decisions.get(d!.id)!.how).toBe(how)
 })
 
+it.each(['Chief, stop.', 'Chief stop', 'Stop, Chief.', 'okay chief, stop', 'Be quiet.', 'Stop talking.', 'Shut up.', 'Chief, enough.', 'Chief, im đi.'])('"%s" is to Chief: "Okay.", the talk is over, nobody is sent anything, and what was asked waits', async (words) => {
+  const [d] = await there('Beta')
+  for (const isAsked of [false, true]) {
+    talk.line({ touch: isAsked ? 'next' : 'talk', ...(isAsked && { decision: d!.id }) } as never); await pass(50)
+    const from = asked.length
+    expect(await say(words), `${isAsked}`).toMatch(/^(?:Okay|Rồi nhé)/)
+    expect(devices.clips.at(-1)).toHaveProperty('ends', true)
+    expect([asked.length - from, devices.sends.length, decisions.get(d!.id)!.how]).toEqual([0, 0, undefined])
+    talk.line({ over: 'end' })
+  }
+})
+it.each(['stop the menu', 'tell Docs to stop', 'Chief, stop Docs', 'Chief, tell Docs to stop', 'stop it at nine'])('and "%s" is not', async (words) => {
+  await there('Beta'); talk.line({ touch: 'talk' }); mind = () => '<say>[curious] Which one?</say>'
+  expect(await say(words)).not.toBe('Okay.')
+})
+
 describe('they begin', () => {
   it('with a tap: Chief says nothing, and brings the first that waits when they say nothing', async () => {
     const [first] = await there('Phone prices', 'Button edges')

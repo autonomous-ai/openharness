@@ -106,6 +106,42 @@ it('a call beside the Pro, in another language than they talk to Chief in, is no
   expect(devices.sends).toHaveLength(1)
 })
 
+/** Made up: an answer of theirs, as long as a call, in the other language. */
+const LONG = 'cứ dán cho họ đi em nha, mà viết to to lên một chút, tại mấy người đó hay đi nhanh lắm, không ai chịu đứng lại đọc đâu'
+it('a long one right after a question of Chief\'s may be their answer: the model tells, and what it takes it for is said back before it goes', async () => {
+  await say('what is Shelf doing')
+  talk.line({ touch: 'next', decision: note.id }); await devices.until(() => /Paste them a note/.test(devices.clips.at(-1)!.text) && devices.clips.length > 2)
+  const from = asked.length
+  mind = async (heard) => { if (heard.startsWith('cứ dán')) await decide("I'll paste it to the painters", heard); return '<say>[curious] Dán một tờ cho họ, viết to, đúng không?</say>' }
+  expect(await say(LONG)).toBe('Dán một tờ cho họ, viết to, đúng không?')
+  expect([asked.length > from, devices.sends]).toEqual([true, []])
+  await say('ừ')
+  expect(devices.sends).toMatchObject([{ agentId: van.id }])
+})
+
+it('and where the model says nothing to it, it was a call: so is each "right" of the next minute', async () => {
+  await say('what is Shelf doing')
+  talk.line({ touch: 'next', decision: note.id }); await devices.until(() => /Paste them a note/.test(devices.clips.at(-1)!.text) && devices.clips.length > 2)
+  const from = asked.length, clips = devices.clips.length
+  mind = () => '<say></say>'
+  expect(await say(LONG)).toBe('')
+  expect(asked.length).toBe(from + 1)
+  for (const words of ['Đúng rồi.', 'Ừ.', LONG, 'Dạ, vâng.']) expect(await say(words), words).toBe('')
+  expect([asked.length, devices.clips.length, devices.sends]).toEqual([from + 1, clips, []])
+  // The talk is in its own language still.
+  await say('yes, paste it')
+  expect(devices.sends).toHaveLength(1)
+})
+
+it.each([['marks nothing', async (): Promise<string> => 'It is a call.'], ['takes it for an answer, and says nothing then', async (heard: string): Promise<string> => { await decide("I'll paste it to the painters", heard); return '<say></say>' }], ['takes it for an order, and says nothing then', async (heard: string): Promise<string> => { await delivery.tell(talk.turn(), { agents: ['Shelf'], message: heard, words: heard }); return '<say></say>' }]] as const)('nor does code speak for a model that %s: it was a call', async (_, does) => {
+  await say('what is Shelf doing')
+  talk.line({ touch: 'next', decision: note.id }); await devices.until(() => /Paste them a note/.test(devices.clips.at(-1)!.text) && devices.clips.length > 2)
+  const clips = devices.clips.length
+  mind = does as typeof mind
+  for (const words of [LONG, 'Đúng rồi.']) expect(await say(words), words).toBe('')
+  expect([devices.clips.length, devices.sends]).toEqual([clips, []])
+})
+
 it('but as much in it of what they were asked, or of an agent of theirs, is for the model to tell', async () => {
   await say('what is Shelf doing')
   mind = () => '<say>[calm] Ừ.</say>'
