@@ -5689,6 +5689,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _closeDaemonPreview();
     _closeDaemonHint();
     _daemonHintOverlay = _workspaceOverlay(
+      // A note comes by itself: it never blanks the page someone is reading.
+      coversNative: () => false,
       builder: (context) {
         final cell = workspaceBarCellSizeOf(context);
         return Positioned(
@@ -7907,12 +7909,14 @@ class _SwarmScreenState extends State<SwarmScreen> {
       WorkspaceChromeScope(chrome: widget.chrome, child: child);
 
   /// An overlay of this workspace, under its host chrome ([_inChrome]).
+  /// Native viewers draw above Flutter on Linux and Windows, so it hides them
+  /// while [coversNative] answers true.
   OverlayEntry _workspaceOverlay({
     required WidgetBuilder builder,
     bool Function()? coversNative,
   }) => OverlayEntry(
     builder: (context) => NativeWebViewCover(
-      active: _routeIsCurrent && (coversNative?.call() ?? true),
+      active: coversNative?.call() ?? true,
       child: _inChrome(builder(context)),
     ),
   );

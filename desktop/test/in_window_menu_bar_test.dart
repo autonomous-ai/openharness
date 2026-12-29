@@ -113,12 +113,12 @@ void main() {
       tester,
       body: const NativeWebViewHost(child: Text('Native viewer')),
     );
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     expect(transientMenusVisible.value, isTrue);
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tester.pumpAndSettle();
     expect(transientMenusVisible.value, isFalse);
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
     expect(transientMenusVisible.value, isFalse);
