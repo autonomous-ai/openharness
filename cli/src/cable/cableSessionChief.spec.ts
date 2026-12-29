@@ -311,6 +311,29 @@ describe('what the person says to Chief', () => {
     expect(notes()).toEqual([])
   })
 
+  it.each<[string, (port: LoopbackPort) => void]>([
+    ['its microphone opens', () => {}],
+    ['that is closed again', (port) => port.say({ t: 'voice.abort', uploadId: 'c1' })],
+    ['they speak into it', (port) => { port.pcm(Buffer.concat(heardClip())); port.say({ t: 'voice.end', uploadId: 'c1' }) }],
+  ])('a note to an agent in the middle of a talk is not lost as Chief listens on right behind it: %s', async (_name, next) => {
+    const answers: Array<(said: Transcription) => void> = []
+    const { port, host, greet, note, notes } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
+    await greet()
+    note(undefined, { agentId: 'a1', uploadId: 'n1' })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'c1' })
+    next(port)
+    await settle()
+    answers[0]!(says(WORDS))
+    await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
+    expect(vi.mocked(host.sendTurn).mock.calls[0]!.slice(0, 2)).toEqual(['a1', WORDS])
+    await vi.waitFor(() => expect(port.of('voice.transcript')).toContainEqual(expect.objectContaining({ agentId: 'a1', text: WORDS, uploadId: 'n1' })))
+    if (answers[1]) {
+      answers[1](says('Yes.'))
+      await vi.waitFor(() => expect(notes()).toEqual(['Yes.']))
+    }
+  })
+
   it('while the microphone is open, Chief does not speak first', async () => {
     const { port, greet, desk } = await plugged()
     await greet()

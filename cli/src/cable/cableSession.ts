@@ -2703,15 +2703,21 @@ export class CableSession {
         return
       case 'voice.begin': {
         this.chief?.here()
-        this.voiceAnswer = undefined
-        this.dropRecording()
-        this.abortVoiceSegments()
-        this.cancelFormVoice()
-        this.cancelSearchVoice()
-        this.voiceDraftCreation = undefined
-        this.voiceGeneration++
+        const toChief = this.chief !== undefined && str('agentId') === CHIEF
+        // In a talk Chief listens on by itself, right behind a note to an agent whose words are still being made out: each such
+        // note was lost. One that is over goes on; one that is not is ended by it, as by any press.
+        if (toChief && !this.voice && this.voiceRefusal?.generation !== this.voiceGeneration) this.voiceSegments = undefined
+        else {
+          this.voiceAnswer = undefined
+          this.dropRecording()
+          this.abortVoiceSegments()
+          this.cancelFormVoice()
+          this.cancelSearchVoice()
+          this.voiceDraftCreation = undefined
+          this.voiceGeneration++
+          this.voiceCarryId = str('carryId')
+        }
         this.voiceUploadId = str('uploadId') ?? ''
-        this.voiceCarryId = str('carryId')
         // Presence, even malformed, selects this purpose. It can never fall back
         // to task routing or an agent's terminal.
         const formVoice = 'formId' in msg || 'formRevision' in msg
@@ -2790,7 +2796,6 @@ export class CableSession {
         // dial's face, as with no window.
         const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
         const focused = plain && !this.swarmMembers ? this.host.appFocus?.(this.asItself) : undefined
-        const toChief = this.chief !== undefined && str('agentId') === CHIEF
         const agentId = toChief ? undefined : reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
@@ -2859,9 +2864,17 @@ export class CableSession {
       case 'voice.abort':
         // An abort queued for the previous recording must not cancel its replacement.
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
+        // Nothing else of theirs ends with what they said to Chief.
+        if (this.voice?.chief) {
+          this.dropRecording()
+          this.abortVoiceSegments()
+          this.voice = null
+          return
+        }
         if (this.chiefNote?.uploadId === this.voiceUploadId) {
           this.chiefNote.isDropped = true
           this.chief?.dropped()
+          return
         }
         if (this.voiceDraftCreation?.uploadId === this.voiceUploadId) {
           this.voiceDraft.cancelCreation(this.voiceDraftCreation.id)
