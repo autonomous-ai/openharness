@@ -144,6 +144,7 @@ typedef struct {
         bool talk;                       // a talk is on, from its first tap or clip until it is over
         bool thinking;                   // the light waits for Chief's words
         bool speaking;                   // Chief's clip is playing
+        bool gap;                        // … and waits for its next words: the light thinks
         bool recording;                  // the microphone is open, for Chief or for the agent in `direct`
         bool sending;                    // Live: the note is on its way to its agent
         char direct[ID_MAX];             // Live: whom the note goes to; "" for Chief

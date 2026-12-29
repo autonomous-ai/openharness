@@ -262,7 +262,7 @@ class Day:
         self.rx({"t": "chief.say", "id": c["id"], "answer": c["answer"], "about": c["about"], "ends": False})
         wait = 0
         for i, n in enumerate(said):
-            wait += R.choice((R.randint(50, 900), R.randint(50, 900), R.randint(50, 900), R.randint(900, 2500), R.randint(3000, 7000) if R.random() < .3 else 100))
+            wait += R.choice((R.randint(50, 900), R.randint(50, 900), R.randint(50, 900), R.randint(900, 2500), R.choice((5000, 15000, 24000, 26500)) if R.random() < .3 else 100))
             self.at(wait, self.made, c, n, i == len(said) - 1)
         self.count("clips")
 

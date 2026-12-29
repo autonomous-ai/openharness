@@ -236,6 +236,7 @@ void vTaskDelay(TickType_t ticks)
     CHECK(audio_speaking() && audio_beep_active() && ticks == pdMS_TO_TICKS(10));
     s_now_us += 10000;
     s_waited_ms += 10;
+    if (s_waited_ms > 10 && s_waited_ms < SPEECH_DRY_MS - 20) CHECK(audio_speech_waits() == (s_waited_ms > SPEECH_GAP_MS));   // the light thinks
     s_level_dry = (int)audio_speech_level();
     if (s_waited_ms != s_then.after_ms) return;
     if (s_then.have) audio_speak_more(s_then.have, s_then.whole);
@@ -438,18 +439,18 @@ static void words_come_as_they_are_spoken(void)
     CHECK(audio_played() && s_speech_bytes >= (7900 + 12 * 160) * 2 && strstr(s_lines[s_nlines - 1], "played=7900 total=7900 ok=1 "));
 }
 
-// Nothing more comes: three seconds, and the clip is over, not played. A touch or a recording ends the wait at once.
+// Nothing more comes: 25 seconds, and the clip is over, not played. A touch or a recording ends the wait at once.
 static void words_that_run_dry(void)
 {
     talk(4000);
     play_beep();
-    CHECK(!audio_speaking() && !audio_played() && s_waited_ms == 3000 && !audio_speech_level() && log_ends_with("crumb:beep.done"));
+    CHECK(!audio_speaking() && !audio_played() && s_waited_ms == SPEECH_DRY_MS && !audio_speech_level() && !audio_speech_waits() && log_ends_with("crumb:beep.done"));
     CHECK(strstr(s_log, "crumb:beep.pa_off pa=0 crumb:beep.close close") && strstr(s_lines[s_nlines - 1], "played=3840 total=4000 ok=0 "));
     CHECK(s_supply_reads == 1 + 12);   // the chip is asked before and after each block, not while nothing plays
     talk(4000);
-    s_then.after_ms = 2990; s_then.have = 8000; s_then.whole = false;   // more, in time: three seconds from there
+    s_then.after_ms = SPEECH_DRY_MS - 10; s_then.have = 8000; s_then.whole = false;   // more, in time: as long again from there
     play_beep();
-    CHECK(!audio_played() && s_waited_ms == 2990 + 3000 && s_writes == 25);
+    CHECK(!audio_played() && s_waited_ms == SPEECH_DRY_MS - 10 + SPEECH_DRY_MS && s_writes == 25);
     for (int how = 0; how <= 1; how++) {
         talk(4000);
         s_then.after_ms = 200; s_then.silence = !how; s_then.record = how;
