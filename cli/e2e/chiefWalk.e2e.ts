@@ -4,7 +4,8 @@
  * and pulls the cable, and the model does the wrong thing almost every second time. After each step the same few rules hold: who may
  * get a word, which way it goes, and that "Sent" is said when it was and only then.
  *
- * `CHIEF_SEED=1,2,3` and `CHIEF_STEPS=100` walk other ways, one after another. The world is that of chief.e2e.ts.
+ * `CHIEF_SEED=1,2,3` and `CHIEF_STEPS=100` walk other ways, one after another. With an even seed the model is asked for whom words are,
+ * and what they say to the question, too, and is right about that nine times in ten. The world is that of chief.e2e.ts.
  */
 import { describe, expect, it } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
@@ -168,6 +169,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     try {
       for (const name of AGENTS) ids.set(name, await world.agent(name))
       world.relay.mind = (look) => look.session === 'talk' && !look.results.length ? (modelRoll() < 0.4 ? bad : good)(look) : story.mind(look)
+      if (seed % 2 === 0) {
+        const isRight = () => modelRoll() < 0.9, ROOMS = /match|eat tonight|mum|salt|rains|great job/i
+        world.relay.whom = (words) => (ROOMS.test(words) === isRight() ? 0.05 : 0.95)
+        world.relay.reads = (words) => ({ yes: '1', no: '2', both: '1', order: 'chief', nothing: /later|wait/i.test(words) ? 'later' : 'else' })[isRight() ? kindOf(words) : one(['yes', 'no', 'nothing'] as const, modelRoll)]
+      }
       await world.plug()
       gets()
       for (let step = 0; step < STEPS && wrong.length < 4; step++) {

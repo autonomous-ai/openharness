@@ -208,7 +208,7 @@ export class ChiefPro {
       if (light) return this.pick(this.rows[light].id)
       // A talk that is on would end by it: this one begins anew. With nothing said, Chief brings the first.
       if (this.talk) this.ends('tap')
-      return this.touch()
+      return this.tapped()
     }
     this.thinking = 'touch'
     this.dial.send({ t: 'chief.control', op: 'next', id: light, ...(agentId ? { agentId } : {}) })
@@ -217,10 +217,14 @@ export class ChiefPro {
 
   /** A tap on the light, which they go to first where they are elsewhere: what it does goes by what is on. */
   touch(): void {
+    // A finger that was on its way as the talk ended.
+    if (!this.talk && this.isThere && Date.now() - (this.talks.at(-1)?.overAt ?? 0) < SAW_MS) return
+    this.tapped()
+  }
+  private tapped(): void {
     if (this.screen !== 'light') this.swipe('light')
     if (this.wishes()) return
     this.seen()
-    if (!this.talk && Date.now() - (this.talks.at(-1)?.overAt ?? 0) < SAW_MS) return
     if (this.clip?.began) this.cut()
     else if (this.isOpen) this.shutsIt()
     else if (this.thinking && Date.now() - this.paused < LATE_TAP_MS) this.last('tap')
@@ -422,7 +426,7 @@ export class ChiefPro {
    *  touch the light first. [isLoud]: the room goes on after their words, and this Pro hears no pause in it. */
   press(isLoud = false): string {
     if (this.isTalker) {
-      if (!this.mic) this.touch()
+      if (!this.mic) this.tapped()
       const { mic } = this
       if (!mic) throw new Error('no microphone to speak into: the light thinks')
       mic.isHeard = true
