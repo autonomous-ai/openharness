@@ -1,0 +1,324 @@
+// Chief through a Pro's session (devices/harness-pro/docs/chief.md, "On the cable"): which boards are told of it, where
+// what the person says to it goes, and where it never goes. The clip and the light are chiefPro.spec.ts's.
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+
+import type { ChiefLine, VoiceAccess } from '../chief/types.js'
+import { heardClip } from './__fixtures__/heardClip.js'
+import { PITCHES, spoken, TAPS, unspoken, type Tap } from './__fixtures__/voiceClips.js'
+import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
+import { CableSession, type CableHost, type CablePort } from './cableSession.js'
+import { ChiefDesk } from './chiefPro.js'
+import { DeviceLine } from './deviceLine.js'
+import { DialLog } from './dialLog.js'
+import type { TranscribeOptions, Transcription } from './voiceSegments.js'
+
+/** A port whose two ends are both in this process: what the dial was told, each frame's `seq` taken off, and the sound. */
+class LoopbackPort implements CablePort {
+  readonly path = '/dev/loopback'
+  isOpen = true
+  readonly sent: Array<Record<string, unknown>> = []
+  readonly sound: Buffer[] = []
+  /** Runs as each frame of sound lands. */
+  heard: (packet: Buffer) => void = () => {}
+  private readonly decoder = new CableDecoder()
+  constructor(private readonly onData: (chunk: Buffer) => void, private readonly onClosed: (why: string) => void) {}
+  async write(bytes: Uint8Array): Promise<void> {
+    this.decoder.feed(Buffer.from(bytes), (frame) => {
+      if (frame.type === CableType.Pcm) {
+        this.sound.push(Buffer.from(frame.payload))
+        this.heard(Buffer.from(frame.payload))
+      }
+      if (frame.type !== CableType.Json) return
+      const { seq, ...message } = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Record<string, unknown>
+      this.sent.push(message)
+    })
+  }
+  async close(why = 'closed'): Promise<void> {
+    if (!this.isOpen) return
+    this.isOpen = false
+    this.onClosed(why)
+  }
+  say(msg: Record<string, unknown>): void { this.onData(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(msg), 'utf8')))) }
+  pcm(bytes: Buffer): void {
+    // A cable frame holds 8 KB at most.
+    for (let at = 0; at < bytes.length; at += 6_400) this.onData(Buffer.from(encodeCableFrame(CableType.Pcm, bytes.subarray(at, at + 6_400))))
+  }
+  of(prefix: string) { return this.sent.filter(({ t }) => String(t).startsWith(prefix)) }
+}
+
+const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v3' }
+const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
+const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
+const WORDS = 'open it to everyone but not europe yet'
+
+/** Chief's desk with everything but the cable faked: what it was told, and what it says with. */
+function deskOf() {
+  const lines: ChiefLine[] = []
+  const states: Array<{ pro: boolean; quiet: boolean }> = []
+  const sound = Buffer.alloc(9_000, 3)
+  const voice: VoiceAccess = { async *speak() { yield sound } }
+  const start = vi.fn(() => ({ stop: () => {} }))
+  const desk = new ChiefDesk({
+    lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
+    voice: async () => voice, start, wakeDisplay: vi.fn(),
+  })
+  return { desk, lines, states, sound, start, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
+}
+
+async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof deskOf> | null = deskOf()) {
+  const logged: string[] = []
+  const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, _options?: TranscribeOptions) => says(WORDS))
+  const host = {
+    localMachine: () => ({ id: 'mac-local', name: 'MacBook Pro' }), listMachines: async () => ({ machines: [], source: 'backend' as const }),
+    selectedMachine: () => 'mac-local', selectMachine: async () => ({ ok: true as const }), listSwarms: () => ({ selected: '', swarms: [], tiles: [] }),
+    selectSwarm: vi.fn(), listUnread: () => [], appName: () => 'harness', voiceLang: () => 'en', listAgents: vi.fn(async () => [{ id: 'a1', name: 'api', engine: 'claude' }]),
+    agentTotal: () => 1, activeSwarm: () => '', describe: () => undefined, sendTurn: vi.fn(), stopTurn: vi.fn(), scrolled: vi.fn(), answer: vi.fn(), focus: vi.fn(),
+    openAgent: vi.fn(), updateAgent: vi.fn(), listModels: async () => [], recentSummaries: async () => [], log: (line: string) => { logged.push(line) },
+    forkAgent: async () => ({ ok: false as const, error: 'no' }), transcribe, route: vi.fn(), routeInWindow: vi.fn(), appFocus: vi.fn(), voiceEnded: vi.fn(), spoke: vi.fn(), voiceRefusal: vi.fn(),
+    onFault: vi.fn(), ...(chief && { chief: chief.desk }), ...over,
+  } as unknown as CableHost
+  let port!: LoopbackPort
+  const session = new CableSession(host, new DialLog(mkdtempSync(join(tmpdir(), 'cable-chief-'))), async (onData, onClosed) => port = new LoopbackPort(onData, onClosed))
+  session.start()
+  onTestFinished(() => session.stop())
+  await vi.waitFor(() => expect(port).toBeDefined())
+  const greet = async (hello: Record<string, unknown> = PRO) => {
+    const welcomes = port.of('welcome').length
+    port.say(hello)
+    await vi.waitFor(() => expect(port.of('welcome').length).toBeGreaterThan(welcomes))
+    await settle()
+  }
+  const note = (sound: Buffer | null = Buffer.concat(heardClip()), fields: Record<string, unknown> = {}) => {
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1', ...fields })
+    if (sound) port.pcm(sound)
+    port.say({ t: 'voice.end', uploadId: 'u1', ...('uploadId' in fields && { uploadId: fields.uploadId }) })
+  }
+  return { ...(chief ?? deskOf()), port, session, host, logged, transcribe, greet, note }
+}
+/** Every promise that waits on nothing has run, and the writes with them. */
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)) }
+
+describe('which boards are told of Chief', () => {
+  it('a Pro that says v3 is, right after its welcome, and Chief\'s process starts', async () => {
+    const { port, greet, start, states, logged } = await plugged()
+    await greet()
+    const kinds = port.sent.map(({ t }) => t)
+    expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
+    expect(port.of('chief.')).toEqual([{ t: 'chief.ready' }, { t: 'chief.light', waiting: 0 }, { t: 'chief.keys', ids: [] }])
+    expect(start).toHaveBeenCalledOnce()
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(logged).toContainEqual(expect.stringMatching(/ caps .*\bchief$/))
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a Pro that does not say it', without(PRO)],
+    ['a Pro from before, which said v2', { ...PRO, chief: 'v2' }],
+    ['a Max', { ...PRO, board: 'max', hw: 'harness-max' }],
+    ['a round dial', { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.7', proto: 3, chief: 'v3' }],
+  ])('%s sees no change at all: every frame and every line is what a computer without Chief gives it', async (_name, hello) => {
+    const run = async (chief: ReturnType<typeof deskOf> | null) => {
+      const one = await plugged({}, chief)
+      await one.greet(hello)
+      one.port.say({ t: 'chief.control', op: 'next', id: 0 })
+      one.note()
+      await vi.waitFor(() => expect(one.port.of('voice.')).toHaveLength(1))
+      await settle()
+      const plain = (line: string) => line.replace(/\d+ms/g, 'ms')
+      return { sent: one.port.sent, logged: one.logged.map(plain), turns: vi.mocked(one.host.sendTurn).mock.calls.map(([id, text]) => [id, text]), start: one.start, states: one.states, lines: one.lines }
+    }
+    const [has, hasNot] = [await run(deskOf()), await run(null)]
+    expect(has.sent).toEqual(hasNot.sent)
+    expect(has.logged).toEqual(hasNot.logged)
+    expect(has.turns).toEqual(hasNot.turns)
+    expect(has.start).not.toHaveBeenCalled()
+    expect(has.states).toEqual([])
+    expect(has.lines).toEqual([])
+  })
+
+  it('a computer without Chief says nothing of it to a Pro that asks', async () => {
+    const { port, greet } = await plugged({}, null)
+    await greet()
+    expect(port.of('chief.')).toEqual([])
+  })
+
+  it('each welcome says it again, and only a greeting anew starts from nothing', async () => {
+    const { port, greet, states } = await plugged()
+    await greet()
+    port.say({ t: 'chief.control', op: 'quiet', id: 0 })
+    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
+    await greet()
+    expect(port.of('chief.ready')).toHaveLength(2)
+    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
+    await greet({ ...PRO, fw: '0.1.41' })
+    expect(port.of('chief.ready')).toHaveLength(3)
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+  })
+
+  it('a Pro that greets without it, or goes, has no Chief', async () => {
+    const { port, greet, states, desk, session } = await plugged()
+    await greet()
+    await greet(without({ ...PRO, fw: '0.1.30' }))
+    expect(states.at(-1)).toEqual({ pro: false, quiet: false })
+    await greet()
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    await port.close('unplugged')
+    expect(states.at(-1)).toEqual({ pro: false, quiet: false })
+    await session.stop()
+    expect(desk.say({ id: 1, text: 'Hello.', listen: false })).toBe(false)
+  })
+
+  it('a locked computer\'s Pro is asleep: as it is locked, and as it greets', async () => {
+    const { greet, session, states } = await plugged()
+    await greet()
+    await session.sleep()
+    expect(states.at(-1)).toEqual({ pro: false, quiet: false })
+    await session.wake()
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    const locked = await plugged({ glassState: () => 'sleep' })
+    await locked.greet()
+    expect(locked.states.at(-1)).toEqual({ pro: false, quiet: false })
+  })
+})
+
+describe('what the person says to Chief', () => {
+  it('goes to Chief, and to nobody else: no agent, router, window or count hears a word, nor does the log', async () => {
+    const { port, host, greet, note, notes, logged, transcribe } = await plugged()
+    await greet()
+    // The greeting asks for the list and the window's agent, as any does.
+    vi.mocked(host.listAgents).mockClear()
+    vi.mocked(host.appFocus!).mockClear()
+    note()
+    await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
+    await settle()
+    expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
+    // The same speech to text as any note's.
+    expect(transcribe.mock.calls.map(([pcm, rate, lang]) => [pcm.length, rate, lang])).toEqual([[12_800, 16_000, 'en']])
+    for (const never of ['sendTurn', 'route', 'routeInWindow', 'appFocus', 'spoke', 'voiceRefusal', 'listAgents', 'focus'] as const) {
+      expect(host[never], never).not.toHaveBeenCalled()
+    }
+    expect(vi.mocked(host.voiceEnded!).mock.calls).toEqual([[{ outcome: 'other' }]])
+    const said = `${logged.join('\n')}${JSON.stringify(port.sent)}`
+    for (const word of ['europe', 'everyone']) expect(said).not.toContain(word)
+  })
+
+  it.each<[string, Partial<CableHost>, Buffer | null]>([
+    ['a note with no sound', {}, null],
+    ['one with no words in it', { transcribe: async () => says('') }, Buffer.concat(heardClip())],
+    ['one the speech service refused', { transcribe: async () => { throw new DeviceLine('voice_limit') } }, Buffer.concat(heardClip())],
+    ['one it failed on', { transcribe: async () => { throw new Error(`about ${WORDS}`) } }, Buffer.concat(heardClip())],
+  ])('%s is heard as nothing made out, never as an error on the glass', async (_name, over, sound) => {
+    const { port, host, greet, note, notes, logged } = await plugged(over)
+    await greet()
+    note(sound)
+    await vi.waitFor(() => expect(notes()).toEqual(['']))
+    await settle()
+    expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
+    expect(port.of('chief.end')).toEqual([{ t: 'chief.end', missed: true }])
+    expect(vi.mocked(host.voiceEnded!).mock.calls).toEqual([[{ outcome: 'other' }]])
+    expect(logged.join('\n')).not.toContain('europe')
+  })
+
+  it('a note thrown away, or one a newer took the place of, is never told', async () => {
+    const answers: Array<(said: Transcription) => void> = []
+    const { port, greet, note, notes } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
+    await greet()
+    note()
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    port.say({ t: 'voice.abort', uploadId: 'u1' })
+    answers[0]!(says('thrown away'))
+    note(undefined, { uploadId: 'u2' })
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    note(undefined, { uploadId: 'u3' })
+    await vi.waitFor(() => expect(answers).toHaveLength(3))
+    answers[1]!(says('an older one'))
+    answers[2]!(says('the newest'))
+    await vi.waitFor(() => expect(notes()).toEqual(['the newest']))
+    await settle()
+    expect(port.of('voice.').map(({ uploadId }) => uploadId)).toEqual(['u3'])
+  })
+
+  it('a note to an agent is an agent\'s, as before', async () => {
+    const { port, host, greet, note, notes } = await plugged()
+    await greet()
+    note(undefined, { agentId: 'a1' })
+    await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
+    expect(vi.mocked(host.sendTurn).mock.calls[0]!.slice(0, 2)).toEqual(['a1', WORDS])
+    await vi.waitFor(() => expect(port.of('voice.')).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: WORDS })]))
+    expect(notes()).toEqual([])
+  })
+
+  it('while the microphone is open, Chief does not speak first', async () => {
+    const { port, greet, desk } = await plugged()
+    await greet()
+    port.say({ t: 'voice.begin', agentId: 'a1', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    expect(desk.say({ id: 1, text: 'Hello.', listen: false })).toBe(false)
+    port.say({ t: 'voice.abort', uploadId: 'u1' })
+    expect(desk.say({ id: 1, text: 'Hello.', listen: false })).toBe(true)
+  })
+})
+
+describe('one word is a whole answer', () => {
+  /** "Yes": a voice with a hiss at its end, quiet and quieter, two voices, two taps, three rooms. */
+  const yeses = [1_000, 700].flatMap((rms) => [110, 270, 380].filter((room) => rms >= 2 * room)
+    .flatMap((room) => PITCHES.flatMap((pitch) => (Object.keys(TAPS) as Tap[]).map((tap) => spoken('a hiss at its end', { rms, room, pitch, tap })))))
+
+  it('every quiet "yes" to Chief is sent to be made out, where a note to an agent drops most', async () => {
+    const count = async (agentId: string): Promise<number> => {
+      const made = vi.fn(async () => says('Yes.'))
+      const { port, greet, note } = await plugged({ transcribe: made })
+      await greet()
+      for (const [i, clip] of yeses.entries()) {
+        note(clip, { agentId, uploadId: `y${i}` })
+        await vi.waitFor(() => expect(port.of('voice.')).toHaveLength(i + 1))
+      }
+      return made.mock.calls.length
+    }
+    expect(yeses).toHaveLength(20)
+    expect(await count('@chief')).toBe(20)
+    expect(await count('a1')).toBeLessThan(10)
+  })
+
+  it('one the speech service made nothing of is asked for once more, however quiet', async () => {
+    const quiet = unspoken(700, 110)
+    const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, options?: TranscribeOptions) =>
+      options?.fallback ? says('Yes.') : says('', true))
+    const { greet, note, notes } = await plugged({ transcribe })
+    await greet()
+    note(quiet)
+    await vi.waitFor(() => expect(notes()).toEqual(['Yes.']))
+    expect(transcribe.mock.calls.map(([, , , , options]) => options?.fallback)).toEqual([undefined, true])
+  })
+})
+
+describe('a clip through the session', () => {
+  it('is said over the cable, byte for byte, between the session\'s other frames', async () => {
+    const { port, greet, desk, lines, sound } = await plugged()
+    await greet()
+    port.heard = (packet) => {
+      const [id, offset, total] = [packet.readUInt32LE(0), packet.readUInt32LE(4), packet.readUInt32LE(8)]
+      const held = offset + packet.length - 12
+      port.say({ t: 'chief.ack', id, offset: held })
+      if (held === total) port.say({ t: 'chief.played', id, ok: true })
+    }
+    expect(desk.say({ id: 41, text: 'The beta is ready.', listen: true })).toBe(true)
+    await vi.waitFor(() => expect(lines).toEqual([{ said: { id: 41, ok: true } }]))
+    expect(port.of('chief.say')).toEqual([{ t: 'chief.say', id: 41, answer: false, listen: true }])
+    expect(port.sound.map((packet) => [packet.readUInt32LE(0), packet.readUInt32LE(4), packet.readUInt32LE(8), packet.length])).toEqual([
+      [41, 0, 9_000, 4_108], [41, 4_096, 9_000, 4_108], [41, 8_192, 9_000, 820],
+    ])
+    expect(Buffer.concat(port.sound.map((packet) => packet.subarray(12))).equals(sound)).toBe(true)
+  })
+
+  it('an update going over the cable has it to itself', async () => {
+    const { port, greet, desk, lines, logged } = await plugged({ firmwareFor: async () => ({ version: '9.9.9', image: Buffer.alloc(20_000), sha256: 'ab' }) } as Partial<CableHost>)
+    await greet({ ...PRO, ota: 'v1' })
+    await vi.waitFor(() => expect(port.of('fw.offer')).toHaveLength(1))
+    expect(desk.say({ id: 42, text: 'The beta is ready.', listen: false })).toBe(true)
+    await vi.waitFor(() => expect(lines).toEqual([{ said: { id: 42, ok: false } }]))
+    expect(port.sound).toEqual([])
+    expect(logged).toContainEqual('cable: chief: not said · Error')
+  })
+})

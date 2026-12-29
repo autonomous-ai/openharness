@@ -60,6 +60,7 @@ export class VoiceStream implements VoiceRecording {
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
   private readonly againByMs: number
+  private readonly short: boolean
   private readonly now: () => number
   private readonly log: (line: string) => void
   /** The recording as it came: what a takeover and again() send. Bounded by the session's VOICE_MAX_BYTES. */
@@ -107,7 +108,7 @@ export class VoiceStream implements VoiceRecording {
 
   constructor(options: { rate: number; lang: string; dial: VoiceStreamDial; transcribe: SegmentTranscriber;
     timer: SegmentTimer; /** From voice.end, how long a second ask may run until. */ againByMs: number;
-    now?: () => number; log(line: string): void }) {
+    /** As VoiceSegments has it, for what a takeover hands it. */ short?: boolean; now?: () => number; log(line: string): void }) {
     this.rate = recordingRate(options.rate)
     this.lang = options.lang
     // As VoiceSegments joins its texts: Japanese is written without spaces between words.
@@ -116,6 +117,7 @@ export class VoiceStream implements VoiceRecording {
     this.transcribe = options.transcribe
     this.timer = options.timer
     this.againByMs = options.againByMs
+    this.short = options.short === true
     this.now = options.now ?? (() => performance.now())
     this.log = options.log
     this.startedAt = this.now()
@@ -330,7 +332,7 @@ export class VoiceStream implements VoiceRecording {
     this.clearFinal()
     // After confirmed words, a short quiet rest may still hold the last of them (from 250 ms: VoiceSegments).
     const batch = new VoiceSegments({ rate: this.rate, lang: this.lang, transcribe: this.transcribe, timer: this.timer,
-      afterWords: this.confirmed !== '', triedAsCame: kind === 'quiet' })
+      afterWords: this.confirmed !== '', triedAsCame: kind === 'quiet', short: this.short })
     this.batch = batch
     // Whole samples, so no sample is split.
     const from = Math.min(this.bytes, Math.floor(this.confirmedMs * this.rate / 1000) * 2)

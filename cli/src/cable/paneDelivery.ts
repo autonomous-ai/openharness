@@ -50,6 +50,7 @@ export function paneAgent(agents: Pick<CoreApi['agents'], 'byAgent'>, agentId: s
 
 /** What a press became, as its log line says it. */
 type End = 'reached' | 'queued' | 'refused' | 'unknown'
+export type PaneEnd = End
 
 interface Press {
   /** What it became, once. */
@@ -129,6 +130,17 @@ export class PaneDelivery {
     return new Promise((resolve, reject) => {
       try {
         this.press(agentId, text, false, (end, reason) => resolve(outcome(end, name, reason)))
+      } catch (error) {
+        reject(error)
+      }
+    })
+  }
+
+  /** The same, answered with what became of it and the core's own reason: for Chief, whose sentences are its own. */
+  deliver(agentId: string, text: string): Promise<{ end: End; reason?: string }> {
+    return new Promise((resolve, reject) => {
+      try {
+        this.press(agentId, text, false, (end, reason) => resolve({ end, reason }))
       } catch (error) {
         reject(error)
       }

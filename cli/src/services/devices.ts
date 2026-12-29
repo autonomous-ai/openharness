@@ -30,6 +30,10 @@ import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { newestWrite } from '../engines/kit/runningSubagents.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
+import { ChiefDesk } from '../cable/chiefPro.js'
+import { createChiefSend } from '../cable/chiefSend.js'
+import { createDisplayWake } from '../cable/displayWake.js'
+import type { VoiceAccess } from '../chief/types.js'
 import { createEye } from '../cable/eye/eye.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
 import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
@@ -174,7 +178,7 @@ import { tmuxFinder } from '../lib/binaryFinder.js'
 import { VERSION } from '../version.js'
 import { createPartGuard } from './devicesGuard.js'
 import { DeviceLimits, type DeviceLimitsDeps } from './devicesLimits.js'
-import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, limitsHandler, lockHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeReply, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
+import { attachHandler, chiefHandlers, chiefStream, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, limitsHandler, lockHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeReply, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
 import { answerNotice, answerRow, deviceNoticeRequests, laneAsks, postAgent, postCard, type RowPresses } from './devicesNotices.js'
 import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet } from './fleet.js'
 import { TURN_NO_ROUTE, TURN_UNANSWERED } from './fleetRouter.js'
@@ -250,6 +254,8 @@ export interface DevicesDeps {
   /** For this service's tests: the watch on the Claude app's store, the ChatGPT app's Codex home and CTerm's folder;
    *  `watchNearest` (cable/hosts/folderWatch.ts) by default. */
   watchStore?: (folders: readonly string[], changed: (file?: string) => void) => () => void
+  /** For this service's tests: Chief's process and its voice (chief/host.ts, chief/model.ts by default). */
+  chief?: { start(log: (line: string) => void): { stop(): void }; voice(): Promise<VoiceAccess | null> }
   /** For this service's tests: the transcriber of a dial's speech, handed to the dial's host in place of the backend's. */
   transcribe?: CableHostWiring['transcribe']
   /** For this service's tests: an app bundle's id from its Info.plist; `readBundleId` (cable/hosts/scannedApp.ts) by
@@ -1817,7 +1823,46 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   rangFile.load()
   // Whether a dial's voice message is open, which an update waits for (#6367).
   const voiceOpen = new VoiceOpenFile({ file: join(core.dataDir, VOICE_OPEN_FILE), pid: process.pid, clock: Date.now, log })
+  // Chief (devices/harness-pro/docs/chief.md). Its process reaches the devices on their own listener alone, so with none
+  // there is no Chief, and no Pro is told of one. It costs nothing until a Pro that has it says hello: its process is
+  // started then, and its code read then.
+  const chiefLines = chiefStream({ log, opened: () => part.call('chief', () => chief.came()), ended: () => part.call('chief', () => chief.went()) })
+  const chief: ChiefDesk = new ChiefDesk({
+    lines: chiefLines,
+    voice: deps.chief?.voice ?? (async () => (await import('../chief/model.js')).voiceAccess(log, (options) => core.account.accessToken(options))),
+    start: () => {
+      if (deps.chief) return deps.chief.start(log)
+      const running = (async () => {
+        if (deps.faults?.has('chief.process')) throw new Error('injected fault: chief.process')
+        return (await import('../chief/host.js')).startChiefProcess({ log })
+      })()
+      running.catch((error: unknown) => log(`[chief] not started · ${errorKind(error)}`))
+      return { stop: () => { void running.then((process) => process.stop(), () => {}) } }
+    },
+    wakeDisplay: createDisplayWake(log),
+  })
+  const chiefSend = createChiefSend({
+    refresh,
+    // Words held for a busy agent are held with no dial to tell: Chief is answered so.
+    outside: (agentId, text) => cableHost.runsOutside(agentId) ? cableHost.sendTurn(agentId, text) : undefined,
+    // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
+    pane: (agentId, text) => {
+      const own = paneAgent(core.agents, agentId)
+      return own && paneDelivery.deliver(agentId, text).then((became) => {
+        if (became.end === 'reached') part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
+        return became
+      })
+    },
+    taken: (agentId) => part.call('chief', () => {
+      rung((rings) => rings.acted(agentId))
+      fleet?.spokeTo(agentId)
+      chief.talked(agentId)
+      chief.sent()
+    }),
+    log,
+  })
   const cableHost = new DaemonCableHost({
+    ...(deps.listen && { chief }),
     rang: rangFile,
     // The cloud harnesses too, where the core offers them: tiles on the desk the dial walks like any other.
     sessions: () => [...core.agents.advertised(), ...core.agents.cloud?.() ?? []],
@@ -2092,7 +2137,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     desktopTimedOut: () => log('[device] open · harness · no window'),
     voiceEnded: (end) => {
       // Words that reached its agent are the person's act on what it rang.
-      if (end.outcome === 'sent' || end.outcome === 'draft_sent') rung((rings) => rings.acted(end.agentId))
+      if (end.outcome === 'sent' || end.outcome === 'draft_sent') {
+        rung((rings) => rings.acted(end.agentId))
+        part.call('chief', () => chief.talked(end.agentId))
+      }
       count((usage) => usage.voiceEnded(end))
     },
     voiceOpen: (dial, forMs) => voiceOpen.set(dial, forMs),
@@ -5310,6 +5358,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     quota: quotaHandler((who, stop) => part.call('notices', () => quotaReported(who, stop))),
     unlock: unlockHandler(() => part.call('dial', () => cable.wake())),
     lock: lockHandler(() => part.call('dial', () => cable.sleep())),
+    chief: chiefLines.handler,
+    ...chiefHandlers({
+      light: (waiting) => part.call('chief', () => chief.light(waiting)),
+      say: (clip) => {
+        let taken = false
+        part.call('chief', () => { taken = chief.say(clip) })
+        return taken
+      },
+      end: (missed) => part.call('chief', () => chief.end(missed)),
+      keys: (ids) => part.call('chief', () => chief.keys(ids)),
+      send: chiefSend,
+    }),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,
     ...vscode.handlers,
@@ -6081,6 +6141,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('dialUsage', () => usageFile.close())
       part.call('dialUsage', () => accountUsage.close())
       herdrApp.stop()
+      // Its process ends with the devices, which it cannot do anything without.
+      part.call('chief', () => chief.stop())
       // Every ask told exit 5 while its stream is still open, and the Eye's files deleted: the listener's close would end
       // the streams with no answer.
       await eye?.stop()

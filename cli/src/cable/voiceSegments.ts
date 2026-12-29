@@ -113,6 +113,8 @@ export class VoiceSegments implements VoiceRecording {
    *  from AFTER_WORDS_MIN_MS. */
   private readonly afterWords: boolean
   private readonly afterWordsBytes: number
+  /** A note to Chief, answered as often with one word as with a sentence: short or quiet, it is sent. */
+  private readonly short: boolean
   /** A stream has had this recording as it came, with no words for it: again() sends it so only to the fallback (#5340). */
   private readonly triedAsCame: boolean
   private readonly transcribe: SegmentTranscriber
@@ -139,7 +141,7 @@ export class VoiceSegments implements VoiceRecording {
   /** Its answer offered the backend's fallback transcriber. */
   private offered = false
 
-  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean; triedAsCame?: boolean }) {
+  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean; triedAsCame?: boolean; short?: boolean }) {
     const rate = recordingRate(options.rate)
     this.rate = rate
     this.segmentSamples = SEGMENT_SECONDS * rate
@@ -150,6 +152,7 @@ export class VoiceSegments implements VoiceRecording {
     this.lang = options.lang
     this.afterWords = options.afterWords === true
     this.triedAsCame = options.triedAsCame === true
+    this.short = options.short === true
     this.afterWordsBytes = Math.floor(rate * AFTER_WORDS_MIN_MS / 1000) * 2
     this.transcribe = options.transcribe
     this.timer = options.timer
@@ -231,8 +234,9 @@ export class VoiceSegments implements VoiceRecording {
     levels.add(pcm)
     this.frameLevels.merge(levels)
     // The tail of a recording no segment was cut from is all of it: under a second with no speech in it, it is a press
-    // with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time.
-    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().speech &&
+    // with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time. Not a note to
+    // Chief: this misses two of three quiet "yes"es (voiceLevel.spec.ts, a hiss at its end at an RMS of 1000).
+    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.short && !this.runningLevel.read().speech &&
       !(this.afterWords && pcm.length >= this.afterWordsBytes)) {
       return this.next()
     }

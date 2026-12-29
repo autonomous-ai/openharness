@@ -1105,8 +1105,10 @@ export interface ChiefStream {
  * to a stream that is open or to nobody: said a minute later to a Chief that started again, it would be answered out of
  * nowhere. A line leaves the process here and nowhere else: the log says only that the stream opened and why it ended.
  */
-export function chiefStream({ log, ended }: {
+export function chiefStream({ log, opened, ended }: {
   log(line: string): void
+  /** Run as a stream opens where there was none: Chief is there. */
+  opened(): void
   /** Run once the open stream ends, for any reason: what waits for Chief's answer gets none. */
   ended(): void
 }): ChiefStream {
@@ -1134,6 +1136,7 @@ export function chiefStream({ log, ended }: {
             return true
           },
         }
+        const first = open === undefined
         open = mine
         log('[devices] chief · open')
         stream.ended.addEventListener('abort', () => {
@@ -1147,6 +1150,7 @@ export function chiefStream({ log, ended }: {
           writable = true
           next()
         })
+        if (first) opened()
       },
     },
     isOpen: () => open !== undefined,
@@ -1183,7 +1187,8 @@ export interface ChiefActs {
   light(waiting: number): void
   /** False: no Pro to say it now. */
   say(clip: ChiefClip): boolean
-  end(): void
+  /** [missed]: what was heard was a sound, no words. */
+  end(missed: boolean): void
   keys(ids: string[]): void
   send(to: { agentId: string; text: string }): Promise<{ ok: true; held: boolean } | { ok: false; reason: string }>
 }
@@ -1214,7 +1219,14 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay
         return chief.say({ id, text, ...(answers !== undefined && { answers }), listen }) ? { ok: true } : NOT_NOW
       },
     },
-    chiefEnd: bareHandler(32, perSecond, () => chief.end()),
+    chiefEnd: {
+      maxBytes: 64,
+      perSecond,
+      handle: ({ missed }) => {
+        if (missed !== undefined && typeof missed !== 'boolean') return REFUSED
+        chief.end(missed === true)
+      },
+    },
     chiefKeys: {
       maxBytes: CHIEF_KEYS_MAX_BYTES,
       perSecond,

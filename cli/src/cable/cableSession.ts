@@ -36,6 +36,7 @@ import { SerialLink, findDialPort, serialPortName } from './serial.js'
 import { PortAccessError } from './portAccess.js'
 import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrary.js'
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
+import { CHIEF, type ChiefDesk, type ChiefPro } from './chiefPro.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { VOICE_MAX_MS } from '../lib/voiceOpen.js'
 import { dialText, noticeSummary } from './dialText.js'
@@ -752,6 +753,9 @@ export interface CableHost {
   /** This computer's offset from UTC in minutes east, and whether it writes 24-hour time, read for a dial that says
    *  `clock` alone. Absent: no dial is sent one. */
   localClock?(): { offsetMin: number; h24: boolean }
+  /** Chief on this computer (devices/harness-pro/docs/chief.md), for a Pro that says `chief: v3`. Absent: it says nothing of
+   *  Chief to any board. */
+  readonly chief?: ChiefDesk
   /**
    * The custom pets kept on this computer, or null when there is no store (a host that never heard of pets).
    * Read by the session itself on every sync, so a mapping changed while a dial is attached is the one it sees.
@@ -967,10 +971,12 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
   question?: { pin?: QuestionSpeech };
   draft?: { pin?: DraftPin };
   search?: { command?: SelectionCommand; pin: Promise<SelectionResult> };
-  form?: { command?: FormCommand; pin: Promise<FormResult> } }
+  form?: { command?: FormCommand; pin: Promise<FormResult> };
+  /** To Chief: its words go to Chief's process alone, never to an agent, the router, a window or a count. */
+  chief?: true }
 
-/** Words for a draft, a question, a field or a search: use of the dial, not voice to an agent's turn (its usage counts). */
-const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search)
+/** Words for a draft, a question, a field, a search or Chief: use of the dial, not voice to an agent's turn (its usage counts). */
+const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search || turn.chief)
 
 /** What a sent voice's counts keep of its recording, 16-bit mono: how long it was, and the language its dial named. */
 const heardOf = (turn: VoiceTurn): { seconds: number; lang?: string } =>
@@ -1131,6 +1137,8 @@ export class CableSession {
   private glassOn = false
   /** This port's welcome named `ask` (#5643): its Pro's asks are taken from then on. */
   private asksOn = false
+  /** `chief: v3` from a Pro, on a host that has Chief (chiefPro.ts). */
+  private chief?: ChiefPro
   /** When each agent was last asked, by performance.now(), within ASK_REPEAT_MS, and Infinity while its words are on their
    *  way: a repeat is dropped. */
   private readonly askedAt = new Map<string, number>()
@@ -1165,7 +1173,7 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.questionLong && 'questionLong', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.questionLong && 'questionLong', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass', this.chief && 'chief']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
@@ -1174,6 +1182,7 @@ export class CableSession {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
     this.questionTier = this.questionLong = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
     this.asksOn = false
+    this.endChief()
     this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
@@ -2108,6 +2117,7 @@ export class CableSession {
         this.reported = new Set(reportedKeys(msg.settings))
         const keepalive = mac === this.greetedMac && fw === this.greetedFw
         this.keptAlive = keepalive
+        this.greetChief(msg, keepalive)
         this.machinesAnswered = false
         if (settingsChanged && keepalive) this.report()
         if (!keepalive) {
@@ -2773,7 +2783,8 @@ export class CableSession {
         // dial's face, as with no window.
         const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
         const focused = plain && !this.swarmMembers ? this.host.appFocus?.(this.asItself) : undefined
-        const agentId = reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
+        const toChief = this.chief !== undefined && str('agentId') === CHIEF
+        const agentId = toChief ? undefined : reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
@@ -2805,6 +2816,7 @@ export class CableSession {
           question,
           draft,
           search,
+          ...(toChief && { chief: true as const }),
           ...(!formVoice && !carryVoice && !questionVoice && !draftVoice && !searchVoice && str('selectionId') ? {
             selectionId: str('selectionId'),
             selection: (str('agentId') && this.host.selectPassage
@@ -2830,8 +2842,8 @@ export class CableSession {
             !('selectionId' in msg) && !('cmd' in msg)
           const dial = streams ? this.host.voiceStreamDial?.(lang, rate) : undefined
           this.voiceSegments = dial
-            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, againByMs: VOICE_RETRY_BY_MS, log: (line) => this.log(line) })
-            : new VoiceSegments({ rate, lang, timer: realTimer, transcribe })
+            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, againByMs: VOICE_RETRY_BY_MS, short: toChief, log: (line) => this.log(line) })
+            : new VoiceSegments({ rate, lang, timer: realTimer, transcribe, short: toChief })
         }
         return
       }
@@ -2974,8 +2986,33 @@ export class CableSession {
         return
       }
       default:
+        if (this.chief && typeof msg.t === 'string' && msg.t.startsWith('chief.')) return this.chief.frame(msg)
         this.log(`cable: unhandled message '${msg.t}'`)
     }
+  }
+
+  /** A Pro that says `chief: v3` on a computer that has Chief is told so after each welcome; one that greets anew starts
+   *  from nothing. Never awaited: the greeting's own order must not wait on it. */
+  private greetChief(msg: Message, keepalive: boolean): void {
+    const desk = msg.board === 'pro' && msg.chief === 'v3' ? this.host.chief : undefined
+    if (!desk || !keepalive) this.endChief()
+    if (!desk) return
+    this.chief ??= desk.connect({
+      send: (frame) => this.send(frame),
+      sound: async (packet) => {
+        if (!this.link?.isOpen || this.transfer) throw new Error(this.transfer ? 'an update has the cable' : 'the port is closed')
+        await this.put(this.link, encodeCableFrame(CableType.Pcm, packet))
+      },
+      talking: () => this.voice !== null,
+      asleep: this.glassOn && this.host.glassState?.() === 'sleep',
+      log: (line) => this.log(`cable: ${line}`),
+    })
+    this.chief.ready().catch((error: unknown) => this.fault(error))
+  }
+
+  private endChief(): void {
+    this.chief?.close()
+    this.chief = undefined
   }
 
   /** Offer an update if there is one, the dial is not on it, and this session has not tried it already. */
@@ -3536,9 +3573,17 @@ export class CableSession {
       // Every way a turn ends in an error is logged, with the words the dial shows: several ended silently (Diego, 2026-11-04).
       if (message.t === 'voice.error' && current()) this.log(`cable: voice → error ${logged}`)
       if (!current()) return Promise.resolve(false)
+      if (turn?.chief && message.t === 'voice.error') return toChief('')
       const frame = { ...message, ...(uploadId ? { uploadId } : {}) }
       this.voiceAnswer = { frame, at: performance.now() }
       return this.send(frame)
+    }
+    /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief: '' when nothing
+     *  was made out of it, whatever the reason. */
+    const toChief = async (words: string): Promise<boolean> => {
+      const sent = await reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
+      if (current()) this.chief?.heard(words)
+      return sent
     }
     this.voice = null
     const refusal = this.voiceRefusal?.generation === generation ? this.voiceRefusal : undefined
@@ -3633,7 +3678,7 @@ export class CableSession {
     // when it went up raised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0) or when the answer offered
     // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered, here or in
     // a stream before it, is not, as it would be the same request (#5340). Lengths only in the log.
-    const retry = !transcript && level.speech ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
+    const retry = !transcript && (level.speech || turn.chief) ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
     if (retry) {
       const again = await retry
       transcript = again.text
@@ -3651,6 +3696,10 @@ export class CableSession {
       return
     }
 
+    if (turn.chief) {
+      await toChief(transcript)
+      return
+    }
     if (turn.search) {
       // Speech service punctuation is not part of a remembered phrase. Preserve
       // all internal punctuation (paths, identifiers, and code) literally.
@@ -4534,6 +4583,7 @@ export class CableSession {
    *  fleet counts the dials it woke. */
   async wake(): Promise<boolean> {
     if (!this.wakeOn || !this.isConnected) return false
+    this.chief?.sleep(false)
     return this.send({ t: 'wake' })
   }
 
@@ -4541,6 +4591,7 @@ export class CableSession {
    *  fleet counts the dials it slept. */
   async sleep(): Promise<boolean> {
     if (!this.glassOn || !this.isConnected) return false
+    this.chief?.sleep(true)
     return this.send({ t: 'sleep' })
   }
 

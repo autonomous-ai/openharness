@@ -34,6 +34,7 @@ import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
+import type { ChiefDesk } from './chiefPro.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'
 import { VOICE_STREAM_PATH, type VoiceStreamDial } from './voiceStream.js'
@@ -248,6 +249,8 @@ export interface CableHostWiring {
   fleet?: () => FleetRouting | null
   /** The custom pets kept on this computer; the dial's session reads the mapping and packs from it. */
   pets?: () => PetStore | null
+  /** Chief on this computer, for a Harness Pro that has it (cable/chiefPro.ts). Absent where its process has no listener. */
+  chief?: ChiefDesk
   /** The app a dial that says `appFilter` shows changed from one app to another, and why: its dials are told at once. */
   appSwitched?: (cause: SwitchCause) => void
   /** An app stayed in front for FRONT_SETTLE_MS, with or without a window, after any switch it caused: the Claude app's
@@ -1125,6 +1128,10 @@ export class DaemonCableHost implements CableHost {
     const agents = new Set(asked.map((row) => row.agentId))
     const kept = this.wiring.newsKept
     return [...asked, ...this.unread.filter((row) => !agents.has(row.agentId) && (row.question || !kept || kept(row.agentId)))]
+  }
+
+  get chief(): ChiefDesk | undefined {
+    return this.wiring.chief
   }
 
   get rang(): DialRang | undefined {

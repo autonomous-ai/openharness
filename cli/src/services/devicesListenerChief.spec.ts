@@ -25,8 +25,8 @@ const STOP = { touch: 'stop' } as const
 /** Chief's stream, what it logged and how often it said that nobody hears it any more. */
 function chiefOf() {
   const logged: string[] = []
-  const ended = vi.fn()
-  return { chief: chiefStream({ log: (line) => logged.push(line), ended }), logged, ended }
+  const opened = vi.fn(), ended = vi.fn()
+  return { chief: chiefStream({ log: (line) => logged.push(line), opened, ended }), logged, opened, ended }
 }
 /** A stream as the listener hands one to open: it takes a line only when the test says it can. */
 function handMade() {
@@ -93,7 +93,7 @@ describe('Chief\'s stream', () => {
   })
 
   it('tells nobody what no stream hears, and keeps none of it', () => {
-    const { chief, ended } = chiefOf()
+    const { chief, opened, ended } = chiefOf()
     expect(chief.isOpen()).toBe(false)
     expect(chief.tell(STOP)).toBe(false)
     const one = handMade()
@@ -104,14 +104,18 @@ describe('Chief\'s stream', () => {
     expect(ended).toHaveBeenCalledOnce()
     expect(chief.isOpen()).toBe(false)
     expect(chief.tell(STOP)).toBe(false)
+    chief.handler.open({ type: 'chief' }, handMade().stream)
+    expect(opened).toHaveBeenCalledTimes(2)
   })
 
   it('an older stream\'s end changes nothing for the newer one', () => {
-    const { chief, ended, logged } = chiefOf()
+    const { chief, opened, ended, logged } = chiefOf()
     const older = handMade(), newer = handMade()
     chief.handler.open({ type: 'chief' }, older.stream)
     chief.handler.open({ type: 'chief', standby: true }, newer.stream)
     older.end('replaced')
+    // Chief was there all the time.
+    expect(opened).toHaveBeenCalledOnce()
     expect(ended).not.toHaveBeenCalled()
     expect(chief.tell(STOP)).toBe(true)
     newer.drain(2)
@@ -169,12 +173,12 @@ describe('Chief\'s messages', () => {
     expect(did.say).not.toHaveBeenCalled()
   })
 
-  it('nothing to say is its bare message', () => {
+  it('nothing to say says whether what was heard was no words', () => {
     const { did, handlers } = acts()
-    expect(handle(handlers.chiefEnd, { type: 'chiefEnd' })).toBeUndefined()
-    expect(did.end).toHaveBeenCalledOnce()
-    expect(handle(handlers.chiefEnd, { type: 'chiefEnd', id: 7 })).toBe(REFUSED)
-    expect(did.end).toHaveBeenCalledOnce()
+    for (const message of [{}, { missed: true }, { missed: false }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...message })).toBeUndefined()
+    expect(did.end.mock.calls).toEqual([[false], [true], [false]])
+    expect(handle(handlers.chiefEnd, { type: 'chiefEnd', missed: 'yes' })).toBe(REFUSED)
+    expect(did.end).toHaveBeenCalledTimes(3)
   })
 
   it('Live\'s order is a Pro\'s worth of ids, each once', () => {
@@ -245,7 +249,8 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
     did.say.mockReturnValue(false)
     expect(await client.chiefSay({ id: 8, text: 'Hello.', listen: false })).toBe(false)
     await client.chiefEnd()
-    expect(did.end).toHaveBeenCalledOnce()
+    await client.chiefEnd(true)
+    expect(did.end.mock.calls).toEqual([[false], [true]])
     await client.chiefKeys(['a2', 'a1'])
     expect(did.keys).toHaveBeenLastCalledWith(['a2', 'a1'])
     did.send.mockResolvedValue({ ok: false, reason: 'It has a question open on its screen.' })

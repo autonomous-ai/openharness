@@ -28,7 +28,8 @@ export interface ChiefClient {
   chiefLight(waiting: number): ReturnType<Devices['light']>
   /** True once the devices took it: one `said` line tells what came of it. */
   chiefSay(clip: ChiefClip): ReturnType<Devices['say']>
-  chiefEnd(): ReturnType<Devices['end']>
+  /** Nothing to say. [missed]: what was heard was a sound and no words, so a microphone Chief had opened opens again. */
+  chiefEnd(missed?: boolean): ReturnType<Devices['end']>
   /** Live's order: the agents the person wrote to, the last first. The first KEYS_MAX, said again as the light is. */
   chiefKeys(ids: readonly string[]): Promise<void>
   /** What really happened, a refusal in plain words. */
@@ -145,8 +146,8 @@ export function createChiefClient(dataDir: string, deps: {
       if (!taken) saying.delete(id)
       return taken
     },
-    async chiefEnd() {
-      await tell(dataDir, { type: 'chiefEnd' })
+    async chiefEnd(missed) {
+      await tell(dataDir, { type: 'chiefEnd', ...(missed && { missed }) })
     },
     async chiefSend({ agentId, text }) {
       let why: string | undefined
@@ -165,6 +166,6 @@ const client = (): ChiefClient => own ??= createChiefClient(env.ADAPTER_DATA_DIR
 export const openChief: ChiefClient['openChief'] = (onLine) => client().openChief(onLine)
 export const chiefLight: ChiefClient['chiefLight'] = (waiting) => client().chiefLight(waiting)
 export const chiefSay: ChiefClient['chiefSay'] = (clip) => client().chiefSay(clip)
-export const chiefEnd: ChiefClient['chiefEnd'] = () => client().chiefEnd()
+export const chiefEnd: ChiefClient['chiefEnd'] = (missed) => client().chiefEnd(missed)
 export const chiefKeys: ChiefClient['chiefKeys'] = (ids) => client().chiefKeys(ids)
 export const chiefSend: ChiefClient['chiefSend'] = (to) => client().chiefSend(to)
