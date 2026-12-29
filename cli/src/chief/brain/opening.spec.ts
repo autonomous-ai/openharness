@@ -121,15 +121,25 @@ describe('Chief begins a talk', () => {
     expect(said).toEqual([{ ids: ['a'] }])
   })
 
-  it('with a new one as it comes, however short the last talk is ago', async () => {
+  it('with a new one as it comes, however short the last talk is ago, where they took that up', async () => {
     opens('a')
     await pass(20_100)
     expect(said).toEqual([{ ids: ['a'] }])
+    answered('a')
     opens('b')
     await pass(19_000)
     expect(said).toHaveLength(1)
     await pass(1_100)
     expect(said.at(-1)).toEqual({ ids: ['b'] })
+    // Nobody said a word to that one: what comes now waits with the next for the ten minutes.
+    opens('c')
+    await pass(5 * MINUTE)
+    opens('d')
+    await pass(4 * MINUTE)
+    expect(said).toHaveLength(2)
+    expect(held.at(-1)).toMatch(/: Chief began a talk less than ten minutes ago$/)
+    await pass(2 * MINUTE)
+    expect(said.at(-1)).toEqual({ ids: ['c', 'd'] })
   })
 
   it('not within a minute of a talk, nor twice in ten minutes with what they have heard of, nor before they want one', async () => {

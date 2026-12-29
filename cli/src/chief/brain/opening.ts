@@ -19,7 +19,8 @@ export const GATHER_MS = 20_000
 /** Not within this of a talk. */
 const AFTER_MS = 60_000
 /** And not twice within this with what they have heard of, or with news. A decision they never heard of is said as it comes: one that
- *  opened five minutes after a talk lay there unsaid, and they asked why (2026-12-29). Nor does it hold back one that is urgent,
+ *  opened five minutes after a talk lay there unsaid, and they asked why (2026-12-29); not where they left the last one unanswered. Nor
+ *  does it hold back one that is urgent,
  *  one at the time they said, or any as they come back. */
 const APART_MS = 10 * 60_000
 /** "Later" is nothing for so long, and what still waits is brought again after this. */
@@ -130,7 +131,10 @@ export function openOpening({ waits, isUrgent, isNews = () => false, around, beg
     if (isTalking) return { why: 'they are talking' }
     if (at < endedAt + AFTER_MS) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     if (at < before.until) return { why: 'they said not now', until: before.until }
-    if (at < before.at + APART_MS && !returned && !ids.some((id) => isUrgent(id) || raised(id)?.isTheirs || (!isNews(id) && !raised(id)))) return { why: 'Chief began a talk less than ten minutes ago', until: before.at + APART_MS }
+    // Nobody took up the last one, and it waits still: they are at something else, and are not asked anew with each that comes. Every 90 s
+    // for half an hour it had been twenty times "Got a minute?".
+    const isLetBe = waits().some(({ id }) => { const was = raised(id); return !isNews(id) && was?.isMissed === true && was.at >= before.at })
+    if (at < before.at + APART_MS && !returned && !ids.some((id) => isUrgent(id) || raised(id)?.isTheirs || (!isNews(id) && !raised(id) && !isLetBe))) return { why: 'Chief began a talk less than ten minutes ago', until: before.at + APART_MS }
     return undefined
   }
   const wait = (ms: number): void => {

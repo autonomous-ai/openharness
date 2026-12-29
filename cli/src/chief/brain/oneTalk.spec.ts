@@ -284,6 +284,29 @@ describe('Chief begins', () => {
     expect(await say('yes')).toMatch(new RegExp(`Mail.* ${shop.spoken.replace(/[.?]/g, '\\$&')}$`))
   })
 
+  it('not anew with each one that comes, where nobody took up the last: ten minutes later with all of them', async () => {
+    const began = (): string[] => devices.clips.filter((clip) => !clip.answers).map((clip) => clip.text)
+    waits('Phone prices'); talk.changed()
+    await pass(21_000)
+    expect(began()).toHaveLength(1)
+    await pass(8_000); talk.line({ over: 'silence' })
+    for (const topic of ['Button edges', 'Shop colours', 'Launch mails']) { await pass(90_000); waits(topic); talk.changed() }
+    await pass(3 * 60_000)
+    expect(began()).toHaveLength(1)
+    await pass(3 * 60_000)
+    expect(began()).toHaveLength(2)
+    expect(began()[1]).toMatch(/three things/i)
+  })
+
+  it('and as it comes where they took up the last', async () => {
+    const began = (): string[] => devices.clips.filter((clip) => !clip.answers).map((clip) => clip.text)
+    waits('Phone prices'); talk.changed()
+    await pass(21_000)
+    await say('yes'); await say('yes'); await pass(3_000); talk.line({ over: 'silence' })
+    await pass(90_000); waits('Button edges'); talk.changed(); await pass(21_000)
+    expect(began()).toHaveLength(2)
+  })
+
   it('never into a talk, nor with the computer locked', async () => {
     talk.line({ touch: 'talk' })
     talk.line({ locked: true })
