@@ -7,7 +7,7 @@ import { KEY_COMMAND, modelAccess, printModelKey } from '../model.js'
 import type { Decision, Log, ModelAccess } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { clock, type Kept } from './kept.js'
-import { lookAt } from './look.js'
+import { asking } from './look.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
 import { openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
@@ -24,7 +24,7 @@ export interface Rehearsal {
   page: string
 }
 
-export async function rehearse({ kept, start, times, rules = [], model, log, session: open = openSession, look = (text, options) => lookAt(text, model, options), told }: {
+export async function rehearse({ kept, start, times, rules = [], model, log, session: open = openSession, ask = asking(model), told }: {
   kept: Kept
   /** What is older was read before. */
   start: number
@@ -35,7 +35,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
   log: Log
   /** Another way to a model, for a test. */
   session?: (options: SessionOptions) => Session
-  look?: ThinkOptions['look']
+  ask?: ThinkOptions['ask']
   told?: (moment: Moment) => void
 }): Promise<Rehearsal> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-rehearsal-'))
@@ -45,7 +45,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
   for (const rule of rules) notes.addRule(rule)
   const tools = await openTools({ reader, decisions, notes, log, now })
   const session = open({ name: 'think', thinks: THINKS, system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think.fresh() })
-  const think = openThink({ folder, reader, decisions, notes, session, look, log, now, timed: false })
+  const think = openThink({ folder, reader, decisions, notes, session, ask, log, now, timed: false })
   const moments: Moment[] = []
   try {
     for (const at of times) {

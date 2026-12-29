@@ -5,7 +5,7 @@
  */
 import { DECISION_KINDS, type DecisionKind, type Step } from '../types.js'
 import { prompt } from './prompts.js'
-import { LookFailed, reason, type LookAccess } from './reason.js'
+import { LookFailed, reason, type LookAccess, type Reasoning } from './reason.js'
 
 export { AT_ONCE, LookFailed, type LookAccess } from './reason.js'
 
@@ -69,8 +69,38 @@ async function once(text: string, access: LookAccess, first: boolean, signal?: A
 /** [answers] are those that came, 0 to 3, in the order of [runs], and [failed] why the others did not. */
 export interface Looks { answers: Answer[]; failed: LookFailed['kind'][]; runs: Run[] }
 
-/** Three looks at one agent, [text] being all they are told. [first]: before the looks at others that wait. */
-export async function lookAt(text: string, access: LookAccess, { first = false, signal }: { first?: boolean; signal?: AbortSignal } = {}): Promise<Looks> {
-  const looks = await Promise.all(Array.from({ length: LOOKS }, () => once(text, access, first, signal)))
+export interface LookOptions {
+  /** Before the looks at others that wait. */
+  first?: boolean
+  signal?: AbortSignal
+  /** Told of each answer as it comes, with which of the three it is, from 1. */
+  onAnswer?: (answer: Answer, number: number) => void
+}
+
+/** Three looks at one agent, [text] being all they are told. */
+export async function lookAt(text: string, access: LookAccess, { first = false, signal, onAnswer }: LookOptions = {}): Promise<Looks> {
+  const looks = await Promise.all(Array.from({ length: LOOKS }, async (_, i) => {
+    const look = await once(text, access, first, signal)
+    if (look.answer) onAnswer?.(look.answer, i + 1)
+    return look
+  }))
   return { answers: looks.flatMap((l) => l.answer ?? []), failed: looks.flatMap((l) => l.failed ?? []), runs: looks.map((l) => l.run) }
 }
+
+/** What a check may take: past it the choice opens unchecked. */
+export const CHECK_MS = 10_000
+const CHECK_THINKING = 1_000
+/** Its standing prompt, `prompts/think-check.md`. */
+export const CHECK_PROMPT = 'think-check'
+
+/** What Think asks the model itself, with no session. */
+export interface Asking {
+  look(text: string, options: LookOptions): Promise<Looks>
+  /** Whether a choice is covered already (unseen.ts). Before every look that waits: the person's light waits for it. */
+  check(text: string, signal: AbortSignal): Promise<Reasoning>
+}
+
+export const asking = (access: LookAccess): Asking => ({
+  look: (text, options) => lookAt(text, access, options),
+  check: (text, signal) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: CHECK_MS, signal, first: true }),
+})

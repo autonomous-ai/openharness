@@ -1,6 +1,6 @@
 /**
  * From what the looks made of an agent to a decision that waits for the person. Whether it is theirs is settled by then;
- * this finds the best of the looks' words for it, and takes from Think only what no look could see.
+ * this finds the best of the looks' words for it, and holds to the messages what the check says no look could see.
  */
 import type { ChiefAgent, Decision, Reader } from '../types.js'
 import { alike, checkOpen, isOpen, SPOKEN_CHARS, unspeakable, type OpenInput } from './check.js'
@@ -131,7 +131,7 @@ export async function bring(seen: Seen, desk: Desk): Promise<Brought> {
         break
       }
       if (!id || despite.has(id)) return { code: [...code, `Not opened: ${checked.why}`] }
-      if (checked.because === 'alike') code.push(`It looks like ${id}, but Think did not say that they are one choice, so both stand.`)
+      if (checked.because === 'alike') code.push(`It looks like ${id}, but it is not known to be the same choice, so both stand.`)
       despite.add(id)
     }
   }
@@ -153,58 +153,38 @@ async function isLike(seen: Seen, d: Decision, { reader }: Desk): Promise<string
   return shared && `both write of ${shared}`
 }
 
-/** Puts it with [d], open for another agent and the same choice: the person is asked once, and both get the answer. */
-export async function join(seen: Seen, d: Decision, desk: Desk): Promise<Brought> {
+/**
+ * Puts it with [d], open for another agent and the same choice: the person is asked once, and both get the answer. [own]:
+ * the decision it opened with, which goes in the same moment: two that name each other must not both go.
+ */
+export async function join(seen: Seen, d: Decision, desk: Desk, own?: string): Promise<Brought> {
   const { reader, decisions } = desk
   const why = await isLike(seen, d, desk)
-  if (!why) return { code: [`Think says it is the same choice as ${d.id}, but the two have nothing in common, so it stands by itself.`] }
+  if (!why) return { code: [`The check says it is the same choice as ${d.id}, but the two have nothing in common, so it stands by itself.`] }
   if ((reader.agent(seen.agent.id)?.answered ?? Infinity) > seen.message) return { code: [] }
   const both = `Two agents wait on this. ${d.spoken}`
   const joined = decisions.join(d.id, { agent: seen.agent.id, message: seen.message }, /^(?:two|both|three)\b/i.test(d.spoken) || unspeakable(both) ? d.spoken : both)
-  return joined ? { decision: joined, code: [`Think says it is the same choice as ${d.id}, and ${why}: the person is asked once, and ${seen.name} gets that answer too.`] }
-    : { code: [`Think says it is the same choice as ${d.id}, but the person is being asked that now, so it stands by itself.`] }
-}
-
-/** What Think says of one the looks would bring. [as]: a decision that is open, or an agent that waits on the same choice. */
-export type Word = { is: 'bring' } | { is: 'same'; as: string } | { is: 'settled'; agent: string; message: number }
-
-/**
- * Its line on [name] in what it wrote: "shop: bring", "shop: same as d12", "shop: same as api", "shop: settled by api #14".
- * While [writing], the last line is read only for "bring": d1 may still become d12.
- */
-export function wordOn(name: string, text: string, writing = false): Word | undefined {
-  const bare = (s: string) => s.replace(/[*`_]/g, '').replace(/^[\s>#•-]+/, '')
-  const want = `${bare(name).toLowerCase()}:`
-  const lines = text.split('\n').map(bare)
-  for (const [i, line] of lines.entries()) {
-    if (!line.toLowerCase().startsWith(want)) continue
-    const said = line.slice(want.length)
-    if (/^\s*bring\b/i.test(said)) return { is: 'bring' }
-    if (writing && i === lines.length - 1) continue
-    const same = /\bsame (?:\w+ )?as (?:(d\d+(?:-[a-z0-9]+)?)\b|(.+))/i.exec(said)
-    if (same) return { is: 'same', as: same[1]?.toLowerCase() ?? same[2]!.replace(/[.\s]+$/, '') }
-    const settled = /\b(?:settled|answered) by (.+?),?\s*#(\d+)/i.exec(said)
-    if (settled) return { is: 'settled', agent: settled[1]!, message: Number(settled[2]) }
-  }
-  return undefined
+  if (!joined) return { code: [`The check says it is the same choice as ${d.id}, but the person is being asked that now, or it is closed, so it stands by itself.`] }
+  if (own) decisions.close(own, 'moved_on', { outcome: `Put together with ${d.id}: one answer for both.` })
+  return { decision: joined, code: [`The check says it is the same choice as ${d.id}, and ${why}: the person is asked once, and ${seen.name} gets that answer too.`] }
 }
 
 /**
- * Whether the message Think names may settle it: the person's own word, or another agent's, and one the looks were not
+ * Whether the message the check names may settle it: the person's own word, or another agent's, and one the looks were not
  * shown. What they were shown they have judged, and a second judge of the same words only loses decisions (measured on
  * 99 real moments, 2026-12-29: 7 of 43).
  */
 export async function settles(word: { agent: string; message: number }, seen: Seen, shown: Set<number>, { reader }: Desk): Promise<{ ok: boolean; code: string }> {
   const agents = reader.agents()
   const found = findAgent(agents, word.agent)
-  const no = (why: string) => ({ ok: false, code: `Think says ${flat(word.agent, 60)} #${word.message} settles it, but ${why}, so it opens.` })
+  const no = (why: string) => ({ ok: false, code: `The check says ${flat(word.agent, 60)} #${word.message} settles it, but ${why}, so it stands.` })
   if (!found.ok) return no('no agent is called that')
   const own = found.agent.id === seen.agent.id
   if (own && shown.has(word.message)) return no('the looks had read that, and judged it')
   const message = (await reader.read(found.agent.id, { before: word.message + 1, limit: 1 })).find((m) => m.n === word.message)
   if (!message) return no('there is no such message')
   if (message.from !== 'person' && !(message.from === 'agent' && !own)) return no(own ? `that is ${seen.name}'s own word` : 'neither the person nor that agent wrote it')
-  return { ok: true, code: `Held back: ${message.from === 'person' ? 'the person' : handles(agents).get(found.agent.id)} settled it, in ${handles(agents).get(found.agent.id)} #${message.n}: "${flat(message.text, 400)}"` }
+  return { ok: true, code: `${message.from === 'person' ? 'The person' : handles(agents).get(found.agent.id)} settled it already, in ${handles(agents).get(found.agent.id)} #${message.n}: "${flat(message.text, 400)}"` }
 }
 
 /** One that [d] stands for already. */

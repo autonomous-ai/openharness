@@ -196,7 +196,7 @@ export interface Step {
   /** When it began, ISO, and how long it took. */
   at: string
   ms?: number
-  kind: 'message' | 'look' | 'think' | 'decision' | 'touch' | 'heard' | 'talk' | 'said' | 'sent' | 'page' | 'rule' | 'fault'
+  kind: 'message' | 'look' | 'check' | 'think' | 'decision' | 'touch' | 'heard' | 'talk' | 'said' | 'sent' | 'page' | 'rule' | 'fault'
   /** What happened, in one plain line. */
   title: string
   /** The steps it came from: a decision's looks, a look's message, an answer's question. */

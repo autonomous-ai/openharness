@@ -35,6 +35,8 @@ export interface Decisions {
   join(id: string, side: { agent: string; message: number }, spoken: string): Decision | undefined
   /** It was just put to the person: until they had time to answer, its words and its agents stay as they heard them. */
   put(id: string): void
+  /** They hear it or answer it now: it is not to be changed or taken back under them. */
+  busy(id: string): boolean
   /** What came of it. */
   setOutcome(id: string, outcome: string): Decision | undefined
   /** Told each time what waits has changed. */
@@ -234,6 +236,8 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
   await work
   bringBack()
 
+  const busy = (id: string): boolean => answering.has(id) || (put?.id === id && now() - put.at < ANSWERING_MS)
+
   return {
     open,
     all: () => [...decisions.values()],
@@ -260,9 +264,10 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
       return made
     },
     close,
+    busy,
     join(id, side, spoken) {
       const d = decisions.get(id)
-      if (!d || !isOpen(d) || answering.has(id) || (put?.id === id && now() - put.at < ANSWERING_MS)) return undefined
+      if (!d || !isOpen(d) || busy(id)) return undefined
       if (d.agent === side.agent || d.also?.some((one) => one.agent === side.agent)) return undefined
       const joined = save({ ...d, also: [...d.also ?? [], { agent: side.agent, message: side.message }], spoken })
       tell()

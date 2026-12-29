@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
-import { answers, bring, join, onScreen, shorter, wordings, wordOn, type Desk, type Seen } from './bring.js'
+import { answers, bring, join, onScreen, shorter, wordings, type Desk, type Seen } from './bring.js'
 import { unspeakable } from './check.js'
 import type { Decisions, NewDecision } from './decisions.js'
 import { clock, type Kept } from './kept.js'
@@ -106,12 +106,12 @@ describe('bringing it', () => {
   it('stands beside one that only looks alike, and is one with it when Think says so', async () => {
     const at = desk({ shop: ready, site: 'The page is done. Live tonight or after the sale?', repo: 'Which name for the repository?' })
     const { decision: d } = await bring(seen(at, 'shop', [yes, yes]), at)
-    expect(await bring(seen(at, 'site', [yes, yes]), at)).toMatchObject({ decision: { id: 'd2', agent: 'site' }, code: ['It looks like d1, but Think did not say that they are one choice, so both stand.', expect.any(String), 'Left out, as no message says it: "Is it tested? Yes, 212 tests pass."'] })
+    expect(await bring(seen(at, 'site', [yes, yes]), at)).toMatchObject({ decision: { id: 'd2', agent: 'site' }, code: ['It looks like d1, but it is not known to be the same choice, so both stand.', expect.any(String), 'Left out, as no message says it: "Is it tested? Yes, 212 tests pass."'] })
     at.made.pop()
     // The same decision, so nothing is told to the person twice.
     expect(await join(seen(at, 'site', [yes, yes]), d!, at)).toMatchObject({
       decision: { id: 'd1', agent: 'shop', also: [{ agent: 'site', message: 1 }], spoken: `Two agents wait on this. ${yes.spoken}` },
-      code: ['Think says it is the same choice as d1, and the two questions are alike: the person is asked once, and site gets that answer too.'],
+      code: ['The check says it is the same choice as d1, and the two questions are alike: the person is asked once, and site gets that answer too.'],
     })
     expect(at.made).toHaveLength(1)
   })
@@ -120,7 +120,7 @@ describe('bringing it', () => {
     const at = desk({ shop: ready, repo: 'Which name for the repository, atlas or compass?' })
     const { decision: d } = await bring(seen(at, 'shop', [yes]), at)
     const name = { ...yes, question: 'Which name for the repository?', options: ['Atlas', 'Compass'], spoken: 'The new repository needs a name. Atlas, or Compass?' }
-    expect(await join(seen(at, 'repo', [name]), d!, at)).toEqual({ code: ['Think says it is the same choice as d1, but the two have nothing in common, so it stands by itself.'] })
+    expect(await join(seen(at, 'repo', [name]), d!, at)).toEqual({ code: ['The check says it is the same choice as d1, but the two have nothing in common, so it stands by itself.'] })
     expect(at.made).toHaveLength(1)
   })
 
@@ -129,22 +129,5 @@ describe('bringing it', () => {
     const { decision: d } = await bring(seen(at, 'clean', [{ ...yes, question: 'Restore it?', options: ['Restore it', 'Keep it removed'], spoken: 'An old address was removed. Restore it, or keep it removed?', facts: [] }]), at)
     const other = { ...yes, question: 'Stop the other agent?', options: ['Yes, stop it', 'No'], spoken: 'Old phones are logged out again. Stop the other agent?', facts: [] }
     expect(await join(seen(at, 'phone', [other]), d!, at)).toMatchObject({ decision: { agent: 'clean', also: [{ agent: 'phone' }] }, code: [expect.stringContaining('both write of /v1/profile')] })
-  })
-})
-
-describe('the line on an agent', () => {
-  it('is read in the forms a model writes it', () => {
-    const text = 'Looking.\n- **shop**: bring\n`api`: same as d12.\nsite: the same choice as `shop`.\nLead (PM): settled by web app #14, the person said so\nother: I would leave it'
-    expect(wordOn('shop', text)).toEqual({ is: 'bring' })
-    expect(wordOn('api', text)).toEqual({ is: 'same', as: 'd12' })
-    expect(wordOn('api', 'api: same as d142-k3f')).toEqual({ is: 'same', as: 'd142-k3f' })
-    expect(wordOn('site', text)).toEqual({ is: 'same', as: 'shop' })
-    expect(wordOn('Lead (PM)', text)).toEqual({ is: 'settled', agent: 'web app', message: 14 })
-    for (const name of ['other', 'nobody', 'sho']) expect(wordOn(name, text)).toBeUndefined()
-  })
-  it('is not read before it is whole', () => {
-    expect(wordOn('shop', 'shop: same as d1', true)).toBeUndefined()
-    expect(wordOn('shop', 'shop: same as d1\n', true)).toEqual({ is: 'same', as: 'd1' })
-    expect(wordOn('shop', 'shop: bring', true)).toEqual({ is: 'bring' })
   })
 })

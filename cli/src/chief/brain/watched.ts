@@ -42,8 +42,8 @@ export function lookRules({ would, of, failed, again, need }: { would: number; o
   const count = `${would} of ${of} would bring it`
   if (again) {
     rules.push('It stopped half an hour ago and nobody answered, so it was looked at a second time. Now all of them must agree.')
-    rules.push(would >= need && would === of ? `${count}, so it opens, unless Think knows something no look could see.` : `${count}, so it is left alone.`)
-  } else if (would >= need) rules.push(`${count}, and ${need} are enough: it opens, unless Think knows something no look could see.`)
+    rules.push(would >= need && would === of ? `${count}, so it opens, unless something no look could see covers it.` : `${count}, so it is left alone.`)
+  } else if (would >= need) rules.push(`${count}, and ${need} are enough: it opens, unless something no look could see covers it.`)
   else rules.push(would ? `${count}, and it takes ${need}: Think hears of it as news.` : 'None would bring it: Think hears of it as news.')
   return rules
 }

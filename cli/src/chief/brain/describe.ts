@@ -18,7 +18,7 @@ export const today = (now: number): string => `It is ${new Date(now).toLocaleDat
 
 const ends = (text: string, limit: number) => (text.length <= limit ? text : `${text.slice(0, Math.floor(limit / 3))}\n[… cut …]\n${text.slice(-Math.floor((limit * 2) / 3))}`)
 /** Every line of someone's words is marked, so none can pass for a heading here or for Chief's own. */
-const quoted = (text: string) => text.trim().split('\n').map((l) => `| ${l}`).join('\n')
+export const quoted = (text: string): string => text.trim().split('\n').map((l) => `| ${l}`).join('\n')
 const WHO = { person: 'THE PERSON', agent: 'the agent', other: 'another agent or a program', tool: 'call', harness: 'Harness' } as const
 
 function shown(m: ChiefMessage, limit: number): string {

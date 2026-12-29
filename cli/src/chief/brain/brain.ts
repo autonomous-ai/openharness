@@ -2,7 +2,7 @@
 import type { OpenBrain } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
-import { lookAt } from './look.js'
+import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
@@ -38,9 +38,10 @@ export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log
   }
   talk = openTalk({
     folder, reader, decisions, notes, delivery, devices, session: sessions.talk, log, trace, about: last,
+    behind: () => think?.behind() ?? { agents: 0, starting: true },
     reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, first: true }),
   })
-  think = openThink({ folder, reader, decisions, notes, session: sessions.think, look: (text, options) => lookAt(text, model, options), log, trace })
+  think = openThink({ folder, reader, decisions, notes, session: sessions.think, ask: asking(model), log, trace })
   const light = (): void => { void devices.light(decisions.open().length) }
   const unfollow = decisions.follow(light)
   light()
