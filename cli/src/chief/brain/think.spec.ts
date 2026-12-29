@@ -8,7 +8,7 @@ import { tokens } from './describe.js'
 import { clock, type Kept } from './kept.js'
 import type { Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
-import { holdLooks } from './reason.js'
+import { holdLooks, reason } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { BATCH_TOKENS, CHECK_WAIT_MS, CIRCLE, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
 
@@ -1189,6 +1189,41 @@ describe('by itself', () => {
     await think!.close()
     held()
     expect(closing.asked).toHaveLength(0)
+  })
+
+  it('has what is behind it wait from when it is due until it has thought', async () => {
+    vi.useFakeTimers({ now: START })
+    let done: (said: string) => void = () => {}, begun = 0
+    const behind = (): void => { reason({ system: '', text: '', access: { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => { begun++; throw new Error('it began') } }, thinking: 1, maxTokens: 2, timeoutMs: 1_000, behind: 1 }).catch(() => {}) }
+    const { go, asked } = open(kept({ a: [[0, 'agent', 'Done.']], b: [[0.1, 'agent', 'Built.']], c: [[2, 'agent', 'Sent.']] }), { ...live, answer: () => new Promise((next) => { done = next }) })
+    go(0)
+    await vi.advanceTimersByTimeAsync(10)
+    behind()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect([asked.length, begun]).toEqual([1, 0])
+    done('ok')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(begun).toBe(1)
+    // More was said meanwhile: it is told of it some time later, and until then it is due.
+    go(0.1)
+    await vi.advanceTimersByTimeAsync(10)
+    behind()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect([asked.length, begun]).toEqual([1, 1])
+    await vi.advanceTimersByTimeAsync(NEWS_MS)
+    expect([asked.length, begun]).toEqual([2, 1])
+    done('ok')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(begun).toBe(2)
+    // One that is closed while it is due holds nobody up.
+    go(2)
+    await vi.advanceTimersByTimeAsync(10)
+    behind()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(begun).toBe(2)
+    await think!.close()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(begun).toBe(3)
   })
 
   it('waits longer after each failure of the session', async () => {

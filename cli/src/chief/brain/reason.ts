@@ -73,7 +73,6 @@ export function reason(asked: Reasoned): Promise<Reasoning> {
       if (at < 0) return
       waiting.splice(at, 1)
       reject(new LookFailed('cancelled'))
-      begin()
     }
     // Some signals live as long as Chief: what is left on one keeps all that the call was told.
     const over = (): void => asked.signal?.removeEventListener('abort', cancel)
