@@ -317,12 +317,15 @@ const saysNot = (text: string): boolean => NEGATES.test(plain(bared(text)))
 export const isSameWay = (text: string, words: string): boolean => saysNot(text) === saysNot(words)
 /** [option] can be what [words] want: "don't run it" is "No, leave it", and never "Yes, run it". */
 export const agrees = (option: string, words: string): boolean => isSameWay(option, words) || (NO_OPTION.test(plain(option)) && saysNot(words) && !shares(bared(option), words))
+const parted = (words: string): string[] => words.split(/(?<=[.;!?…])\s+|,\s+(?:and |then |và |rồi )*|\s+(?:and then|and|và|rồi)\s+(?=(?:how|what|is|are|when|where|why|who|tell|ask|show)(?= ))/iu).map((one) => one.trim()).filter((one) => plain(one) !== '')
+const isAsked = (one: string): boolean => isQuestion(one) || isForChief(one)
 /** [words] clause by clause, without those that ask Chief something: "open it, and how are the docs". */
 export function clauses(words: string): string[] {
-  const all = words.split(/(?<=[.;!?…])\s+|,\s+(?:and |then |và |rồi )*|\s+(?:and then|and|và|rồi)\s+(?=(?:how|what|is|are|when|where|why|who|tell|ask|show)(?= ))/iu).map((one) => one.trim()).filter((one) => plain(one) !== '')
-  const own = all.filter((one) => !isQuestion(one) && !isForChief(one))
+  const all = parted(words), own = all.filter((one) => !isAsked(one))
   return own.length ? own : all
 }
+/** They ask Chief something beside what they say. */
+export const asksBeside = (words: string): boolean => { const all = parted(words); return all.length > 1 && all.some(isAsked) }
 /**
  * Every word they said that carries a meaning stands in [text], or in what they were asked ([asked]): only then is it their order
  * in other words. "Open the beta tomorrow" is no "Open the beta tonight", and "tell Docs to avoid the deploy" no "Deploy."
