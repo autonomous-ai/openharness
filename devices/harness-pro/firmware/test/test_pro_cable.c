@@ -3313,8 +3313,8 @@ static void chief_out(void)
 {
     if (!PRO) return;
     chief_session();
-    CHECK(pro_cable_chief("next", "d142-k3f") && pro_cable_chief("over", "silence") && pro_cable_chief("talk", "") && pro_cable_chief("seen", NULL));
-    CHECK(nsent == 4 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"next\",\"decision\":\"d142-k3f\"}") &&
+    CHECK(pro_cable_chief("next", "d142-k3f") && pro_cable_chief("over", "silence") && pro_cable_chief("talk", "") && pro_cable_chief("seen", NULL) && pro_cable_chief("last", "tap"));
+    CHECK(nsent == 5 && !strcmp(sent[4], "{\"t\":\"chief.control\",\"op\":\"last\",\"by\":\"tap\"}") && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"next\",\"decision\":\"d142-k3f\"}") &&
           !strcmp(sent[1], "{\"t\":\"chief.control\",\"op\":\"over\",\"by\":\"silence\"}") &&
           !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"talk\"}") && !strcmp(sent[3], "{\"t\":\"chief.control\",\"op\":\"seen\"}"));
     reset();

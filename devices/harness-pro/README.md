@@ -20,7 +20,7 @@ light comes as a talk begins and goes again when it is over. The microphone is o
 while Chief listens and it shuts, swipe away while Chief speaks and you hear the end of it, but nobody listens after that.
 
 - Tap while Chief speaks and it stops to listen. Tap while it listens and the microphone is shut: what you said until then is
-  answered. Tap while it thinks and the talk is over.
+  answered, and it listens again only where it asks you something. Tap while it thinks and the talk is over.
 - In a loud office Chief goes by your voice, the nearest one, and answers when you are done.
 - Hold the light for quiet, and again to end it. Chief begins nothing while it is quiet.
 - Try "What's waiting?", "Why?", "Tell Docs to wait until Monday", "Just the first two", "The rest tomorrow" and "Louder".

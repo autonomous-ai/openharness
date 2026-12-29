@@ -150,7 +150,7 @@ typedef struct {
         uint32_t first_sound, last_sound;   // of the sound there is; 0 again once it was noise and is over
         uint32_t heard_at;               // since when a voice is in this recording, 0 none: its pause ends it, as no noise does
         uint32_t word_at;                // when the computer last made out a word in it, 0 never
-        bool noise;                      // there was a sound in it at least: a tap sends it
+        bool noise;                      // there was a sound in it at least: as the 20 s end the computer looks for a word in it
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t said_at;                // when what they said ended, by a pause or a tap
         uint32_t ended_at, late_ms;      // Chief's words or a talk ended: a finger that comes down so soon after was meant for them

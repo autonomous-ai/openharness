@@ -153,6 +153,7 @@ def count(kind): return len(sent(kind))
 def ops(): return [m["op"] for m in sent("chief.control") if m["op"] not in ("pause", "resume")]   # what touches asked of Chief
 def hushes(): return [m["op"] for m in sent("chief.control") if m["op"] in ("pause", "resume")]   # the pauses in what they say
 def overs(): return [m["by"] for m in sent("chief.control") if m["op"] == "over"]   # by what each talk was over
+def lasts(): return [m.get("by") for m in sent("chief.control") if m["op"] == "last"]   # by what the microphone was shut for good
 def talk(): return sim.screen()["talk"]
 def upload(): return sent("voice.begin")[-1]["uploadId"]
 
@@ -660,19 +661,17 @@ rattle(43200, 44200, 60)
 check(played()[-1][0] == 61 or light() == "speaks", "it was not: he begins")
 wait(44200, 44900)
 check(mic() and played()[-1] == (61, True), "and is heard whole")
-# A tap sends whatever was recorded. With no words in it, it was meant to end the talk.
+# A tap where nobody was heard, by the Pro's own ear or by the computer: there is nothing to wait for, the light rests at once.
 rattle(44900, 45300, 3000)
 rattle(45300, 46800, 60)
+aborts, before = count("voice.abort"), lasts()
 press(46800)
-check(light() == "thinks" and count("voice.end") == 3, "a tap after a noise: there may have been a word in it")
-heard(47000)
-sim.rx(47100, [dict(t="chief.end", renews=False)])
-sim.cmd({"at": 47300})
-check(not talk() and not mic() and overs()[-1] == "tap", f"there was none: the talk is over by it: {overs()}")
+check(light() == "rests" and not talk() and not mic() and overs()[-1] == "tap", f"a tap after a noise: over at once {light()} {overs()}")
+check(count("voice.end") == 2 and count("voice.abort") == aborts + 1 and lasts() == before, "and nothing of it is sent")
 press(48000)
 wait(48100, 49000)
 press(49000)
-check(not talk() and count("voice.end") == 3, "with no sound at all it is over at once")
+check(not talk() and count("voice.end") == 2, "with no sound at all as well")
 # What the Pro takes for noise the computer may have made out.
 press(50000)
 rattle(50200, 50500, 3000)
@@ -681,7 +680,7 @@ sim.rx(50700, [dict(t="chief.heard")])
 rattle(50700, 51200, 60)
 check(mic() and hushes() == ["pause"] * 2, "it was a word: its pause counts")
 rattle(51200, 51700, 60)
-check(light() == "thinks" and count("voice.end") == 4, "and ends it")
+check(light() == "thinks" and count("voice.end") == 3, "and ends it")
 heard(51800)
 sim.rx(51900, [dict(t="chief.heard")])   # late: that recording is over
 sim.rx(51950, [dict(t="chief.end", renews=False)])
@@ -690,24 +689,24 @@ check(mic() and talk(), "words for somebody else: it goes on listening")
 rattle(52100, 54000, 60)
 sim.rx(54000, [dict(t="chief.heard")])   # so low that the Pro heard nothing at all
 rattle(54000, 55200, 60)
-check(light() == "thinks" and count("voice.end") == 5, "also what it did not hear at all")
+check(light() == "thinks" and count("voice.end") == 4, "also what it did not hear at all")
 # A low word that nobody took for one is not lost: at the end of the twenty seconds the computer finds it.
 heard(55300)
 sim.rx(55400, [dict(t="chief.end", renews=True)])
 sim.cmd({"at": 55500})
 rattle(55500, 55800, 3000)
 wait(55800, 75700)
-check(light() == "thinks" and count("voice.end") == 6 and overs()[-1] == "tap", "twenty seconds after the last turn")
+check(light() == "thinks" and count("voice.end") == 5 and lasts() == before + ["time"], f"twenty seconds after the last turn: {lasts()}")
 heard(75800)
 check(say(76000, 62, answer=True), "it was a word: it is answered")
 sim.cmd({"at": 76500})
 check(mic() and talk(), "and the talk goes on")
-check([m["heard"] for m in sent("voice.end")] == [True, False, False, False, False, False], f"the computer has the word of the Pro's own ear: {[m['heard'] for m in sent('voice.end')]}")
+check([m["heard"] for m in sent("voice.end")] == [True, False, False, False, False], f"the computer has the word of the Pro's own ear: {[m['heard'] for m in sent('voice.end')]}")
 # Keys right after their words are no words of theirs.
 sound(77000, 77600, 3000)
 sim.rx(77600, [dict(t="chief.heard")])
 rattle(77600, 79100, 3000)
-check(light() == "thinks" and count("voice.end") == 7 and sent("voice.end")[-1]["heard"], "their pause is one, whatever the desk does")
+check(light() == "thinks" and count("voice.end") == 6 and sent("voice.end")[-1]["heard"], "their pause is one, whatever the desk does")
 heard(79200)
 sim.rx(79300, [dict(t="chief.end", renews=True)])
 sim.cmd({"at": 79400})
@@ -719,7 +718,7 @@ def hums(t, until, words=False):
 hums(79400, 99400)
 check(mic(), "to the end of the twenty seconds")
 sound(99400, 99700, 700)
-check(light() == "thinks" and count("voice.end") == 8, "and no further: the computer looks at it")
+check(light() == "thinks" and count("voice.end") == 7, "and no further: the computer looks at it")
 heard(99800)
 sim.rx(99900, [dict(t="chief.end")])
 sim.cmd({"at": 100000})
@@ -728,7 +727,7 @@ press(101000)
 hums(101200, 131200, words=True)
 check(mic() and talk(), "one that talks to Chief for half a minute is let finish")
 rattle(131200, 132500, 60)
-check(light() == "thinks" and count("voice.end") == 9, "and has done so after a pause")
+check(light() == "thinks" and count("voice.end") == 8, "and has done so after a pause")
 heard(132600)
 sim.rx(132700, [dict(t="chief.end")])
 sim.cmd({"at": 132800})
@@ -821,6 +820,42 @@ for said in (False, True):
         hear(6300, 9000)
         check(mic() == talk() == answered and overs() == ([] if answered else ["tap"]) and count("voice.begin") == 1 + answered, f"only an answer opens it: said {said}, answered {answered}: {overs()}, {count('voice.begin')}")
         ends("a tap in the crowd")
+
+# What comes of a tap in that room (2026-12-29: they tapped three times to make it stop). The computer knows that it was one: an
+# answer that asks nothing ends the talk, and nobody listens after it; one that asks goes on; and nothing said to it is the end too.
+for tapped in ("as they speak", "just after a pause"):
+    for answer in ("ends", "asks", "nothing"):
+        boot("a tap that stops it")
+        press(1000)
+        hear(1100, 3000)
+        hear(3000, 4000, SAID, 3000)
+        sim.rx(4000, [dict(t="chief.heard")])
+        hear(4000, 4600, SAID, 3000)
+        if tapped == "just after a pause":
+            hear(4600, 5000, SAID, 3000)
+            sim.rx(5000, [dict(t="chief.heard")])
+            sim.rx(5010, [dict(t="chief.heard", over=True)])
+            sim.cmd({"at": 5100})
+            check(not mic() and light() == "thinks" and not lasts(), "their pause ended it")
+        press(5600)
+        case = f"a tap {tapped}, and the answer {answer}: "
+        check(not mic() and light() == "thinks" and lasts() == ["tap"], case + f"the computer knows that it was a tap: {lasts()}")
+        heard(5900)
+        if answer == "nothing":
+            sim.rx(6100, [dict(t="chief.end")])
+            sim.cmd({"at": 6200})
+        else:
+            check(say(6100, 233, answer=True, ends=answer == "ends", ms=400), case + "it is said")
+            sim.cmd({"at": 6400})
+            check(light() == "speaks", case + "as he speaks")
+            sim.cmd({"at": 7100})
+        if answer == "asks":
+            check(mic() and talk() and not overs(), case + "he listens for theirs")
+        else:
+            check(not mic() and not talk() and light() == "rests" and overs() == [{"ends": "end", "nothing": "tap"}[answer]], case + f"the light rests: {light()} {overs()}")
+            hear(7200, 12000)
+            check(not mic() and count("voice.begin") == 1 and light() == "rests", case + "and nobody listens from then on")
+        ends(case)
 
 # And at whatever moment the finger comes down, where others speak in turns: while they talk, as a pause
 # ends that, while the computer looks for a word, and as the microphone is about to open again.

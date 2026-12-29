@@ -394,17 +394,18 @@ void pod_ui_said(pod_ui_t *u, uint32_t now_ms)
 void pod_ui_shut_for_good(pod_ui_t *u, const char *by, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
-    if (hears_chief(c) || c->thinking) say(u, "last", "");
+    if (hears_chief(c) || c->thinking) say(u, "last", !strcmp(by, "tap") ? "tap" : "time");
     pod_ui_said(u, now_ms);
     if (c->thinking) c->shut_by = by;
     else if (!c->speaking) pod_ui_talk_over(u, by);
 }
 
-// They close the microphone, or are gone before it opens. What was said until then is answered; with nothing said the talk is over.
+// They close the microphone, or are gone before it opens. What was said until then is answered. Where nobody was heard, by the Pro's own
+// ear or by the computer, there is nothing to wait for: the talk is over at once.
 static void closes(pod_ui_t *u, uint32_t now)
 {
     const struct pod_chief *c = &u->model.chief;
-    if (hears_chief(c) && !c->heard_at && !c->noise) pod_ui_talk_over(u, "tap");
+    if (hears_chief(c) && !c->heard_at) pod_ui_talk_over(u, "tap");
     else pod_ui_shut_for_good(u, "tap", now);
 }
 
