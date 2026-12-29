@@ -712,6 +712,67 @@ test('a composition cut short by the textarea losing focus sends what the webvie
   assert.deepEqual(p.rfb.log, typed(0x100306b, 0x100307b, 0x1003093));
 });
 
+// WebKitGTK's commit of a composition: the input that puts its text in the
+// textarea, before the compositionend.
+function fromComposition(p, value, data) {
+  keyTarget(p).value = value;
+  keyTarget(p).dispatchEvent(Object.assign(new Event('input'), { inputType: 'insertFromComposition', data, isComposing: false }));
+}
+// `vieetj` typed with ibus-unikey or Fcitx5's unikey: the preedit grows in the textarea.
+function preeditViet(p) {
+  compose(p, 'compositionstart', '');
+  for (const [k, shown] of [['v', 'v'], ['i', 'vi'], ['e', 'vie'], ['e', 'viê'], ['t', 'viêt'], ['j', 'việt']]) {
+    deliver(p, 'keydown', { key: k, code: letterCode(k), keyCode: 229, isComposing: true });
+    compose(p, 'compositionupdate', shown);
+    input(p, shown, true);
+  }
+}
+
+// The page's events on Linux (WebKitGTK 2.52) when the pane is left during a
+// word: the webview commits it, then the input method commits it again with
+// no compositionstart, and the textarea holds it twice.
+for (const im of ['ibus', 'Fcitx5']) {
+  for (const left of ['a press on the terminal pane', "a press on the Browser's title bar", 'another app to the front']) {
+    test(`a word cut short by ${left} arrives once (${im})`, () => {
+      const p = page({ mac: false });
+      preeditViet(p);
+      fromComposition(p, 'việt', 'việt');
+      compose(p, 'compositionend', 'việt');
+      p.win.dispatchEvent(new Event('blur'));
+      deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
+      fromComposition(p, 'việtviệt', 'việt');
+      compose(p, 'compositionend', 'việt');
+      assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74));
+      // The second copy in the textarea is never a difference to send: a space
+      // left to the field after it goes alone.
+      input(p, 'việtviệt ', false);
+      assert.deepEqual(p.rfb.log.slice(8), typed(0x20));
+      // The next word goes as usual.
+      deliver(p, 'keydown', { key: 'Process', code: 'KeyN', keyCode: 229 });
+      compose(p, 'compositionstart', '');
+      fromComposition(p, 'việtviệt nam', 'nam');
+      compose(p, 'compositionend', 'nam');
+      assert.deepEqual(p.rfb.log.slice(10), typed(0x6e, 0x61, 0x6d));
+    });
+  }
+}
+
+test('a press elsewhere in the page that commits an empty text first, then the word, sends the word once', () => {
+  // WebKitGTK: compositionend "" as the textarea loses focus, then the real
+  // text with no compositionstart.
+  for (const late of [
+    (p) => { fromComposition(p, 'việt', 'việt'); compose(p, 'compositionend', 'việt'); },
+    (p) => { compose(p, 'compositionend', 'việt'); input(p, 'việt', false); },
+  ]) {
+    const p = page({ mac: false });
+    preeditViet(p);
+    keyTarget(p).onBlur = () => compose(p, 'compositionend', '');
+    p.doc.dispatchEvent(Object.assign(new Event('mousedown', { cancelable: true }), { clientX: 300, clientY: 200, button: 0 }));
+    late(p);
+    assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74));
+  }
+});
+
 test('a composition cut short by the remote disconnecting sends nothing, even to the next remote', () => {
   const p = page({ mac: false });
   compose(p, 'compositionstart', '');
