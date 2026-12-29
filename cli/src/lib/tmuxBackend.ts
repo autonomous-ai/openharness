@@ -295,7 +295,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     const unset = await this.unsetServerEnvironment(serverVariablesToUnset())
     if (unset) console.log(`[terminal] tmux: unset ${unset} harnessd and agent session names in the environment new panes start with`)
     // And one a daemon with an added account's folder started gives that to every new pane, a Terminal's too (#6416).
-    const left = await this.leaveOutServerFolders()
+    const left = unset ? await this.leaveOutServerFolders() : []
     if (left.length) console.log(`[terminal] tmux: ${left.join(', ')} · an added account's folder is out of the environment new panes start with`)
     // A first inventory that cannot be read is said, not fatal: tmux is there, and the next scan asks again.
     const startup = await this.inventory()

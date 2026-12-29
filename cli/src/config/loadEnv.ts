@@ -32,18 +32,22 @@ export const ACCOUNT_FOLDERS = [
 
 export type AccountProfiles = (typeof ACCOUNT_FOLDERS)[number]['profiles']
 
+/** Where [path] really is, null for one that is not there. */
+const realOf = (path: string): string | null => { try { return realpathSync.native(path) } catch { return null } }
+
 /** Whether [path] is in [folder], by where both really are; by their text for one that is not there. */
 function isIn(folder: string, path: string): boolean {
-  const real = (one: string): string | null => { try { return realpathSync.native(one) } catch { return null } }
-  const at = real(path), under = real(folder)
+  const at = realOf(path), under = realOf(folder)
   const rest = at !== null && under !== null ? relative(under, at) : relative(resolve(folder), at ?? resolve(path))
   return rest !== '' && rest.split(sep)[0] !== '..' && !isAbsolute(rest)
 }
 
 /** Where Harness keeps the accounts' folders of [profiles]: Linux's from before its move too, as a pane from then still
- *  names it. */
-export const accountFoldersOf = (profiles: AccountProfiles, home: string = accountHome(), env: NodeJS.ProcessEnv = process.env): string[] =>
-  [...new Set([harnessPath(profiles, home, process.platform, thisComputer(env)), legacyHarnessPath(profiles, home)])]
+ *  names it, and each where it really is, as a Codex pane names it behind a link. */
+export function accountFoldersOf(profiles: AccountProfiles, home: string = accountHome(), env: NodeJS.ProcessEnv = process.env): string[] {
+  const folders = [harnessPath(profiles, home, process.platform, thisComputer(env)), legacyHarnessPath(profiles, home)]
+  return [...new Set(folders.flatMap((folder) => [folder, realOf(folder) ?? folder]))]
+}
 
 /**
  * Takes out of [env] each variable that names one of Harness's own account folders, and says of which engines. An agent

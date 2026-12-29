@@ -15,7 +15,7 @@ import type { AgentView } from '../core/api.js'
 import { LINKED_FILE as CLAUDE_LINKED } from '../lib/claudeHomes.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { accountHome } from '../lib/accountHome.js'
-import { leaveOutAccountFolders, leaveOutAtStart, startsDaemon } from './loadEnv.js'
+import { accountFoldersOf, leaveOutAccountFolders, leaveOutAtStart, startsDaemon } from './loadEnv.js'
 
 let home = ''
 beforeEach(() => { home = realpathSync(mkdtempSync(join(tmpdir(), 'account-env-'))) })
@@ -45,6 +45,13 @@ describe.each(ENGINES)('$name as a daemon process starts', ({ engine, name, prof
     symlinkSync(join(home, '.harness', profiles, '2'), join(home, 'my-link'), 'junction')
     expect(left(join(home, 'my-link'))).toEqual({ PATH: '/bin' })
     expect(left(join(home, '.harness', profiles, '7'))).toEqual({ PATH: '/bin' })
+  })
+  it('is looked for by its real place too, which a pane can have where a link leads to it', () => {
+    folder('disk', profiles, '2')
+    symlinkSync(join(home, 'disk'), join(home, '.harness'), 'junction')
+    const real = realpathSync(join(home, 'disk', profiles))
+    expect(accountFoldersOf(profiles, home)).toEqual(expect.arrayContaining([join(home, '.harness', profiles), real]))
+    expect(left(join(real, '2'))).toEqual({ PATH: '/bin' })
   })
   it('is left out in other letters where the disk takes them for the same', (test) => {
     const two = folder('.harness', profiles, 'Two'), other = two.toUpperCase()

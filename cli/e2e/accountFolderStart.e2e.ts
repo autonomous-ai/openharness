@@ -44,13 +44,12 @@ it.each<[HomeEngine, string]>([['claude', 'CLAUDE_CONFIG_DIR'], ['codex', 'CODEX
   expect([(await there.row())[field], (await agent.row())[field]]).toEqual([at(b), at(a)])
   for (const to of [b, a]) {
     // A daemon just started takes no switch until it has read the agent.
-    const mark = await until('a switch to be taken', async () => {
-      const { answer, mark } = await agent.tap({ to: to.id })
-      if (answer.why === 'not_ready') return null
-      expect(answer.error).toBeUndefined()
-      return { mark }
+    const { answer, mark } = await until('a switch to be answered', async () => {
+      const said = await agent.tap({ to: to.id })
+      return said.answer.why === 'not_ready' ? null : said
     }, 30_000, 200)
-    expect(await agent.ended(mark.mark)).toBeUndefined()
+    expect(answer).toEqual({ ok: true })
+    expect(await agent.ended(mark)).toBeUndefined()
     const row = await agent.row()
     expect(row).toMatchObject({ id: agent.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active' })
     expect(row[field]).toBe(at(to))
