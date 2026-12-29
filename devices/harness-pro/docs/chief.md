@@ -59,12 +59,13 @@ The owner's words, 2026-12-29.
 - They begin: one tap on a light. The microphone is open at once and Chief says nothing, as they lead. Nothing heard for
   2.5 s and something waits: Chief brings the first.
 - Chief begins: it speaks, and the microphone opens after it.
-- From then on nobody taps. After every clip of Chief's, "Sent" too, the microphone is open for 20 s, and every turn, theirs
-  or Chief's, begins them anew. 20 s with nobody speaking end the talk, and so does a goodbye.
-- A tap while Chief speaks: it stops and listens. A tap while it listens or thinks: the talk is over. While they are speaking
-  it only ends what they say, as a pause does, so that no word is lost; and within a second after a pause did that, it does
-  nothing: they meant the same. After a mere sound it sends that too, and the talk is over if there were no words in it. None
-  is ever needed.
+- From then on nobody taps. After every clip of Chief's, "Sent" too, the microphone is open for 20 s in all, over as many
+  recordings as that takes, and a turn of theirs or Chief's begins them anew. 20 s without a word made out end the talk,
+  whatever hums in the room, and so does a goodbye.
+- A tap while Chief speaks: it stops and listens. A tap while it listens shuts the microphone for good, in a loud office too:
+  what they said until then is sent and answered, so that no word is lost, and it listens again only after that answer; with
+  none the talk is over. So it does within a second after a pause had shut it: they meant the same. Later, while it thinks,
+  a tap ends the talk. None is ever needed.
 - Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew. A pause ends a recording only
   with a voice in it (the Pro listens for its hum, as a desk's noise is as loud): for noise the microphone stays open.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
@@ -134,8 +135,8 @@ Computer to Pro:
 | `chief.list {total, at, items:[{id, topic, agent, urgent}]}` | DECISIONS, the most pressing first, whole each time it changes: 12 rows a frame at most, `at` the place of the first of them, `total` all there are; with none one frame, `total` 0. Drawn once the last has come, and never under a finger. `id` (24 bytes at most) is the same in every list. `topic` and `agent` are cut to what a row holds, 48 bytes each at most. `urgent` only when it is, and then `agent` begins with why: "by 18:00 · desk plants". |
 | `chief.say {id, answer, about, ends}` | A clip follows, spoken on whichever screen they are. `answer`: the reply to what was just said, or to a row they tapped; taken only while the light thinks. Not an answer: Chief begins a talk, refused while the person talks or touches, or has set it quiet; or it goes on in one (the next decision, or the first after `nothing`), taken while the open microphone has heard nothing yet: that recording is dropped (`voice.abort`) once the clip can begin, so the person who begins to speak before that is heard and the clip is not. `about`: the decision it is about, whose row is lit from this clip on, until a clip about another or about none, or the talk's end. The microphone opens after it, for 20 s, but for one that `ends` the talk: a goodbye. The same `id` once more, before the last frame of its sound: only `ends` is new, as that may be known with its last sentence. |
 | speech bytes, type `CABLE_TYPE_PCM` | `u32 id, u32 offset, u32 total` little-endian, then at most 4,096 bytes of 16 kHz mono PCM16, sent as the voice makes them. `total` is 0 while the length is not known; the last frame has it, and may have no sound with it. The Pro plays from 8,000 bytes (250 ms) in hand, or from the last frame if that comes first. Run dry, the clip is still on: the light thinks, a tap stops it as while it speaks, no microphone opens, and it goes on as more comes (a slow model has Chief say "One moment." first); after 25 s dry it is over, `chief.played` with `ok` false. At most 16 s a clip: a sentence that would pass them is not begun. |
-| `chief.heard {}` | Optional, in a recording to Chief that is still open: its live stream made out a word, and again each time it made out more. The Pro takes it for a voice from then on, whatever its own ear says, and the pause that ends it runs from the last. |
-| `chief.end {renews}` | Nothing is said to what was just heard: the light stops thinking, and the microphone opens again. `renews`: it was for Chief, and the 20 s begin anew. Without it (noise, words that were not for Chief, nothing made out) what is left of them goes on. |
+| `chief.heard {}` | Optional, in a recording to Chief that is still open: its live stream made out a word, and again each time it made out more. The Pro takes it for a voice from then on, whatever its own ear says, and the pause that ends it runs from the last, as the 20 s do. |
+| `chief.end {renews}` | Nothing is said to what was just heard: the light stops thinking, and the microphone opens again. `renews`: it was for Chief, and the 20 s begin anew. Without it (noise, words that were not for Chief, nothing made out) what is left of them goes on. `renews` counts only after a recording that had a `chief.heard`: a room with a voice in each held a talk open for minutes (2026-12-29). After a `last` it ends the talk either way, so it comes only once nothing was made out for sure. |
 | `chief.over {}` | The talk goes on at another Pro: it is over here at once, and nothing is said back. What Chief was saying ends (`chief.played` with `ok` false), the microphone closes and what it recorded is dropped (`voice.abort`), and the row that was lit is not. With no talk on it does nothing. |
 | `chief.sent {id}` | An agent took the person's words: the green light. `id`: the decision they answered, whose row turns green and goes. Any other row that is decided, put off or settled goes with the next `chief.list`. |
 | `chief.keys {ids}` | Live's order, the agent talked to last first. |
@@ -151,8 +152,9 @@ Pro to computer:
 | `chief.control {op:"talk"}` | A tap on a light with no talk on: they lead, and `voice.begin` comes with it. No clip is due. |
 | `chief.control {op:"next", decision}` | A tap on a row of DECISIONS: the light thinks until the clip about that one. In a talk that is on, too. |
 | `chief.control {op:"nothing"}` | 2.5 s after `talk`, and nobody spoke, once a talk: a clip may come, for as long as nothing is heard. |
+| `chief.control {op:"last"}` | The microphone is shut for good, by a tap or because the 20 s are over with a sound in it: only an answer opens it again, so there is none to open early while a word is still looked for. It comes before that recording's `voice.end`, or after it where a pause had ended it less than a second before the tap. |
 | `chief.control {op:"over", by}` | The talk is over, said once for each, whoever began it, after the `chief.played` of its last clip: `silence` (a light that thought for a minute, too), `tap` (a clip that comes late for what it thought about is refused with -1), or `end`, the clip that `ends` it was spoken. A Pro that sleeps, is set quiet or loses the cable says none: the computer knows. |
-| `chief.control {op:"seen"}` | They touched the Pro in any way (a swipe, a tile, the side button), once in 30 s at most. |
+| `chief.control {op:"seen"}` | They touched the Pro in any way (a swipe, a tile, the side button), once in 30 s at most; and at each tap on a light or a row that finds Chief gone. |
 | `chief.control {op}` | `stop` (a touch cut Chief off: `chief.played` with `ok` false, and the microphone opens), `quiet`, `voice` (quiet off), `pause` (0.45 s without a word in what the person says to Chief: every word so far has been sent, so begin on it; `voice.end` follows at 1.05 s, or sooner by a tap) and `resume` (they go on: drop what was begun), `wakeDisplay`. A Pro set quiet says `quiet` again after each `chief.ready`: the computer keeps nothing of it. |
 
 The Pro draws no words on the light. The only text for its screen is that of DECISIONS.
