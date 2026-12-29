@@ -92,9 +92,9 @@ describe.skipIf(!url)('Chief\'s limits over a real Redis', () => {
     expect(log.warn).toHaveBeenCalledWith('chief: a day\'s count was not put right', { user, what: 'tokens', error: 'Error' })
   })
 
-  it('has eight questions and four clips at once for a person, apart from each other and from their voice notes', async () => {
-    const model = await Promise.all(Array.from({ length: 9 }, () => takeModelSlot(user)))
-    expect(model.filter(Boolean)).toHaveLength(8)
+  it('has 32 questions and four clips at once for a person, apart from each other and from their voice notes', async () => {
+    const model = await Promise.all(Array.from({ length: 33 }, () => takeModelSlot(user)))
+    expect(model.filter(Boolean)).toHaveLength(32)
     const speech = await Promise.all(Array.from({ length: 5 }, () => takeSpeechSlot(user)))
     expect(speech.filter(Boolean)).toHaveLength(4)
     const voice = await takeVoiceSlot(user)

@@ -28,7 +28,7 @@ import {
   type Refusal,
 } from '../lib/chiefRelay.js'
 import {
-  CHARACTERS_A_DAY, holdBytes, secondsLeftToday, takeModelSlot, takeSpeechSlot, takeToday, TOKENS_A_DAY,
+  CHARACTERS_A_DAY, holdBytes, MODEL_AT_ONCE, secondsLeftToday, takeModelSlot, takeSpeechSlot, takeToday, TOKENS_A_DAY,
 } from '../lib/chiefLimits.js'
 import { authenticateChiefToken, CHIEF_TOKEN_TTL_SEC, issueChiefToken } from '../lib/harnessSession.js'
 import { metrics } from '../lib/metrics.js'
@@ -39,7 +39,7 @@ import { validateBody } from '../middlewares/validation.js'
 import { sendError, sendSuccess } from '../utils/response.js'
 import { logger } from '../utils/logger.js'
 
-/** A session is begun again after 300,000 tokens, about 1.5 MB as Claude Code sends them. */
+/** The model holds 262,144 tokens, which are about 1.3 MB as they are sent. */
 const MODEL_MAX_BYTES = 4 * 1024 * 1024
 /** A long conversation the relay has not read before takes it a while to read; Claude Code itself gives up after 10 minutes. */
 const MODEL_WAITS = { silenceMs: 120_000, wholeMs: 600_000 }
@@ -51,8 +51,8 @@ const SPEECH_MAX_BYTES = 8 * 1024
 const SPEECH_WAITS = { silenceMs: 10_000, wholeMs: 30_000 }
 
 const MINUTE_MS = 60_000
-/** Far above two sessions on each of a person's computers, so only a loop meets them. */
-const asksAMinute = createRateLimiter('chief-model', MINUTE_MS, 300)
+/** As many as fit in a minute at a second each, twice over, so only a loop of refusals meets it. */
+const asksAMinute = createRateLimiter('chief-model', MINUTE_MS, 2 * 60 * MODEL_AT_ONCE)
 const tokensAMinute = createRateLimiter('chief-token', MINUTE_MS, 60)
 
 const NOT_SET_UP = 'Chief is not set up on this server'

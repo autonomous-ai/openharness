@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { env } from '../config/env.js'
 import { accountHome } from '../lib/accountHome.js'
 import { clearAuthSession, readAuthSession, writeAuthSession } from '../lib/authSession.js'
-import { keyHelper, modelAccess, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
+import { keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
 
 interface Asked { path: string; headers: IncomingMessage['headers']; body: any }
 type Reply = (res: ServerResponse, asked: Asked) => unknown
@@ -82,7 +82,9 @@ afterEach(() => { rmSync(KEY_FILE, { force: true, recursive: true }); clearAuthS
 describe('with a key file', () => {
   it('goes straight to the relay it names, and asks the Harness server for nothing', async () => {
     keyFile(JSON.stringify({ key: 'Lamp_abc', url: `${relay.url}/root/` }))
-    expect(await modelAccess(log)).toEqual({ baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper() })
+    const access = (await modelAccess(log))!
+    expect(access).toEqual({ baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function) })
+    expect(await access.key()).toBe('Lamp_abc')
     expect(await printed()).toEqual({ code: 0, out: 'Lamp_abc\n', err: '' })
     expect(await voiceAccess(log, async () => { throw new Error('never asked') })).not.toBeNull()
     expect(backend.asked).toEqual([])
@@ -112,7 +114,7 @@ describe('with a key file', () => {
 
 describe('with the sign-in', () => {
   it('has the model behind the Harness server, by the name it gives, and a new token each time the helper runs', async () => {
-    expect(await modelAccess(log)).toEqual({ baseUrl: `${backend.url}/api/chief`, model: 'the-model', keyHelper: keyHelper() })
+    expect(await modelAccess(log)).toEqual({ baseUrl: `${backend.url}/api/chief`, model: 'the-model', keyHelper: keyHelper(), key: expect.any(Function) })
     expect(backend.asked).toHaveLength(1)
     expect(backend.asked[0]).toMatchObject({ path: '/api/chief/token', headers: { authorization: 'Bearer access-1' } })
     expect(await printed()).toEqual({ code: 0, out: 'hnc_2\n', err: '' })
@@ -160,6 +162,67 @@ describe('with the sign-in', () => {
     backend.reply = refused(503, 'CHIEF_NOT_CONFIGURED')
     await modelAccess(log)
     expect(lines).toEqual(['no Chief yet', 'not set up', 'not set up'].map((why) => expect.stringContaining(why)))
+  })
+})
+
+describe('the key held in memory', () => {
+  const MINUTE = 60_000
+  afterEach(() => { vi.useRealTimers() })
+  /** Only the clock is a stand-in: the requests are real. */
+  const at = (minutes: number) => { vi.useFakeTimers({ toFake: ['Date'], now: started + minutes * MINUTE }) }
+  let started: number
+  beforeEach(() => { started = Date.now(); at(0) })
+
+  it('is asked for once, and again when ten of its thirty minutes are left', async () => {
+    const { key } = (await modelAccess(log))!
+    expect([await key(), await key()]).toEqual(['hnc_1', 'hnc_1'])
+    at(19.9)
+    expect(await key()).toBe('hnc_1')
+    at(20)
+    expect(await key()).toBe('hnc_2')
+    at(39)
+    expect(await key()).toBe('hnc_2')
+    expect(backend.asked).toHaveLength(2)
+  })
+
+  it('is renewed once for all who ask at the same moment', async () => {
+    const { key } = (await modelAccess(log))!
+    at(25)
+    expect(new Set(await Promise.all(Array.from({ length: 24 }, () => key())))).toEqual(new Set(['hnc_2']))
+    // Refused to each of them, in any order: one new key, and the newer is kept when an older refusal comes late.
+    expect(new Set(await Promise.all([key('hnc_2'), ...Array.from({ length: 22 }, () => key('hnc_2')), key()]))).toEqual(new Set(['hnc_3']))
+    expect(await key('hnc_2')).toBe('hnc_3')
+    expect(await key('hnc_1')).toBe('hnc_3')
+    expect(backend.asked).toHaveLength(3)
+  })
+
+  it('is used to its end when it cannot be renewed, and then says why there is none', async () => {
+    const { key } = (await modelAccess(log))!
+    backend.reply = refused(500, 'INTERNAL_ERROR')
+    at(29.9)
+    expect(await key()).toBe('hnc_1')
+    at(30)
+    await expect(key()).rejects.toMatchObject({ constructor: NoKey, message: 'the server answered HTTP_500' })
+    backend.reply = withChief
+    expect(await key()).toBe('hnc_2')
+    // One that was refused is not used to its end.
+    backend.reply = refused(401, 'REFRESH_TOKEN_INVALID')
+    await expect(key('hnc_2')).rejects.toMatchObject({ constructor: NoKey, message: SIGN_IN })
+    await expect(key()).rejects.toMatchObject({ constructor: NoKey, message: SIGN_IN })
+  })
+
+  it('is the file\'s with a key file, read again when it is refused', async () => {
+    keyFile(JSON.stringify({ key: 'Lamp_abc', url: relay.url }))
+    const { key } = (await modelAccess(log))!
+    keyFile(JSON.stringify({ key: 'Lamp_new', url: relay.url }))
+    expect(await key()).toBe('Lamp_abc')
+    expect(await key('Lamp_abc')).toBe('Lamp_new')
+    expect(await key()).toBe('Lamp_new')
+    rmSync(KEY_FILE)
+    expect(await key('Lamp_new')).toBe('Lamp_new')
+    keyFile('{}')
+    await expect(key('Lamp_new')).rejects.toBeInstanceOf(NoKey)
+    expect(backend.asked).toEqual([])
   })
 })
 

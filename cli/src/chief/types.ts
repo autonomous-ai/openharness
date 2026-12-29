@@ -145,9 +145,9 @@ export interface Decision {
   outcome?: string
 }
 
-/** Chief's model, as a Claude Code session is pointed at it (chief/model.ts `modelAccess`). */
+/** Chief's model, for a Claude Code session and for Chief's own process (chief/model.ts `modelAccess`). */
 export interface ModelAccess {
-  /** `ANTHROPIC_BASE_URL`. */
+  /** `ANTHROPIC_BASE_URL`; a request of Chief's own goes to its `/v1/messages`. */
   baseUrl: string
   /** Its name there: for every tier of the session, and `by` in a decision. */
   model: string
@@ -157,6 +157,12 @@ export interface ModelAccess {
    * in the environment: one there wins over the helper, and the session would die with it.
    */
   keyHelper: string
+  /**
+   * The key that is good now, for a request of Chief's own process, as `x-api-key` or a bearer: held in memory, renewed
+   * before it ends, and one renewal for all who ask at once. [refused]: the key a 401 came back for, which is not given
+   * again when there is a newer. Rejects with `NoKey`, whose words are safe to log.
+   */
+  key(refused?: string): Promise<string>
 }
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */

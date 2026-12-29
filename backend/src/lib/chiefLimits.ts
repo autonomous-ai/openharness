@@ -9,16 +9,17 @@ import { logger } from '../utils/logger.js'
  * is no outage in which refusing here is what stops Chief.
  */
 
-/** A computer's Chief is two sessions that each ask one thing at a time: four computers. */
-export const MODEL_AT_ONCE = 8
+/** Think asks up to 24 things at once, three of each agent that stops, and Talk one, whose person is waiting: it always has
+ *  room beside a Think that is full. */
+export const MODEL_AT_ONCE = 32
 /** A computer says one thing at a time: four computers. */
 export const SPEECH_AT_ONCE = 4
 /**
- * Think sends its whole conversation, up to 300,000 tokens, each time it looks, at most every 30 s. A thousand looks in a
- * day, three requests each at 150,000 tokens, are 450 million, nearly all of them sent before: a relay that says so is
- * counted a tenth of those (`tokensOf`), and one that does not still has room.
+ * Twice what a hundred busy agents take, a day of ten hours: 30,000 times one of them stops, looked at three times with 8,000
+ * tokens, and Think's own conversation of 75,000 sent again 3,000 times. What the relay had read before counts a tenth, when
+ * it says so (`tokensOf`).
  */
-export const TOKENS_A_DAY = 600_000_000
+export const TOKENS_A_DAY = 2_000_000_000
 /** Two sentences are about 200 letters: five hundred answers. */
 export const CHARACTERS_A_DAY = 100_000
 

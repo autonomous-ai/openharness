@@ -7,7 +7,8 @@
  * beside other agents' words. Claude Code asks for each one itself: its `apiKeyHelper` is `harness __chief-key`, run again
  * every KEY_HELPER_TTL_MS and whenever the model refuses the key, with no restart of its session. The helper keeps
  * nothing: a token that is refused is never the one it prints next. A key file goes through the same helper, so a tester's
- * sessions run as everyone's will.
+ * sessions run as everyone's will. Chief's own process asks the model too, many things at once, and holds its token in
+ * memory (`ModelAccess.key`).
  */
 import { join } from 'node:path'
 import { accountHome } from '../lib/accountHome.js'
@@ -30,15 +31,17 @@ const VOICE = { path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?ou
 
 /** Claude Code says so after 10 s of its helper. */
 const TOKEN_WAIT_MS = 10_000
+/** With less of its life left than this, a token held in memory is renewed: longer than any one request takes. */
+const RENEW_MS = 10 * 60_000
 /** Past the backend's own 30 s, so its answer is the one heard. */
 const SPEECH_WAIT_MS = 35_000
 
 /** How a process has the sign-in's token: `core.account.accessToken` in the devices process, which holds no credential. */
 export type AccessToken = (options?: TokenOptions) => Promise<string>
 
-/** Why there is no model or no voice, in fixed words: no server's, no file's and no token's. */
-class Missing extends Error {}
-/** Why words were not said, as safe to log as `Missing`. */
+/** Why there is no key, no model or no voice, in fixed words: no server's, no file's and no token's. */
+export class NoKey extends Error {}
+/** Why words were not said, as safe to log as `NoKey`. */
 export class VoiceFailed extends Error {}
 
 const SIGNED_OUT = 'sign in to Harness on this computer (harness login)'
@@ -48,9 +51,15 @@ const KEY_FILE_WRONG = '~/.config/harness/pro-relay.key must be {"key":"…","ur
 export async function modelAccess(log: Log): Promise<ModelAccess | null> {
   return found('model', log, async () => {
     const file = keyFile()
-    if (file) return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper() }
-    const { model } = await chiefToken(ownSignIn())
-    return { baseUrl: `${backendHttpBase()}/api/chief`, model, keyHelper: keyHelper() }
+    if (file) {
+      let held = file.key
+      // Refused, it is looked for again: its tester may have put another in the file.
+      const key = async (refused?: string) => { if (refused === held) held = keyFile()?.key ?? held; return held }
+      return { baseUrl: `${file.url}/qwen`, model: MODEL, keyHelper: keyHelper(), key }
+    }
+    const accessToken = ownSignIn()
+    const first = await chiefToken(accessToken)
+    return { baseUrl: `${backendHttpBase()}/api/chief`, model: first.model, keyHelper: keyHelper(), key: heldToken(accessToken, first) }
   })
 }
 
@@ -89,6 +98,25 @@ export function keyHelper(platform = process.platform, argv: readonly string[] =
   return [...argv.map(quoted), KEY_COMMAND].join(' ')
 }
 
+/** `ModelAccess.key` behind the sign-in, from its [first] token on. */
+function heldToken(accessToken: AccessToken, first: ChiefToken): ModelAccess['key'] {
+  let held = first
+  let renewing: Promise<ChiefToken> | null = null
+  const renewed = () => renewing ??= chiefToken(accessToken).then((token) => held = token).finally(() => { renewing = null })
+  return async (refused) => {
+    // Over for everyone, so whoever asks meanwhile waits for the next one too.
+    if (refused === held.token) held = { ...held, endsAt: 0 }
+    if (Date.now() < held.endsAt - RENEW_MS) return held.token
+    try {
+      return (await renewed()).token
+    } catch (error) {
+      // It could not be renewed just now, and is still good.
+      if (Date.now() < held.endsAt) return held.token
+      throw new NoKey(whyMissing(error))
+    }
+  }
+}
+
 /** What was last said to be missing: what stays missing is asked for again and again, and said once. */
 const said = new Map<string, string>()
 
@@ -107,7 +135,7 @@ async function found<T>(what: 'model' | 'voice', log: Log, look: () => Promise<T
 
 /** Fixed words, with an error's kind at most: they go to the log (`SAFE_HELPERS`, architecture.failureLogs.spec.ts). */
 function whyMissing(error: unknown, asked = 'the Harness server'): string {
-  if (error instanceof Missing) return error.message
+  if (error instanceof NoKey) return error.message
   if (error instanceof AuthSessionError) return error.code === 'UNAVAILABLE' ? 'this computer\'s sign-in could not be renewed just now' : SIGNED_OUT
   return `${asked} cannot be reached (${errorKind(error)})`
 }
@@ -120,7 +148,7 @@ function keyFile(): { key: string; url: string } | null {
     text = readPrivateStateFile(join(accountHome(), '.config', 'harness', 'pro-relay.key'), 4_096)
   } catch (error) {
     if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return null
-    throw new Missing(KEY_FILE_WRONG)
+    throw new NoKey(KEY_FILE_WRONG)
   }
   try {
     const { key, url } = JSON.parse(text) as { key: unknown; url: unknown }
@@ -130,7 +158,7 @@ function keyFile(): { key: string; url: string } | null {
       return { key, url: (url as string).replace(/\/+$/, '') }
     }
   } catch { /* said below */ }
-  throw new Missing(KEY_FILE_WRONG)
+  throw new NoKey(KEY_FILE_WRONG)
 }
 
 /** This process's own hold on the sign-in, as a `harness` command has it: read from disk, renewed under its lock. */
@@ -139,13 +167,15 @@ function ownSignIn(): AccessToken {
   return (options) => session.accessToken(options)
 }
 
-/** A token for the model, and the model's name. */
-async function chiefToken(accessToken: AccessToken): Promise<{ token: string; model: string }> {
+interface ChiefToken { token: string; endsAt: number; model: string }
+
+/** A new token for the model, and the model's name. */
+async function chiefToken(accessToken: AccessToken): Promise<ChiefToken> {
   const answer = await signedIn(accessToken, '/api/chief/token', {}, AbortSignal.timeout(TOKEN_WAIT_MS))
-  if (!answer.ok) throw new Missing(await refusal(answer))
-  const { data } = await answer.json() as { data?: { token?: unknown; model?: unknown } }
-  if (typeof data?.token !== 'string' || typeof data.model !== 'string') throw new Missing('the Harness server gave no key')
-  return { token: data.token, model: data.model }
+  if (!answer.ok) throw new NoKey(await refusal(answer))
+  const { data } = await answer.json() as { data?: { token?: unknown; expiresIn?: unknown; model?: unknown } }
+  if (typeof data?.token !== 'string' || typeof data.expiresIn !== 'number' || typeof data.model !== 'string') throw new NoKey('the Harness server gave no key')
+  return { token: data.token, endsAt: Date.now() + data.expiresIn * 1_000, model: data.model }
 }
 
 /**

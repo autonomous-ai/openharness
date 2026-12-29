@@ -52,7 +52,7 @@ vi.mock('../services/UserService.js', () => ({
 
 import { chiefRoutes } from './chief.js'
 import { env } from '../config/env.js'
-import { CHARACTERS_A_DAY, TOKENS_A_DAY } from '../lib/chiefLimits.js'
+import { CHARACTERS_A_DAY, MODEL_AT_ONCE, TOKENS_A_DAY } from '../lib/chiefLimits.js'
 import { answerWords, endEvents, FakeRelay, startEvent, wordEvent } from '../lib/chiefRelay.test-support.js'
 import { harnessAuthCache } from '../lib/harnessAuthCache.js'
 import { revokeHarnessSession, revokeHarnessSessionById } from '../lib/harnessSession.js'
@@ -273,20 +273,20 @@ describe('POST /api/chief/v1/messages', () => {
     expect(relay.asked).toHaveLength(0)
   })
 
-  it('answers eight at once, asks the ninth to wait, and takes one more as soon as one is done', async () => {
+  it('answers 32 at once, asks one more to wait, and takes it as soon as one is done', async () => {
     const token = await chiefToken()
     const waiting: ServerResponse[] = [], full = gate()
-    relay.answer = (res) => { waiting.push(res); if (waiting.length === 8) full.open() }
-    const eight = Array.from({ length: 8 }, () => ask(token))
+    relay.answer = (res) => { waiting.push(res); if (waiting.length === MODEL_AT_ONCE) full.open() }
+    const running = Array.from({ length: MODEL_AT_ONCE }, () => ask(token))
     await full.opened
-    const ninth = await ask(token)
-    expect([ninth.status, ninth.headers.get('retry-after'), (await ninth.json() as any).error.type]).toEqual([429, '1', 'rate_limit_error'])
+    const over = await ask(token)
+    expect([over.status, over.headers.get('retry-after'), (await over.json() as any).error.type]).toEqual([429, '1', 'rate_limit_error'])
     answerWords(waiting[0]!, [ANSWER])
-    await (await Promise.race(eight)).text()
+    await (await Promise.race(running)).text()
     relay.answer = (res) => { answerWords(res, [ANSWER]) }
     await vi.waitFor(async () => expect((await ask(token)).status).toBe(200))
     for (const res of waiting.slice(1)) answerWords(res, [ANSWER])
-    for (const answer of await Promise.all(eight)) expect(answer.status).toBe(200)
+    for (const answer of await Promise.all(running)) expect(answer.status).toBe(200)
   })
 
   it('stops the relay when its caller leaves, before a byte or in the middle, and counts what the relay had done', async () => {
@@ -374,8 +374,9 @@ describe('POST /api/chief/v1/messages', () => {
     expect(await refused('')).toEqual([400, 'invalid_request_error', 'A request needs its messages.'])
     expect(await refused({ messages: [{ role: 'user', content: PROMPT + 'x'.repeat(4 * 1024 * 1024) }] })).toEqual([400, 'invalid_request_error', 'prompt is too long'])
     expect(relay.asked).toHaveLength(0)
-    // None of them kept its place among the eight.
-    for (let i = 0; i < 10; i++) expect((await ask(token)).status).toBe(200)
+    // None of them kept its place among those at once.
+    for (let i = 0; i < MODEL_AT_ONCE; i++) expect((await refused(''))[0]).toBe(400)
+    expect((await ask(token)).status).toBe(200)
   })
 
   it('has nothing else under its address, which is not a sign-in refused', async () => {
