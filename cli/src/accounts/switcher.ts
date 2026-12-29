@@ -211,6 +211,8 @@ interface Job {
   toCut?: boolean
   /** That was done, once at least (`SwitchRecord.cuts`): from then on it is moved, or told to go on where it is. */
   cut?: boolean
+  /** When that was done, while its row names no engine since: the one it names next, begun by then, is the one that followed. */
+  unnamed?: number
   /** The background commands that a Now's look counted. */
   counts?: number
   /** Of what waited in Claude Code's own queue then: a message could not be sent again, a command of its own was not run. */
@@ -718,6 +720,7 @@ export function createSwitcher(deps: SwitchDeps): {
         job.copies = 0
         continue
       }
+      if (job.unnamed !== undefined) await here(job)
       await save(job, 'restarting', { creationId: randomUUID(), at: now() })
       job.closing = true
       const noted = await background(job.row)
@@ -781,6 +784,7 @@ export function createSwitcher(deps: SwitchDeps): {
         throw refused(job, 'stopped')
       }
       job.record = { ...job.record, cuts: [...before, { ...its, next: known(startOf(there)) }] }
+      job.unnamed = there.processIdentity ? undefined : now()
       // In another conversation it is no longer the one that is moved: the next look says so.
       if (there.sessionId === row.sessionId) job.row = there
       job.consent = consentFor(there)
@@ -852,6 +856,7 @@ export function createSwitcher(deps: SwitchDeps): {
       await lands(job, accounts, launch)
       const there = await rowOf(record.agentId)
       cuts = [...its.slice(0, -1), ...there && engineOf(there) === last.engine ? [] : [{ ...last, next: there && known(startOf(there)) }]]
+      if (cuts.length && there && !there.processIdentity) job.unnamed = now()
       if (there && there.sessionId === job.row.sessionId) job.row = there
     }
     job.cut = cuts.length > 0
@@ -1414,6 +1419,13 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     if (isOpenTwice(row, rows)) throw refused(job, 'two_panes')
     job.row = row
+    if (job.unnamed === undefined || !row.processIdentity) return
+    const next = known(startOf(row)), cuts = job.record.cuts!, last = cuts.at(-1)!
+    if (next && next.from <= job.unnamed) {
+      job.record = { ...job.record, cuts: [...cuts.slice(0, -1), { ...last, next }] }
+      if (job.consent) job.consent = { ...job.consent, engine: engineOf(row) }
+    }
+    job.unnamed = undefined
   }
 
   async function park(job: Job, on: WaitsOn): Promise<never> {

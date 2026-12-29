@@ -5141,6 +5141,46 @@ describe("a person's Now always moves the agent", () => {
         expect([cuts.length, restarts.length, words()]).toEqual([1, ran ? 1 : 0, ran ? [MESSAGE] : []])
       })
 
+    // As one that a person's own script starts: the core holds its process back, and its row names it a moment later.
+    it.each<[string, number, string[], Unsent[]]>([
+      ['and its row names the next one a moment later: what waited is sent', 0, ['and the tests'], []],
+      ['and its row names one that began since: what waited is lost', 5 * SECOND, [], ['messageLost']],
+    ])('has no known end, %s', async (_, later, sent, lost) => {
+      const { ended } = await parked()
+      write(queued('enqueue', NOW - MINUTE, 'and the tests'))
+      insteadHere = [async (_row, as) => {
+        now += SECOND
+        await as()
+        const { processIdentity } = rowOf()
+        agents.get('agent-1')!.row = { ...rowOf(), processIdentity: null }
+        dying = async (step) => {
+          if (step !== 'copying' || !cuts.length || rowOf().processIdentity) return
+          now += later
+          agents.get('agent-1')!.row = { ...rowOf(), processIdentity: later ? { ...PROCESS, pid: 4244, startMarker: lstart(now) } : processIdentity }
+        }
+        throw failure('RESTART_UNCONFIRMED')
+      }]
+      await pressNow()
+      expect(await comes(ended)).toBe('done')
+      expect([restarts.length, words(), unsent()]).toEqual([1, [MESSAGE, ...sent], lost])
+    })
+
+    // A message for it can come as it starts.
+    it('has no known end, and the next one is at work once its row names it: the same Now stops that too', async () => {
+      const { ended } = await parked()
+      insteadHere = [async (_row, as) => {
+        await as()
+        const { processIdentity } = rowOf()
+        does(WORKING)
+        agents.get('agent-1')!.row = { ...rowOf(), processIdentity: null }
+        dying = async (step) => { if (step === 'copying' && cuts.length === 1) agents.get('agent-1')!.row = { ...rowOf(), processIdentity } }
+        throw failure('RESTART_UNCONFIRMED')
+      }]
+      await pressNow()
+      expect(await passing(ended)).toBe('done')
+      expect([cuts.length, restarts.length, words()]).toEqual([2, 1, [MESSAGE]])
+    })
+
     // Its row can change while the core swaps the engine: the core says that, and what it did stands.
     it('is refused once its engine was ended: it is moved, told to go on, and has what waited', async () => {
       const { ended } = await parked()
@@ -5255,6 +5295,16 @@ describe("a person's Now always moves the agent", () => {
 
     it("the core can't say how the first ended: its row does", async () => {
       await comesBack({}, () => { endHere = async () => { throw failure('RESTART_UNCONFIRMED') }; commands.set('agent-1', 2) })
+      expect([cuts.length, restarts.length, words(), unsent(), rowOf().claudeHome]).toEqual([0, 1, [`${MESSAGE} ${MAY_HAVE_STOPPED}`, ONE], [], folder('b')])
+    })
+
+    it("the core can't say how the first ended, and its row names the next one only later: what waited is sent", async () => {
+      await comesBack({}, () => {
+        const { processIdentity } = rowOf()
+        agents.get('agent-1')!.row = { ...rowOf(), processIdentity: null }
+        endHere = async () => { throw failure('RESTART_UNCONFIRMED') }
+        dying = async (step) => { if (step === 'copying') agents.get('agent-1')!.row = { ...rowOf(), processIdentity } }
+      })
       expect([cuts.length, restarts.length, words(), unsent(), rowOf().claudeHome]).toEqual([0, 1, [`${MESSAGE} ${MAY_HAVE_STOPPED}`, ONE], [], folder('b')])
     })
 
