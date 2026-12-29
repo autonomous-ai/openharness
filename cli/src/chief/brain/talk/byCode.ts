@@ -4,7 +4,7 @@
  */
 import type { Decision } from '../../types.js'
 import { LATELY_MS, took } from '../brief.js'
-import { changeOf, CHANGE_MS, lastOf } from '../change.js'
+import { changeOf, isForNext, lastOf } from '../change.js'
 import { isOpen } from '../check.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
@@ -14,7 +14,7 @@ import { asksLimits, limitsSaid } from '../limits.js'
 import { mentioned, named, namedIn, type Mention } from '../names.js'
 import { nearTo } from '../near.js'
 import { greetSaid, isGreeting, quietSaid } from '../opening.js'
-import { answeredLately, namesOther, yesOrNoIn } from '../other.js'
+import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, moreWaits, wantsTopic } from '../picking.js'
 import { asksDone, order, sinceSaid } from '../plain.js'
 import { arrivedSaid, bareOption, BYES, crowdSaid, decidedSaid, glanceSaid, isBehind, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, viewSaid, whySaid } from '../speech.js'
@@ -107,8 +107,10 @@ export function openByCode(talk: Talking): ByCode {
       return did('a hum is no answer: they are asked once more, in a few words', () => (asked && typeof choice === 'object' ? talk.sayBack(turn, asked, { ...choice, sure: false }) : talk.finish(turn, asks, turn.stands)))
     }
     // "No, I meant white", as what comes next is before them already: that is for the one they had just answered.
-    const last = talk.past.at(-1), to = last?.sent && turn.since - Date.parse(last.t) < CHANGE_MS ? took(last) : []
-    const change = changeOf(heard, { agents: to, decision: talk.decisions.all().findLast((d) => d.how === 'said' && to.includes(d.agent) && (d.called ?? '') >= last!.t) }, asked, talk.nameOf, talk.tongue)
+    const last = talk.past.findLast((one) => one.heard !== ''), ago = turn.since - Date.parse(last?.t ?? ''), to = last?.sent && ago < CHANGE_MS ? took(last) : []
+    // They have said nothing since it was sent: what was put to them in that minute may not be what they speak of.
+    const isFirst = asked !== undefined && to.length > 0 && ago < 60_000
+    const change = changeOf(heard, { agents: to, decision: talk.decisions.all().findLast((d) => d.how === 'said' && to.includes(d.agent) && (d.called ?? '') >= last!.t) }, asked, isFirst, talk.nameOf, talk.tongue)
     if (change) {
       const { agents, words, said } = change
       return did('they change what was just sent: they are asked, by name, whether that agent is told', () => talk.finish(turn, said, { ...(agents.length === 1 ? { offer: { agent: agents[0], words, ...(asked && { goesOn: true }) } } : { crowd: { agents, message: words, words: heard } }), ...(asked && { asks: asked.id }) }))
@@ -216,6 +218,9 @@ export function openByCode(talk: Talking): ByCode {
         const again = await talk.delivery.decide(turn, { decision: asked.id, words: heard })
         if (again.ok) return did('what they answered before is tried again', () => talk.finish(turn, ''))
         if (again.elsewhere) return elsewhere()
+      }
+      if (isFirst && to.length === 1 && to[0] !== asked.agent && !named_ && !mentioned(talk.reader.agents(), heard).length && !isForNext(heard, asked)) {
+        return did('it says nothing of what was put to them in the same breath as "sent": they are asked whether it is for the one before', () => talk.finish(turn, tellSaid(talk.nameOf(to[0]), heard, talk.tongue), { offer: { agent: to[0], words: heard, goesOn: true }, asks: asked.id }))
       }
       if (!named_?.isIt && yesOrNoIn(heard) !== undefined && !isYesOrNo(heard) && !isQuestion(heard) && namesOther(heard, asked, [...talk.decisions.open(), ...answeredLately(talk.decisions.all(), talk.now())], talk.reader.agents())) {
         return did('they name something else as well, so it may not be to what was put to them: they are asked, and nothing is sent', () => talk.askWhether(turn, asked))

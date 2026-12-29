@@ -1126,7 +1126,7 @@ describe('a yes that is hummed', () => {
 
   it('still sends what they want instead, in their own words', async () => {
     // A choice with a limit of theirs is clear, whatever the model doubts.
-    const beta = open(docs, 'Open the beta to everyone tonight?', { options: ['Open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' })
+    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' })
     await tap()
     mind = async () => ((await delivery.decide(talk.turn(), { decision: beta.id, option: 'Open it', words: 'mở đi nhưng đừng mở cho châu Âu', clear: false })).ok ? '-' : 'Mở cho mọi người, trừ châu Âu, chứ?')
     expect((await say('mở đi nhưng đừng mở cho châu Âu')).text).toMatch(WENT_VI)

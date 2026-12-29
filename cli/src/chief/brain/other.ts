@@ -4,7 +4,6 @@
  * another of what waits, is not one to that question by itself, whatever it begins with: they are asked.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { CHANGE_MS } from './change.js'
 import { clauses, content, isNo, isYes } from './heard.js'
 import { mentioned, NAMED } from './names.js'
 import { order } from './plain.js'
@@ -12,6 +11,8 @@ import { order } from './plain.js'
 /** What of [heard] can be an answer: not what they ask Chief, nor a whole order for an agent it names. */
 const answering = (heard: string, agents: ChiefAgent[]): string[] => clauses(heard).filter((one) => !order(one, agents)?.agents)
 
+/** For so long after it was sent they may still change it. */
+export const CHANGE_MS = 2 * 60_000
 /** Those they just answered, by what they could choose there: "the white one was what I wanted" is about that, and not about what
  *  is before them since. */
 export const answeredLately = (all: Decision[], at: number): Decision[] => all.filter((d) => d.how === 'said' && d.called !== undefined && at - Date.parse(d.called) < CHANGE_MS).map((d) => ({ ...d, topic: `${d.topic ?? ''} ${d.options.join(' ')}` }))
