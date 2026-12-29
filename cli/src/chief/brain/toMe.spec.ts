@@ -347,7 +347,7 @@ describe('an order for another is no part of an answer', () => {
     await say(words)
     expect(goes()).toEqual([])
   })
-  it.each([['open the shop', 'van: Yes, open it'], ['open it', 'van: Yes, open it'], ['yes, open it', 'van: Yes, open it'], ['keep it closed', 'van: No, keep it closed'], ['keep the shop closed until Friday', 'van: keep the shop closed until Friday']])('and "%s" names it', async (words, its) => {
+  it.each([['open the shop', 'van: Yes, open it'], ['open it', 'van: Yes, open it'], ['yes, open it', 'van: Yes, open it'], ['keep it closed', 'van: No, keep it closed'], ['keep the shop closed until Friday', 'van: keep the shop closed until Friday'], ['not tonight, open the shop tomorrow', 'van: not tonight, open the shop tomorrow']])('and "%s" names it', async (words, its) => {
     await asks()
     await say('tell Shelf to use euros')
     devices.sends.length = 0

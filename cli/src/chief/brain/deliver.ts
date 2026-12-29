@@ -311,7 +311,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // asked. Or they said yes to what Chief offered to tell its agent, in the words they had for it.
       const called = new Set(content(`${name} ${d.topic ?? ''}`)), own = said.turn.heard.split(/\s+/).filter((word) => !content(word).some((one) => called.has(one))).join(' ')
       // And of a thing in it: "No, leave it" went to one that nobody had put to them, for the "leave" in its options.
-      const its = `${d.question} ${d.options.join(' ')}`, speaksOfIt = isAbout(own, its) && namesThing(own, `${its} ${d.topic ?? ''}`)
+      // The topic is a name for it as well, and its agent's is none.
+      const ofIt = new Set(content(name)), unnamed = said.turn.heard.split(/\s+/).filter((word) => !content(word).some((one) => ofIt.has(one))).join(' ')
+      const its = `${d.question} ${d.options.join(' ')}`, speaksOfIt = isAbout(own, its) && namesThing(unnamed, `${its} ${d.topic ?? ''}`)
       // Who says the one, or its topic, and then something, answers that question: "the docs one, use topics".
       const names = handles(reader.agents()), isIt = (one: Decision): boolean => saidOfIt(said.turn.heard, { topic: one.topic ?? '', agent: names.get(one.agent) ?? '', asks: `${one.question} ${one.options.join(' ')}` })?.isIt === true
       const isNamed = said.turn.isOffered === true || (isIt(d) && decisions.open().every((one) => one.id === d.id || !isIt(one))) || speaksOfIt && how(d) > 0 && decisions.open().every((one) => one.id === d.id || how(one) < how(d))
