@@ -729,6 +729,28 @@ test('a composition cut short by the remote disconnecting sends nothing, even to
   assert.deepEqual(next.log, typed(0xe1));
 });
 
+test('text committed before a disconnect never reaches the next remote', () => {
+  // A Japanese typist commits, then starts the next word with the first still in the textarea.
+  const p = page({ mac: false });
+  compose(p, 'compositionstart', '');
+  input(p, '日本', true);
+  compose(p, 'compositionend', '日本');
+  deliver(p, 'keydown', { key: 'Process', code: 'KeyN', keyCode: 229 });
+  compose(p, 'compositionstart', '');
+  input(p, '日本日本', true);
+  p.send({ t: 'closed', reason: 'gone' });
+  p.send({ t: 'open' });
+  const next = p.rfbs[1];
+  next.serverInit();
+  next.dispatchEvent(new Event('connect'));
+  compose(p, 'compositionend', '日本');
+  input(p, '日本日本', false);
+  assert.deepEqual(next.log, []);
+  // What the person types next reaches the new remote, and only that.
+  input(p, '日本日本 ', false);
+  assert.deepEqual(next.log, typed(0x20));
+});
+
 test('plain keys with no input method go through noVNC with their scancode', () => {
   const p = page({ mac: false });
   const keys = [['a', 'KeyA', 65], ['1', 'Digit1', 49], ['Enter', 'Enter', 13], ['ArrowLeft', 'ArrowLeft', 37]];
