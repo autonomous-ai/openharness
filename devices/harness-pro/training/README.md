@@ -91,14 +91,17 @@ its option, and whether the others asked for the same. Code counts: something is
 four times and in half of the past answers of that kind. It is then held against what they said to later ones, which nothing
 that chose it had seen. It prints sentences about the person: they are for that person, and for no log, commit or message.
 
-A 9B on a made-up person who asks for something 7 times in 10 with three kinds of question: it found two of the three and
-nothing that was not so.
+A 9B on two made-up people, who each ask for something 7 times in 10 with three kinds of question: of the five habits that
+came up often enough it found four, and nothing that was not so. What it would have said was right 23 of 35 times on later
+calls; they really asked for it 24 times.
 
 | | Before | Then |
 |---|---|---|
-| Release: "wait for tests first" | 34 of 47 | 8 of 10 |
-| Delete: "hold on to a backup" | 9 of 13 | 4 of 5 |
-| The most usual of all, said each time | | 8 of 30 |
+| One, release: "wait for tests first" | 34 of 47 | 8 of 10 |
+| One, delete: "hold on to a backup" | 9 of 13 | 4 of 5 |
+| The other, release: "wait for test run first" | 39 of 57 | 10 of 18 |
+| The other, delete: "keep a copy for a week" | 6 of 9 | 1 of 2 |
+| The most usual of all, said each time | | 18 of 60 |
 
 ## Comparing
 
