@@ -21,6 +21,9 @@ export const SHORT = {
   later: { en: '[calm] Later, then.', vi: '[calm] Để sau vậy.' },
   sorry: { en: '[curious] Say that once more?', vi: '[curious] Nói lại giúp nhé?' },
   stays: { en: '[cheerful] Okay, it stays in the list.', vi: '[cheerful] Ừ, vẫn để trong danh sách.' },
+  /** They let go of what they were asked. */
+  leave: { en: "[calm] Okay, I'll leave it.", vi: '[calm] Ừ, vậy thôi nhé.' },
+  needless: { en: "[curious] So that's not needed any more?", vi: '[curious] Vậy là không cần nữa, đúng không?' },
   okay: { en: '[cheerful] Okay.', vi: '[cheerful] Rồi nhé.' },
   unsaid: { en: '[calm] Okay, that is not sent.', vi: '[calm] Ừ, chưa gửi gì cả.' },
   wait: { en: '[curious] Leave it for later?', vi: '[curious] Để sau nhé?' },

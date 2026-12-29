@@ -93,6 +93,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     halfHeard: new Set<string>(),
     way: 0,
     isLocked: false,
+    lean: new Set<string>(),
     finished: [],
     byes: 0,
     closed: false,
@@ -141,6 +142,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     if (talk.talking) talk.write({ id: talk.talking.step, ended: talk.talking.isLater && how === 'goodbye' ? 'later' : how, ms: talk.now() - talk.talking.at, ...(code.length && { code }) })
     talk.talking = undefined
+    talk.lean.clear()
     letGo()
     talk.endedAt = talk.now()
     if (!goesOn) talk.queue = []

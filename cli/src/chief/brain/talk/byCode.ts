@@ -10,6 +10,7 @@ import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
 import { asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysThanks, saysTheRest, saysWhat, shares, shortOf, takenBack, tongueOf, understood, wantsAsked } from '../heard.js'
+import { agrees_, letsGo } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { mentioned, named, namedIn, type Mention } from '../names.js'
 import { nearTo } from '../near.js'
@@ -92,6 +93,16 @@ export function openByCode(talk: Talking): ByCode {
     return await byCode(turn)
   }
 
+  /** The question closes, whether or not its agent could be told: they want nothing of it any more. */
+  const letGo = async (turn: Answering, id: string): Promise<void> => {
+    if (!(await talk.delivery.letGo(turn, id)).ok || !turn.sent.some((one) => one.ok)) talk.decisions.close(id, 'moved_on', {}, 'they said that it is not needed any more')
+    turn.sent = turn.sent.filter((one) => one.ok)
+    turn.told = turn.sent.length
+    talk.lean.delete(id)
+    talk.table = undefined
+    await talk.finish(turn, SAID.leave[talk.tongue], { goesOn: true })
+  }
+
   /** What needs no model. True once the turn is answered. */
   const byCode = async (turn: Answering): Promise<boolean> => {
     const { asked, heard } = turn
@@ -100,12 +111,19 @@ export function openByCode(talk: Talking): ByCode {
       await doing()
       return true
     }
-    // A hum may be anybody's in the room. It is a yes to "got a minute?" alone; what else was asked is asked once more, in a few
-    // words, and a second hum is as if nobody had spoken.
-    if (isBareHum(heard) && !turn.stands.opens) {
-      const asks = questionsIn(turn.before), choice = asked && !turn.question ? understood(asked, heard, turn.put, turn.before, turn.isBack) : undefined
-      if (!asks || turn.before === asks || turn.put?.how === 'back') { turn.spoken = true; return did('a hum, and it was asked back already: as if nobody had spoken', () => talk.devices.end(true)) }
-      return did('a hum is no answer: they are asked once more, in a few words', () => (asked && typeof choice === 'object' ? talk.sayBack(turn, asked, { ...choice, sure: false }) : talk.finish(turn, asks, turn.stands)))
+    // "Uh-huh" is a yes right after a question of Chief's, the first time and the second. After anything else nobody has spoken.
+    if (isBareHum(heard) && !turn.stands.opens && !questionsIn(turn.before)) { turn.spoken = true; return did('a hum, and nothing was asked: as if nobody had spoken', () => talk.devices.end(true)) }
+    // They let go of what they were asked. It is no order, no end of a project, and nothing to be asked about.
+    if (turn.stands.leaves && agrees_(heard)) return did('it is not needed any more: it closes, and its agent is told so', () => letGo(turn, turn.stands.leaves!))
+    if (turn.stands.leaves && isNo(heard) && asked) {
+      talk.lean.delete(asked.id)
+      return did('it is still needed: it is put to them again', () => talk.finish(turn, asked.spoken, { asks: asked.id }))
+    }
+    const left = asked ?? talk.decisions.open().filter((d) => letsGo(heard, d) === 'now' && shares(heard, d.topic ?? ''))[0], goes = left && optionOf(left.options, heard) === undefined ? letsGo(heard, left) : undefined
+    if (left && goes) {
+      if (goes === 'now' || talk.lean.has(left.id)) return did('they let go of it: it closes, and its agent is told that it is not needed', () => letGo(turn, left.id))
+      talk.lean.add(left.id)
+      return did('it sounds solved: they are asked once whether it is still needed', () => talk.askNeeded(turn, left))
     }
     // "No, I meant white", as what comes next is before them already: that is for the one they had just answered.
     const last = talk.past.findLast((one) => one.heard !== ''), ago = turn.since - Date.parse(last?.t ?? ''), to = last?.sent && ago < CHANGE_MS ? took(last) : []
@@ -177,12 +195,12 @@ export function openByCode(talk: Talking): ByCode {
       talk.decisions.close(later, 'later', {}, 'they said yes to that')
       return did('they want it put off, as Chief had offered', () => talk.finish(turn, SAID.later[talk.tongue], { goesOn: true }))
     }
-    if (crowd && isYes(heard)) {
+    if (crowd && agrees_(heard)) {
       const { agents, message, words } = crowd
       turn.earlier = words
       if ((await talk.delivery.tell(turn, { agents, message, words: heard, isSure: true })).ok) return did(`they said yes to all ${agents.length}: it goes to each`, () => talk.finish(turn, ''))
     } else if (crowd && isNo(heard)) return did('they do not want it sent to all of them', () => talk.finish(turn, SAID.okay[talk.tongue]))
-    if (offer && wantsAsked(heard)) {
+    if (offer && (wantsAsked(heard) || agrees_(heard))) {
       turn.earlier = offer.words
       turn.isOffered = true
       const given = offer.decision ? await talk.delivery.decide(turn, { decision: offer.decision, words: offer.words }) : await talk.delivery.tell(turn, { agents: [talk.nameOf(offer.agent)], message: offer.words, words: heard })

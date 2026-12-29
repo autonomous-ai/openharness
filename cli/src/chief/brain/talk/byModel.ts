@@ -2,7 +2,7 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { asksBackground, asksPicture, asksStatus, isForChief, isOrder, isQuestion, ordersIt, readsAsAnswer, shares, tongueOf, viewOf, wantsMore, wrongTongue, type Put } from '../heard.js'
+import { asksBackground, asksPicture, asksStatus, isForChief, isOrder, isQuestion, ordersIt, readsAsAnswer, saysNot, shares, tongueOf, viewOf, wantsMore, wrongTongue, type Put } from '../heard.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { inWords } from '../picking.js'
@@ -230,7 +230,8 @@ export function openByModel(talk: Talking): ByModel {
     // The model never puts a decision in its own words: one that its answer comes near is put whole, by code, and is before them
     // from then on. "Can you add it tonight?" had told them nothing of what for. A question of theirs is answered, and never met
     // with one they did not bring up: "How many days are in May" got "Add the key tonight, or leave it?".
-    if (!asked && !did() && !background && !turn.spoken && !turn.stands.opens && reply.text && !offersToAsk(questionsIn(reply.text))) {
+    // Nor one that they have just said they do not need.
+    if (!asked && !did() && !background && !turn.spoken && !turn.stands.opens && reply.text && !saysNot(heard) && !offersToAsk(questionsIn(reply.text))) {
       const open = talk.decisions.open(), asks = questionsIn(reply.text), [d] = asks && nearTo(open, asks, 2).length ? nearTo(open, asks, 2) : nearTo(open, `${turn.words} ${reply.text}`, 3)
       const isTheirs = d !== undefined && (!(isQuestion(heard) || isForChief(heard)) || shares(heard, `${d.topic ?? ''} ${d.question} ${talk.nameOf(d.agent)}`))
       const without = (of: Decision): string => sentences(reply.text).filter((one) => !one.endsWith('?') && !nearTo([of], one, 2).length).join(' ')

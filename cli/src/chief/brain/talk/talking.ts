@@ -99,7 +99,7 @@ export interface Before extends Stands { text: string; at: number; step: string 
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, offer, isBack, later, crowd, again, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, again, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ put, asks, offer, isBack, later, crowd, again, leaves, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, again, leaves, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -181,6 +181,8 @@ export interface State {
   listening?: { step: string; at: number }
   pro?: { pro: boolean; quiet: boolean }
   isLocked: boolean
+  /** What they said is solved, or not wanted, in this talk: no question of Chief's offers it again. */
+  readonly lean: Set<string>
   /** What they had begun to say when a pause cut it. */
   short?: { text: string; at: number; unsure?: string[] }
   /** What was finished while they were away, until they were told. */

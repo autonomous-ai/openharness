@@ -73,6 +73,8 @@ export interface Stands {
   crowd?: { agents: string[]; message: string; words: string }
   /** What did not arrive, and is sent again with their yes. */
   again?: Again[]
+  /** It asked whether this decision is still needed: a yes lets go of it. */
+  leaves?: string
   /** It asked for a minute, for these. */
   opens?: string[]
   /** It told what came of an order of theirs, and asked nothing. */

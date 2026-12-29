@@ -105,7 +105,9 @@ const only = (options: string[], is: (option: string) => boolean): number | unde
 export const optionOf = (options: string[], words: string): number | undefined => { const said = plain(words); return only(options, (option) => said !== '' && option === said) }
 
 const forms = (words: string): string[] => { const said = plain(words).replace(/(?:^| )let us(?= )/g, " let s").trim(), bare = said.replace(BEFORE, ''); return [said, bare, bare.replace(AFTER, '')] }
-export const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.test(form) || ASSENT.test(form))
+/** To what Chief had just asked: "Correct." was no yes to code, and the opposite of what they had agreed to went (2026-12-29). */
+const CORRECT = whole('(?:(?:yes|yeah|yep|ok|okay|oh|ah|hmm?|well|sure|ừ|dạ|vâng) )*(?:correct|exactly(?: right)?|precisely|indeed|that s (?:right|correct|it|true)|that is (?:right|correct|true)|you(?: ve)? got it|you re right|quite right|đúng(?: (?:rồi|vậy|thế))?|chính xác(?: rồi)?|chuẩn(?: rồi)?)(?: (?:yes|yeah|chief|exactly|correct|đó|đấy|nha|nhé))*')
+export const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.test(form) || ASSENT.test(form) || CORRECT.test(form))
 export const isNo = (words: string): boolean => HUM_NO.test(words) || forms(words).some((form) => SAID_NO.test(form))
 const ASK_IT = whole('(?:(?:yes|yeah|yep|ok|okay|sure|please|ừ|ờ|vâng|được|có) )*(?:go ahead (?:and )?)?(?:(?:do )?(?:ask|tell)(?: (?:it|them|him|her|that|away))?|(?:hỏi|nói|bảo)(?: (?:đi|nó|giúp|hộ|luôn|xem|thử))*)(?: (?:please|then|now|nhé|nha))*')
 /** Yes, ask it: to "Shall I ask Site?". */
@@ -329,7 +331,7 @@ export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spo
 const NEGATES = has('not|never|no|nor|none|nothing|nobody|without|cannot|(?:don|doesn|didn|won|wouldn|isn|aren|wasn|shouldn|mustn|needn|can|couldn) t|không|đừng|chưa|chẳng|chả|khỏi|cấm')
 /** What is said after a yes or a no that stands by itself: "No, keep it closed" does not say not to. */
 const bared = (text: string): string => text.normalize('NFC').replace(/^(?:\s*(?:yes|yeah|yep|ok|okay|sure|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)\s*[,:;.!–-]+\s*)+(?=\S)/iu, '')
-const saysNot = (text: string): boolean => NEGATES.test(plain(bared(text)))
+export const saysNot = (text: string): boolean => NEGATES.test(plain(bared(text)))
 /** What they want rests on a word that the recognizer itself doubts: a yes, a no, a not, or one that carries a meaning. It is
  *  asked back then, in a few words, and not sent. */
 export function isShaky(words: string, unsure: string[] | undefined): boolean {

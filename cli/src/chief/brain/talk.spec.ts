@@ -1059,17 +1059,11 @@ describe('a yes that is hummed', () => {
     expect(asked).toEqual([])
   })
 
-  // A hum may be anybody's in the room: it is a yes to "got a minute?" alone.
-  it.each([['Mhmm.', 1], ['Mm-hmm', 1], ['Uh-huh.', 1], ['Uh-uh.', 0]] as const)('"%s" is none: it is asked once more in a few words, and a second one is as if nobody had spoken', async (words, option) => {
+  // The lead, 2026-12-29: right after a question of Chief's it is a yes, the first time and the second. "Hmm" and "um" are none.
+  it.each([['Mhmm.', 1], ['Mm-hmm', 1], ['Uh-huh.', 1], ['Uh-uh.', 0]] as const)('"%s" is one too', async (words, option) => {
     const d = open(site, 'Drop the label?', { ...label, yes: 1, no: 0 })
     await tap()
-    expect((await say(words)).text).toBe(`${label.options[option]}, yes?`)
-    expect(devices.sends).toEqual([])
-    const clips = devices.clips.length, ends = devices.ends
-    hear(words)
-    await devices.until(() => devices.ends > ends)
-    expect(devices.clips).toHaveLength(clips)
-    expect((await say('yes')).text).toMatch(WENT)
+    expect((await say(words)).text).toMatch(WENT)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: option })
   })
 
@@ -1285,7 +1279,8 @@ describe('a yes is to what Chief asked last', () => {
     await say('okay do that')
     await say('no')
     expect((await say('no')).text).toBe('What would you like instead?')
-    expect(await say('yes')).toMatchObject({ text: 'Keep the old video, yes?' })
+    // Neither of the two is put forward by code.
+    expect(await say('yes')).toMatchObject({ text: 'Keep the old video, or use pictures only?' })
     expect(devices.sends).toEqual([])
     expect(asked).toEqual([])
     expect((await say('pictures only')).text).toMatch(WENT)

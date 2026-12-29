@@ -4,12 +4,13 @@
 import type { Decision } from '../../types.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { content, doubts, isQuestion, isYes, tongueOf, understood, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { content, doubts, isQuestion, isYes, saysNot, tongueOf, understood, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { yesOrNoIn } from '../other.js'
 import { inWords } from '../picking.js'
 import { SessionFailed } from '../session.js'
-import { askSaid, asksEither, backSaid, bareOption, heardSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid, toSaid } from '../speech.js'
+import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid, toSaid } from '../speech.js'
 import { BACK_LETTERS, inSay, type Talking, type Answering } from './talking.js'
 
 /** A fact that is said by itself is no longer than this. */
@@ -31,6 +32,8 @@ export interface AsksBack {
   askEnding(turn: Answering, more: { agent: string; words: string; decision?: string }, heardBySession?: boolean): Promise<void>
   /** Asks them which: of two, one of them, as the next yes or no then says it; of more, all there is to choose from. */
   askOptions(turn: Answering, d: Decision): Promise<void>
+  /** It sounds solved: whether it is still needed. A yes lets go of it. */
+  askNeeded(turn: Answering, d: Decision): Promise<void>
   /** They answered, and named something else as well: is it to the one before them? A yes to that sends what they had said. */
   askWhether(turn: Answering, d: Decision): Promise<void>
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
@@ -41,12 +44,17 @@ export interface AsksBack {
 export function openAsksBack(talk: Talking): AsksBack {
   /** The one option that what Chief asks names whole: a yes to it is to that. */
   const putIn = (d: Decision, text: string): Put | undefined => {
-    const asked = new Set(content(questionsIn(text)))
+    const asked = new Set(content(questionsIn(text))), question = questionsIn(text), off = leaving(d)
+    // "So no sign, then?" is the one of two that leaves it, and a yes to it is that. It had been taken for the question itself.
+    if (off !== undefined && isTurned(d, question) && !offersToAsk(question) && !asksEither(question) && within(question, wordsOf(d))) return { option: off, how: 'back' }
     const all = d.options.flatMap((option, index) => { const own = content(option); return own.length && own.every((word) => asked.has(word)) ? [index] : [] })
     return all.length === 1 && !offersToAsk(questionsIn(text)) && isItsQuestion(d, questionsIn(text)) && !asksEither(questionsIn(text)) ? { option: all[0], how: 'back' } : undefined
   }
   /** [question] is the decision's own again, in a few words of it, and nothing more: "Open it for the US only?" is another. */
-  const isItsQuestion = (d: Decision, question: string): boolean => content(question).length > 0 && within(question, `${d.spoken} ${d.question} ${d.options.join(' ')}`)
+  const isItsQuestion = (d: Decision, question: string): boolean => content(question).length > 0 && within(question, wordsOf(d)) && !isTurned(d, question)
+  const wordsOf = (d: Decision): string => `${d.spoken} ${d.question} ${d.options.join(' ')}`
+  /** It asks for the contrary of what [d] asks. */
+  const isTurned = (d: Decision, question: string): boolean => saysNot(question) && !saysNot(questionsIn(d.spoken) || d.question)
   /** The agent that what Chief says ends in offering to ask. */
   const offerIn = (text: string, words: string): Stands['offer'] => {
     const question = questionsIn(text)
@@ -80,22 +88,33 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** Says one option back, short and in their language, as a question that their next yes answers. [isHeard]: as what they most
    *  likely said. */
   const sayBack = async (turn: Answering, d: Decision, choice: Choice, isHeard = false): Promise<void> => {
+    // They said that it is not needed: it is not offered to them again.
+    if (talk.lean.has(d.id) && choice.option !== leaving(d)) return askNeeded(turn, d)
     const option = d.options[choice.option]
     const say = (of: string): string => (isHeard ? heardSaid(of) : backSaid(of, talk.tongue))
     const text = tongueOf(option) === talk.tongue && bareOption(option).length <= BACK_LETTERS ? say(option)
       : await askShort(turn, d, 'Saying it back, short and in their language', `They most likely mean this choice: "${option}" Say only that choice back to them as one yes-or-no question, such as ${talk.tongue === 'vi' ? '"Phần mở đầu lên trước, đúng không?"' : '"The primer up front, yes?"'}`)
     talk.trace({ id: turn.step, code: turn.code })
-    await talk.finish(turn, text ?? say(bareOption(option).split(/[:;,]/)[0]), { put: { option: choice.option, how: choice.how ?? 'back' } })
+    // The model may have said the other one: a yes is to what they heard.
+    const near = (of: string): number => { const known = new Set(content(of)); return content(text ?? '').filter((word) => known.has(word)).length }
+    const isIt = text !== undefined && d.options.every((other, index) => index === choice.option || near(other) < Math.max(1, near(option)))
+    await talk.finish(turn, isIt ? text : say(bareOption(option).split(/[:;,]/)[0]), { put: { option: choice.option, how: choice.how ?? 'back' } })
   }
-  /** Asks them which: of two, one of them, as the next yes or no then says it; of more, all there is to choose from. */
+  const askNeeded = (turn: Answering, d: Decision): Promise<void> => talk.finish(turn, SAID.needless[talk.tongue], { leaves: d.id, asks: d.id, heardBySession: true })
+  /** Asks them which. What the model meant, or the way of what they said, is said back; else all there is to choose from is put to
+   *  them, and none of it put forward: of two the first one was, and it was the opposite (2026-12-29). */
   const askOptions = async (turn: Answering, d: Decision): Promise<void> => {
-    if (d.options.length === 2) return sayBack(turn, d, { option: 0, sure: false })
+    const off = leaving(d)
+    if (talk.lean.has(d.id)) return askNeeded(turn, d)
+    if (turn.meant !== undefined) return sayBack(turn, d, { option: turn.meant, sure: false })
+    if (off !== undefined && saysNot(turn.heard)) return sayBack(turn, d, { option: off, sure: false })
+    const both = d.options.length === 2 && d.options.every((one) => tongueOf(one) === talk.tongue) ? bothSaid(d.options, talk.tongue) : undefined
+    if (d.options.length === 2) return await talk.finish(turn, both ?? (questionsIn(d.spoken) || d.spoken), { asks: d.id, isBack: true })
     const all = d.options.map(bareOption).join()
     const text = all.length <= 2 * BACK_LETTERS && tongueOf(all) === talk.tongue ? optionsSaid(d.options, talk.tongue)
       : await askShort(turn, d, 'Asking which, short and in their language', `Ask them which of these they want, as one question: ${d.options.map((option) => `"${option}"`).join(', ')}.`)
     talk.trace({ id: turn.step, code: turn.code })
-    if (text) await talk.finish(turn, text, { asks: d.id, isBack: true })
-    else await sayBack(turn, d, { option: 0, sure: false })
+    await talk.finish(turn, text ?? (questionsIn(d.spoken) || d.spoken), { asks: d.id, isBack: true })
   }
 
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
@@ -122,5 +141,5 @@ export function openAsksBack(talk: Talking): AsksBack {
   const askEnding = (turn: Answering, { agent, words, decision }: { agent: string; words: string; decision?: string }, heardBySession = false): Promise<void> =>
     talk.finish(turn, endSaid(words, talk.nameOf(agent), talk.tongue, talk.namesIn(words)), { offer: { agent, words, ...(decision && { decision }) }, ...(turn.asked && { asks: turn.asked.id }), heardBySession })
 
-  return { putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askWhether, inOwnWords }
+  return { putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askNeeded, askWhether, inOwnWords }
 }
