@@ -1,6 +1,7 @@
 /**
  * What Chief remembers, in files that every computer of the person's has a copy of (devices/harness-pro/docs/chief.md,
- * "One Chief, every computer"): `decisions.jsonl`, `talk.jsonl` and `rules.jsonl`, a record a line, and `page.md`.
+ * "One Chief, every computer"): `decisions.jsonl`, `talk.jsonl`, `rules.jsonl` and `settings.jsonl` (how loud each Pro
+ * speaks), a record a line, and `page.md`.
  *
  * A line is known by where and when it was written, which is how it begins: `on`, letters made with the folder; `n`, its
  * number there; `w`. So two copies join by adding what is missing, and a line that comes twice is one.
@@ -16,10 +17,11 @@ import { randomBytes } from 'node:crypto'
 import { appendFileSync, closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
+import { isLevel } from '../../cable/chiefVolume.js'
 import { FileLockBusy, withFileLock, withFileLockSync } from '../../lib/fileLock.js'
 import { atomicWriteFile, jsonObject, readState, secureStateDirectory } from '../../lib/secureState.js'
 
-export const KINDS = ['decisions', 'talk', 'rules'] as const
+export const KINDS = ['decisions', 'talk', 'rules', 'settings'] as const
 export type Kind = (typeof KINDS)[number]
 export interface Stamp { on: string; n: number; w: string }
 export type Line = Stamp & Record<string, unknown>
@@ -45,8 +47,10 @@ export interface Forgot { w: string; have: Have; told?: string[] }
 interface Identity { me: string; forgot?: Forgot; isHalf?: true }
 
 const letters = (): string => Array.from(randomBytes(8), (byte) => 'abcdefghijkmnpqrstuvwxyz23456789'[byte % 32]).join('')
-export const none = (): Have => ({ decisions: {}, talk: {}, rules: {} })
-export const empty = (): Lines => ({ decisions: [], talk: [], rules: [] })
+/** Something of each kind. */
+const each = <T>(make: () => T): Record<Kind, T> => ({ decisions: make(), talk: make(), rules: make(), settings: make() })
+export const none = (): Have => each(() => ({}))
+export const empty = (): Lines => each(() => [])
 
 /** The `w` of a line written now that changes one written at [after]: never before it, whatever the clocks say. */
 export const writtenAt = (now: number, after?: string): string => new Date(Math.max(now, after === undefined ? 0 : Date.parse(after) + 1)).toISOString()
@@ -154,7 +158,8 @@ function isOne(kind: Kind, line: string): boolean {
   if (!record) return false
   if (kind === 'decisions') return typeof record.id === 'string' && /^[\w-]{1,40}$/.test(record.id) && ['t', 'agent', 'question', 'spoken', 'why'].every((key) => typeof record[key] === 'string') && Array.isArray(record.options) && Array.isArray(record.facts)
   if (kind === 'talk') return typeof record.t === 'string' && typeof record.heard === 'string' && typeof record.said === 'string'
-  return typeof record.rule === 'string'
+  if (kind === 'rules') return typeof record.rule === 'string'
+  return typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume)
 }
 
 export interface Page { w: string; text: string }
@@ -174,11 +179,11 @@ export class Book {
   wrote?: () => void
   private readonly logs: Record<Kind, Log>
   /** Other computers' lines, read and not asked for yet. */
-  private readonly pending: Record<Kind, Line[]> = { decisions: [], talk: [], rules: [] }
-  private readonly mine: Record<Kind, Set<number>> = { decisions: new Set(), talk: new Set(), rules: new Set() }
+  private readonly pending = each((): Line[] => [])
+  private readonly mine = each(() => new Set<number>())
 
-  /** Makes the folder where there is none. [each]: told every line as it is read, in place of `news` keeping them. */
-  constructor(readonly folder: string, private readonly now: () => number = Date.now, private readonly each?: (kind: Kind, line: string, stamp: Stamp) => void) {
+  /** Makes the folder where there is none. [eachLine]: told every line as it is read, in place of `news` keeping them. */
+  constructor(readonly folder: string, private readonly now: () => number = Date.now, private readonly eachLine?: (kind: Kind, line: string, stamp: Stamp) => void) {
     secureStateDirectory(folder)
     const { me, forgot, isHalf } = this.identity()
     this.me = me
@@ -218,7 +223,7 @@ export class Book {
     for (const kind of kinds) {
       const log = this.logs[kind]
       yield* log.read((line, stamp) => {
-        if (this.each) return this.each(kind, line, stamp)
+        if (this.eachLine) return this.eachLine(kind, line, stamp)
         if (stamp.on === this.me && this.mine[kind].has(stamp.n)) return
         const record = parsed(line)
         if (record) give(kind, record)
@@ -243,7 +248,7 @@ export class Book {
   broken(kind: Kind): number { return this.logs[kind].broken }
 
   have(): Have {
-    return { decisions: { ...this.logs.decisions.have }, talk: { ...this.logs.talk.have }, rules: { ...this.logs.rules.have } }
+    return Object.fromEntries(KINDS.map((kind) => [kind, { ...this.logs[kind].have }])) as Have
   }
 
   /** What comes after [have] in each file, oldest first, [most] bytes in all. */
@@ -262,7 +267,8 @@ export class Book {
 
   // ── Writing ───────────────────────────────────────────────────────────────────────────────────────
 
-  /** Writes a line of this computer's own, for its Chief alone. [after]: when the line it changes was written. */
+  /** Writes a line of this computer's own: Chief's process all but the settings, which are the devices'. [after]: when the
+   *  line it changes was written. */
   write<T extends object>(kind: Kind, record: T, after?: string): T & Stamp {
     const log = this.logs[kind]
     const { on: _on, n: _n, w: _w, ...rest } = record as T & Partial<Stamp>

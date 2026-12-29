@@ -12,7 +12,7 @@ import { gunzip, gzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefLine } from '../types.js'
-import { Book, empty, holding, KINDS, none, type Forgot, type Have, type Lines, type Page } from './book.js'
+import { Book, empty, holding, KINDS, none, parsed, type Forgot, type Have, type Lines, type Page, type Stamp } from './book.js'
 
 /** After a line, for those that come with it. */
 export const SOON_MS = 300
@@ -124,6 +124,8 @@ export interface ShareDeps {
   without<T>(body: () => Promise<T>): Promise<T>
   /** What `isWaiting` says may be another answer now. */
   changed?(): void
+  /** How loud a Pro is to speak, as the person asked for last at any of their computers. */
+  volume?(pro: string, level: number): void
   log(line: string): void
   now?: () => number
 }
@@ -255,7 +257,11 @@ export class Share {
     const folder = this.deps.folder()
     if (!folder) return this.open = null
     if (this.open?.folder !== folder) {
-      this.open = new Book(folder, this.now, (kind, line, stamp) => { if (kind === 'decisions') this.became(line, stamp.on) })
+      this.volumes.clear()
+      this.open = new Book(folder, this.now, (kind, line, stamp) => {
+        if (kind === 'decisions') this.became(line, stamp.on)
+        else if (kind === 'settings') this.setTo(line, stamp)
+      })
       for (const peer of this.peers.values()) peer.said = undefined
       const kept = readState(join(folder, 'share.json'), 'cache', jsonObject)
       this.farthest = kept.state === 'ok' && isTime(kept.value.to) ? kept.value.to : undefined
@@ -270,6 +276,26 @@ export class Share {
     if (to === undefined || (this.farthest !== undefined && to <= this.farthest)) return
     this.farthest = to
     if (this.open) atomicWriteFile(join(this.open.folder, 'share.json'), JSON.stringify({ to }), 'cache')
+  }
+
+  /** The newest word on each Pro's loudness. */
+  private readonly volumes = new Map<string, { w: string; on: string; level: number }>()
+  private setTo(line: string, { on, w }: Stamp): void {
+    const { pro, volume: level } = parsed(line) as unknown as { pro: string; volume: number }, had = this.volumes.get(pro)
+    if (had && (had.w > w || (had.w === w && had.on > on))) return
+    this.volumes.set(pro, { w, on, level })
+    this.deps.volume?.(pro, level)
+  }
+
+  /** The person asked for it here. */
+  async setVolume(pro: string, level: number): Promise<void> {
+    await this.alone(() => {
+      const book = this.book()
+      // What another computer said of it before is read first.
+      book?.readOn()
+      book?.write('settings', { pro, volume: level }, this.volumes.get(pro)?.w)
+    })
+    this.wrote()
   }
 
   // ── The exchange ──────────────────────────────────────────────────────────────────────────────────

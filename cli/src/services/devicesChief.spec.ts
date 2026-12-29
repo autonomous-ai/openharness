@@ -1,10 +1,12 @@
 // The devices process's part in one Chief on every computer: what it hands the engine and when (the engine's own work is
 // chief/shared/share.spec.ts).
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chiefFolder } from '../chief/folder.js'
+import { Book, none } from '../chief/shared/book.js'
 import { Share } from '../chief/shared/share.js'
 import type { ListedMachine } from '../device/machineList.js'
 import { createChiefSharing, type ChiefSharingDeps } from './devicesChief.js'
@@ -22,7 +24,7 @@ function setup(over: Partial<ChiefSharingDeps> = {}, rows: ListedMachine[] = [ro
     machines: { list: () => ({ machines: rows, source }), find: (id) => rows.find((one) => one.machineId === id), refresh: vi.fn(async () => null) },
     linked: (id) => id !== 'theirs',
     ask: async (id, payload) => { asked.push([id, payload]); return { error: 'BAD_REQUEST' } },
-    tell: (line) => { told.push(line); return true }, without: (body) => body(), changed: vi.fn(), log: (line) => { logged.push(line) }, ...over,
+    tell: (line) => { told.push(line); return true }, without: (body) => body(), changed: vi.fn(), volume: vi.fn(), log: (line) => { logged.push(line) }, ...over,
   })
   return { sharing, logged, asked, told }
 }
@@ -100,6 +102,30 @@ describe('what happens here', () => {
     await vi.waitFor(() => expect(logged).toHaveLength(1))
     expect(logged[0]).toMatch(/EIO/)
     expect(logged[0]).not.toContain('SECRET')
+  })
+})
+
+describe('how loud a Pro speaks', () => {
+  it('is known to the other computers once they asked for it here, and here once they asked for it there', async () => {
+    const volume = vi.fn(), at = copy(), { sharing } = setup({ volume })
+    sharing.setVolume('a'.repeat(16), 4)
+    await vi.waitFor(() => expect(readFileSync(join(at, 'settings.jsonl'), 'utf8')).toMatch(/"pro":"a{16}","volume":4/))
+    expect(volume).toHaveBeenLastCalledWith('a'.repeat(16), 4)
+    const there = new Book(join(dataDir, 'there'), () => Date.now() + 5)
+    there.write('settings', { pro: 'a'.repeat(16), volume: 7 })
+    there.readOn()
+    const pack = gzipSync(JSON.stringify({ lines: there.after(none(), 1e6).lines })).toString('base64')
+    expect(await sharing.heard('b', { me: there.me, have: there.have(), base: none(), pack })).toMatchObject({ chief: {} })
+    expect(volume).toHaveBeenLastCalledWith('a'.repeat(16), 7)
+    sharing.stop()
+  })
+
+  it('that cannot be written is said by its kind alone', async () => {
+    vi.spyOn(Share.prototype, 'setVolume').mockRejectedValue(Object.assign(new Error('SECRET'), { code: 'ENOSPC' }))
+    const { sharing, logged } = setup()
+    sharing.setVolume('a'.repeat(16), 4)
+    await vi.waitFor(() => expect(logged.join()).toMatch(/ENOSPC/))
+    expect(logged.join()).not.toContain('SECRET')
   })
 })
 

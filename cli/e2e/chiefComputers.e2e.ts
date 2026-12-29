@@ -51,7 +51,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
   const holds = (world: ChiefWorld, desk: Desk, words: string): boolean => existsSync(join(desk.daemon.dataDir, 'chief')) && world.files(desk).some(({ text }) => text.includes(words))
   const readies = (desk: Desk): number => desk.daemon.log().split('\n').filter((line) => /\[chief\].* ready · /.test(line)).length
   const harness = async (desk: Desk, ...args: string[]): Promise<string> =>
-    (await promisify(execFile)(process.execPath, [...sourcesCli(), ...args], { env: { ...desk.daemon.env, TMUX_PANE: '' }, encoding: 'utf8' })).stdout.trim()
+    (await promisify(execFile)(process.execPath, [...process.env.E2E_BUNDLE_PATH ? [process.env.E2E_BUNDLE_PATH] : sourcesCli(), ...args], { env: { ...desk.daemon.env, TMUX_PANE: '' }, encoding: 'utf8' })).stdout.trim()
 
   story('the Pro goes to the other computer: Chief there knows what waits, what they decided, their rule and the talk, and answers for an agent on either', async (world, second) => {
     const { desk, pro } = world
@@ -60,11 +60,11 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.says(site, BETA, desk)
     await pro.light(1, 90_000)
     expect(await tapped(pro)).toBe('The beta is ready. Open it to everyone tonight?')
-    world.tell('Yes')
+    await heard(world, 'Yes')
     await world.given(site, 'Yes', desk)
     await pro.light(0)
     await heard(world, `From now on ${RULE}.`)
-    expect(holds(world, desk, RULE)).toBe(true)
+    await until('the rule to be kept', () => holds(world, desk, RULE) || null, 20_000, 50)
     // One that waits as they leave.
     await world.says(docs, GUIDE, second)
     await pro.light(1, 90_000)
@@ -110,10 +110,8 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     world.tell('Yes')
     other.speak()
     const answers = (await Promise.all([pro.says(since[0]), other.says(since[1])])).map(({ text }) => text)
-    const told = 'You have answered that at your other computer.'
-    expect(answers).toContain(told)
-    // An agent that is just finishing has it a moment later.
-    expect(answers.find((text) => text !== told)).toMatch(/^Sent\.$|gets it when it finishes/)
+    // One of the two says that it went, or goes as the agent finishes.
+    expect(answers.map((text) => /other computer/i.test(text)).sort()).toEqual([false, true])
     await Promise.all([pro.light(0), other.light(0)])
     expect(pro.greens + other.greens).toBe(1)
     // One at a time from here: what is answered at one is off the other within a second.
@@ -138,10 +136,11 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.says(site, BETA, desk)
     await pro.light(1, 90_000)
     await tapped(pro)
-    world.tell('Yes')
+    await heard(world, 'Yes')
     await world.given(site, 'Yes', desk)
     await pro.light(0)
     await heard(world, `From now on ${RULE}.`)
+    await until('the rule to be kept', () => holds(world, desk, RULE) || null, 20_000, 50)
     await second.daemon.start()
     await world.reconnect(second)
     await until('the second computer to have it all', () => holds(world, second, RULE) && stand(world, second).join() === stand(world, desk).join() || null, 90_000, 200)

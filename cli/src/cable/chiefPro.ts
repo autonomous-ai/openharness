@@ -199,6 +199,10 @@ export class ChiefDesk {
   }
 
   get volumes(): ChiefDeskDeps['volumes'] { return this.deps.volumes }
+  /** They asked for another loudness at another computer, and it is known here now. */
+  volumesHeard(): void {
+    if (this.there) for (const pro of this.pros) void pro.tellVolume()
+  }
 
   voice(): Promise<VoiceAccess | null> {
     return this.deps.voice()
@@ -288,7 +292,7 @@ export class ChiefPro {
 
   /** Before each `chief.ready`, as a Pro forgets it when it starts again, and never before a clip: one that turned itself down
    *  as its supply fell stays so until it is told again. */
-  private tellVolume(): Promise<boolean> {
+  tellVolume(): Promise<boolean> {
     return this.port.send({ t: 'chief.control', op: 'volume', volume: percentOf(this.volume) })
   }
 

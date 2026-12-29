@@ -21,6 +21,7 @@ let inFlight = 0
 class Computer {
   readonly folder = join(root, `c${++made}`)
   readonly told: ChiefLine[] = []
+  readonly volumes: string[] = []
   readonly lines: string[] = []
   isOn = true
   isOld = false
@@ -44,7 +45,7 @@ class Computer {
         try { return await body() } finally { if (ran) this.run() }
       },
       ask: (to, payload, timeoutMs) => ask(this, net.find(({ id }) => id === to)!, payload, timeoutMs),
-      tell: (line) => { this.told.push(line) }, log: (line) => { this.lines.push(line) }, now: () => Date.now() + this.skew,
+      tell: (line) => { this.told.push(line) }, log: (line) => { this.lines.push(line) }, volume: (pro, level) => { this.volumes.push(`${pro} ${level}`) }, now: () => Date.now() + this.skew,
     })
   }
   /** A Pro is plugged in, and Chief comes up. */
@@ -239,6 +240,28 @@ describe('the page', () => {
     desk.share.wrote()
     await pass(SOON_MS)
     expect(laptop.chief!.page()!.text).toBe('from the laptop, which thinks')
+  })
+})
+
+describe('how loud a Pro speaks', () => {
+  const pro = 'ab'.repeat(8)
+  it('is what the person asked for last, at any computer, with Chief there or not, and after a restart', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await desk.share.setVolume(pro, 6)
+    await pass(SOON_MS)
+    expect([desk.volumes, laptop.volumes]).toEqual([[`${pro} 6`], [`${pro} 6`]])
+    // Its clock is behind: what was asked for later is later all the same.
+    laptop.skew = -60_000
+    await laptop.share.setVolume(pro, 3)
+    laptop.share.back('desk')
+    await quiet(); await pass(SOON_MS)
+    expect(desk.volumes.at(-1)).toBe(`${pro} 3`)
+    desk.share.stop()
+    desk.volumes.length = 0
+    desk.share = desk.start()
+    await desk.plug()
+    expect(desk.volumes.at(-1)).toBe(`${pro} 3`)
   })
 })
 

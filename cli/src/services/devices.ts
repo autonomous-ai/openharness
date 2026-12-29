@@ -1845,6 +1845,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       chiefSharing.chiefWent()
     }),
   })
+  const chiefVolume = new ChiefVolume(join(core.dataDir, CHIEF_VOLUME_FILE), log, (pro, level) => chiefSharing.setVolume(pro, level))
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,
     voice: deps.chief?.voice ?? (async () => (await import('../chief/model.js')).voiceAccess(log, (options) => core.account.accessToken(options))),
@@ -1860,7 +1861,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     connected: () => part.call('chief', () => chiefSharing.proCame()),
     wakeDisplay: createDisplayWake(log),
     soon: () => chiefLine.warm(),
-    volumes: new ChiefVolume(join(core.dataDir, CHIEF_VOLUME_FILE), log),
+    volumes: chiefVolume,
   })
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({
@@ -1869,6 +1870,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     tell: (line) => chiefLines.tell(line),
     without: (body) => chief.without(body),
     changed: () => part.call('dial', () => holdLane()),
+    volume: (pro, level) => part.call('chief', () => { if (chiefVolume.heard(pro, level)) chief.volumesHeard() }),
   })
   const chiefLine = createChiefLine({
     open: deps.chief?.line ?? ((machineId) => openDaemon({ ...whereFor(undefined), dataDir: core.dataDir }, machineId)),

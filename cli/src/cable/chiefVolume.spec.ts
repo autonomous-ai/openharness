@@ -21,6 +21,16 @@ describe('how loud Chief speaks on a Pro', () => {
     expect(log).not.toHaveBeenCalled()
   })
 
+  it('asked for here is told to the person\'s other computers, and theirs is taken without telling them again', () => {
+    const at = file(), asked = vi.fn(), volume = new ChiefVolume(at, vi.fn(), asked)
+    volume.set(MAC, 6)
+    const [[pro]] = asked.mock.calls as [[string, number]]
+    expect(asked.mock.calls).toEqual([[expect.stringMatching(/^[0-9a-f]{16}$/), 6]])
+    expect([volume.heard(pro, 6), volume.heard(pro, 4), volume.of(MAC)]).toEqual([false, true, 4])
+    expect(asked).toHaveBeenCalledOnce()
+    expect(new ChiefVolume(at, vi.fn()).of(MAC)).toBe(4)
+  })
+
   it('is never more than the Pro\'s power is known to take: at 90 one lost all of it', () => {
     expect([percentOf(1), percentOf(9), percentOf(10)]).toEqual([33, 57, 60])
     expect([1, 10, 0, 11, 7.5, '7', null, undefined].map(isLevel)).toEqual([true, true, false, false, false, false, false, false])

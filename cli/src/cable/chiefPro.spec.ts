@@ -321,6 +321,22 @@ describe('what Chief shows', () => {
     expect([one, two].map((pro) => pro.sentOf('chief.control').at(-1))).toEqual([{ ...VOLUME, volume: 33 }, { ...VOLUME, volume: 33 }])
   })
 
+  it('another loudness asked for at another computer is told to a Pro that is here', async () => {
+    const { desk, heard, plug, deps } = deskOf(), pro = plug()
+    await pro.pro.ready()
+    const told = () => pro.sentOf('chief.control').length, before = told()
+    deps.volumes.set(pro.port.mac, 5)
+    desk.volumesHeard()
+    await settled()
+    expect(told()).toBe(before + 1)
+    expect(pro.sentOf('chief.control').at(-1)).toMatchObject({ op: 'volume', volume: 45 })
+    // With no Chief there it is told as Chief comes.
+    heard.open = false
+    desk.volumesHeard()
+    await settled()
+    expect(told()).toBe(before + 1)
+  })
+
   it('is not told it again before a clip: a Pro that turned itself down to keep its power stays so', async () => {
     const { desk, plug } = deskOf()
     const pro = plug()

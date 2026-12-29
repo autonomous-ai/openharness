@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FileLockBusy } from '../../lib/fileLock.js'
-import { Book, holding, KINDS, none, TALK_DAYS, writtenAt, type Have, type Line } from './book.js'
+import { Book, empty, holding, KINDS, none, TALK_DAYS, writtenAt, type Have, type Line } from './book.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-book-'))
 let folders = 0, clock: number
@@ -68,10 +68,10 @@ describe('two copies', () => {
     give(a, b); give(b, a); give(a, b); give(b, a)
     for (const one of [a, b]) {
       expect(said(one).sort()).toEqual(['a1', 'b1'])
-      expect(one.have()).toEqual({ decisions: { [a.me]: 1 }, talk: { [a.me]: 1, [b.me]: 1 }, rules: { [b.me]: 1 } })
+      expect(one.have()).toEqual({ decisions: { [a.me]: 1 }, talk: { [a.me]: 1, [b.me]: 1 }, rules: { [b.me]: 1 }, settings: {} })
     }
     const base = b.have()
-    expect(b.take({ decisions: [], talk: file(a, 'talk').trim().split('\n'), rules: [] }, base)).toBe(0)
+    expect(b.take({ ...empty(), talk: file(a, 'talk').trim().split('\n') }, base)).toBe(0)
     // A third gets both computers' from either.
     const c = book()
     give(b, c)
@@ -125,7 +125,7 @@ describe('two copies', () => {
     ['names itself otherwise', line({ id: 'd1-aaa', agent: 'a', options: [] }).replace('aaaaaaaa', 'AAAAAAAA')],
   ])('nothing is taken that %s', (_what, given) => {
     const b = book()
-    expect(b.take({ decisions: [given], talk: [], rules: [] }, none())).toBe(0)
+    expect(b.take({ ...empty(), decisions: [given] }, none())).toBe(0)
     expect(existsSync(join(b.folder, 'decisions.jsonl'))).toBe(false)
   })
   function line(record: object): string { return `{"on":"aaaaaaaa","n":1,"w":"2026-12-29T03:00:00.000Z",${JSON.stringify(record).slice(1)}` }
