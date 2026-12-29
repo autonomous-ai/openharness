@@ -406,7 +406,7 @@ describe('RfbShaper', () => {
       expect(r.out).toEqual([key, ...keysOf([0x01001ea1]), ...Array.from({ length: 257 }, () => pointer)])
       r.advance(1500)
       expect(r.texts).toEqual([])
-      expect(r.out).toHaveLength(2 + 2 + 257)
+      expect(r.out).toHaveLength(1 + 2 + 257)
     })
 
     it('says nothing of the text in any log line', async () => {

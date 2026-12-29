@@ -37,6 +37,13 @@ const TEXT_MAX = 4096
 /** How long the text waits for the service's word, and what may wait behind it meanwhile. Past any of them it goes as
  *  keys. The tool server's own deadline (1 s) is shorter, so it never inserts once the keys went. */
 const TEXT_WAIT_MS = 1_500
+/**
+ * Keys and clicks go Xvnc -> X -> Chrome, the text by CDP; once Chrome has read them they reach the page on the same
+ * pipe as the insert (RenderWidgetHost's WidgetInputHandler), in order, but no CDP call waits for Chrome to read its X
+ * socket. So the text is asked for only once the last key or click sent is this old: a rewrite's BackSpaces land first.
+ * A margin, not a measure: an X event reaches a Chrome that is not stalled in well under it.
+ */
+const KEY_SETTLE_MS = 150
 const HELD_MESSAGES_MAX = 256
 const HELD_BYTES_MAX = 64 * 1024
 
@@ -129,6 +136,9 @@ export class RfbShaper {
   private typeText: (text: string) => Promise<TextOutcome> = () => Promise.resolve('refused')
   /** The text waiting for the service's word, and the messages that came after it, in order. */
   private waiting: Waiting | undefined
+  /** When the last key or click went to Xvnc, and the pointer's buttons then. */
+  private keyAt: number | undefined
+  private buttons = 0
 
   constructor(
     profile: StreamProfile,
@@ -212,7 +222,17 @@ export class RfbShaper {
       return this.output(this.setEncodings(encodings))
     }
     if (message[0] === 3) return this.request(message)
+    this.keyed(message)
     this.output(message)
+  }
+
+  /** Notes a key, or a click: a pointer whose buttons changed. A pointer that only moves is not waited for. */
+  private keyed(message: Uint8Array): void {
+    const pointer = message[0] === 5
+    if (message[0] === 4 || (message[0] === 255 && message[1] === 0) || (pointer && message[1] !== this.buttons)) {
+      this.keyAt = this.now()
+    }
+    if (pointer) this.buttons = message[1]
   }
 
   /** Hands the text on and holds what follows until it is typed, or sent as keys. */
@@ -228,13 +248,19 @@ export class RfbShaper {
     // Whatever answers first ends the wait; a later answer finds it over and does nothing.
     const done = (outcome: TextOutcome) => { if (this.waiting === waiting) this.release(outcome) }
     this.schedule(TEXT_WAIT_MS, () => done('refused'))
-    let asked: Promise<TextOutcome>
-    try {
-      asked = this.typeText(text)
-    } catch {
-      asked = Promise.resolve('refused')
+    const ask = () => {
+      if (this.waiting !== waiting) return
+      let asked: Promise<TextOutcome>
+      try {
+        asked = this.typeText(text)
+      } catch {
+        asked = Promise.resolve('refused')
+      }
+      asked.then(done, () => done('refused'))
     }
-    asked.then(done, () => done('refused'))
+    const settle = this.keyAt === undefined ? 0 : this.keyAt + KEY_SETTLE_MS - this.now()
+    if (settle > 0) this.schedule(settle, ask)
+    else ask()
   }
 
   private hold(message: Uint8Array): void {
@@ -256,6 +282,7 @@ export class RfbShaper {
         this.output(keyEvent(true, sym))
         this.output(keyEvent(false, sym))
       }
+      this.keyAt = this.now()
     }
     for (let next = held.shift(); next && !this.closed; next = held.shift()) {
       this.handle(next)
