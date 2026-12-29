@@ -123,7 +123,10 @@ describe('what they ask for', () => {
   it('is the whole picture when it is about no one', () => all(asksPicture,
     ["what's going on?", "what's new", 'how is it going', "so, how's everything going", 'catch me up', 'anything new?', 'give me an update', 'what did I miss', 'có gì mới không', 'tình hình sao rồi', 'mọi thứ thế nào rồi', 'chief ơi, có gì mới không'],
     ["what's going on with Docs", "what's new on the beta", 'how is the site going', 'yes', 'tình hình bản beta sao rồi', "who's stuck"]))
-  it('is who cannot go on', () => all(asksStuck, ["who's stuck?", 'is anyone blocked', 'which agents are waiting', 'có ai bị kẹt không', 'anybody having trouble?'], ['is the deploy stuck', 'what is Site waiting for'.replace('what', 'why'), 'Docs is stuck']))
+  it('is who cannot go on', () => all(asksStuck, ["who's stuck?", 'is anyone blocked', 'which agents are waiting', 'có ai bị kẹt không', 'anybody having trouble?'], ['is the deploy stuck', 'what is Site waiting for'.replace('what', 'why'), 'Docs is stuck',
+    // What waits is on the list, and nobody's name says it.
+    "What waits?", "What waits for me?", "What still waits?", "So what waits now?", "Which ones are waiting?", "What things are waiting?", "What decisions are waiting?", "Any decisions waiting?", "What is waiting for my answer?", "And what is waiting there?", "Which ones wait?", "Is anything waiting?", "Does anything wait for me?", "Việc nào đang chờ?", "Những việc nào còn chờ anh?", 'What else waits?']))
+  it('and who waits is that too', () => all(asksStuck, ['who is waiting?', 'who waits for me?', 'which agent waits?', 'any agents waiting?', 'ai đang chờ?', 'agent nào đang đợi?'], []))
   it('is one of the few things that need no model, and only when that is all they said', () => {
     const kinds = { next: ['Next.', "Okay Chief, what's next?", 'Tiếp theo'], needs: ['what needs me?', 'what do you need from me', 'so what needs me now', 'có gì cần quyết không'], later: ['Later, please', 'để sau nhé'], again: ['say that again'], nothing: ['never mind'] }
     for (const [kind, texts] of Object.entries(kinds)) for (const text of texts) expect(shortOf(text), text).toBe(kind)

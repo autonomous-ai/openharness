@@ -29,6 +29,7 @@ const ALL_EN = EN.map(({ topic }) => topic).join(', '), ALL_VI = VI.map(({ topic
 
 describe('in English', () => {
   it.each([
+    ["What waits?", 'all'], ["What waits for me?", 'all'], ["What still waits?", 'all'], ["So what waits now?", 'all'], ["Which ones are waiting?", 'all'], ["What things are waiting?", 'all'], ["What decisions are waiting?", 'all'], ["Any decisions waiting?", 'all'], ["What is waiting for my answer?", 'all'], ["And what is waiting there?", 'all'], ["Which ones wait?", 'all'], ["Is anything waiting?", 'all'], ["Does anything wait for me?", 'all'], ["Việc nào đang chờ?", 'all'], ["Những việc nào còn chờ anh?", 'all'],
     ["what's waiting?", 'all'], ['Chief, what do you have for me?', 'all'], ['anything for me?', 'all'], ['how many are waiting?', 'all'], ['what else is waiting for me?', 'all'], ["what's on the list", 'all'],
     ['just the phone and the button', 'take Phone prices, Button edge'], ['the button one first', 'take Button edge'], ['the button edge and then the phone prices', 'take Button edge, Phone prices'], ['the first two', 'take Phone prices, Button edge'], ['all of them', `take ${ALL_EN}`],
     ['yes', 'take Phone prices, Button edge, Mac 5'], ['the second one', 'take Button edge'], ['the last one', 'take Mac 5'], ['Mac five please', 'take Mac 5'], ["let's do the phone prices", 'take Phone prices'], ['I want to start with the button', 'take Button edge'], ['the bottom edge', 'take Button edge'],

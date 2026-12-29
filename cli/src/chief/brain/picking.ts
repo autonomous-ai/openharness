@@ -102,6 +102,8 @@ const COMMAND = whole('(?:(?:please|chief|ok|okay|no|hey) )*(?:stop|start|wait|g
 
 const WAITING = whole([
   '(?:so |and |okay |ok )*what(?: all| else)?(?: s| is| are)?(?: (?:still|else|all|everything))*(?: that s| that is)? (?:waiting|pending|open|left|left for me|on the list|on my list|in the list|in the queue|on my plate|for me|there for me)(?: (?:for me|on me|now|today|right now|to decide))*',
+  '(?:so |and |okay |ok )*(?:(?:is|are|does|do) (?:there )?)?(?:what|which|any|anything|something)(?: (?:ones?|things?|decisions?|questions?|other|others|else|of (?:it|them|these|those)))*(?: (?:is|are|s|still|now))*(?: that)? (?:waits?|waiting|pending)(?: (?:(?:for|on)(?: (?:me|us|my (?:answer|word|decision|call|go)|an answer|a decision))?|now|there|here|today|still|right now))*',
+  `(?:(?:còn|những|mấy|các) )*(?:việc|cái|câu|vụ|chuyện|quyết định) (?:nào|gì) (?:(?:đang|còn) )*(?:chờ|đợi|cần)(?: (?:${YOU}|quyết|quyết định|trả lời|duyệt|không|vậy|thế|nữa))*`,
   'what (?:do|did) you (?:still )?(?:have|need|got|want)(?: (?:for|from) me)?(?: (?:today|now))?', 'what (?:have|ve) you got(?: for me)?', 'what do i (?:still )?(?:have|need)(?: to)? (?:decide|do|answer|approve|look at|sign off)(?: (?:on|today|now))*',
   '(?:is there |do you have |have you got |got |do i have )?(?:anything|something)(?: else)?(?: (?:waiting|pending|open))?(?: for me| to decide| i (?:need|have) to decide)', '(?:is there )?(?:anything|something)(?: else)? (?:waiting|pending)',
   'how many(?: (?:things|decisions|questions|of them|items))?(?: (?:are|do i have|are there|have i got))?(?: (?:waiting|left|open|pending|there|on the list|for me|to decide))+', 'how many (?:do i have|are there|are left)', 'how long is (?:the|my) list',

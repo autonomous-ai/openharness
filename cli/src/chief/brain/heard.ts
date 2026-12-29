@@ -821,9 +821,11 @@ export const asksOptions = (text: string): boolean => OPTIONS.test(text.normaliz
 const DECIDED = /\bwhat (?:did|have) (?:i|we) (?:decide|decided|say|said|choose|chosen|chose|pick|picked|order|ordered|answer|answered|tell|told)\b|\bmy (?:last|latest) (?:decision|answer|order)s?\b|(?:tôi|mình|anh|em|chị)?\s*(?:đã )?(?:quyết|chọn|trả lời|dặn|bảo)(?: định)? (?:gì|cái gì|sao|thế nào)/iu
 /** They ask what they decided or ordered themselves. */
 export const asksDecided = (text: string): boolean => DECIDED.test(text.normalize('NFC'))
-const STUCK = /\b(?:stuck|blocked|waiting|waits|failing|failed|in trouble|having (?:trouble|problems))\b|(?:kẹt|bị chặn|đang chờ|đang đợi|bị lỗi|gặp vấn đề|mắc)/iu
+const STUCK = /\b(?:stuck|blocked|failing|failed|in trouble|having (?:trouble|problems))\b|(?:kẹt|bị chặn|bị lỗi|gặp vấn đề|mắc)/iu, WAITS = /\b(?:waits?|waiting)\b|(?:đang|còn) (?:chờ|đợi)/iu
+/** What waits is a list, and who waits are agents: "What waits?" got "Site waits for your word.", and not what for (picking.ts). */
+const WHO = /\b(?:who|anyone|anybody|everyone|(?:which|what|any) agents?)\b|(?:^|\s)(?:ai|agent nào|có ai|đứa nào|con nào)(?:\s|$)/iu
 /** They ask which agents cannot go on. */
-export const asksStuck = (text: string): boolean => isQuestion(text) && STUCK.test(text.normalize('NFC')) && /\b(?:who|anyone|anybody|any|which|what|everyone)\b|(?:^|\s)(?:ai|agent nào|cái nào|có ai|đứa nào|con nào)(?:\s|$)/iu.test(text.normalize('NFC'))
+export const asksStuck = (text: string): boolean => isQuestion(text) && ((WAITS.test(text.normalize('NFC')) && WHO.test(text.normalize('NFC'))) || (STUCK.test(text.normalize('NFC')) && /\b(?:who|anyone|anybody|any|which|what|everyone)\b|(?:^|\s)(?:ai|agent nào|cái nào|có ai|đứa nào|con nào)(?:\s|$)/iu.test(text.normalize('NFC'))))
 
 /** "Did you see the match?": of what a person saw or did, which Chief never did. */
 export const asksAPerson = (words: string): boolean => new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:did|have|were|had) you (?:(?:ever|also|even|already|guys) )*(?:see|seen|hear|heard|watch|watched|eat|eaten|sleep|slept|go|gone|been|get home|meet|met|bring|brought|buy|bought|drive|driven|have (?:lunch|dinner|breakfast))(?= |$)`, 'u').test(plain(words))
