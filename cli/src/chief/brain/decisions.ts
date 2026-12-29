@@ -243,7 +243,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     clearTimeout(back)
     if (stopped || !isMine) return
     const off = [...decisions.values()].filter((d) => d.how === 'later')
-    for (const { how: _, until, called: __, ...d } of off) if (Date.parse(until ?? '') <= now() || !until) save(d)
+    // They want to be asked it again, whatever a look makes of it by then.
+    for (const { how: _, until, called: __, ...d } of off) if (Date.parse(until ?? '') <= now() || !until) save({ ...d, brought: 'them' })
     const next = Math.min(...[...decisions.values()].filter((d) => d.how === 'later').map((d) => Date.parse(d.until!)))
     // A clock that jumps, or a computer that slept: looked at again within the hour.
     if (Number.isFinite(next)) back = setTimeout(bringBack, Math.min(Math.max(next - now(), 1_000), 60 * 60_000))

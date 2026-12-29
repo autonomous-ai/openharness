@@ -1,4 +1,5 @@
-/** What an agent writes while it works on is told once, and what it asks is looked at once it stops: whatever comes in between. Made-up words. */
+/** What an agent writes while it works on is told once, and what it asks is looked at once it stops: whatever comes in between. And what waits for
+ *  the person is not taken back as another text of the looks reads it anew. Made-up words. */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,11 +19,18 @@ let dir: string, reader: FakeReader, decisions: Decisions, notes: Notes, think: 
 /** What Think was told, and what each look read. */
 let asked: string[], looked: string[]
 let answers: (text: string) => Promise<string>
+/** By which text they look, and what the look of that number makes of what it reads: nothing, where it gives no answer. */
+let by: string, looks: (text: string, n: number) => Answer | undefined
 const start = (): void => {
   const session: Session = { ask: async (text) => { asked.push(text); return { text: await answers(text), tokens: 1 } }, close: async () => {} }, none = async () => ({ text: '', ms: 1 })
   think = openThink({
     folder: dir, reader, decisions, notes, session, log: () => {}, timed: true,
-    ask: { by: 'p', look: async (text, { onAnswer }) => { looked.push(text); for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, check: none, still: none, say: none, about: none, unlike: none, passing: none },
+    ask: { by, look: async (text, { onAnswer, only = [1, 2, 3] }) => {
+      looked.push(text)
+      const all = only.map((n) => [n, looks(text, n)] as const)
+      for (const [n, answer] of all) if (answer) onAnswer?.(answer, n)
+      return { answers: all.flatMap(([, answer]) => answer ?? []), failed: all.flatMap(([, answer]) => (answer ? [] : ['model' as const])), runs: [] }
+    }, check: none, still: none, say: none, about: none, unlike: none, passing: none },
   })
 }
 const pass = (minutes: number) => vi.advanceTimersByTimeAsync(minutes * MINUTE)
@@ -33,6 +41,8 @@ beforeEach(async () => {
   asked = []
   looked = []
   answers = async () => 'ok'
+  by = 'the old text'
+  looks = () => no
   const book = new Book(folder())
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   notes = await openNotes({ book, log: () => {} })
@@ -129,4 +139,49 @@ it('N7 where Think gives no answer it is told again, whole and once, also when i
   expect(fails).toBeLessThan(0)
   const last = asked.at(-1)!
   expect([last.split('The first half is done.').length - 1, last.split('And the rest too.').length - 1]).toEqual([1, 1])
+})
+
+const yes: Answer = { ...no, asks: 'whether to print', bring: true, why: 'it is theirs', question: 'Print the sign for the door?', options: ['Yes, print it', 'No, leave it'], pick: 0, pick_why: 'the door is stuck', kind: 'other', spoken: 'The sign for the door is drawn. Print it?', facts: [] }
+/** Chief starts again with another text of the looks, by which none of three would bring it. */
+const readAnew = async (answer: typeof looks = () => no): Promise<void> => { await think.close(); by = 'the new text'; looks = answer; looked = []; start(); await pass(2) }
+const isOpen = (): boolean => decisions.open().length === 1
+/** It asked, and that waits for them. */
+const asks = async (): Promise<string> => {
+  looks = () => yes
+  reader.write(lead, 'person', 'Draw a sign for the door.', { state: 'working' })
+  await pass(1); reader.write(lead, 'agent', 'The sign is drawn. Shall I print it?', { state: 'idle' }); await pass(2)
+  expect(decisions.open()).toMatchObject([{ question: 'Print the sign for the door?', brought: 'the old text' }])
+  return decisions.open()[0]!.id
+}
+it('T1 what none of three would bring is taken back, as it was the old text that brought it', async () => { await asks(); await readAnew(); expect([looked.length > 0, isOpen()]).toEqual([true, false]) })
+it('T2 not what a second look brought half an hour later, as the first had said no to it too', async () => {
+  looks = (text) => (text.includes('left alone') ? { ...yes, need: 'stands' } : no)
+  reader.write(lead, 'person', 'Draw a sign for the door.', { state: 'working' })
+  await pass(1); reader.write(lead, 'agent', 'The sign is drawn. It is printed once the paper is here.', { state: 'idle' })
+  await pass(5); expect(isOpen()).toBe(false); await pass(40); expect(isOpen()).toBe(true)
+  await readAnew(); expect(isOpen()).toBe(true)
+})
+it('T3 not what they put off themselves, also once its time has come', async () => {
+  const id = await asks()
+  decisions.close(id, 'later', { until: new Date(Date.now() + 60 * MINUTE).toISOString() }); await pass(61)
+  expect(decisions.get(id)!.how).toBeUndefined(); await readAnew(); expect(isOpen()).toBe(true)
+})
+it('T4 not while they hear it, and not where it stands on the agent\'s screen', async () => {
+  const id = await asks(); decisions.put(id); await readAnew(); expect(isOpen()).toBe(true)
+  reader.change(lead, { state: 'asking', question: { id: 'q', text: 'Print it?', options: ['Yes', 'No'] } })
+  await pass(20); await readAnew(); expect(isOpen()).toBe(true)
+})
+it('T5 not where the message that asked cannot be read any more: its agent began anew', async () => {
+  await asks()
+  await think.close(); reader.said.set(lead.id, []); reader.change(lead, { last: 0, answered: 0, person: 0 }); await readAnew(); expect(isOpen()).toBe(true)
+})
+it('T6 nor for two that say no while the third gives no answer', async () => {
+  await asks(); let is: Answer | undefined
+  await readAnew((_, n) => (n === 3 ? is : no)); expect(isOpen()).toBe(true)
+  is = yes; await pass(10); expect(isOpen()).toBe(true)
+})
+it.each([['curious', false], ['concerned', true]] as const)('T7 of one from before that was written down (%s): what a second look, or one at circles, may have brought stays', async (tone, stays) => {
+  const id = await asks(), { brought: _, ...old } = decisions.get(id)!
+  decisions.close(id, 'moved_on'); decisions.add({ ...old, tone } as never); expect(decisions.open()[0]!.brought).toBeUndefined()
+  await readAnew(); expect(isOpen()).toBe(stays)
 })

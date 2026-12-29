@@ -239,6 +239,9 @@ function isIn(quote: string, text: string): boolean {
   return said.length > 1 && said.filter((w) => all.has(w)).length / said.length >= 0.8
 }
 
+/** What brought a decision, where it was no look at its one message (types.ts `brought`). */
+const NO_LOOKS = new Set(['think', 'again', 'circle', 'them'])
+
 const would = (l: Looked) => l.answers.filter((a) => a.bring)
 /** It is the person's. A second look was silent once, so all of it must be there and agree. */
 const isTheirs = (l: Looked) => !l.open && would(l).length >= AGREE && (l.why !== 'again' || (l.isWhole && would(l).length === l.answers.length))
@@ -521,15 +524,17 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   }
 
   /** Open, and brought by another text of the looks than this one: it is read anew, as what was mended in the text may be just what brought it.
-   *  Not what Think opened itself, or two agents wait on, which no look at one sees, nor what the person put off themselves. */
-  const isOthers = (d: Decision): boolean => d.how === undefined && d.brought !== 'think' && d.brought !== ask.by && !d.also?.length
+   *  Not what no look at its one message sees: what Think opened itself, what two agents wait on, what a second look brought or one at circles,
+   *  where the first had said no as well. Nor what the person put off themselves, or has on the agent's own screen. Of one from before that was
+   *  written down, its tone tells. */
+  const isOthers = (d: Decision): boolean => d.how === undefined && d.brought !== ask.by && !NO_LOOKS.has(d.brought ?? (d.tone === 'concerned' ? 'again' : '')) && !d.also?.length && reader.agent(d.agent)?.state !== 'asking'
   /** It was read anew. A single look that would still bring it is enough for it to stay. */
   const readAnew = (l: Looked): void => {
     const d = decisions.get(l.open!)
     l.isTheirs = l.over = true
     if (!d || d.how !== undefined) return
     if (would(l).length) return void decisions.better(d.id, { brought: ask.by })
-    if (decisions.busy(d.id)) return
+    if (decisions.busy(d.id) || l.answers.length < LOOKS) return
     const { why } = l.answers[0]!
     decisions.close(d.id, 'moved_on', { outcome: flat(`Read anew, and not theirs to decide: ${why}`, 400) })
     trace({ kind: 'decision', title: `Taken back: ${d.question}`, agent: l.agent.id, decision: d.id, ...from(l.step), code: [`An earlier text of the looks brought it, and none of ${l.answers.length} by this one would: ${why}`] })
@@ -715,7 +720,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     clearTimeout(late)
     if (l.over || signal.aborted) return
     l.over = true
-    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', brought: ask.by, upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
+    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', brought: l.why === 'again' || l.why === 'circle' ? l.why : ask.by, upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
     const code = [`${would(l).length} of ${l.answers.length} looks would bring it, so it is theirs to decide.`]
     const write = (title: string, id: string | undefined, more: string[] = []) => trace({ kind: 'decision', title, agent: agent.id, ...(id && { decision: id }), ...from(l.step, found?.step), code: [...code, ...more] })
     try {
@@ -895,7 +900,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       // What was said about an open question while Chief was not running may be its answer.
       for (const { agent } of [d, ...d.also ?? []]) waits.weigh(d.id, agent, true)
       const agent = reader.agent(d.agent)
-      if (agent && agent.state !== 'gone' && agent.state !== 'stopped' && isOthers(d) && !looks.has(keyOf(agent.id, d.message))) startLook(agent, 'asks', d.message)
+      if (!agent || agent.state === 'gone' || agent.state === 'stopped' || !isOthers(d) || looks.has(keyOf(agent.id, d.message))) continue
+      // An agent that began anew has other messages by now, and none of them asks for it.
+      const [asks] = await reader.read(agent.id, { before: d.message + 1, limit: 1 })
+      if (asks?.n === d.message && isOpen(decisions.get(d.id) ?? d)) startLook(agent, 'asks', d.message)
     }
   }
 
