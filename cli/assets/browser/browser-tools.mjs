@@ -179,7 +179,7 @@ async function window({ width, height }) {
  * The person's committed text, on the tab they see, never the agent's current one: beside any running call, and no
  * event of the agent's. The answer is 'typed', 'refused' or 'unknown', never an error, so no line holds the text.
  */
-async function text({ text: value }) {
+async function typeText({ text: value }) {
   if (typeof value !== 'string' || !value) return 'refused'
   return typeWithin(
     async () => (browser ?? await connectWithRetry(connect, sleep)).contexts()[0]?.pages() ?? [],
@@ -199,7 +199,7 @@ createInterface({ input: process.stdin })
     if (message.id === undefined) return
     let result
     try {
-      result = await answer(message, { call, window, text })
+      result = await answer(message, { call, window, text: typeText })
     } catch (error) {
       // Only `window` throws (a call answers its failure as isError): the daemon reads an error as the window not set.
       return send({ id: message.id, error: { code: -32000, message: error instanceof Error ? error.message.split('\n')[0] : String(error) } })
