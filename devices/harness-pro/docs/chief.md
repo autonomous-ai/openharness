@@ -108,13 +108,17 @@ terminal to see.
 
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 
-- LIGHT is Chief: blue, amber while something waits, no words.
+- LIGHT is Chief, without a word, and only a talk changes it. At rest it is thin and a dim blue, silver while quiet. Wide and
+  green: the person's microphone is open; it moves with their voice, and draws in over the last nine of their twenty seconds.
+  A white light runs round it: Chief thinks. Bright blue: Chief speaks. That something waits never shows here.
+- All talk is on the light. A tap on a row of DECISIONS brings it, and so does Chief who begins; once the talk is over the
+  glass goes back to the screen it came from, as that was. Who swipes away in the middle of a talk stays where they went: a
+  small light at the top, there for a talk alone, leads back.
 - DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, the most pressing
-  first. A tap on a row: Chief says that one, and the talk goes on, on this screen. The row that is talked about is lit.
-  Decided: it turns green and goes. Put off: it goes until its time.
-- LIVE is the agents. A tap on a tile records a note to that agent, amber or not, and never talks with Chief.
-- Nothing changes the screen but a swipe, or the side button, to the light. Chief speaks and listens on all three where they
-  are: on DECISIONS and LIVE a small light at the top is Chief's, and a tap on it is a tap on the big one.
+  first. Amber is urgent, and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
+  goes until its time.
+- LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE.
+- Nothing else changes the screen but a swipe, or the side button, to the light.
 
 ## On the cable
 
