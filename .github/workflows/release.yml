@@ -89,6 +89,8 @@ jobs:
   # Resolve and validate before anything else starts. A malformed tag fails here in seconds.
   version:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       metadata_path: ${{ steps.resolve.outputs.metadata_path }}
@@ -164,10 +166,21 @@ jobs:
     needs: version
     runs-on: macos-15
     timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      recorded: ${{ steps.record.outputs.recorded }}
     steps:
       - uses: actions/checkout@v7
       - name: Build and verify universal process probe and /dev watch helper
         run: python3 cli/scripts/build-process-images.py --output "$RUNNER_TEMP/process-images.json"
+      # publish takes only this file. A dot after each character: GitHub may drop an output.
+      - name: Record the file
+        id: record
+        run: |
+          set -euo pipefail
+          sum="$(shasum -a 256 <"$RUNNER_TEMP/process-images.json" | cut -d' ' -f1 | sed 's/./&./g')"
+          echo "recorded=process-images.json=$sum" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: process-images
@@ -204,6 +217,12 @@ jobs:
         with:
           name: process-images
           path: .process-images
+
+      - name: Check the file is the one process-images recorded
+        env:
+          RECORDED: ${{ needs.process-images.outputs.recorded }}
+        run: |
+          bash scripts/check-recorded.sh process-images uploaded .process-images process-images.json
 
       - uses: actions/setup-node@v7
         with:
@@ -347,16 +366,32 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     environment: release
+    outputs:
+      signed: ${{ steps.record.outputs.signed }}
     steps:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             /.github/actions/windows-signing/
+            /scripts/check-recorded.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: harness-pty-windows-*
           path: .pty
+      # The signing action signs every program under the folder: only pty-build's files, with nothing beside them.
+      - name: Check the files are the ones pty-build recorded
+        shell: bash
+        env:
+          RECORDED: ${{ needs.pty-build.outputs.x64 }} ${{ needs.pty-build.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          files=(harness-pty-windows-{x64,arm64}/{harness-pty.exe,harness-launch.exe,harness.exe,conpty.dll,OpenConsole.exe,harness-serial.exe})
+          bash scripts/check-recorded.sh pty-build signed .pty "${files[@]}"
+          if [[ "$(find .pty -type f | wc -l)" -ne "${#files[@]}" ]]; then
+            echo "::error::The artifacts hold a file pty-build did not record; nothing was signed: start a new run; a release goes out as the next version"
+            exit 1
+          fi
       - uses: ./.github/actions/windows-signing
         with:
           path: .pty
@@ -367,6 +402,17 @@ jobs:
           endpoint: ${{ vars.SIGNING_ENDPOINT }}
           account: ${{ vars.SIGNING_ACCOUNT }}
           profile: ${{ vars.SIGNING_PROFILE }}
+      # After the last change to a file: windows-staging takes only these.
+      - name: Record the signed files
+        id: record
+        shell: bash
+        run: |
+          set -euo pipefail
+          recorded=
+          for name in harness-pty-windows-{x64,arm64}/{harness-pty.exe,harness-launch.exe,harness.exe,conpty.dll,OpenConsole.exe,harness-serial.exe}; do
+            recorded+=" $name=$(sha256sum <".pty/$name" | cut -d' ' -f1 | sed 's/./&./g')"
+          done
+          echo "signed=${recorded# }" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: harness-pty-windows-x64
@@ -399,6 +445,13 @@ jobs:
         with:
           pattern: harness-pty-windows-*
           path: .pty
+      # pty-sign's files, or pty-build's while signing is off.
+      - name: Check the files are the ones the job before recorded
+        env:
+          MAKER: ${{ needs.pty-sign.result == 'skipped' && 'pty-build' || 'pty-sign' }}
+          RECORDED: ${{ needs.pty-sign.result == 'skipped' && format('{0} {1}', needs.pty-build.outputs.x64, needs.pty-build.outputs.arm64) || needs.pty-sign.outputs.signed }}
+        run: |
+          bash scripts/check-recorded.sh "$MAKER" uploaded .pty harness-pty-windows-{x64,arm64}/{harness-pty.exe,harness-launch.exe,harness.exe,conpty.dll,OpenConsole.exe,harness-serial.exe}
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:

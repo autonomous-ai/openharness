@@ -529,7 +529,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
-            /desktop/scripts/check-linux-recorded.sh
+            /scripts/check-recorded.sh
             /desktop/scripts/sign-desktop-linux.sh
             /scripts/verify-desktop-release.py
             /device-app/scripts/release-setup.sh
@@ -550,7 +550,7 @@ jobs:
           RECORDED: ${{ needs.build-linux.outputs.x64 }} ${{ needs.build-linux.outputs.arm64 }}
         run: |
           set -euo pipefail
-          bash desktop/scripts/check-linux-recorded.sh build-linux signed linux-release
+          bash scripts/check-recorded.sh build-linux signed linux-release Tim-linux-x64.AppImage Tim-linux-arm64.AppImage
           echo "signed=$RECORDED" >>"$GITHUB_OUTPUT"
       # The key's only step.
       - name: Sign the AppImages
@@ -585,7 +585,7 @@ jobs:
         with:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
-            /desktop/scripts/check-linux-recorded.sh
+            /scripts/check-recorded.sh
             /desktop/scripts/upload-desktop-linux.sh
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
@@ -601,7 +601,7 @@ jobs:
         env:
           RECORDED: ${{ needs.sign-linux.outputs.signed }}
         run: |
-          bash desktop/scripts/check-linux-recorded.sh sign-linux uploaded linux-release
+          bash scripts/check-recorded.sh sign-linux uploaded linux-release Tim-linux-x64.AppImage Tim-linux-arm64.AppImage
       # The merge holds build-linux's artifact too, which build code made: sign-linux's check, on the files that go up.
       - name: Check the signatures
         run: |
