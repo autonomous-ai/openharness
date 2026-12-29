@@ -116,6 +116,10 @@ main { display: grid; grid-template-columns: minmax(400px, 5fr) minmax(0, 7fr); 
 .text ul, .text ol { padding-left: 1.3em; }
 .text pre { font: 14px/1.5 var(--mono); white-space: pre-wrap; background: var(--well); border-radius: 7px; padding: 9px 11px; margin-bottom: 0; }
 .text code { font: .9em var(--mono); background: var(--well); border-radius: 4px; padding: 1px 4px; }
+.text blockquote { margin: .3em 0 .8em; padding: 2px 0 2px 14px; border-left: 3px solid var(--line-strong); }
+.text .who { font-size: 17px; } .text .said { color: var(--soft); font-size: 14.5px; margin-top: 1em; }
+.scroll { overflow-x: auto; }
+.plain { border-collapse: collapse; font-size: 15px; } .plain th, .plain td { text-align: left; vertical-align: top; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--line); font-weight: 400; } .plain th { color: var(--soft); }
 .raw { font: 14px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .clamp { position: relative; max-height: 24rem; overflow: hidden; }
 .clamp::after { content: ""; position: absolute; inset: auto 0 0; height: 5rem; background: linear-gradient(transparent, var(--card)); pointer-events: none; }

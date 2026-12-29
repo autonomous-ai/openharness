@@ -271,6 +271,8 @@ function inline(line) {
   out.push(line.slice(from))
   return out.filter((one) => one !== '')
 }
+const cells = (line) => line.trim().replace(/^\||\|$/g, '').split('|').map((one) => one.trim())
+const table = ([top, , ...rest]) => h('.scroll', h('table.plain', h('thead', h('tr', cells(top).map((one) => h('th', inline(one))))), h('tbody', rest.map((line) => h('tr', cells(line).map((one) => h('td', inline(one))))))))
 /** An agent's Markdown, as far as it helps reading: headings, lists, code and tables; every other line as it is. */
 function prose(text) {
   const box = h('.text'), lines = text.replace(/\r/g, '').split('\n')
@@ -283,11 +285,12 @@ function prose(text) {
       const fence = line.trim().slice(0, 3), code = []
       for (i += 1; i < lines.length && !lines[i].trim().startsWith(fence); i += 1) code.push(lines[i])
       box.append(h('pre', code.join('\n')))
-    } else if (/^#{1,6} /.test(line)) { flush(); box.append(h('h4', inline(line.replace(/^#+ /, '')))) } else if (/^\s*\|.*\|\s*$/.test(line)) {
+    } else if (/^#{1,6} /.test(line)) { flush(); box.append(h('h4', inline(line.replace(/^#+ /, '')))) } else if (/^=== /.test(line)) { flush(); box.append(h('h4.who', line.slice(4))) } else if (/^#\d+ · /.test(line)) { flush(); box.append(h('p.said', inline(line))) } else if (/^\s*\|/.test(line)) {
       flush()
-      const table = [line]
-      while (/^\s*\|.*\|\s*$/.test(lines[i + 1] ?? '')) table.push(lines[i += 1])
-      box.append(h('pre', table.join('\n')))
+      const block = [line]
+      while (/^\s*\|/.test(lines[i + 1] ?? '')) block.push(lines[i += 1])
+      // A table of the agent's, or its words as Chief marks them for the model: a bar before every line.
+      box.append(/^\s*\|[\s:|-]+\|\s*$/.test(block[1] ?? '') && !block[1].startsWith('| |') ? table(block) : h('blockquote', prose(block.map((one) => one.replace(/^\s*\| ?/, '')).join('\n'))))
     } else if (/^\s*[-*•] /.test(line)) {
       flush()
       const list = h('ul')

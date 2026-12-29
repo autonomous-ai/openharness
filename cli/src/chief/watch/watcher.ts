@@ -19,6 +19,8 @@ const HOUR = 3_600_000
 const LOOK_OVER_MS = 5 * 60_000
 export const PAGE_STEPS = 500
 const STORY_STEPS = 200
+/** Steps read side by side while words are looked for. */
+const SEARCH_AT_ONCE = 64
 const NOTE_CHARS = 2_000
 const READ_BLOCK = 8 * 1024 * 1024
 /**
@@ -250,6 +252,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     told = JSON.stringify(stands)
     for (const one of followers) one(news)
   }
+  let slow: NodeJS.Timeout | undefined
+  const rest = (): void => { clearTimeout(beat); clearInterval(slow); beat = slow = undefined }
   const tellIfOther = (): void => { if (JSON.stringify(now()) !== told) tell() }
 
   /** `harness chief forget`: all this holds goes too. */
@@ -313,11 +317,14 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     }
   }
 
-  async function hasWords(entry: Entry, words: string[]): Promise<boolean> {
+  /** Whether a step holds every one of [words], anywhere in it. [handles]: the files opened for this search. */
+  async function hasWords(entry: Entry, words: string[], handles: Map<string, Promise<FileHandle>>): Promise<boolean> {
     let text = `${entry.brief.agent ? nameOf(entry.brief.agent) : ''} ${entry.brief.decision ?? ''} `
     for (const { file, from, length } of entry.where) {
-      const handle = await open(join(dir, file), 'r')
-      try { const bytes = Buffer.alloc(length); await handle.read(bytes, 0, length, from); text += bytes.toString('utf8') } finally { await handle.close() }
+      const handle = await (handles.get(file) ?? handles.set(file, open(join(dir, file), 'r')).get(file)!)
+      const bytes = Buffer.allocUnsafe(length)
+      await handle.read(bytes, 0, length, from)
+      text += bytes.toString('utf8')
     }
     text = text.toLowerCase()
     return words.every((word) => text.includes(word))
@@ -329,23 +336,43 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const words = (filter.words ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10).map((word) => JSON.stringify(word).slice(1, -1))
     const most = Math.min(Math.max(1, limit), PAGE_STEPS)
     const found: Brief[] = []
-    const from = before ? order.findLastIndex((entry) => entry.brief.id === before) - 1 : order.length - 1
-    for (let i = from; i >= 0; i -= 1) {
-      const entry = order[i]!
-      const { brief } = entry
-      if ((agent && brief.agent !== agent) || (kinds?.length && !kinds.includes(brief.kind)) || (decision && brief.decision !== decision)) continue
-      if (words.length && !await hasWords(entry, words)) continue
-      if (found.length === most) return { steps: found, more: true }
-      found.push(brief)
-    }
-    return { steps: found, more: loading }
+    const handles = new Map<string, Promise<FileHandle>>()
+    try {
+      let i = before ? order.findLastIndex((entry) => entry.brief.id === before) - 1 : order.length - 1
+      while (i >= 0) {
+        const some: Entry[] = []
+        for (; i >= 0 && some.length < SEARCH_AT_ONCE; i -= 1) {
+          const { brief } = order[i]!
+          if ((!agent || brief.agent === agent) && (!kinds?.length || kinds.includes(brief.kind)) && (!decision || brief.decision === decision)) some.push(order[i]!)
+        }
+        const has = words.length ? await Promise.all(some.map((entry) => hasWords(entry, words, handles))) : null
+        for (const [at, { brief }] of some.entries()) {
+          if (has && !has[at]) continue
+          if (found.length === most) return { steps: found, more: true }
+          found.push(brief)
+        }
+      }
+      return { steps: found, more: loading }
+    } finally { for (const handle of handles.values()) void handle.then((one) => one.close(), () => {}) }
   }
 
   /** A decision's steps from the agent's message to what the agent did with the answer; for another step, what it came
    *  from and what came of it. */
   function story(of: string): Answers['story'] {
-    const decision = decisions.get(of) ?? decisions.get(entries.get(of)?.brief.decision ?? '')
-    const id = decision?.id ?? entries.get(of)?.brief.decision ?? (entries.has(of) ? undefined : of)
+    const start = entries.get(of)?.brief
+    /** The decision it is part of: named in it, or in what came of it. */
+    let named = start?.decision
+    if (start && !named) {
+      const came = new Set([of])
+      for (const { brief } of order.slice(Math.max(0, place(order, start.at) - 1))) {
+        if (came.has(brief.id) || !brief.from?.some((from) => came.has(from)) || (start.agent && brief.agent && brief.agent !== start.agent)) continue
+        // A turn of Think is told of many agents: what came of it may be another's.
+        if (brief.kind !== 'think') came.add(brief.id)
+        if (brief.decision) { named = brief.decision; break }
+      }
+    }
+    const id = named ?? (start ? undefined : of)
+    const decision = decisions.get(id ?? '')
     const its = new Set<string>()
     const about = new Set<string>(decision ? [decision.agent, ...(decision.also ?? []).map((one) => one.agent)] : [])
     const up = (step: string): void => {
@@ -465,13 +492,12 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       followers.add(one)
       one({ now: now() })
       void ready.catch(() => {}).then(run)
-      const slow = setInterval(tellIfOther, SLOW_MS)
+      slow ??= setInterval(tellIfOther, SLOW_MS)
       return () => {
-        clearInterval(slow)
         followers.delete(one)
-        if (!followers.size) { clearTimeout(beat); beat = undefined }
+        if (!followers.size) rest()
       }
     },
-    close() { closed = true; clearTimeout(beat); followers.clear() },
+    close() { closed = true; followers.clear(); rest() },
   }
 }
