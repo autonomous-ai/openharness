@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BROWSER_PACING_BYTES_PER_SECOND, BrowserStreamManager, type StreamAsker } from './streams.js'
+import type { TextAt } from './rfbShaper.js'
 import { sealTerminalBinary } from '../../lib/e2ee/terminalSeal.js'
 import { BROWSER_CHUNK_BYTES, encodeTerminalPlain, TerminalBinaryKind, type TerminalBinaryClear } from '../../lib/terminalBinary.js'
 
@@ -52,7 +53,7 @@ function harness(opts: { pauseBytes?: number; resumeBytes?: number; ignoresTerm?
   const measures: string[] = []
   let binaryOk = true
   /** What the service was asked to type, and by which agent's tool server; each answered as the spec says. */
-  const typeText = vi.fn((_agentId: string, _text: string) => Promise.resolve<'typed' | 'refused'>('typed'))
+  const typeText = vi.fn((_agentId: string, _text: string, _at: TextAt) => Promise.resolve<'typed' | 'refused'>('typed'))
   const manager = new BrowserStreamManager({
     exec: (agentId) => agentId === 'a1' || agentId === 'a2' ? { spawn: () => spawn(agentId) } : agentId === 'starting' ? { error: 'NOT_READY' } : { error: 'NO_BROWSER' },
     sendTarget: (connId, type, payload) => { frames.push({ connId, type, payload }); return true },
@@ -147,10 +148,13 @@ describe('the text a viewer commits (#6424)', () => {
     h.open('local:w', 'a1')
     const streamId = h.open('local:w', 'a2')
     h.manager.input(streamId, handshake)
+    // The person pressed in the page at (500, 400), then committed the text.
+    const press = Uint8Array.of(5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144)
+    h.manager.input(streamId, press)
     h.manager.input(streamId, textMessage('chào'))
-    expect(h.typeText.mock.calls).toEqual([['a2', 'chào']])
+    expect(h.typeText.mock.calls).toEqual([['a2', 'chào', { x: 500, y: 400, tabbed: false }]])
     await new Promise(done => setImmediate(done))
-    expect(Buffer.from(h.children[1].written()).equals(Buffer.from(handshake))).toBe(true)
+    expect(Buffer.from(h.children[1].written()).equals(Buffer.from([...handshake, ...press]))).toBe(true)
     expect(h.children[0].written()).toHaveLength(0)
   })
 

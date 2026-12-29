@@ -439,15 +439,18 @@ describe('ToolServers', () => {
   })
 
   describe('typeText (#6424)', () => {
+    /** Where the person last pressed, and whether a Tab came since (rfbShaper.ts). */
+    const AT = { x: 500, y: 400, tabbed: false }
+
     it('is written at once beside a running call and a full queue, never as a tools/call, and answers typed', async () => {
       const { servers, children } = harness()
       track(servers.call('a1', 'browser_navigate', { url: 'example.com' }, 'normal'))
       for (let n = 0; n < MAX_WAITING; n++) track(servers.call('a1', 'browser_tabs', {}, 'normal'))
       await settle()
-      const typed = servers.typeText('a1', 'chào')
+      const typed = servers.typeText('a1', 'chào', AT)
       await settle()
       const child = children[0]!
-      expect(child.lines[1]).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: 'chào' } })
+      expect(child.lines[1]).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: 'chào', x: 500, y: 400, tabbed: false } })
       await reply(child, child.lines[1]!.id, { result: 'typed' })
       await expect(typed).resolves.toBe('typed')
       // The queue never moved for it.
@@ -458,29 +461,29 @@ describe('ToolServers', () => {
     // nothing in time, may have inserted it: that is unknown, and the keys never follow.
     it('is refused on a refusal, an error, or a tool server that cannot start; unknown on any other answer or one that goes first', async () => {
       const { servers, children, start } = harness()
-      const refused = servers.typeText('a1', 'ạ')
+      const refused = servers.typeText('a1', 'ạ', AT)
       await settle()
       const child = children[0]!
       await reply(child, child.lines[0]!.id, { result: 'refused' })
       await expect(refused).resolves.toBe('refused')
-      const unknown = servers.typeText('a1', 'ạ')
+      const unknown = servers.typeText('a1', 'ạ', AT)
       await reply(child, child.lines[1]!.id, { error: { code: -32601, message: 'Unknown method text' } })
       await expect(unknown).resolves.toBe('refused')
-      const odd = servers.typeText('a1', 'ạ')
+      const odd = servers.typeText('a1', 'ạ', AT)
       await reply(child, child.lines[2]!.id, { result: { typed: true } })
       await expect(odd).resolves.toBe('unknown')
-      const ended = servers.typeText('a1', 'ạ')
+      const ended = servers.typeText('a1', 'ạ', AT)
       await settle()
       servers.end('a1', 'ENDED')
       await expect(ended).resolves.toBe('unknown')
       start.fails = true
-      await expect(servers.typeText('a2', 'ạ')).resolves.toBe('refused')
+      await expect(servers.typeText('a2', 'ạ', AT)).resolves.toBe('refused')
     })
 
     it('is unknown when no answer comes in TEXT_MS, killing nothing; a late answer changes nothing', async () => {
       expect(TEXT_MS).toBe(1_500)
       const { servers, children } = harness()
-      const silent = track(servers.typeText('a1', 'ạ'))
+      const silent = track(servers.typeText('a1', 'ạ', AT))
       await settle()
       const child = children[0]!
       await vi.advanceTimersByTimeAsync(TEXT_MS - 1)
@@ -495,15 +498,15 @@ describe('ToolServers', () => {
     it('logs nothing of the text', async () => {
       const said = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(process.stderr, 'write')]
       const { servers, children, log, start } = harness()
-      const typed = servers.typeText('a1', 'bí mật')
+      const typed = servers.typeText('a1', 'bí mật', AT)
       await settle()
       await reply(children[0]!, children[0]!.lines[0]!.id, { result: 'refused' })
       await typed
-      const silent = servers.typeText('a1', 'bí mật')
+      const silent = servers.typeText('a1', 'bí mật', AT)
       await vi.advanceTimersByTimeAsync(TEXT_MS)
       await silent
       start.fails = true
-      await servers.typeText('a2', 'bí mật')
+      await servers.typeText('a2', 'bí mật', AT)
       for (const spy of said) expect(spy).not.toHaveBeenCalled()
       expect(log.mock.calls.flat().join(' ')).not.toMatch(/bí|mật|\b6\b/)
     })

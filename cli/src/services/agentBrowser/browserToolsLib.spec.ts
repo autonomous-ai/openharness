@@ -243,120 +243,213 @@ describe('windowWithin', () => {
   })
 })
 
-/**
- * A tab as Chrome has it, for typeWithin: its document (visible or not, and whether the focus is in it or in one of its
- * frames), and its frames, the focused one a cross-site frame in its own process when the spec says so. Its page CDP
- * session's Input.insertText reaches the focused frame, as Chrome's InputHandler::InsertText sends it to the focused
- * widget of the main frame's page (content/browser/devtools/protocol/input_handler.cc).
- */
-function tab(seen: { visible: boolean; focus: 'none' | 'main' | 'cross-site frame' }, gate: Promise<void> = Promise.resolve()) {
-  const fields = { main: '', 'cross-site frame': '' }
-  const sent: string[] = []
-  let detached = false
-  const document = { visibilityState: seen.visible ? 'visible' : 'hidden', hasFocus: () => seen.focus !== 'none' }
-  return {
-    fields, sent,
-    get detached() { return detached },
-    page: {
-      // What runs in the page runs here against its document.
-      evaluate: async (fn: () => unknown) => {
-        await gate
-        vi.stubGlobal('document', document)
-        try { return fn() } finally { vi.unstubAllGlobals() }
-      },
-    },
-    session: {
-      send: async (method: string, params: { text: string }) => {
-        sent.push(method)
-        if (method === 'Input.insertText' && seen.focus !== 'none') fields[seen.focus] += params.text
-        return {}
-      },
-      detach: async () => { detached = true },
-    },
-  }
+/** What a document's focus can be on, as the isolated world reads it. */
+const FOCUS = {
+  input: { localName: 'input', type: 'text' },
+  textarea: { localName: 'textarea' },
+  editable: { localName: 'div', isContentEditable: true },
+  shadowInput: { localName: 'x-search', shadowRoot: { activeElement: { localName: 'input', type: 'search' } } },
+  checkbox: { localName: 'input', type: 'checkbox' },
+  frame: { localName: 'iframe' },
+  none: { localName: 'body' },
 }
-type Tab = ReturnType<typeof tab>
 
-function typing(tabs: Tab[], open: (page: Tab['page']) => Promise<Tab['session']> = async page => tabs.find(t => t.page === page)!.session) {
-  return (text: string, ms = 1_000) => typeWithin(async () => tabs.map(t => t.page), open, text, ms)
+/**
+ * Chrome as typeWithin sees it. Its window is at 0,0, 1000 x 800, with 80 pixels of toolbars above the page. Its target
+ * list names the tab the person last brought in front first. Each tab has two worlds: the page's own, where it has
+ * faked innerHeight and hasFocus, and the isolated world its session creates, which sees Chrome's.
+ */
+function chrome(ids: string[], front = ids[0]!) {
+  const tabs = ids.map((id) => {
+    const tab = {
+      id,
+      focus: FOCUS.input as Record<string, unknown>,
+      text: '',
+      sent: [] as string[],
+      detached: false,
+      /** Holds every answer of its session until it settles. */
+      gate: Promise.resolve() as Promise<unknown>,
+      page: { id },
+      session: {
+        send: async (method: string, params: Record<string, unknown> = {}) => {
+          tab.sent.push(method)
+          await tab.gate
+          if (method === 'Target.getTargetInfo') return { targetInfo: { targetId: id, type: 'page' } }
+          if (method === 'Browser.getWindowForTarget') return { windowId: 1, bounds: { left: 0, top: 0, width: 1000, height: 800, windowState: 'normal' } }
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: `frame-${id}` } } }
+          if (method === 'Page.createIsolatedWorld') return params.frameId === `frame-${id}` ? { executionContextId: 7 } : {}
+          if (method === 'Runtime.evaluate') {
+            const isolated = params.contextId === 7
+            vi.stubGlobal('outerHeight', 800)
+            vi.stubGlobal('innerHeight', isolated ? 720 : 800)
+            vi.stubGlobal('devicePixelRatio', 1)
+            vi.stubGlobal('document', { activeElement: isolated ? tab.focus : FOCUS.input, hasFocus: () => true, visibilityState: 'visible' })
+            try {
+              return { result: { value: (0, eval)(params.expression as string) as unknown } }
+            } finally {
+              vi.unstubAllGlobals()
+            }
+          }
+          if (method === 'Input.insertText') tab.text += params.text as string
+          return {}
+        },
+        detach: async () => { tab.detached = true },
+      },
+    }
+    return tab
+  })
+  const list = [{ id: 'worker', type: 'service_worker' }, ...[front, ...ids.filter(id => id !== front)].map(id => ({ id, type: 'page' }))]
+  const chromeOf = {
+    tabs,
+    targets: async () => list,
+    pages: async () => tabs.map(tab => tab.page),
+    open: async (page: { id: string }) => tabs.find(tab => tab.page === page)!.session,
+  }
+  return chromeOf
 }
+type Chrome = ReturnType<typeof chrome>
+
+/** A press in the page, below the toolbars. */
+const IN_PAGE = { x: 500, y: 400, tabbed: false }
+const type = (c: Chrome, at = IN_PAGE, text = 'chào', ms = 1_000) => typeWithin(c, text, at, ms)
 
 describe('typeWithin', () => {
-  afterEach(() => { vi.unstubAllGlobals() })
-
-  it('inserts the text on the tab the person sees, with the focus in it, through Input.insertText, and detaches', async () => {
-    const behind = tab({ visible: false, focus: 'main' })
-    const seen = tab({ visible: true, focus: 'main' })
-    await expect(typing([behind, seen])('chào')).resolves.toBe('typed')
-    expect(seen.fields.main).toBe('chào')
-    expect(seen.sent).toEqual(['Input.insertText'])
-    expect(seen.detached).toBe(true)
-    expect(behind.sent).toEqual([])
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
-  it('reaches a field in a cross-site frame through the page\'s own session', async () => {
-    const seen = tab({ visible: true, focus: 'cross-site frame' })
-    await expect(typing([seen])('bạn')).resolves.toBe('typed')
-    expect(seen.fields).toEqual({ main: '', 'cross-site frame': 'bạn' })
+  it('inserts into the tab in front, through Input.insertText, and detaches every session it opened', async () => {
+    const c = chrome(['a', 'b'], 'b')
+    await expect(type(c)).resolves.toBe('typed')
+    expect(c.tabs.map(tab => tab.text)).toEqual(['', 'chào'])
+    expect(c.tabs[0]!.sent).toEqual(['Target.getTargetInfo'])
+    expect(c.tabs[1]!.sent.at(-1)).toBe('Input.insertText')
+    expect(c.tabs.map(tab => tab.detached)).toEqual([true, true])
   })
 
-  it('refuses and inserts nothing when no tab has the focus: the address bar, the find box or another window has it', async () => {
-    const tabs = [tab({ visible: true, focus: 'none' }), tab({ visible: false, focus: 'none' })]
-    await expect(typing(tabs)('chào')).resolves.toBe('refused')
-    expect(tabs.flatMap(t => t.sent)).toEqual([])
-    await expect(typeWithin(async () => [], async () => { throw new Error('no tab') }, 'chào', 1_000)).resolves.toBe('refused')
+  // The page's own world says its toolbars are 0 tall; only the isolated world's measure counts.
+  it('a press on Chrome\'s toolbars or outside its window refuses, whatever the page says of itself', async () => {
+    for (const at of [{ x: 500, y: 40 }, { x: 500, y: 79 }, { x: 1000, y: 400 }, { x: 500, y: 800 }, { x: -1, y: 400 }]) {
+      const c = chrome(['a'])
+      await expect(type(c, { ...at, tabbed: false }), JSON.stringify(at)).resolves.toBe('refused')
+      expect(c.tabs[0]!.text).toBe('')
+    }
+    await expect(type(chrome(['a']), { x: 0, y: 80, tabbed: false })).resolves.toBe('typed')
   })
 
-  // Playwright turns on focus emulation in every tab it attaches to (crPage.js, Emulation.setFocusEmulationEnabled),
-  // and Chrome then reports each one visible (EmulationHandler::SetFocusEmulationEnabled raises its capturer count) and
-  // focused (FocusController::IsFocused). Two tabs that pass say nothing of which one the person sees.
-  it('refuses and inserts nothing when more than one tab passes: two windows, or tabs under focus emulation', async () => {
-    const tabs = [tab({ visible: true, focus: 'main' }), tab({ visible: true, focus: 'main' })]
-    await expect(typing(tabs)('chào')).resolves.toBe('refused')
-    expect(tabs.flatMap(t => t.sent)).toEqual([])
+  // A Tab past a page's last field hands the focus to Chrome's own bar, and the document's focus goes with it.
+  it('after a Tab, only a field takes the text: a form\'s three fields do, a Tab out of the last one does not', async () => {
+    const tabbed = { ...IN_PAGE, tabbed: true }
+    for (const focus of [FOCUS.input, FOCUS.textarea, FOCUS.editable, FOCUS.shadowInput]) {
+      const c = chrome(['a'])
+      c.tabs[0]!.focus = focus
+      await expect(type(c, tabbed), JSON.stringify(focus)).resolves.toBe('typed')
+    }
+    for (const focus of [FOCUS.none, FOCUS.checkbox, FOCUS.frame]) {
+      const c = chrome(['a'])
+      c.tabs[0]!.focus = focus
+      await expect(type(c, tabbed), JSON.stringify(focus)).resolves.toBe('refused')
+      expect(c.tabs[0]!.text).toBe('')
+      // With no Tab since the press, the press says where the focus is.
+      await expect(type(c)).resolves.toBe('typed')
+    }
   })
 
-  it('a tab whose check fails is not the one', async () => {
-    const broken = tab({ visible: true, focus: 'main' })
-    broken.page.evaluate = async () => { throw new Error('Execution context was destroyed') }
-    const seen = tab({ visible: true, focus: 'main' })
-    await expect(typing([broken, seen])('ạ')).resolves.toBe('typed')
-    expect(seen.fields.main).toBe('ạ')
+  it('a tab in front that it cannot find, or no tab, refuses', async () => {
+    const gone = chrome(['a'])
+    gone.targets = async () => [{ id: 'closed', type: 'page' }, { id: 'a', type: 'page' }]
+    await expect(type(gone)).resolves.toBe('refused')
+    const none = chrome([])
+    await expect(type(none)).resolves.toBe('refused')
+    const broken = chrome(['a'])
+    broken.targets = async () => { throw new Error('fetch failed') }
+    await expect(type(broken)).resolves.toBe('refused')
+    expect(broken.tabs[0]!.text).toBe('')
   })
 
-  it('past its deadline it refuses, and inserts nothing after', async () => {
+  it('a tab that does not answer in 200 ms is not the one, and no check outlasts it', async () => {
+    vi.useFakeTimers()
+    const c = chrome(['a', 'b'], 'b')
+    c.tabs[1]!.gate = new Promise(() => {})
+    const typed = type(c, IN_PAGE, 'chào', 1_000)
+    let outcome: string | undefined
+    void typed.then((value) => { outcome = value })
+    await vi.advanceTimersByTimeAsync(199)
+    expect(outcome).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(outcome).toBe('refused')
+
+    // A list that does not come in 200 ms refuses as soon.
+    const slow = chrome(['a'])
+    slow.targets = () => new Promise(() => {})
+    const late = type(slow)
+    await vi.advanceTimersByTimeAsync(200)
+    await expect(late).resolves.toBe('refused')
+  })
+
+  // The daemon has gone on by then: its keys may already be on their way.
+  it('past its deadline it refuses, and sends Chrome nothing more', async () => {
+    vi.useFakeTimers()
+    const c = chrome(['a'])
     let answer!: () => void
-    const slow = tab({ visible: true, focus: 'main' }, new Promise((done) => { answer = done }))
-    await expect(typing([slow])('ạ', 5)).resolves.toBe('refused')
+    c.tabs[0]!.gate = new Promise((done) => { answer = done })
+    const typed = type(c, IN_PAGE, 'chào', 150)
+    await vi.advanceTimersByTimeAsync(150)
+    await expect(typed).resolves.toBe('refused')
     answer()
-    await new Promise(done => setTimeout(done, 0))
-    expect(slow.sent).toEqual([])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(c.tabs[0]!.sent).toEqual(['Target.getTargetInfo'])
+    expect(c.tabs[0]!.detached).toBe(true)
 
-    // A session that opens after the deadline is detached unused.
-    const late = tab({ visible: true, focus: 'main' })
+    // Chrome not reached in time.
+    const slow = chrome(['a'])
+    slow.pages = () => new Promise(() => {})
+    const unreached = type(slow, IN_PAGE, 'chào', 150)
+    await vi.advanceTimersByTimeAsync(150)
+    await expect(unreached).resolves.toBe('refused')
+
+    // A session that opens after the answer is detached unused.
+    const opening = chrome(['a'])
     let open!: () => void
-    const opening = new Promise<void>((done) => { open = done })
-    await expect(typing([late], async () => { await opening; return late.session })('ạ', 5)).resolves.toBe('refused')
+    const opened = new Promise<void>((done) => { open = done })
+    const session = opening.open
+    opening.open = async (page) => { await opened; return session(page) }
+    const unopened = type(opening, IN_PAGE, 'chào', 150)
+    await vi.advanceTimersByTimeAsync(150)
+    await expect(unopened).resolves.toBe('refused')
     open()
-    await vi.waitFor(() => { expect(late.detached).toBe(true) })
-    expect(late.sent).toEqual([])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(opening.tabs[0]!.detached).toBe(true)
+    expect(opening.tabs[0]!.sent).toEqual([])
   })
 
-  // Sent, the insert may have happened before the failure came back: the keys must not type it again.
-  it('a failed insert is unknown', async () => {
-    const seen = tab({ visible: true, focus: 'main' })
-    seen.session.send = async () => { throw new Error('Protocol error') }
-    await expect(typing([seen])('ạ')).resolves.toBe('unknown')
-    expect(seen.detached).toBe(true)
+  // Sent, the insert may have happened before its answer: the keys must not type it again.
+  it('an insert that fails, or does not answer by the deadline, is unknown, and the answer waits on no detach', async () => {
+    const failed = chrome(['a'])
+    const send = failed.tabs[0]!.session.send
+    failed.tabs[0]!.session.send = async (method, params) => {
+      if (method === 'Input.insertText') throw new Error('Protocol error')
+      return send(method, params)
+    }
+    await expect(type(failed)).resolves.toBe('unknown')
+
+    vi.useFakeTimers()
+    const hung = chrome(['a'])
+    const hungSend = hung.tabs[0]!.session.send
+    hung.tabs[0]!.session.send = (method, params) => method === 'Input.insertText' ? new Promise(() => {}) : hungSend(method, params)
+    hung.tabs[0]!.session.detach = () => new Promise(() => {})
+    const typed = type(hung, IN_PAGE, 'chào', 150)
+    await vi.advanceTimersByTimeAsync(150)
+    await expect(typed).resolves.toBe('unknown')
   })
 
   it('logs nothing of the text', async () => {
     const said = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(process.stderr, 'write')]
-    const seen = tab({ visible: true, focus: 'main' })
-    seen.session.send = async () => { throw new Error('Protocol error') }
-    await typing([seen])('bí mật')
-    await typing([tab({ visible: true, focus: 'none' })])('bí mật')
-    await typing([tab({ visible: true, focus: 'main' }, new Promise(() => {}))])('bí mật', 5)
+    const failed = chrome(['a'])
+    failed.tabs[0]!.session.send = async () => { throw new Error('Protocol error') }
+    await type(failed, IN_PAGE, 'bí mật')
+    await type(chrome(['a']), { x: 1, y: 1, tabbed: false }, 'bí mật')
     for (const spy of said) expect(spy).not.toHaveBeenCalled()
   })
 })

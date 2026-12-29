@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RfbShaper, type TextOutcome } from './rfbShaper.js'
+import { RfbShaper, type TextAt, type TextOutcome } from './rfbShaper.js'
 
 const relay = { quality: 3, compression: 6, fps: 5 }
 const direct = { quality: 6, compression: 2, fps: 15 }
@@ -21,8 +21,8 @@ function rig(profile = relay) {
   shaper.onOutput((bytes) => { out.push([...bytes]) })
   shaper.onClose((reason, violation) => { closes.push([reason, violation]) })
   /** The texts handed on, each with the answer the spec gives it. */
-  const texts: { text: string; answer: (outcome: TextOutcome) => void; fail: (error: Error) => void }[] = []
-  shaper.onText(text => new Promise((answer, fail) => { texts.push({ text, answer, fail }) }))
+  const texts: { text: string; at: TextAt; answer: (outcome: TextOutcome) => void; fail: (error: Error) => void }[] = []
+  shaper.onText((text, at) => new Promise((answer, fail) => { texts.push({ text, at, answer, fail }) }))
   const push = (...messages: number[][]) => { shaper.push(Uint8Array.from(messages.flat())) }
   const advance = (ms: number) => {
     t += ms
@@ -44,6 +44,9 @@ const textMessage = (text: string | number[]) => {
 const keyEvent = (down: 0 | 1, keysym: number) => [4, down, 0, 0, ...s32(keysym)]
 /** Each code point pressed and released: Latin-1 as itself, others 0x01000000 + the code point. */
 const keysOf = (keysyms: number[]) => keysyms.flatMap(keysym => [keyEvent(1, keysym), keyEvent(0, keysym)])
+/** The left button pressed, and lifted, at a point of the screen. */
+const press = (x: number, y: number) => [5, 1, x >> 8, x & 255, y >> 8, y & 255]
+const lift = (x: number, y: number) => [5, 0, x >> 8, x & 255, y >> 8, y & 255]
 /** The handed-on text's answer has reached the shaper. */
 const settled = () => new Promise(done => setImmediate(done))
 
@@ -220,11 +223,20 @@ describe('RfbShaper', () => {
   })
 
   describe('the text message', () => {
-    it('is taken out, handed on once, and what follows waits for typed, then passes in order', async () => {
-      const r = opened()
+    /** A stream whose person pressed in the page at (500, 400), so a text is handed on. */
+    function pressed(profile = relay) {
+      const r = opened(profile)
+      r.push(press(500, 400), lift(500, 400))
+      r.out.length = 0
+      return r
+    }
+    const asked = (r: ReturnType<typeof rig>) => r.texts.map(text => text.text)
+
+    it('is taken out, handed on once with where the person pressed, and what follows waits for typed, then passes in order', async () => {
+      const r = pressed()
       r.push(textMessage('chào'), key, pointer)
       r.push(update(1, 1))
-      expect(r.texts.map(asked => asked.text)).toEqual(['chào'])
+      expect(r.texts.map(({ text, at }) => [text, at])).toEqual([['chào', { x: 500, y: 400, tabbed: false }]])
       expect(r.out).toEqual([])
       r.texts[0]!.answer('typed')
       await settled()
@@ -236,7 +248,7 @@ describe('RfbShaper', () => {
     })
 
     it('refused: the text goes as KeyEvents, then the held messages', async () => {
-      const r = opened()
+      const r = pressed()
       r.push(textMessage('é ữ'), key)
       r.texts[0]!.answer('refused')
       await settled()
@@ -246,33 +258,33 @@ describe('RfbShaper', () => {
     // The viewer sends Enter, Tab and BackSpace as keys around a text, never inside one; a byte order mark is text.
     it('a text holding a control character closes the stream; a byte order mark is kept', () => {
       for (const control of [0x00, 0x09, 0x0a, 0x1f, 0x7f]) {
-        const r = opened()
+        const r = pressed()
         r.push(textMessage([0x61, control, 0x62]), key)
         expect(r.closes).toEqual([['closed', 'RFB text message holds a control character']])
         expect(r.texts).toEqual([])
         expect(r.out).toEqual([])
       }
-      const bom = opened()
+      const bom = pressed()
       bom.push(textMessage('\ufeffchào'))
-      expect(bom.texts.map(asked => asked.text)).toEqual(['\ufeffchào'])
+      expect(asked(bom)).toEqual(['\ufeffchào'])
     })
 
     // Once asked, only the service's refusal sends the keys: any other end may come with the text inserted, so the
     // keys would type it twice. The held messages pass; the text is not typed again.
     it('an answer that is not known, or a failed one, sends no keys; a throw before asking sends them', async () => {
-      const unknown = opened()
+      const unknown = pressed()
       unknown.push(textMessage('ạ'), pointer)
       unknown.texts[0]!.answer('unknown')
       await settled()
       expect(unknown.out).toEqual([pointer])
 
-      const failed = opened()
+      const failed = pressed()
       failed.push(textMessage('ạ'), pointer)
       failed.texts[0]!.fail(new Error('gone'))
       await settled()
       expect(failed.out).toEqual([pointer])
 
-      const thrown = opened()
+      const thrown = pressed()
       thrown.shaper.onText(() => { throw new Error('no tool server') })
       thrown.push(textMessage('ạ'), pointer)
       await settled()
@@ -281,7 +293,7 @@ describe('RfbShaper', () => {
 
     // The tool server may insert the text after its answer is too late to wait for: the keys would type it twice.
     it('1500 ms without an answer releases what waits, sends no keys, and an answer after that is ignored', async () => {
-      const r = opened()
+      const r = pressed()
       r.push(textMessage('ạ'), key)
       r.advance(1499)
       expect(r.out).toEqual([])
@@ -293,7 +305,7 @@ describe('RfbShaper', () => {
       expect(r.out).toEqual([key])
 
       // Typed, then the old timer: nothing more.
-      const typed = opened()
+      const typed = pressed()
       typed.push(textMessage('ạ'), key)
       typed.texts[0]!.answer('typed')
       await settled()
@@ -301,49 +313,29 @@ describe('RfbShaper', () => {
       expect(typed.out).toEqual([key])
     })
 
-    it('a second text waits its turn behind the first, and has its own wait', async () => {
-      const r = opened()
+    it('is asked at once, right after keys and clicks', () => {
+      const r = pressed()
+      r.push(keyEvent(1, 0xff08), keyEvent(0, 0xff08), textMessage('ạ'))
+      expect(asked(r)).toEqual(['ạ'])
+    })
+
+    it('a second text waits its turn behind the first, is asked once the first is answered, and has a whole wait of its own', async () => {
+      const r = pressed()
       r.push(textMessage('ạ'), key, textMessage('ữ'), pointer)
-      expect(r.texts.map(asked => asked.text)).toEqual(['ạ'])
+      expect(asked(r)).toEqual(['ạ'])
+      r.advance(1000)
       r.texts[0]!.answer('typed')
       await settled()
       expect(r.out).toEqual([key])
-      // The key just released has 150 ms to reach Chrome first.
-      expect(r.texts.map(asked => asked.text)).toEqual(['ạ'])
-      r.advance(150)
-      expect(r.texts.map(asked => asked.text)).toEqual(['ạ', 'ữ'])
-      r.texts[1]!.answer('refused')
-      await settled()
-      expect(r.out).toEqual([key, ...keysOf([0x01001eef]), pointer])
-    })
-
-    // Each text's 1500 ms counts from its own arrival, so a run of texts behind a service that says nothing holds
-    // the keys after them 1500 ms, not 1500 ms per text.
-    it('a text whose 1500 ms ran out while it waited behind another goes as keys at once, never asked', () => {
-      const r = opened()
-      r.push(textMessage('ạ'), key)
-      r.advance(1000)
-      r.push(textMessage('ữ'), pointer)
-      r.advance(500)
-      expect(r.out).toEqual([key])
-      expect(r.texts.map(asked => asked.text)).toEqual(['ạ'])
-      // The second has 1000 ms of its own left: it is asked once the key is 150 ms old, and ends at its own 1500 ms.
-      r.advance(150)
-      expect(r.texts.map(asked => asked.text)).toEqual(['ạ', 'ữ'])
-      r.advance(849)
+      expect(asked(r)).toEqual(['ạ', 'ữ'])
+      r.advance(1499)
       expect(r.out).toEqual([key])
       r.advance(1)
       expect(r.out).toEqual([key, pointer])
-
-      const late = opened()
-      late.push(textMessage('ạ'), key, textMessage('ữ'), pointer)
-      late.advance(1500)
-      expect(late.texts.map(asked => asked.text)).toEqual(['ạ'])
-      expect(late.out).toEqual([key, ...keysOf([0x01001eef]), pointer])
     })
 
     it('held messages are shaped as they are released', async () => {
-      const r = opened()
+      const r = pressed()
       r.push(textMessage('ạ'), setEncodings([7, -23]), update(1, 1), update(1, 2))
       r.texts[0]!.answer('typed')
       await settled()
@@ -353,7 +345,7 @@ describe('RfbShaper', () => {
     })
 
     it('holds at most 256 messages: the 257th ends the wait, with no keys for a text already asked for', async () => {
-      const r = opened()
+      const r = pressed()
       r.push(textMessage('ạ'), ...Array.from({ length: 256 }, () => pointer))
       expect(r.out).toEqual([])
       r.push(key)
@@ -364,7 +356,7 @@ describe('RfbShaper', () => {
     })
 
     it('holds at most 64 KiB: a message past it ends the wait, with no keys for a text already asked for', () => {
-      const r = opened()
+      const r = pressed()
       const fills = cutText('x'.repeat(64 * 1024 - 8 - 6))
       r.push(textMessage('ạ'), fills, pointer)
       expect(r.out).toEqual([])
@@ -373,21 +365,21 @@ describe('RfbShaper', () => {
     })
 
     it('a length of 0 or past 4096, or bytes that are not UTF-8, close the stream, naming neither text nor length', () => {
-      const atLimit = opened()
+      const atLimit = pressed()
       atLimit.push(textMessage(`${'ạ'.repeat(1365)}a`))
       expect(atLimit.texts).toHaveLength(1)
       expect(atLimit.closes).toEqual([])
 
-      const empty = opened()
+      const empty = pressed()
       empty.push(textMessage(''))
       expect(empty.closes).toEqual([['closed', 'RFB text message out of bounds']])
 
-      const long = opened()
+      const long = pressed()
       // Past 4096 closes at the header, without waiting for the bytes.
       long.push([200, 0, 0x10, 0x01])
       expect(long.closes).toEqual([['closed', 'RFB text message out of bounds']])
 
-      const broken = opened()
+      const broken = pressed()
       broken.push(textMessage([0x61, 0xff, 0x62]), key)
       expect(broken.closes).toEqual([['closed', 'RFB text message is not UTF-8']])
       expect(broken.out).toEqual([])
@@ -395,9 +387,9 @@ describe('RfbShaper', () => {
     })
 
     it('a text split across pushes, byte by byte, is read whole', () => {
-      const r = opened()
+      const r = pressed()
       for (const byte of [...textMessage('chào bạn'), ...key]) r.push([byte])
-      expect(r.texts.map(asked => asked.text)).toEqual(['chào bạn'])
+      expect(asked(r)).toEqual(['chào bạn'])
       expect(r.closes).toEqual([])
       expect(r.out).toEqual([])
     })
@@ -406,59 +398,95 @@ describe('RfbShaper', () => {
       const out: number[][] = []
       const shaper = new RfbShaper(relay, () => 0, () => {})
       shaper.onOutput((bytes) => { out.push([...bytes]) })
-      shaper.push(Uint8Array.from([...handshake, ...textMessage('ạ'), ...key]))
+      shaper.push(Uint8Array.from([...handshake, ...press(5, 5), ...textMessage('ạ'), ...key]))
       await settled()
-      expect(out.slice(1)).toEqual([...keysOf([0x01001ea1]), key])
+      expect(out.slice(2)).toEqual([...keysOf([0x01001ea1]), key])
     })
 
-    // Keys go Xvnc -> X -> Chrome and the text goes by CDP: a text asked for at once could overtake keys Chrome has
-    // not read yet, the BackSpaces of a rewrite above all. So it is asked only once the last key is 150 ms old.
-    it('is asked only once the keys and clicks sent before it have had 150 ms to reach Chrome', async () => {
-      const r = opened()
-      const backspace = keyEvent(1, 0xff08)
-      r.push(backspace, keyEvent(0, 0xff08))
-      r.advance(40)
-      r.push(textMessage('ạ'), pointer)
-      expect(r.out).toEqual([backspace, keyEvent(0, 0xff08)])
-      expect(r.texts).toEqual([])
-      r.advance(109)
-      expect(r.texts).toEqual([])
-      r.advance(1)
-      expect(r.texts.map(asked => asked.text)).toEqual(['ạ'])
-      r.texts[0]!.answer('typed')
-      await settled()
-      expect(r.out).toEqual([backspace, keyEvent(0, 0xff08), pointer])
+    /**
+     * Where the person's typing goes, read from their own presses and keys: Playwright's focus emulation tells Chrome
+     * every tab it attached to is focused and seen, so the page's own word says nothing (crPage.js,
+     * EmulationHandler::SetFocusEmulationEnabled).
+     */
+    describe('where the person types', () => {
+      it('with no press since the stream opened, the text goes as keys at once, never asked', () => {
+        const r = opened()
+        r.push(textMessage('ạ'), key)
+        expect(r.texts).toEqual([])
+        expect(r.out).toEqual([...keysOf([0x01001ea1]), key])
+      })
 
-      // A QEMU key and a pointer whose buttons changed are keys too; a pointer that only moves is not.
-      const qemu = opened()
-      qemu.push([255, 0, 0, 1, ...s32(0x61), ...s32(30)], textMessage('ạ'))
-      expect(qemu.texts).toEqual([])
-      qemu.advance(150)
-      expect(qemu.texts).toHaveLength(1)
-      const click = opened()
-      click.push(pointer, [5, 0, 0, 10, 0, 20], textMessage('ạ'))
-      expect(click.texts).toEqual([])
-      click.advance(150)
-      expect(click.texts).toHaveLength(1)
-      const move = opened()
-      move.push([5, 0, 0, 11, 0, 21], [5, 0, 0, 12, 0, 22], textMessage('ạ'))
-      expect(move.texts).toHaveLength(1)
+      it('a chat box: two messages with Enter between them are both asked for', async () => {
+        const r = pressed()
+        r.push(textMessage('chào'))
+        r.texts[0]!.answer('typed')
+        await settled()
+        r.push(...keysOf([0xff0d]), textMessage('bạn'))
+        expect(r.texts.map(({ text, at }) => [text, at])).toEqual([
+          ['chào', { x: 500, y: 400, tabbed: false }], ['bạn', { x: 500, y: 400, tabbed: false }],
+        ])
+      })
 
-      // Keys long gone: at once.
-      const later = opened()
-      later.push(key)
-      later.advance(150)
-      later.push(textMessage('ạ'))
-      expect(later.texts).toHaveLength(1)
-    })
+      // The tool server then inserts only into a field: a Tab past the last one leaves the page to Chrome's bar.
+      it('a form: Tab and Shift+Tab between fields keep it, and say a Tab came; a press clears that', async () => {
+        const r = pressed()
+        r.push(textMessage('ạ'))
+        r.texts[0]!.answer('typed')
+        await settled()
+        r.push(...keysOf([0xff09]), textMessage('ữ'))
+        r.texts[1]!.answer('typed')
+        await settled()
+        r.push(keyEvent(1, 0xffe1), ...keysOf([0xfe20]), keyEvent(0, 0xffe1), textMessage('ơ'))
+        expect(r.texts.map(({ at }) => at.tabbed)).toEqual([false, true, true])
+        r.texts[2]!.answer('typed')
+        await settled()
+        r.push(press(30, 600), lift(30, 600), textMessage('ê'))
+        expect(r.texts[3]!.at).toEqual({ x: 30, y: 600, tabbed: false })
+      })
 
-    it('a wait that ends while the keys settle sends the text as keys and never asks for it', () => {
-      const r = opened()
-      r.push(key, textMessage('ạ'), ...Array.from({ length: 257 }, () => pointer))
-      expect(r.out).toEqual([key, ...keysOf([0x01001ea1]), ...Array.from({ length: 257 }, () => pointer)])
-      r.advance(1500)
-      expect(r.texts).toEqual([])
-      expect(r.out).toHaveLength(1 + 2 + 257)
+      it('a key that takes the focus out of the page sends the next text as keys, until the next press', () => {
+        const ctrl = 0xffe3
+        const shift = 0xffe1
+        const alt = 0xffe9
+        const chords: number[][][] = [
+          [keyEvent(1, ctrl), ...keysOf([0x6c]), keyEvent(0, ctrl)], // Ctrl+L
+          [keyEvent(1, ctrl), ...keysOf([0x66]), keyEvent(0, ctrl)], // Ctrl+F
+          [keyEvent(1, alt), ...keysOf([0x64]), keyEvent(0, alt)], // Alt+D
+          [keyEvent(1, ctrl), keyEvent(1, shift), ...keysOf([0x4e]), keyEvent(0, shift), keyEvent(0, ctrl)], // Ctrl+Shift+N
+          [keyEvent(1, ctrl), keyEvent(1, shift), ...keysOf([0x49]), keyEvent(0, shift), keyEvent(0, ctrl)], // Ctrl+Shift+I
+          [keyEvent(1, ctrl), ...keysOf([0xff09]), keyEvent(0, ctrl)], // Ctrl+Tab
+          keysOf([0xffc3]), // F6
+          [[255, 0, 0, 1, ...s32(0xffc9), ...s32(88)], [255, 0, 0, 0, ...s32(0xffc9), ...s32(88)]], // F12, as a QEMU key
+        ]
+        for (const chord of chords) {
+          const r = pressed()
+          r.push(...chord, textMessage('ạ'))
+          expect(r.texts, JSON.stringify(chord)).toEqual([])
+          expect(r.out.slice(-2)).toEqual(keysOf([0x01001ea1]))
+          r.push(press(500, 400), lift(500, 400), textMessage('ạ'))
+          expect(asked(r)).toEqual(['ạ'])
+        }
+      })
+
+      it('keys and chords that stay in the page keep it', () => {
+        const ctrl = 0xffe3
+        const r = pressed()
+        for (const letter of 'acvxzybiu') r.push(keyEvent(1, ctrl), ...keysOf([letter.charCodeAt(0)]), keyEvent(0, ctrl))
+        // Shift, BackSpace, Delete, the arrows, Home, End, Page Up and Down, Escape and plain letters.
+        r.push(...keysOf([0xffe1, 0xff08, 0xffff, 0xff51, 0xff52, 0xff53, 0xff54, 0xff50, 0xff57, 0xff55, 0xff56, 0xff1b, 0x61]))
+        r.push(textMessage('ạ'))
+        expect(r.texts.map(({ at }) => at)).toEqual([{ x: 500, y: 400, tabbed: false }])
+      })
+
+      it('the wheel is no press, nor is a move with a button held', () => {
+        const wheel = opened()
+        wheel.push([5, 8, 1, 244, 1, 144], [5, 0, 1, 244, 1, 144], textMessage('ạ'))
+        expect(wheel.texts).toEqual([])
+
+        const drag = opened()
+        drag.push(press(10, 10), [5, 1, 1, 244, 1, 144], textMessage('ạ'))
+        expect(drag.texts.map(({ at }) => at)).toEqual([{ x: 10, y: 10, tabbed: false }])
+      })
     })
 
     it('says nothing of the text in any log line', async () => {
@@ -466,12 +494,11 @@ describe('RfbShaper', () => {
         vi.spyOn(console, 'log'), vi.spyOn(console, 'info'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'),
         vi.spyOn(console, 'debug'), vi.spyOn(process.stderr, 'write'),
       ]
-      const r = opened()
+      const r = pressed()
       r.push(textMessage('bí mật'))
       r.texts[0]!.answer('refused')
       await settled()
       r.push(textMessage('bí mật'))
-      r.advance(150)
       r.texts[1]!.fail(new Error('bí mật'))
       await settled()
       r.push(textMessage('bí mật'))

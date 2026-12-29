@@ -2661,9 +2661,11 @@ describe('the window', () => {
     const answer = frames.find(([, type]) => type === 'agent_browser_open_result')![2]
     expect(answer).toEqual({ requestId: 'r-1', streamId: expect.any(String), text: true })
     const chao = Buffer.from('chào')
-    c.port.streamInput(answer.streamId as string, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, 200, 0, 0, chao.length, ...chao))
+    // The person pressed in the page at (500, 400), then committed the text.
+    const press = [5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144]
+    c.port.streamInput(answer.streamId as string, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, ...press, 200, 0, 0, chao.length, ...chao))
     const typed = await c.line(2)
-    expect(typed).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: 'chào' } })
+    expect(typed).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: 'chào', x: 500, y: 400, tabbed: false } })
     c.tools[0]!.answer('typed', typed.id)
     c.tools[0]!.answer(page('snapshot'), c.tools[0]!.heard[0]!.id)
     expect(await running).toEqual({ ok: true, text: 'snapshot' })
