@@ -50,7 +50,7 @@ class Day:
         self.rows_seen = set()
         self.late = {}        # recordings that ended, and wait for the computer's word
         self.lost = set()     # recordings the computer knows nothing of since the cable was out
-        self.cut = set()      # clips the computer has let go of, whose end may be told yet
+        self.cut = {}         # clips the computer has let go of, whose end may be told yet
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
         self.noise = 0                                 # how loud the desk is without them
@@ -332,7 +332,7 @@ class Day:
                 c["over"] = True
                 if not c.get("sounded"):   # refused from the start, or cut before he began: nothing more is told of it
                     self.clip = None
-                    self.cut.add(c["id"])
+                    self.cut[c["id"]] = c
                     self.count("refused")
                 return
             if held == c["sent"] and n:   # the clip before it still leaves the speaker
@@ -342,6 +342,7 @@ class Day:
             c["sent"] = held
             if held >= 8000 or end:   # he begins to speak, now or a tenth of a second on, and with that a talk, if none was on
                 self.talk = c["begun_talk"] = True
+                c.setdefault("from", self.t)
             if end:
                 c["whole"] = True
                 return
@@ -352,15 +353,16 @@ class Day:
     def on_chief_played(self, m):
         c = self.clip
         if m["id"] in self.cut:
-            self.cut.remove(m["id"])
-            self.rule(not m["ok"], "heard whole, and it was cut")
-            self.count("cut or dry")
+            self.is_told(self.cut.pop(m["id"]), m["ok"])   # its last word may have been out just as they held the light
             return
         self.rule(c is not None and c["id"] == m["id"], f"chief.played for a clip that is not there: {m}")
-        self.rule(not m["ok"] or c.get("whole"), "heard whole, and it was not")
         c["over"] = True
         self.clip = None
-        self.count("heard whole" if m["ok"] else "cut or dry")
+        self.is_told(c, m["ok"])
+
+    def is_told(self, c, ok):   # what came of it. 32 bytes are a millisecond
+        self.rule(not ok or c.get("whole") and self.t - c["from"] >= c["total"] / 32 - 20, "heard whole, and it was not")
+        self.count("heard whole" if ok else "cut or dry")
 
     def on_voice_begin(self, m):
         self.rule(self.upload is None, "two recordings at once")
@@ -440,7 +442,7 @@ class Day:
             if m.get("by") == "hold":   # said again after a chief.ready it ends nothing
                 if self.clip:
                     self.clip["over"] = True
-                    self.cut.add(self.clip["id"])
+                    self.cut[self.clip["id"]] = self.clip
                 self.talk, self.think = False, None
                 self.ident += 1
                 self.clip = {"id": self.ident, "in": 0, "sent": 0, "total": None, "alone": R.random() < .4, "over": False, "ends": True, "answer": False, "about": ""}
