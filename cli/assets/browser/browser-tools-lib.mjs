@@ -132,36 +132,29 @@ const GONE = /closed|crashed|detached|no session/i
  * session to a tab that is opened and then detached makes Chrome drop every plain letter typed after it until a reload
  * (measured in Chrome 159). `open(page)` makes a page's session on first need; every later ask shares it, and with it
  * its isolated world. A tab that closes takes its session along: it leaves the cache, detached by nobody here; a tab
- * already closed is refused, never cached. One that did not open in LOOK_MS is tried again on the next ask, and kept
- * if it opens late into an entry still empty. One whose send rejects as GONE, Chrome having detached it under a live
- * tab (a prerendered page swapped in), is dropped, so the next ask opens a fresh one; an ordinary error (a look that
- * fails on a navigation) keeps it, so no error leaves another session attached. What is given out has `send` only.
+ * already closed is refused, never cached. One open at a time per tab: an ask while it is out waits on it, each ask
+ * bounded on its own at LOOK_MS, so a session that opens late is still the tab's one session; one that fails to open
+ * is tried again on the next ask. One whose send rejects as GONE, Chrome having detached it under a live tab (a
+ * prerendered page swapped in), is dropped, so the next ask opens a fresh one; an ordinary error (a look that fails
+ * on a navigation) keeps it, so no error leaves another session attached. What is given out has `send` only.
  */
 export function keptSessions(open) {
   const kept = new Map()
-  const hold = (page, opened) => {
-    const entry = opened.then(session => ({
-      send: (method, params) => session.send(method, params).catch((error) => {
-        if (GONE.test(error?.message) && kept.get(page) === entry) kept.set(page, null)
-        throw error
-      }),
-    }))
-    kept.set(page, entry)
-    return entry
-  }
   return (page) => {
     if (page.isClosed()) return Promise.reject(new Error('The tab is closed'))
     if (!kept.has(page)) page.once('close', () => kept.delete(page))
-    const held = kept.get(page)
-    if (held) return held
-    const opening = (async () => open(page))()
-    const entry = hold(page, withTimeout(opening, LOOK_MS, 'Opening a session'))
-    entry.catch(() => {
-      if (kept.get(page) !== entry) return
-      kept.set(page, null)
-      opening.then((late) => { if (kept.get(page) === null) hold(page, Promise.resolve(late)) }, () => {})
-    })
-    return entry
+    let entry = kept.get(page)
+    if (!entry) {
+      const opened = (async () => open(page))().then(session => ({
+        send: (method, params) => session.send(method, params).catch((error) => {
+          if (GONE.test(error?.message) && kept.get(page) === opened) kept.set(page, null)
+          throw error
+        }),
+      }))
+      opened.catch(() => { if (kept.get(page) === opened) kept.set(page, null) })
+      kept.set(page, entry = opened)
+    }
+    return withTimeout(entry, LOOK_MS, 'Opening a session')
   }
 }
 
