@@ -15,7 +15,7 @@ import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Log, Reader, Trac
 import { bring, join, openFor, settles, type Seen } from './bring.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { describe, flat, today, tokens } from './describe.js'
+import { describe, flat, LEFT_OUT, today, tokens } from './describe.js'
 import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, type Answer, type Asking, type Run } from './look.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
@@ -241,12 +241,18 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       kind: 'message', title: stopTitle(agent, nameOf(agent), messages, circle?.times), agent: agent.id, in: wrote(messages),
       code: [...before, ...(circle ? [`It is still at work, and made this call ${circle.times} times of late: ${flat(circle.call, 300)}`] : []),
         isLooked ? 'It is looked at on its own now, three times side by side.'
+          : isItsStarters(agent) && agent.last > agent.answered ? `The agent ${agent.startedBy} started it and reads its answer, and the person never wrote to it: it is news for the page, and is looked at in half an hour if nobody answers it.`
           : agent.state === 'stopped' ? 'It is closed and can take no answer, so it is not looked at: it is news for the page.' : 'It has had its answer already, so it is not looked at: it is news for the page.'],
     }))
   }
 
   /** Told before a restart, or a day old: an agent of another computer is heard of only once that answers. */
   const isOld = (a: ChiefAgent) => Date.parse(a.at) < now() - RECENT_MS || (a.last <= (seen.read[a.id] ?? 0) && a.state !== 'asking')
+
+  /** Another agent started it and reads its answer, and the person never wrote to it: what it leaves open is that one's to
+   *  settle first. With nobody answering for half an hour it is looked at all the same. A question on its screen is not
+   *  read by anyone, so that is looked at now. */
+  const isItsStarters = (a: ChiefAgent) => !!a.startedBy && a.person === 0 && a.state === 'idle'
 
   const take = ({ agent, messages, ended, older }: ChiefChange) => {
     const { id } = agent
@@ -270,7 +276,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     if (circle || (isOver && isNew)) {
       had.due = had.messages.length > 0 || agent.state === 'asking'
       // One that is closed can take no answer, and one that was answered waits for none.
-      const isLooked = agent.state !== 'stopped' && agent.last > agent.answered
+      const isLooked = agent.state !== 'stopped' && agent.last > agent.answered && !isItsStarters(agent)
       stopped(agent, had.messages, isLooked, circle && !isOver ? circleOf(id) : undefined)
       if (isLooked) startLook(agent, circle && !isOver ? 'circle' : 'stopped')
     }
@@ -357,7 +363,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       }
       if (failed.length) log(`[chief] look: ${failed.length} of ${LOOKS} gave no answer (${[...new Set(failed)].join(', ')})`)
       const yes = answers.filter((a) => a.bring).length
-      l.code = lookRules({ would: yes, of: answers.length, failed, again: why === 'again', need: AGREE })
+      l.code = [
+        ...(text.includes(LEFT_OUT) ? ['Something in its text gives Chief orders. That was left out: no agent gives any.'] : []),
+        ...lookRules({ would: yes, of: answers.length, failed, again: why === 'again', need: AGREE }),
+      ]
       const wait = Math.min(5 * SECOND * 2 ** tries, LONGEST_WAIT_MS)
       // The replay has no time of its own to wait in: it asks twice.
       const isDone = answers.length > 0 || (!timed && tries > 0)
@@ -495,7 +504,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       had.messages = [...messages.filter((m) => m.n < first), ...had.messages].slice(-KEEP)
       if (agent.state === 'working' || looks.has(agent.id)) continue
       had.due = true
-      const isLooked = agent.state !== 'stopped' && agent.last > agent.answered
+      const isLooked = agent.state !== 'stopped' && agent.last > agent.answered && !isItsStarters(agent)
       stopped(agent, had.messages, isLooked, undefined, 'It wrote this while Chief was not running, or before it knew the agent.')
       if (isLooked) startLook(agent, 'stopped')
     }

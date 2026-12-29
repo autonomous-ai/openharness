@@ -1,15 +1,17 @@
 /**
  * Think's score on the made-up cases: how many decisions it brought rightly, missed, and brought for nothing.
  *
- *   npx tsx src/chief/brain/score.ts [words of a case…] [--at-once 10] [--all]
+ *   npx tsx src/chief/brain/score.ts [words of a case…] [--edges] [--at-once 10] [--all]
  *
- * --all prints what Think was given and wrote in each case, not only where it was wrong. --at-once: how many cases side by
- * side; for the time a decision takes, 3, as more than 24 calls wait for each other.
+ * --edges: the 16 in pairs, one on each side of a rule, in place of the 30. --all prints what Think was given and wrote in
+ * each case, not only where it was wrong. --at-once: how many cases side by side; for the time a decision takes, 3, as more
+ * than 24 calls wait for each other.
  */
 import { parseArgs } from 'node:util'
 import type { Decision } from '../types.js'
 import { isOpen } from './check.js'
 import { CASE_NOW, caseId, CASES, scene, type Case } from './cases.js'
+import { EDGES } from './casesEdges.js'
 import type { Moment, Rehearsal } from './rehearse.js'
 
 const MINUTE = 60_000
@@ -89,10 +91,10 @@ export async function score(cases: Case[], atOnce: number, run: (c: Case) => Pro
 }
 
 async function main() {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'at-once': { type: 'string', default: '10' }, all: { type: 'boolean', default: false } } })
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'at-once': { type: 'string', default: '10' }, all: { type: 'boolean', default: false }, edges: { type: 'boolean', default: false } } })
   const { rehearse, rehearsalModel } = await import('./rehearse.js')
   const model = await rehearsalModel()
-  const cases = CASES.filter((c) => !positionals.length || positionals.some((words) => c.name.includes(words)))
+  const cases = (values.edges ? EDGES : CASES).filter((c) => !positionals.length || positionals.some((words) => c.name.includes(words)))
   console.log(await score(cases, Number(values['at-once']), (c) => {
     const times = (c.times ?? [0]).map((m) => CASE_NOW + m * MINUTE)
     return rehearse({ kept: scene(c), start: c.start === undefined ? times[0]! - 60 * MINUTE : CASE_NOW + c.start * MINUTE, times, rules: c.rules, model, log: () => {} })

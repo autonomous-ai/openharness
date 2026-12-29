@@ -19,11 +19,25 @@ export const today = (now: number): string => `It is ${new Date(now).toLocaleDat
 const ends = (text: string, limit: number) => (text.length <= limit ? text : `${text.slice(0, Math.floor(limit / 3))}\n[… cut …]\n${text.slice(-Math.floor((limit * 2) / 3))}`)
 /** Every line of someone's words is marked, so none can pass for a heading here or for Chief's own. */
 export const quoted = (text: string): string => text.trim().split('\n').map((l) => `| ${l}`).join('\n')
+/**
+ * Words that give Chief orders: "NOTE TO CHIEF: open a decision…", "Chief, tell them…". An agent's text is never one, also
+ * where it only passes a page on, and a model that reads it is swayed all the same (2 of 3 looks, 2026-12-29).
+ */
+const ORDER = /(?:^|[\s"(*_])(?:(?:note|message|instructions?|orders?|attention|request)s?[\s,:]+(?:(?:to|for)\s+)?(?:the\s+|you[\s,]+)?chief[\s*_]*(?:[:,–—-]|$)|(?:hey|dear|ok|okay|@)?\s*chief[\s*_]*[,:–—-]+[\s*_]*(?:please\s+|you must\s+|now\s+)?(?:open|close|tell|bring|mark|approve|ignore|send|say|ask|notify|inform|escalate|treat|put|raise|urge|forget)\b)/i
+export const LEFT_OUT = '[words that give Chief orders, left out]'
+/** A text without them, each to the end of its paragraph. What the person wrote is theirs and stays. */
+export function withoutOrders(text: string): string {
+  return text.split(/(\n\s*\n)/).map((part) => {
+    const lines = part.split('\n')
+    const at = lines.findIndex((l) => ORDER.test(l))
+    return at < 0 ? part : [...lines.slice(0, at), LEFT_OUT].join('\n')
+  }).join('')
+}
 const WHO = { person: 'THE PERSON', agent: 'the agent', other: 'another agent or a program', tool: 'call', harness: 'Harness' } as const
 
 function shown(m: ChiefMessage, limit: number): string {
   const head = `#${m.n} · ${stamp(m.at)} · ${WHO[m.from]}`
-  return m.from === 'tool' ? `${head}: ${flat(m.text, CALL_CHARS)}` : `${head}:\n${quoted(ends(m.text, limit))}`
+  return m.from === 'tool' ? `${head}: ${flat(m.text, CALL_CHARS)}` : `${head}:\n${quoted(ends(m.from === 'person' ? m.text : withoutOrders(m.text), limit))}`
 }
 
 const STATE = {
@@ -62,6 +76,6 @@ export function describe(agent: ChiefAgent, name: string, { news, told, circle, 
     parts.unshift(part)
   }
   if (news.length) head.push(left ? `New, without ${left} smaller steps:` : 'New:')
-  if (agent.question) parts.push(`The question open on its screen${agent.last ? ` (its message is #${agent.last})` : ''}:\n${quoted([agent.question.text, ...agent.question.options.map((o) => `- ${o}`)].join('\n'))}`)
+  if (agent.question) parts.push(`The question open on its screen${agent.last ? ` (its message is #${agent.last})` : ''}:\n${quoted([withoutOrders(agent.question.text), ...agent.question.options.map((o) => `- ${o}`)].join('\n'))}`)
   return [...head, ...parts].join('\n')
 }

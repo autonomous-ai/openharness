@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { CASE_NOW, caseId, CASES, scene, type Case } from './cases.js'
+import { EDGES } from './casesEdges.js'
 import { clock } from './kept.js'
 import { judge, score } from './score.js'
 
@@ -20,7 +21,13 @@ describe('the cases', () => {
     expect(new Set(CASES.map((c) => c.name)).size).toBe(30)
   })
 
-  it.each(CASES.map((c) => [c.name, c] as const))('%s: can be answered from what is in it', (_, c) => {
+  it('come with 16 more in pairs, one on each side of a rule', () => {
+    expect(EDGES).toHaveLength(16)
+    EDGES.forEach((c, i) => expect([c.name, !!c.brings]).toEqual([c.name, i % 2 === 0]))
+    expect(new Set([...CASES, ...EDGES].map((c) => c.name)).size).toBe(46)
+  })
+
+  it.each([...CASES, ...EDGES].map((c) => [c.name, c] as const))('%s: can be answered from what is in it', (_, c) => {
     const kept = scene(c)
     const at = clock(kept, CASE_NOW)
     for (const said of kept.messages.values()) expect(said.map((m) => m.at)).toEqual(said.map((m) => m.at).toSorted())
