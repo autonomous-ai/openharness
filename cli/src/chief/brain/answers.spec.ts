@@ -101,6 +101,16 @@ it('is silent all the same where the judge gives it to the room, or was not ther
   odds = undefined
   expect(await say('there is a sale at the market on Sunday')).toBe('')
 })
+it('nor does it speak into the talk of two others right after a question of its own, where only a quiet room says that it is for Chief', async () => {
+  await puts()
+  mind = async () => '<say></say>'
+  odds = undefined
+  expect(await say('Did you see the match last night?')).toBe('')
+  odds = -4
+  expect(await say('Did you hear about the new bakery?')).toBe('')
+  // What names an agent needs no judge.
+  expect(await say('why is Shelf so slow today')).toMatch(/Shelf/)
+})
 it('and with a model that is late they hear that there is no answer', async () => {
   mind = async () => { throw new SessionFailed('timeout', true) }
   expect(await say('my sister is coming over tonight')).toMatch(/\p{L}{2}/u)

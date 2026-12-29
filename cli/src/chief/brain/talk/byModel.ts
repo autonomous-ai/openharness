@@ -324,7 +324,10 @@ export function openByModel(talk: Talking): ByModel {
     // What is for Chief gets an answer, whatever the model takes it for: a question of theirs had met silence (2026-12-29). It is that where the
     // judge says so, and with a name out of what Chief has just said. A greeting in the middle of a talk may be for whoever came in.
     const speaks = speaksOfIt(turn.before, heard, talk.reader.agents())
-    if (!reply.text && reply.isMarked && isBare() && !acting && !turn.isRefused && !turn.mayBeCall && ((turn.isMine && !isGreeting(heard)) || (speaks && !turn.clip))) {
+    const isMute = !reply.text && reply.isMarked && isBare() && !acting && !turn.isRefused && !turn.mayBeCall
+    // Code was sure of it for want of anybody else in the room, and asked nobody: that is asked now, before Chief speaks into two people's talk.
+    if (isMute && !turn.isMine && turn.isSure && !isGreeting(heard) && (await talk.oddsOf(turn) ?? -1) >= 0) turn.isMine = true
+    if (isMute && ((turn.isMine && !isGreeting(heard)) || (speaks && !turn.clip))) {
       code.push(speaks ? 'they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer' : 'that was for Chief, and the model had nothing to say to it: it is asked for an answer')
       reply = await ask(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, ask whether you shall tell it, and say what. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
       if (!reply.text) code.push('and nothing again: they hear what code knows of it')

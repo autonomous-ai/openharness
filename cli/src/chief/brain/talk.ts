@@ -201,7 +201,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isLikely' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'> => {
+  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'> => {
     const does = doesWhat(heard, asked, earlier)
     // "Got a minute?" is no question that the weather could be the answer to.
     const stood = { agents: talk.reader.agents(), waits: talk.waits(), asked, before: talk.before?.opens ? undefined : talk.before?.text, isNear: talk.brief.near(heard) !== undefined }
@@ -241,7 +241,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const answers = (talk.before?.text.endsWith('?') === true || talk.before?.opens !== undefined) && (yesOrNoIn(heard) !== undefined || doubts(heard) || readsAsAnswer(heard, '') === 'plain')
     const isDoubt = !isSure && whom.to === 'unsure' && !whom.isTheirs && !isForChief(heard) && !answers && hasSpoken && tongueOf(heard, talk.tongue) !== talk.tongue
     const forRoom = does.acting || does.maybe ? undefined : whom.to === 'room' && !isAsked ? whom.why : isDoubt ? 'nothing in it says that it is for Chief' : undefined
-    return { ...does, isOurs, isSure, isLikely, ...(forRoom && { forRoom, ...(whom.to !== 'room' && { isDoubt }) }) }
+    return { ...does, isOurs, isSure, isLikely, ...(isNamed && { isNamed }), ...(forRoom && { forRoom, ...(whom.to !== 'room' && { isDoubt }) }) }
   }
   /** Something in it says that it is somebody else's in the room. */
   const isRooms = (heard: string): boolean => { const looks = looksLike(heard, talk.onTable(), undefined); return looks.forRoom !== undefined && !looks.isDoubt }
@@ -321,8 +321,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let passed: { heard: string; at: number } | undefined
   /** The same thing said again, in the same words or nearly. */
   const isSame = (a: string, b: string): boolean => { const [few, many] = [content(a), content(b)].sort((x, y) => x.length - y.length) as [string[], string[]]; return few.length > 0 && few.length * 2 >= many.length && few.every((word) => many.includes(word)) }
+  /** What they said in this talk. */
+  const saidHere = (): Exchange[] => talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0))
+  talk.oddsOf = async (turn) => {
+    const { before } = talk
+    return await talk.whom({ heard: turn.whole ?? turn.heard, past: saidHere(), ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
+  }
   const isForUs = async (turn: Answering): Promise<boolean> => {
-    if (turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
+    if ((turn.isNamed || callsChief(turn.heard, turn.whole) || /(?:^| )chief(?= |$)/.test(plain(turn.heard))) && turn.isSure && turn.forRoom === undefined && !turn.isCall) turn.isMine = true
     if (turn.isGuess || talk.isOut()) return true
     // Code itself is sure whose they are.
     const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)
@@ -347,8 +353,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.isMine = true
       return true
     }
-    const { before } = talk, here = talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0))
-    const odds = await talk.whom({ heard: turn.whole ?? turn.heard, past: here, ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
+    const here = saidHere(), odds = await talk.oddsOf(turn)
     if (odds === undefined || turn.signal.aborted) return true
     // What code saw in it speaks for Chief, and more so where it reads as an answer or a known ask, is the first after Chief began or was
     // stopped by a touch, comes right after it sent something, or is said for the second time.

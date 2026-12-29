@@ -97,7 +97,8 @@ export function openByCode(talk: Talking): ByCode {
    *  about does, or did last. */
   const known = async (turn: Answering): Promise<string | undefined> => {
     const { one, either } = named(talk.reader.agents(), turn.heard), agent = one[0]?.agent
-    if (turn.asked || one.length !== 1 || either.length) return undefined
+    // Of the one whose question is before them its question is what there is to say.
+    if (one.length !== 1 || either.length || turn.asked?.agent === agent.id) return undefined
     const said = (await talk.reader.read(agent.id, { limit: 14 })).findLast((one) => one.from === 'agent')?.text ?? ''
     turn.code.push(`code says what it knows of ${talk.nameOf(agent.id)}`)
     return glanceSaid({ name: talk.nameOf(agent.id), state: agent.state, at: agent.at, words: said }, talk.tongue)

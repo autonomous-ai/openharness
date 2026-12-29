@@ -90,8 +90,10 @@ export interface Answering extends Turn {
   isSure?: boolean
   /** Something else came in between since they were asked what is before them: a yes, or a no, is to it no more. */
   isFar?: true
-  /** They are for Chief, and nobody doubts it: code is sure, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
-   *  never ends in silence. */
+  /** They name an agent, or what waits. */
+  isNamed?: boolean
+  /** They are for Chief, and nobody doubts it: they name it, an agent or what waits, or the model that is asked whose they are says so
+   *  (toWhom.ts). What is for Chief never ends in silence. */
   isMine?: true
   /** The first they say after they stopped Chief with a touch. */
   isAfterStop?: boolean
@@ -274,7 +276,9 @@ export interface Turns {
   listenOn(renews?: true): Promise<void>
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isLikely' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'>
+  /** What the model says of whom [turn]'s words were for: how sure it is that they were for Chief. Undefined: nobody could be asked. */
+  oddsOf(turn: Answering): Promise<number | undefined>
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** Begins to answer [heard]. */
