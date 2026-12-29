@@ -1521,6 +1521,24 @@ describe('what Chief asked last is what they turn down, and the question before 
     await say(yes === 'No.' ? 'No.' : 'Yes.')
     expect(decisions.get(d.id)).toMatchObject({ call: yes === 'No.' ? 1 : 0, how: 'said' })
   })
+  // "Louder now." "Yes.": they were glad, and the question was answered. It is said again at that loudness, and then a yes is to it.
+  it.each([['louder', 'Louder now. Shall we take them?'], ["you're too loud", 'Quieter now. Shall we take them?']])('"%s" has the question said again as loud as they want it', async (words, said) => {
+    const d = await asks()
+    expect(await say(words)).toBe(said)
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  it('and whether their word arrived is no question about it', async () => {
+    const d = await asks()
+    await say('did Site get it'); if (!last().endsWith('?')) expect(await say('Yes.')).toMatch(AGAIN)
+    expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+  })
+  // "Not yet": the second word of it alone is "okay", and "Open it, đúng không?" came back.
+  it.each(['chưa được', 'Chưa được.', 'không được', 'chưa có'])('"%s" is never said back as a yes', async (words) => {
+    const d = await asks()
+    expect(await say(words)).not.toMatch(/Do it|take them, /i)
+    expect(decisions.get(d.id)!.call).not.toBe(0)
+  })
   it('and where they had asked for its view, and nobody can tell which that was, a yes sends nothing', async () => {
     const d = await asks()
     mind = () => '<say>[calm] That is all right.</say>'

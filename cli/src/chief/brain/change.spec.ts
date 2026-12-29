@@ -30,7 +30,7 @@ it('a halt is one only where nothing was asked since', () => {
 
 it('of yes and no in one breath, the last', () => {
   for (const [words, last] of [['no wait yes', 'yes'], ['yes. wait. no.', 'no'], ['yes, no, yes', 'yes'], ['no I mean yes', 'yes'], ['ừ mà thôi', 'no'], ['yeah, actually no', 'no']]) expect(lastOf(words), words).toBe(last)
-  for (const words of ['yes', 'no', 'yes yes', 'no no', 'no, keep it', 'yes but not tonight', 'wait']) expect(lastOf(words), words).toBeUndefined()
+  for (const words of ['chưa được', 'không được', 'chưa được đâu', 'yes', 'no', 'yes yes', 'no no', 'no, keep it', 'yes but not tonight', 'wait']) expect(lastOf(words), words).toBeUndefined()
 })
 
 it('the first words after "Sent!" and the next question are for that one only where they say so', () => {

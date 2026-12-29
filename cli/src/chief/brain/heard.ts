@@ -750,6 +750,8 @@ const LONG = /\b(?:in (?:more |full )?detail|explain|walk me through|tell me eve
 const OF_THE_DAY = has('time|day|date|weather|rain|raining|snow|snowing|cold|hot|sunny|windy|mấy giờ|thời tiết|trời|mưa|nắng')
 /** "And who are they", as a transcriber may write it with no mark. */
 const JOINED = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}`, 'u')
+/** "Did Site get it", whoever that is. */
+const GOT_IT = /^((?:did|has|have|was|were|is) )(?:the )?\p{L}+(?: \p{L}+)?(?= (?:get|got|gotten|receive|received|hear|heard|told|have)(?= |$))/u
 const OF_IT = has('it|that|this|they|them|those|these|nó|cái này|cái đó|việc này|việc đó')
 /** They ask about [d], which is before them, and propose nothing: "what does it cost?". What Chief tells them then leaves it before them, and a yes
  *  after that is to it. After "I'm eating" it is not. */
@@ -759,7 +761,7 @@ export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' 
   if (asksElse(words) || asksPicture(words)) return false
   if (asksMore(words) || asksWhy(words) || asksWhatFor(words) || asksOptions(words)) return !proposes(said) || asksMore(words)
   if (!isQuestion(words) && !isQuestion(said)) return false
-  if (proposes(said) || OF_THE_DAY.test(said) || asksSent(words, []) || asksDecided(words)) return false
+  if (proposes(said) || OF_THE_DAY.test(said) || asksSent(said.replace(GOT_IT, '$1it'), []) || asksDecided(words)) return false
   // "Why now?", "how much?", "xong chưa?": what names nothing at all is about what lies before them, and not about Chief or people.
   const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`
   return OF_IT.test(said) || shares(asked, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố)(?= |$)/u.test(said))

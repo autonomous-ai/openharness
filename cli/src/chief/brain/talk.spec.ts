@@ -1399,7 +1399,7 @@ describe('how loud it is', () => {
   it('leaves what they were asked where it was: their next yes is to that', async () => {
     const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes', 'Keep it closed'] })
     await tap()
-    expect(await say('louder')).toMatchObject({ text: 'Louder now.' })
+    expect(await say('louder')).toMatchObject({ text: 'Louder now. Open the beta to everyone tonight?' })
     expect(await say("I can't hear you")).toMatchObject({ text: `That is as loud as I go. ${beta.spoken}` })
     expect((await say('say that again')).text).toBe(beta.spoken)
     await say('quieter')

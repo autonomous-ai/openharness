@@ -688,7 +688,8 @@ export function openByCode(talk: Talking): ByCode {
     if (turn.spoken || turn.signal.aborted) return
     turn.spoken = true
     const again = wanted === 'unheard' && level !== undefined && last ? last.text : undefined
-    const text = sayable(again === undefined ? said : clear ? again : `${said} ${again}`)
+    // What was asked is said again at that loudness, so that a yes is to it, and not to that.
+    const text = sayable(again === undefined ? [said, questionsIn(last?.text ?? '')].filter(Boolean).join(' ') : clear ? again : `${said} ${again}`)
     talk.keep({ ...talk.exchange(turn, text), ms: talk.now() - turn.since }, false)
     await talk.speak({ text, answers: turn.id, keeps: last, from: [turn.step], decision: turn.asked?.id, code: [level === undefined ? 'the Pro did not say how loud it is' : `the volume is ${level} of 10`] })
   }
