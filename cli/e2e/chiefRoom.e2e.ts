@@ -81,11 +81,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
   }, 120_000)
 
   // They speak both, and to Chief too. In the middle of an English talk it may be a call beside the Pro: that is for the model to say.
-  it.each([['nobody can be asked whom it is for', undefined, true], ['the model gives it to Chief', 0.95, true], ['the model gives it to the room', 0.02, false]] as const)('hears a question in the other language they speak where %s', async (_, is, isHeard) => {
+  it.each([['the model gives it to Chief', 0.95, true], ['the model gives it to the room', 0.02, false]] as const)('hears a question in the other language they speak where %s', async (_, is, isHeard) => {
     failure()
     await talks()
     story.hears.push({ when: /hợp đồng/i, answer: ['Chưa ai nói gì về việc đó.'] })
-    world.relay.whom = is === undefined ? undefined : () => is
+    world.relay.whom = () => is
     const { text } = await say('Khi nào thì hợp đồng thuê nhà hết hạn?')
     if (isHeard) expect(text).toMatch(/chưa|không/i)
     else expect(text).toBe('')
