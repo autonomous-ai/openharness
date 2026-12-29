@@ -109,7 +109,7 @@ describe('which boards are told of Chief', () => {
     await greet()
     const kinds = port.sent.map(({ t }) => t)
     expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
-    expect(port.of('chief.')).toEqual([{ t: 'chief.ready' }, { t: 'chief.light', waiting: 0 }, { t: 'chief.keys', ids: [] }])
+    expect(port.of('chief.')).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 0 }, { t: 'chief.keys', ids: [] }])
     expect(start).toHaveBeenCalledOnce()
     expect(states.at(-1)).toEqual({ pro: true, quiet: false })
     expect(logged).toContainEqual(expect.stringMatching(/ caps .*\bchief$/))

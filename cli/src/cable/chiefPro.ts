@@ -30,6 +30,9 @@ const THINK_MS = 60_000
 const LISTEN_MS = 20_000
 /** A voice that has not said it all by now is given up: it takes a second or two. */
 const VOICE_MS = 20_000
+/** Of 100, for the words. The speaker's draw grows with it: at 90 a Pro lost all power 200 ms into its first words, and its
+ *  firmware starts at 90. This is 15 dB below. */
+const VOLUME = 60
 /** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
 const QUIET_SAID_MS = 2_000
 /** The most small lights and waiting decisions a Pro draws. */
@@ -223,6 +226,8 @@ export class ChiefPro {
     if (!this.desk.there) return
     clearTimeout(this.quietSaid)
     this.quietSaid = setTimeout(() => this.setQuiet(false), QUIET_SAID_MS).unref()
+    // First, so that nothing is said before it.
+    await this.port.send({ t: 'chief.control', op: 'volume', volume: VOLUME })
     await this.port.send({ t: 'chief.ready' })
     await this.light()
     await this.keys()

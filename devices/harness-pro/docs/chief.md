@@ -59,7 +59,7 @@ Computer to Pro:
 | `chief.end {missed}` | Nothing to say: stop thinking. `missed`: nothing was made out of what was just said, so a microphone Chief's words had opened opens again for the rest of its 20 s. |
 | `chief.sent {}` | An agent took the person's words: the green light. |
 | `chief.keys {ids}` | Live's order, the agent talked to last first. |
-| `chief.control {op:"volume", volume}` | How loud Chief's words play from the next clip on, 0 to 100, kept until the next one; 90 until the first. The chime keeps its own. 93 is full scale at the speaker's codec: above it the peaks of a loud clip are cut. |
+| `chief.control {op:"volume", volume}` | How loud Chief's words play from the next clip on, 0 to 100, kept until the next one. The computer says 60 before each `chief.ready`: at 90 a Pro lost all power as it began to speak (2026-12-29). The chime keeps its own. 93 is full scale at the speaker's codec: above it the peaks of a loud clip are cut. |
 
 Pro to computer:
 

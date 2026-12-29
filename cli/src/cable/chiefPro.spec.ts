@@ -133,7 +133,7 @@ describe('a Pro that says hello', () => {
     desk.keys(['a2', 'a1'])
     const pro = plug()
     await pro.pro.ready()
-    const told = [{ t: 'chief.ready' }, { t: 'chief.light', waiting: 2 }, { t: 'chief.keys', ids: ['a2', 'a1'] }]
+    const told = [{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 2 }, { t: 'chief.keys', ids: ['a2', 'a1'] }]
     expect(pro.frames).toEqual(told)
     await pro.pro.ready()
     expect(pro.frames).toEqual([...told, ...told])
@@ -151,7 +151,7 @@ describe('a Pro that says hello', () => {
     heard.open = true
     desk.came()
     await settled()
-    expect(pro.frames.splice(0)).toEqual([{ t: 'chief.ready' }, { t: 'chief.light', waiting: 3 }, { t: 'chief.keys', ids: ['a1'] }])
+    expect(pro.frames.splice(0)).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 3 }, { t: 'chief.keys', ids: ['a1'] }])
     heard.open = false
     desk.went()
     await pro.pro.ready()
@@ -161,7 +161,7 @@ describe('a Pro that says hello', () => {
     heard.open = true
     desk.came()
     await settled()
-    expect(pro.frames).toEqual([{ t: 'chief.ready' }, { t: 'chief.light', waiting: 5 }, { t: 'chief.keys', ids: ['a2', 'a1'] }])
+    expect(pro.frames).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 5 }, { t: 'chief.keys', ids: ['a2', 'a1'] }])
   })
 
   it('Chief going ends what it was saying and what it was asked', async () => {
