@@ -349,7 +349,9 @@ export function openByCode(talk: Talking): ByCode {
     // They want time for it, or take Chief up on its offer to keep it: that is nothing for its agent.
     const isKept = asked?.how === 'later'
     if (isKept && TAKES_NOTE.test(plain(heard))) { turn.spoken = true; return did('they have their time for it: nothing is said to that', () => talk.listenOn(true)) }
-    if (asked && !turn.stands.offer && !(turn.stands.later && isYes(heard)) && wantsTime(heard, asked, isKept || turn.stands.later !== undefined || offersToKeep(turn.before))) return did('they want time for it: it is put off, and nothing goes to its agent', () => takeTime(turn, asked))
+    // "Let us look at Docs" is to go on to that one, and no time for this.
+    const goesOnTo = asked && /^(?:(?:ok|okay|so|then) )*let (?:us|s) (?:look at|talk about|do|see) /u.test(plain(heard)) && (othersNamed(heard, asked, talk.reader.agents()).some((one) => one.agent.id !== asked.agent) || (wantsTopic(talk.waits(), heard) ?? asked.id) !== asked.id)
+    if (asked && !goesOnTo && !turn.stands.offer && !(turn.stands.later && isYes(heard)) && wantsTime(heard, asked, isKept || turn.stands.later !== undefined || offersToKeep(turn.before))) return did('they want time for it: it is put off, and nothing goes to its agent', () => takeTime(turn, asked))
     // "Hold on", "I'm in a meeting", "in five minutes": what is no answer to "got a minute?" is none to a question either.
     // "Not just yet" is the answer to it, and after an order for somebody else "not right now" is for that.
     const isHeld = holdsBack(plain(heard)) && readsAsAnswer(heard, '') === 'plain'

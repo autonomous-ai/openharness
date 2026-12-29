@@ -16,7 +16,7 @@ const TIME = [
   `(?:i ll|i will|let me|i can|we ll) (?:get|come|be) back (?:to|on|with) (?:you|it|this|that)${MORE}`, `(?:i ll|i will|we ll) (?:let you know|tell you (?:later|tomorrow|tonight|when|once|after))${MORE}`,
   `(?:hold|hang) on to (?:it|this|that)${MORE}`, `(?:keep|save|hold|park) (?:it|this|that|the (?:question|decision)) (?:(?:for me|for later|for now|for tomorrow|open)${MORE}|(?:until|till) (?:i|you|we|tomorrow|later|tonight)(?: .+)?)`,
   `(?:bring|send|give|put) (?:it|this|that) back(?: to me)?${MORE}`, `(?:come|get) back to (?:me|it|this|that)${MORE}`, `(?:give me|i need|i want|i d like) (?:some |a little |a bit (?:of |more )?|more |a day |a while )?(?:more )?(?:time|a (?:day|while)(?: .+)?)${MORE}`,
-  `(?:để|cho) (?:${WHO} )?(?:nghĩ|suy nghĩ|cân nhắc|hỏi|bàn|xem|coi|tính)(?: .+)?`, `(?:chờ|đợi) ${WHO} (?:xem|coi|hỏi|nghĩ|bàn|tính)${MORE}`, `(?:lát|chút|tí|lát nữa|chút nữa|tí nữa|mai) (?:nữa )?(?:${WHO} )?(?:trả lời|báo|nói)${MORE}`, `giữ (?:đó|lại|giùm|giúp)${MORE}`,
+  `(?:để|cho) (?:${WHO} )?(?:nghĩ|suy nghĩ|cân nhắc|hỏi|bàn|xem|coi|tính)(?: .+)?`, `(?:chờ|đợi) ${WHO} (?:xem|coi|hỏi|nghĩ|bàn|tính)${MORE}`, `(?:lát|chút|tí|lát nữa|chút nữa|tí nữa|mai) (?:nữa )?(?:${WHO} )?(?:trả lời|báo|nói)${MORE}`, `giữ (?:(?:nó|đó|lại|cái này|cái đó) )?(?:giùm|giúp|hộ|cho (?:anh|em|chị|tôi|mình))${MORE}`,
 ].map((pattern) => new RegExp(`^${LED}(?:${pattern})$`, 'u'))
 /** And where Chief had just offered to keep it for them. */
 const KEEP = new RegExp(`^${LED}(?:(?:hold|keep|save|leave|park) (?:it|that|this|the decision)|do that|that (?:sounds|works|is|s) (?:right|good|fine|great)|giữ (?:nó|đi|vậy)|vậy đi)(?: (?:then|please|for now|yes|yeah|okay|nhé|đi))*$`, 'u')

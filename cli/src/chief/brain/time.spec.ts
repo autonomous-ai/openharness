@@ -35,3 +35,10 @@ describe('when it comes again', () => {
     expect(dueSaid(Date.parse(at(16, 30)), now, 'en')).toBe("[calm] It has to be settled in 30 minutes, so I'll ask you before that.")
   })
 })
+
+it('to keep it is an answer, and to keep it for them is time', () => {
+  const d = { options: ['Drop it', 'Keep it'], spoken: 'Drop the label, or keep it?' }
+  for (const words of ['giữ lại', 'giữ lại đi', 'giữ nó']) expect(wantsTime(words, d), words).toBe(false)
+  for (const words of ['giữ giùm anh', 'giữ lại giúp anh tới mai', 'giữ cho anh', 'giữ cái này cho anh nhé']) expect(wantsTime(words, d), words).toBe(true)
+})
+
