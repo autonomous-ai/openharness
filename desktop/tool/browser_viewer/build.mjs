@@ -17,8 +17,9 @@ const output = new URL('../../assets/browser/browser_viewer.html', import.meta.u
 const probe = 'supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport();';
 // viewer.js reads noVNC's internals: RFB's _updateScale, _display and
 // _fixScrollbars to clip to Chrome's window, its Websock's queue to ack what
-// was drawn, and its Websock's send queue to send the text message. composition.js moves RFB's _keyboard onto its textarea by
-// the Keyboard's _target. A noVNC that renames any fails here, not as a page
+// was drawn, and its Websock's send queue to send the text message.
+// composition.js moves RFB's _keyboard onto its textarea by the Keyboard's
+// _target. A noVNC that renames any fails here, not as a page
 // that silently stops clipping, stalls its stream or types nowhere.
 const internals = {
   'rfb.js': [
