@@ -16,8 +16,8 @@ export interface Brief {
   from?: string[]
   agent?: string
   decision?: string
-  /** What each time the model was asked came to: for a look, whether it would bring it. */
-  runs?: Array<{ ms: number; tokens?: number; failed?: string; bring?: boolean }>
+  /** What each time the model was asked came to: for a look, whether it would bring it, and why. */
+  runs?: Array<{ ms: number; tokens?: number; failed?: string; bring?: boolean; why?: string }>
   /** The last line of what code did with it. */
   code?: string
   /** What the person said of it. */
@@ -31,6 +31,8 @@ export interface Why {
   /** `waits`: it is with the person. `held`: the looks would bring it and it is not open. `fault`: no look came through. */
   is: 'waits' | 'looking' | 'left' | 'held' | 'answered' | 'working' | 'fault' | 'unseen'
   text: string
+  /** One look's own words for leaving it. */
+  because?: string
   /** The step that tells more. */
   step?: string
 }
@@ -60,7 +62,7 @@ export interface Now {
   loading?: true
 }
 
-export interface MarkedStep extends Mark { brief?: Brief }
+export interface MarkedStep extends Pick<Mark, 't' | 'step' | 'right' | 'note'> { brief?: Brief }
 
 /** A marked step as brain/score.ts and training read it: a line of the export. */
 export interface MarkedCase {

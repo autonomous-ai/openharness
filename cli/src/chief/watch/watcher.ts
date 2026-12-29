@@ -21,6 +21,7 @@ export const PAGE_STEPS = 500
 const STORY_STEPS = 200
 /** Steps read side by side while words are looked for. */
 const SEARCH_AT_ONCE = 64
+const WHY_CHARS = 200
 const NOTE_CHARS = 2_000
 const READ_BLOCK = 8 * 1024 * 1024
 /**
@@ -34,8 +35,6 @@ const SLOW_MS = 5_000
 const LIST_BEATS = 8
 
 interface Entry { brief: Brief; where: Array<{ file: string; from: number; length: number }> }
-/** A line of marks.jsonl: the mark, and what was marked, whole, as the steps themselves go after seven days. */
-interface MarkLine extends Mark { of?: Step; came?: Step[]; decision?: Decision }
 
 const parse = <T>(line: string): T | null => { try { return JSON.parse(line) as T } catch { return null } }
 const jsonl = async <T>(path: string): Promise<T[]> =>
@@ -46,9 +45,10 @@ export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & 
   const { id, at, ms, kind, title, from, agent, decision, runs, code } = step
   const brief: Partial<Brief> & { id: string } = { id, at, ms, kind, title, from, agent, decision }
   if (runs) {
-    brief.runs = runs.map((run) => ({
-      ms: run.ms, tokens: run.tokens, failed: run.failed, bring: run.failed === undefined ? readAnswer(run.out ?? '')?.bring : undefined,
-    }))
+    brief.runs = runs.map((run) => {
+      const answer = run.failed === undefined ? readAnswer(run.out ?? '') : undefined
+      return { ms: run.ms, tokens: run.tokens, failed: run.failed, bring: answer?.bring, why: answer?.why.slice(0, WHY_CHARS) || undefined }
+    })
   }
   if (code?.length) brief.code = code.at(-1)!.slice(0, 300)
   for (const key of Object.keys(brief) as Array<keyof Brief>) if (brief[key] === undefined) delete brief[key]
@@ -78,7 +78,8 @@ export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decisio
   if (!heardBack(current)) return { is: 'fault', text: `No look came through: ${current.runs![0]?.failed ?? 'no answer'}.`, step }
   const yes = bringing(current)
   if (yes >= AGREE) return { is: 'held', text: `${yes} of ${said} looks would bring it. ${current.code ?? 'It is not open now.'}`, step }
-  return { is: 'left', text: yes ? `Only ${yes} of ${said} looks would bring it.` : `None of ${said} looks would bring it.`, step }
+  const because = current.runs!.find((run) => run.bring === false)?.why
+  return { is: 'left', text: `${yes ? `Only ${yes}` : 'None'} of ${said} looks would bring it.`, ...(because ? { because } : {}), step }
 }
 
 export interface Watcher extends Watched {
@@ -94,7 +95,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   /** By time, oldest first. */
   let order: Entry[] = []
   const read = new Map<string, number>()
-  const marks = new Map<string, MarkLine>()
+  const marks = new Map<string, Mark>()
   const lastLook = new Map<string, Brief>()
   let decisions = new Map<string, Decision>()
   let agents: ChiefAgent[] = []
@@ -199,7 +200,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     },
     'page.md': async () => { page = await readFile(join(folder, 'page.md'), 'utf8').catch(() => '') },
     'marks.jsonl': async () => {
-      for (const mark of await jsonl<MarkLine>(join(folder, 'marks.jsonl'))) {
+      for (const mark of await jsonl<Mark>(join(folder, 'marks.jsonl'))) {
         const had = marks.get(mark.step)
         marks.set(mark.step, mark)
         const entry = entries.get(mark.step)
@@ -434,7 +435,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const came = entry && of.kind === 'decision'
       ? await Promise.all((of.from ?? []).flatMap((id) => { const e = entries.get(id); return e?.brief.kind === 'look' ? [e] : [] }).slice(0, 2).map(whole)) : had?.came
     const decision = of.decision ? decisions.get(of.decision) : undefined
-    const line: MarkLine = {
+    const line: Mark = {
       t: new Date().toISOString(), step, right, ...(note?.trim() ? { note: note.trim().slice(0, NOTE_CHARS) } : {}),
       of, ...(came?.length ? { came } : {}), ...(decision ? { decision } : {}),
     }
@@ -445,7 +446,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     return { ok: true }
   }
 
-  const caseOf = (mark: MarkLine): MarkedCase[] => {
+  const caseOf = (mark: Mark): MarkedCase[] => {
     const { of, decision } = mark
     if (!of) return []
     // A decision is marked for what the looks were told.

@@ -219,8 +219,12 @@ export interface Step {
  */
 export type Trace = (step: (Omit<Step, 'id' | 'at'> & { at?: string; id?: undefined }) | ({ id: string } & Partial<Omit<Step, 'id' | 'at'>>)) => string
 
-/** What the person said of a step, a line of `marks.jsonl`: Chief is tested and trained on it. */
-export interface Mark { t: string; step: string; right: boolean; note?: string }
+/**
+ * What the person said of a step, a line of `marks.jsonl`: Chief is tested and trained on it. The newest line of a step
+ * stands. The step itself goes after seven days, so the mark keeps it: [of], whole; of a decision also the looks it [came]
+ * from and its record as it stood.
+ */
+export interface Mark { t: string; step: string; right: boolean; note?: string; of?: Step; came?: Step[]; decision?: Decision }
 
 export interface Brain {
   line(line: ChiefLine): void

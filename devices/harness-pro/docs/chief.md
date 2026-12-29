@@ -172,10 +172,17 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
   of Chief's slower, and a disk that is full stops nothing. A step that takes time is there from its start, with what went
   in, and what comes of it is added under the same id: a look is watched while it is taken.
-- **The page** is served by the command itself on 127.0.0.1, at an address only it knows, until it ends. Chief's process
-  has no port for it and does not know whether anyone watches.
-- **From another computer** of the person's the same command asks the one Chief runs on, over the way their computers
-  already talk to each other, sealed. What agents wrote is on no server.
+- **The page** is served by the command itself on 127.0.0.1, at an address only it knows, until it ends. It refuses every
+  other host and site, and loads nothing from outside. Chief's process has no port for it and does not know whether anyone
+  watches: it writes `running.json`, and the command looks at the files' sizes four times a second while the page is open.
+- **Why not.** For each agent, code says from the last look at it why it was not brought, in one line.
+- **From another computer** of the person's the same command finds the one whose Chief thinks and asks it, in the request
+  their notices take (`notice_post` with `{"chief":{"watch":…}}`) over the paired relay of the `harness` verbs, sealed. Its
+  devices process answers, reads the files while it is asked, and lets them go a minute after. What agents wrote is on no
+  server, and is kept on no computer it was not on.
+- **Marks** go out as cases for the score and the training, a line each: `harness chief watch --cases`, or Export on the
+  page (`MarkedCase` in `cli/src/chief/watch/protocol.ts`). `bring` there is what should have been.
+- `harness chief watch --json` prints each step whole as it comes, for an agent that follows Chief.
 
 ## Design: what is stored
 
@@ -190,8 +197,9 @@ All of it on the computer Chief runs on, in `<data folder>/chief/<account>/`, a 
 | `rules.md`: how the person wants things done, in their words | when they say so | 8 KB | replaced; by the person |
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends | about 2 KB each | kept: Chief learns from it. `harness chief forget` |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
-| `steps/<day>.jsonl`: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
-| `marks.jsonl`: the steps the person marked right or wrong, and why | when they do | 200 bytes each | kept, with `decisions.jsonl` |
+| `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
+| `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
+| `running.json`: that Chief runs, since when, and what it waits for | as it starts and is ready | 100 bytes | as it ends |
 | `claude/`: the two sessions' own files | by Claude Code | 100 MB | 7 days |
 
 What leaves the computer, where it goes and how long it is kept: [Behind the sign-in](#behind-the-sign-in). A release needs

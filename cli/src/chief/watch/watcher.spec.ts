@@ -29,7 +29,7 @@ describe('the steps', () => {
     const one = await watcher()
     const { steps } = await ask<'steps'>(one, { get: 'steps' })
     expect(steps.map((step) => step.id)).toEqual(['b', 'a'])
-    expect(steps[1]).toMatchObject({ at: '2026-12-28T23:59:50.000Z', title: 'Looked at site', ms: 30_000, runs: [{ bring: true }, { bring: false }, { failed: 'timeout' }] })
+    expect(steps[1]).toMatchObject({ at: '2026-12-28T23:59:50.000Z', title: 'Looked at site', ms: 30_000, runs: [{ bring: true, why: 'because' }, { bring: false }, { failed: 'timeout' }] })
     expect(await ask(one, { get: 'step', id: 'a' })).toMatchObject({ at: '2026-12-28T23:59:50.000Z', title: 'Looked at site', in: 'all it was told' })
     expect(await ask(one, { get: 'step', id: 'gone' })).toEqual({ error: expect.any(String) })
   })

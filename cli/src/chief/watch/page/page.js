@@ -159,7 +159,7 @@ function drawNow() {
   const waits = now.waiting.filter((one) => !one.until || Date.parse(one.until) <= Date.now()).length, put = now.waiting.length - waits
   const say = link === 'over' ? ['fault', 'The monitor has ended', 'Run harness chief watch again. What is below stays as it was.']
     : now.chief === 'away' ? ['fault', `${now.on} does not answer`, 'Chief runs there. It is asked again until it does.']
-    : now.chief === 'off' ? ['off', `Chief is not running${now.on ? ` on ${now.on}` : ' here'}`, 'It starts with a Harness Pro on the cable. What it did before is below.']
+    : now.chief === 'off' ? ['off', `Chief is not running${now.on ? ` on ${now.on}` : ' here'}`, `It starts with a Harness Pro on the cable.${now.steps ? ' What it did before is below.' : ''}`]
       : now.chief === 'no-model' ? ['fault', 'Chief has no model', 'It waits for its key or the Harness server, and looks again every minute.']
         : now.chief === 'starting' ? ['off', 'Chief is reading your agents', `It started ${since(now.since)} ago.`.replace('now ago', 'just now')]
           : waits ? ['waits', `${count(waits, 'decision waits', 'decisions wait')} for you`, now.waiting.find((one) => !one.until || Date.parse(one.until) <= Date.now()).question]
@@ -406,12 +406,19 @@ function parts(step) {
     out.push(part('What it thought', !thought && 'It was not asked to think first.', thought && h('.columns', { style: { '--of': runs.length } }, runs.map((run, i) => h('.card', each(run, i), run.thought ? whole(run.thought, `${key} thought ${i}`, { raw: false, short: 900 }) : h('span.faint', 'Nothing'))))))
     const tools = runs.flatMap((run) => run.tools ?? [])
     if (tools.length) out.push(part('What it used', count(tools.length, 'call'), h('.card', tools.map((tool, i) => h('details.tool', { open: openTexts.has(`${key} tool ${i}`), ontoggle: (event) => { if (event.target.open) openTexts.add(`${key} tool ${i}`); else openTexts.delete(`${key} tool ${i}`) } },
-      h('summary', h('b', tool.name), ' ', h('span.soft', `${tool.in.slice(0, 120).replace(/\s+/g, ' ')} · ${took(tool.ms)}`)), h('h4.soft.small', 'Asked'), whole(tool.in, `${key} tool ${i} in`), h('h4.soft.small', 'Got'), whole(tool.out, `${key} tool ${i} out`))))))
+      h('summary', h('b', tool.name), ' ', h('span.soft', `${given(tool.in)} · ${took(tool.ms)}`)), h('h4.soft.small', 'Asked'), whole(tool.in, `${key} tool ${i} in`), h('h4.soft.small', 'Got'), whole(tool.out, `${key} tool ${i} out`))))))
     out.push(part('What it wrote', runs.length === 1 ? runAbout(runs[0]) : null, h('.card', looks ? compare(runs) : runs.map((run, i) => [run.failed !== undefined && h('p', verdict(run)), run.out ? whole(run.out, `${key} out ${i}`) : run.failed === undefined && h('span.faint', 'Nothing')])),
       looks && h('.more', h('button.link', { onclick: (event) => { const box = h('.columns', { style: { '--of': runs.length } }, runs.map((run) => h('.card.raw', run.out || '(nothing)'))); event.target.parentElement.replaceWith(box) } }, 'As written'))))
   } else if (underWay(step)) out.push(part('What it thought', 'It is at it now.'))
   if (step.code?.length) out.push(part('What code did with it', null, h('.card', codeLines(step.code))))
   return out
+}
+
+/** What a tool was given, in a line. */
+function given(text) {
+  const value = parsed(text)
+  const said = value ? Object.entries(value).map(([key, one]) => `${key.replace(/_/g, ' ')}: ${typeof one === 'string' ? one : JSON.stringify(one)}`).join(', ') : text
+  return said.length > 140 ? `${said.slice(0, 140)}…` : said
 }
 
 async function stepView(id) {
@@ -487,9 +494,9 @@ function allView() {
   const list = h('ul.agents')
   const draw = () => {
     const words = finding.toLowerCase().split(/\s+/).filter(Boolean)
-    const all = now.agents.filter((agent) => words.every((word) => `${agent.name} ${agent.machine} ${agent.engine} ${agent.why.text}`.toLowerCase().includes(word)))
+    const all = now.agents.filter((agent) => words.every((word) => `${agent.name} ${agent.machine} ${agent.engine} ${agent.why.text} ${agent.why.because ?? ''}`.toLowerCase().includes(word)))
       .sort((a, b) => RANK.indexOf(a.why.is) - RANK.indexOf(b.why.is) || b.at.localeCompare(a.at))
-    list.replaceChildren(...all.map((agent) => h('li', h(`button.${agent.why.is}`, { onclick: () => go('agent', agent.id), title: `${agent.engine} on ${agent.machine}` }, h('span.name', agent.name), h('span.is', agent.why.text), h('span.faint.small', since(agent.at))))))
+    list.replaceChildren(...all.map((agent) => h('li', h(`button.${agent.why.is}`, { onclick: () => go('agent', agent.id), title: `${agent.engine} on ${agent.machine}` }, h('span.name', agent.name), h('span.is', [agent.why.text, agent.why.because].filter(Boolean).join(' ')), h('span.faint.small', since(agent.at))))))
     list.hidden = !all.length
   }
   draw()
