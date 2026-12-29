@@ -141,7 +141,8 @@ export class BrowserStreamManager {
     this.streams.set(stream.id, stream)
     stream.shaper.onOutput((bytes) => {
       if (this.streams.get(stream.id) !== stream || !child.stdin) return
-      child.stdin.write(bytes)
+      // The shaper hands on views of the viewer's frame: one left waiting in the pipe would keep the whole frame.
+      child.stdin.write(child.stdin.writableLength > 0 ? bytes.slice() : bytes)
       if (child.stdin.writableLength <= INPUT_BACKLOG_BYTES) return
       console.warn(`[agent-browser] stream ${sid(stream.id)} closed: Xvnc did not take the viewer's input`)
       this.end(stream, 'backlog')
