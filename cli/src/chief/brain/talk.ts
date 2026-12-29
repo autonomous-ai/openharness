@@ -327,6 +327,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let passed: { heard: string; at: number } | undefined
   /** What Chief had said last as somebody else in the room asked something. */
   let askedAfter: Before | undefined
+  /** Their last words were asked back, as nobody could be sure that they were theirs. */
+  let isDoubted = false
   /** The same thing said again, in the same words or nearly. */
   const isSame = (a: string, b: string): boolean => { const [few, many] = [content(a), content(b)].sort((x, y) => x.length - y.length) as [string[], string[]]; return few.length > 0 && few.length * 2 >= many.length && few.every((word) => many.includes(word)) }
   /** What they said in this talk. */
@@ -344,12 +346,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     else if (isTheirs) room.heard(-Infinity)
     const known = talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud])), voice = nearer(turn.loud, known)
     /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, as soon as anybody else
-     *  was heard here lately. So is, in a full office, the first of somebody new, whose voice nothing tells from the others yet. Their yes to
-     *  that is one from wherever they stand: who is farther away themselves would be asked for ever. And so is a bare yes or no after somebody
-     *  else has asked something: it is to whoever asked last. */
+     *  was heard here lately. So is, in a full office, the first of somebody new, whose voice nothing tells from the others yet. What they say
+     *  to that is theirs from wherever they stand: who is farther away themselves would be asked for ever. And so is a bare yes or no after
+     *  somebody else has asked something: it is to whoever asked last. */
     const doubtsWhose = (): void => {
-      const { offer, crowd, again, later, leaves } = turn.stands, isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard)
-      if (!isToThem && (turn.loud === undefined || (known.length ? voice > FAR || !room.hasOthers() : room.lean() > 0) || turn.put?.how === 'back' || offer || crowd || again || later || leaves)) return
+      const isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard), wasDoubted = isDoubted
+      isDoubted = isToThem || (turn.loud !== undefined && (known.length ? voice <= FAR && room.hasOthers() : room.lean() <= 0) && !wasDoubted)
+      if (!isDoubted) return
       Object.assign(turn, { unsure: turn.heard.split(/\s+/), loud: undefined })
       turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : known.length ? 'they were heard from much farther away than they mostly are, and somebody else is here' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
     }

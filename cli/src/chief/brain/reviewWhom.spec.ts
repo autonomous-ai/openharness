@@ -293,6 +293,17 @@ describe('a judge that is wrong as it can be', () => {
     for (const loud of [-34, -34]) expect(await say('it should be blue all over', loud)).toBe('')
     expect(await say('it should be blue all over', -22)).toBe('I see.')
   })
+  // "Shall I tell Shelf to wait?", and the other Chief said "Yes?" three metres away: Shelf was told to wait (e2e/chiefBeside.e2e.ts, 2026-12-30).
+  it('N12 a yes from much farther away to what Chief offered is asked once more, and once only', async () => {
+    await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
+    talk.line({ heard: { id: 'half', text: 'tell Shelf to use the short title', unsure: ['short'], loud: -20 } })
+    await devices.until(() => devices.clips.some(({ text }) => /^Shall I tell Shelf/.test(text)))
+    expect(await say('Yes.', -34)).toMatch(/^Shall I tell Shelf/); expect(whose()).toEqual([])
+    expect(await say('Yes.', -34)).toMatch(/Shelf/); expect(whose()).toHaveLength(1)
+    // An order from there is asked back, and their yes to that is the one more.
+    expect(await say('tell Site to wait', -34)).toMatch(/^Shall I tell Site/)
+    expect(await say('Yes.', -34)).toMatch(/Sent|Done|have it|Site/); expect(whose()).toHaveLength(2)
+  })
   it('N4 and where nobody else was heard their first yes goes at once', async () => {
     await puts(); expect(await say('yes', -45)).toMatch(/^Sent/)
   })

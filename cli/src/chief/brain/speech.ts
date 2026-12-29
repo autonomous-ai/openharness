@@ -273,7 +273,12 @@ export const decidedSaid = (topic: string, words: string, tongue: Tongue): strin
 /** An option without the yes or no it begins with, as it is said back. */
 export const bareOption = (option: string): string => option.replace(/^(?:yes|no|có|không)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
 /** One option said back, as a question that a yes answers. */
-export const backSaid = (option: string, tongue: Tongue): string => `${bareOption(option)}, ${tongue === 'vi' ? 'đúng không' : 'yes'}?`
+export function backSaid(option: string, tongue: Tongue): string {
+  const said = bareOption(option), vi = tongue === 'vi'
+  // Of "Not yet, yes?" a "Yes?" was left (withoutAnswer), and the next Chief took that for its person's (2026-12-30).
+  if (isAnswerAlone(said)) { const it = said.replace(INSIDE, (first) => first.toLowerCase()); return vi ? `Ý là ${it}, đúng không?` : `Do you mean ${it}?` }
+  return `${said}, ${vi ? 'đúng không' : 'yes'}?`
+}
 /** What they most likely said, asked back. */
 export const heardSaid = (option: string): string => `${bareOption(option)}?`
 const BOTH_WORDS = 10

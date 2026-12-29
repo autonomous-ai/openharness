@@ -8,6 +8,7 @@ import { ANYBODYS, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { isAnswer, isYesOrNo } from './heard.js'
 import { openNotes } from './notes.js'
 import { greetSaid, ofItselfSaid, quietSaid } from './opening.js'
 import { isChiefs, withoutChiefs } from './room.js'
@@ -119,6 +120,14 @@ describe('what another Chief says beside this one', () => {
     odds = -5
     await heard(words)
     doesNothing()
+  })
+
+  // Asked back without its "Not yet," it was "Yes?", and the yes to what the next Chief had offered.
+  it.each([['Not yet', 'en'], ['No', 'en'], ['Yes', 'en'], ['Later', 'en'], ['Chưa', 'vi'], ['Không', 'vi'], ['Có', 'vi']] as const)('an option that is an answer by itself is asked back whole: "%s"', (option, tongue) => {
+    const said = bare(withoutAnswer(backSaid(option, tongue)))
+    expect(said.toLowerCase()).toContain(option.toLowerCase()); expect(said).toMatch(/\?$/)
+    // A question, also where nobody writes its mark, and no answer in the next one's ears.
+    for (const heard of [said, said.replace('?', '.')]) expect([isAnswer({ options: ['Yes, open it', 'No, wait'] }, heard), isYesOrNo(heard)]).toEqual([false, false])
   })
 
   it('is nothing too as the first words after a tap', async () => {

@@ -9,9 +9,10 @@ import { StoryMind, type Brings } from './harness/chiefMind.js'
 import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
-/** How much lower the other one is than who sits there, and how Kim says yes: 12 dB is about three metres against less than one. At the next desk,
- *  6 dB lower, no loudness tells a "Yes." from Noa's own: what tells is that Kim's Chief had just asked something. */
-const APART: Array<[string, number, string]> = [['a few metres apart', 0.25, 'Yes, print it.'], ['at the next desk', 0.5, 'Yes.']]
+/** How much lower the other one is than who sits there, and what Kim and Noa answer: 12 dB is about three metres against less than one. At the
+ *  next desk, 6 dB lower, no loudness tells a "Yes." from Noa's own: what tells is that Kim's Chief had just asked something. Each has heard the
+ *  other's Chief there before. Until then they answer each other once, and where both ask at the same moment a "Yes." is one for both. */
+const APART: Array<[string, number, string, string]> = [['a few metres apart', 0.25, 'Yes, print it.', 'Not yet.'], ['at the next desk', 0.5, 'Yes.', 'Yes, send it.']]
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 /** [passed]: so much of what its Chief has said went across to the other desk already. */
 interface Side { name: string; world: ChiefWorld; agent: string; own: Set<string>; open: Brings['open']; asks: string; passed: number }
@@ -20,7 +21,7 @@ const POSTER = { asks: 'The poster is ready. Should I print it?', open: { kind: 
 const LABEL = { asks: 'The label is done. Should I send it?', open: { kind: 'ship' as const, topic: 'Label', question: 'Send the label?', options: ['Yes, send it', 'Not yet'], spoken: 'The label is done. Send it to the shop?' } }
 
 describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
-  const story = (name: string, gain: number, yes: string): void => (ONE_BY_ONE ? it.skipIf(!isMine()) : it)(`${name}, each does what its own person says, and both are quiet once these are`, async () => {
+  const story = (name: string, gain: number, kims: string, noas: string): void => (ONE_BY_ONE ? it.skipIf(!isMine()) : it)(`${name}, each does what its own person says, and both are quiet once these are`, async () => {
     const lines: string[] = [], began = Date.now()
     const note = (line: string): void => { lines.push(`${((Date.now() - began) / 1_000).toFixed(1).padStart(6)} ${line}`); if (process.env.CHIEF_BESIDE) appendFileSync(process.env.CHIEF_BESIDE, `${lines.at(-1)}\n`) }
     const sides = await Promise.all(([['Kim', 'site', POSTER], ['Noa', 'shop', LABEL]] as const).map(async ([name, agent, { asks, open }]): Promise<Side> => {
@@ -74,6 +75,11 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
         says(side, words)
         await side.world.pro.says(since, 20_000)
       }
+      if (gain > APART[0]![1]) for (const side of sides) {
+        await listens(side)
+        side.world.tell('Your message is on its way.', side.world.pro, gain)
+        await until(`${side.name}'s Chief to have heard the other`, () => (side.world.pro.isListening && side.world.pro.thinking === null) || null, 20_000, 20)
+      }
       for (const side of sides) await until('their talk to be over', () => { if (side.world.pro.isListening) side.world.pro.hangUp(); return side.world.pro.talk === null || null }, 20_000, 50)
       isAlone = false
       await isAsked(noa)
@@ -82,22 +88,26 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       await sleep(3_000)
       await listens(kim)
       await listens(noa)
-      // Kim answers. That, and what Kim's Chief says to it, are in Noa's microphone, whose own question is open. At the next desk Kim's Chief may
-      // have said something to what it heard of Noa's: then it asks once more, and Kim says so once more.
-      for (let isAsking = true; isAsking;) {
-        const since = kim.world.pro.heard.length
-        await listens(kim)
-        says(kim, yes)
-        isAsking = (await kim.world.pro.says(since, 20_000)).text.endsWith('?')
+      /** They answer their Chief, and once more where it asks them again: it may have heard the other desk's question since its own. */
+      const answers = async (side: Side, words: string): Promise<void> => {
+        for (let asked = ''; ;) {
+          const since = side.world.pro.heard.length
+          if (!side.world.pro.isListening) side.world.pro.touch()
+          await listens(side)
+          says(side, asked.startsWith('Do you mean') ? 'Yes.' : words)
+          asked = (await side.world.pro.says(since, 20_000)).text
+          if (!asked.endsWith('?')) return
+        }
       }
+      // Kim answers. That, and what Kim's Chief says to it, are in Noa's microphone, whose own question is open.
+      await answers(kim, kims)
       await kim.world.given(kim.agent, 'Yes, print it')
       await sleep(4_000)
       note(`Noa's agent was given ${JSON.stringify(given(noa))}`)
       expect(given(noa), 'nobody told Noa\'s agent anything').toEqual([])
-      if (!noa.world.pro.isListening) noa.world.pro.touch()
-      await listens(noa)
-      says(noa, 'Not yet.')
-      await noa.world.given(noa.agent, 'Not yet')
+      await answers(noa, noas)
+      const noasOption = noa.open.options[noas === 'Not yet.' ? 1 : 0]!
+      await noa.world.given(noa.agent, noasOption)
       for (const [side, words] of [[kim, 'Is anything new?'], [noa, 'What is going on?'], [kim, 'Thanks.']] as const) {
         await sleep(2_500)
         if (!side.world.pro.isListening && side.world.pro.thinking === null) side.world.pro.touch()
@@ -112,7 +122,7 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       const more = sides.reduce((sum, { world }, i) => sum + world.pro.heard.length - said[i]!, 0)
       note(`both talks are over ${((Date.now() - left) / 1_000).toFixed(0)} s later, and the Chiefs said ${more} more things to each other`)
       expect(given(kim).map((text) => text.split('\n')[0])).toEqual([expect.stringContaining('Yes, print it')])
-      expect(given(noa).map((text) => text.split('\n')[0])).toEqual([expect.stringContaining('Not yet')])
+      expect(given(noa).map((text) => text.split('\n')[0])).toEqual([expect.stringContaining(noasOption)])
       expect(more, 'said to each other').toBeLessThanOrEqual(1)
       expect(sides.flatMap(({ world }) => world.pro.broken), 'the contract on the cable').toEqual([])
     } catch (error) {
