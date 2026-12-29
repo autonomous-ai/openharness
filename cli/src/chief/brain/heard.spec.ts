@@ -283,3 +283,8 @@ it('whether their word arrived is one question, however they ask it', () => {
   for (const text of ['what did I decide', 'what have I decided so far', 'what did we say on the beta', 'mình quyết gì rồi', 'tôi đã chọn gì']) expect(asksDecided(text), text).toBe(true)
   for (const text of ['what did Site decide', 'what should I decide']) expect(asksDecided(text), text).toBe(false)
 })
+
+it('a whole sentence that ends in a small word is no half of one, as the recognizer often writes no full stop', () => {
+  for (const words of ['ask Docs how far it is', 'could you ask Docs how far it is', 'leave it as it is', 'keep the old ones as they are', 'that is how it is', 'I think it is', 'I guess they are', 'tell me where they were', 'let them do what they want to', 'only if you want to', "I don't want to", 'thôi đừng hỏi', 'để anh hỏi', 'đi với', 'thôi về', 'ừ cho', 'cái đó là của con']) expect(stopsShort(words), words).toBe(false)
+  for (const words of ['tell Docs to', 'I want to', 'what is the state of', 'the question is', 'it is', 'open it but', 'can you ask', 'how about the', 'hỏi thằng', 'cái vụ', 'nói với', 'anh muốn hỏi về', 'cho con']) expect(stopsShort(words), words).toBe(true)
+})

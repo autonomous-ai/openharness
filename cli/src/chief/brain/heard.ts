@@ -617,10 +617,12 @@ const STOPS = /(?:^| )(?:the|a|an|my|your|our|their|his|its|this one is|and|or|b
 /** A word that goes before another, after a thing: "the score on". By itself it may end a sentence: "what's going on", "who is it for". */
 const HANGS = /(?:^| )(?:the|a|an|my|our|your|this|that|any|some) \p{L}+(?: \p{L}+)? (?:on|of|for|with|from|in|at|by|into|about)$/u
 const GOES_TOGETHER = /(?:ing|^go|^gone|^carry|^come|^hold|^hang|^keep|^log|^sign|^turn|^switch|^bring|^send|^check|^look|^wait|^count|^drop|^plug|^move|^put|^leave|^stay|^get|^let)$/u
+/** And what ends in a small word and is whole: "how far it is", "as they are", "what they want to", "đừng hỏi". */
+const WHOLE = /\p{L} (?:it|that|this|they|he|she|we|you|there|i) (?:is|are|was|were|am)$|(?:^| )(?:(?:what|whatever|if|when|where|as|how|who) (?:\p{L}+ ){0,2}|(?:don t|do not|didn t|doesn t|not|never) )(?:want|need|have|like|used|able|going) to$|(?:^| )(?:(?:đừng|đi|thôi|ừ|dạ|không|chưa|để \p{L}+) (?:hỏi|cho|về|với|bảo|nhắn)|của con)$/u
 /** What they say stops in the middle, as a pause cut it: "What is the state of", "tell Docs to". What comes next belongs to it. */
 export function stopsShort(words: string): boolean {
   const said = plain(words), all = said.split(' ')
-  if (/[.?!…]\s*$/.test(words) || all.length < 2) return false
+  if (/[.?!…]\s*$/.test(words) || all.length < 2 || WHOLE.test(said)) return false
   if (/ to$/u.test(said)) return !/(?:^| )(?:up|used|listen|listening|talk|talking|go|going|come|have|got) to$/u.test(said) && !/^(?:who|what|where) .*(?:it|that|this|you|they) /u.test(said)
   if (STOPS.test(said)) return !/(?:^| )(?:so|think|hope|guess) i$/u.test(said) && !/^(?:yes|no|ok|okay) (?:it is|they are|i was|it was)$/u.test(said)
   return HANGS.test(said) && !all.slice(-3, -1).some((word) => GOES_TOGETHER.test(word))
