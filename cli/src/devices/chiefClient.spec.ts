@@ -251,7 +251,7 @@ describe('what Chief sends', () => {
     expect(await sent({}).result).toEqual({ ok: false, reason: failed })
     expect(await sent({ ok: false }).result).toEqual({ ok: false, reason: failed })
     expect(await sent({ ok: 'true' }).result).toEqual({ ok: false, reason: failed })
-    expect(await sent(null, 'timeout before headers (125000 ms)').result)
+    expect(await sent(null, 'timeout before headers (50000 ms)').result)
       .toEqual({ ok: false, reason: 'No answer came. It may have arrived: look before sending it again.' })
   })
 })

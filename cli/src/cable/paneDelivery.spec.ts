@@ -6,7 +6,7 @@ import type { TerminalActionResult } from '../lib/terminalTypes.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import type { SendOutcome } from './cableSession.js'
-import { PANE_QUEUED_MS, PANE_TOLD_MAX, PANE_TOLD_MS, PANE_WAIT_MS, PaneDelivery, paneAgent, SETTLE_WITHIN_MS } from './paneDelivery.js'
+import { PANE_QUEUED_MS, PANE_TAKEN_MS, PANE_TOLD_MAX, PANE_TOLD_MS, PANE_WAIT_MS, PaneDelivery, paneAgent, SETTLE_WITHIN_MS } from './paneDelivery.js'
 import type { DeviceTell } from './outsideHolds.js'
 import { toastText, type ToastLine } from './toastLine.js'
 
@@ -18,7 +18,7 @@ const NO_ANSWER: SendOutcome = { ok: false, message: 'docs did not answer.' }
 const PENDING = 'pending'
 
 /** What a send answered by the time the microtasks and timers already due have run, or `pending`. */
-const answered = (answer: Promise<SendOutcome>): Promise<SendOutcome | typeof PENDING> =>
+const answered = <T>(answer: Promise<T>): Promise<T | typeof PENDING> =>
   Promise.race([answer, new Promise<typeof PENDING>((resolve) => setImmediate(() => resolve(PENDING)))])
 
 /** The core's delivery members as a test drives them, on a clock it moves by hand. [inProcess]: the core runs in this
@@ -722,5 +722,60 @@ describe('paneAgent', () => {
     expect(paneAgent(agents(view({ active: false })), 'h')).toBeUndefined()
     expect(paneAgent(agents(view({ runtimes: [] })), 'h')).toBeUndefined()
     expect(paneAgent(agents(view({})), 'other')).toBeUndefined()
+  })
+})
+
+// Chief says "Sent" and lights the Pro green by it: an engine that hung had words typed into it, and never took them.
+describe('deliver, for Chief', () => {
+  const began = () => {
+    const r = rig()
+    const became = r.pane.deliver('h', 'Ship it.')
+    return { r, became, id: r.id(1) }
+  }
+
+  it('typed is not taken: its turn started is', async () => {
+    const { r, became, id } = began()
+    r.queue(id)
+    r.tell(id, 'delivered')
+    // Typed, it is held no more either.
+    r.to(PANE_QUEUED_MS)
+    expect(await answered(became)).toBe(PENDING)
+    r.tell(id, 'started')
+    expect(await answered(became)).toStrictEqual({ end: 'reached', reason: undefined })
+    expect(r.timers.size).toBe(0)
+  })
+
+  it('typed, and no turn starts in some seconds: nobody knows', async () => {
+    const { r, became, id } = began()
+    r.to(20_000)
+    r.tell(id, 'delivered')
+    r.to(20_000 + PANE_TAKEN_MS - 1)
+    expect(await answered(became)).toBe(PENDING)
+    r.to(20_000 + PANE_TAKEN_MS)
+    expect(await answered(became)).toStrictEqual({ end: 'unknown', reason: undefined })
+    // Its turn may start later still: that changes nothing that was said.
+    r.tell(id, 'started')
+    expect(r.logs).toStrictEqual(['[device] pane words · unknown'])
+    expect(r.timers.size).toBe(0)
+  })
+
+  it('typed into a running turn is that turn\'s follow-up, taken; held and refused are said so, with the core\'s reason', async () => {
+    const taken = began()
+    taken.r.tell(taken.id, 'unknown', TYPED_MID_TURN)
+    expect(await answered(taken.became)).toMatchObject({ end: 'reached' })
+    const held = began()
+    held.r.queue(held.id)
+    held.r.to(PANE_QUEUED_MS)
+    expect(await answered(held.became)).toMatchObject({ end: 'queued' })
+    const refused = began()
+    refused.r.tell(refused.id, 'rejected', 'question_open')
+    expect(await answered(refused.became)).toStrictEqual({ end: 'refused', reason: 'question_open' })
+  })
+
+  it('a deliver that throws is the caller\'s', async () => {
+    const r = rig()
+    r.onDeliver = () => { throw new Error('no link') }
+    await expect(r.pane.deliver('h', 'Ship it.')).rejects.toThrow('no link')
+    expect(r.timers.size).toBe(0)
   })
 })

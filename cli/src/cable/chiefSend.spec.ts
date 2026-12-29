@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { OpenQuestion } from './chiefQuestion.js'
-import { createChiefSend, REASONS, type ChiefSendDeps, type Sent } from './chiefSend.js'
+import { createChiefSend, REASONS, SEND_MS, type ChiefSendDeps, type Sent } from './chiefSend.js'
 
 function setup(over: Partial<ChiefSendDeps> = {}) {
   const logged: string[] = []
@@ -70,6 +70,28 @@ describe('what became of words Chief sends', () => {
     // By a fixed word, never what an app or a computer said of itself.
     const why = want.ok ? '' : Object.entries(REASONS).find(([, reason]) => reason === want.reason)?.[0] ?? 'other'
     expect(logged).toEqual([`[chief] send · ${want.ok ? (want.held ? 'held' : 'taken') : `refused · ${why}`}`])
+  })
+})
+
+describe('a delivery that nobody answers', () => {
+  it('is over while the light still thinks: it may have arrived', async () => {
+    vi.useFakeTimers()
+    const { deps, logged, send } = setup({ elsewhere: () => new Promise(() => {}) })
+    const sent = send(TO)
+    let answer: Sent | undefined
+    void sent.then((one) => { answer = one })
+    // The words to hear and the answer to say have to fit in the Pro's minute with it.
+    await vi.advanceTimersByTimeAsync(SEND_MS - 1)
+    expect(answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answer).toEqual({ ok: false, reason: REASONS.unknown })
+    expect(SEND_MS).toBeLessThanOrEqual(45_000)
+    expect(deps.taken).not.toHaveBeenCalled()
+    expect(logged).toEqual(['[chief] send · refused · unknown'])
+    // One that is answered leaves no timer behind.
+    await setup().send(TO)
+    expect(vi.getTimerCount()).toBe(0)
+    vi.useRealTimers()
   })
 })
 

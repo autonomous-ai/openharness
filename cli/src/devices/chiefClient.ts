@@ -16,7 +16,7 @@ const RETRY_MAX_MS = 30_000
 /** The longest line is what the person said: ten minutes of speech is about 10,000 letters. */
 const LINE_MAX = 256 * 1024
 /** Past the devices' own bound on a delivery (services/devicesListener.ts CHIEF_SEND_MS), so its answer is the one heard. */
-export const SEND_WAIT_MS = 125_000
+export const SEND_WAIT_MS = 50_000
 /** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
 export const KEYS_MAX = 100
 

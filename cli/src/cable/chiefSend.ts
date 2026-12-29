@@ -11,6 +11,10 @@ import type { PaneEnd } from './paneDelivery.js'
 
 export type Sent = { ok: true; held: boolean } | { ok: false; reason: string }
 
+/** The longest Chief waits for an answer. The Pro's light thinks for a minute at most from the person's last word
+ *  (chiefPro.ts THINK_MS), and what they said is heard and Chief's answer spoken in that same minute. */
+export const SEND_MS = 40_000
+
 /** [machine]: the computer that agent is on, where Chief knows it. */
 export interface ChiefWords { agentId: string; text: string; machine?: string }
 
@@ -84,7 +88,9 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
     return deps.elsewhere(words)
   }
   return async (words) => {
-    const sent = await send(words)
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<Sent>((resolve) => { timer = setTimeout(() => resolve(no(REASONS.unknown)), SEND_MS) })
+    const sent = await Promise.race([send(words), late]).finally(() => clearTimeout(timer))
     // One of our own sentences by its name. Any other may hold a computer's name or the agent's own choices.
     const why = sent.ok ? undefined : Object.entries(REASONS).find(([, reason]) => reason === sent.reason)?.[0] ?? 'other'
     deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : `refused · ${why}`}`)

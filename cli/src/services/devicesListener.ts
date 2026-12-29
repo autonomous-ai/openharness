@@ -1176,9 +1176,9 @@ export const CHIEF_KEYS_MAX = 100
 const PRO_AGENT_ID_BYTES = 48
 /** That many ids, each quoted with a comma after it. */
 export const CHIEF_KEYS_MAX_BYTES = CHIEF_KEYS_MAX * (PRO_AGENT_ID_BYTES + 3) + 64
-/** How long a send may take to be answered: past the slowest route's own bound, the 85 s an agent in the Herdr app can
- *  take (cable/hosts/hcClient.ts). devices/chiefClient.ts waits a little longer. */
-export const CHIEF_SEND_MS = 120_000
+/** How long a send may take to be answered: past its own bound (cable/chiefSend.ts SEND_MS), so its answer is the one
+ *  heard. devices/chiefClient.ts waits a little longer. */
+export const CHIEF_SEND_MS = 45_000
 /** On a connection. Chief's light changes a few times a minute; a decision several agents wait on goes to each at once. */
 export const CHIEF_MESSAGES_PER_SECOND = 10
 

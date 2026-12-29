@@ -19,6 +19,9 @@ import type { ToastLine } from './toastLine.js'
 export const PANE_QUEUED_MS = 3_000
 /** Nothing heard of it at all, waited for this long from the press and no longer. */
 export const PANE_WAIT_MS = 65_000
+/** Typed into the pane, how long the start of its turn is waited for (deliver): a prompt hook says it a fraction of a
+ *  second later, on a loaded computer some seconds. Never seen, nobody knows whether the engine took them. */
+export const PANE_TAKEN_MS = 15_000
 /** How long plain words answered at once (sendTold) are listened for, then nothing. The core keeps no hard bound: words
  *  held behind a turn of an engine that takes no typing mid-turn are refused `queue_expired` only when that turn ends and
  *  the queue is next read (lib/sessionInput.ts `dropExpired`). A refusal later than this, rare, goes untold. */
@@ -57,6 +60,8 @@ interface Press {
   answer(end: End, reason?: string): void
   /** Answered already (sendTold): held is not an end, so it takes no grace and waits for what the core makes of it. */
   told: boolean
+  /** Reached only once its engine took it (deliver), where typed into the pane is enough for a dial's own press. */
+  taken: boolean
   /** Its wait's timer, then its grace's once it is heard queued: each one's cancel. */
   timers: Array<() => void>
 }
@@ -129,18 +134,19 @@ export class PaneDelivery {
   send(agentId: string, text: string, name: string): Promise<SendOutcome> {
     return new Promise((resolve, reject) => {
       try {
-        this.press(agentId, text, false, (end, reason) => resolve(outcome(end, name, reason)))
+        this.press(agentId, text, {}, (end, reason) => resolve(outcome(end, name, reason)))
       } catch (error) {
         reject(error)
       }
     })
   }
 
-  /** The same, answered with what became of it and the core's own reason: for Chief, whose sentences are its own. */
+  /** For Chief, which says "Sent" by it: reached once the engine took the words, never as they are typed, which an engine
+   *  that hangs has too. With the core's own reason: Chief's sentences are its own. */
   deliver(agentId: string, text: string): Promise<{ end: End; reason?: string }> {
     return new Promise((resolve, reject) => {
       try {
-        this.press(agentId, text, false, (end, reason) => resolve({ end, reason }))
+        this.press(agentId, text, { taken: true }, (end, reason) => resolve({ end, reason }))
       } catch (error) {
         reject(error)
       }
@@ -153,7 +159,7 @@ export class PaneDelivery {
   sendTold(agentId: string, text: string, name: string, tell: DeviceTell | undefined): SendOutcome {
     const oldest = [...this.presses].find(([, press]) => press.told)
     if (oldest && [...this.presses.values()].filter((press) => press.told).length >= PANE_TOLD_MAX) this.end(...oldest, 'unknown')
-    this.press(agentId, text, true, (end, reason) => {
+    this.press(agentId, text, { told: true }, (end, reason) => {
       const line = end === 'refused' ? refusedLine(name, reason) : undefined
       if (line) tell?.say(line)
     })
@@ -161,10 +167,10 @@ export class PaneDelivery {
   }
 
   /** One delivery of [text] under a new id, [answer] told once what became of it. A deliver that throws is the caller's. */
-  private press(agentId: string, text: string, told: boolean, answer: Press['answer']): void {
+  private press(agentId: string, text: string, { told = false, taken = false }: Partial<Pick<Press, 'told' | 'taken'>>, answer: Press['answer']): void {
     // `dial:`, never `team:` or `program:`: the core treats those as Agent Messages' and acknowledged input's.
     const id = `dial:${this.deps.uuid()}`
-    const press: Press = { answer, told, timers: [] }
+    const press: Press = { answer, told, taken, timers: [] }
     press.timers = [this.deps.after(told ? PANE_TOLD_MS : PANE_WAIT_MS, () => this.end(id, press, 'unknown'))]
     // Known before it is delivered: a core in this process may say what became of it before `deliver` returns.
     this.presses.set(id, press)
@@ -209,6 +215,10 @@ export class PaneDelivery {
     if (!press) return
     if (event.state === 'queued') {
       if (!press.told && press.timers.length === 1) press.timers.push(this.deps.after(PANE_QUEUED_MS, () => this.end(event.deliveryId, press, 'queued')))
+    } else if (event.state === 'delivered' && press.taken) {
+      // Typed, so held no more: what is left is whether its engine takes it.
+      for (const cancel of press.timers) cancel()
+      press.timers = [this.deps.after(PANE_TAKEN_MS, () => this.end(event.deliveryId, press, 'unknown'))]
     } else if (event.state === 'delivered' || event.state === 'started'
       || (event.state === 'unknown' && event.reason === TYPED_MID_TURN)) this.end(event.deliveryId, press, 'reached')
     else if (event.state === 'rejected') this.end(event.deliveryId, press, 'refused', event.reason)
