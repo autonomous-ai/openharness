@@ -105,6 +105,23 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.light(0)
   })
 
+  // "Tell them the date?" "Tell me more." And they were told (chiefWalk.e2e.ts, seed 31).
+  it.each(['Tell me more.', 'Tell me the date first.', 'Tell me what they asked.', 'Leave me a minute.'])('is none when they only use a word that an option has too: %s', async (words) => {
+    failure()
+    const { pro } = world, price = ids.get('price page')!, gate = `gate ${++banners}`
+    story.brings.push({ when: `asked about ${gate}`, open: { kind: 'other', question: `Tell the painters the date of ${gate}?`, options: ['Yes, tell them', 'No, leave them'], spoken: `The painters asked about ${gate}. Tell them the date?` } })
+    await world.says(price, `The painters asked about ${gate}. Should I tell them the date?`)
+    await pro.light(1)
+    const before = given(), since = pro.heard.length
+    pro.tap()
+    expect((await pro.says(since)).text).toMatch(/tell them the date\?/i)
+    const told = await say(words)
+    expect(await got(before), `heard “${told}”`).toEqual([])
+    expect(told).not.toMatch(SAYS_SENT)
+    world.desk.window.send('message', { agentId: price, content: 'No, leave them' })
+    await pro.light(0)
+  })
+
   it('goes once they said yes to who was meant', async () => {
     failure()
     const before = given(), asked = await say('Tell the kitchen to use the short title.')
