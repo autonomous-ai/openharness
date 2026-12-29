@@ -16,7 +16,7 @@ from workflow_text import plain
 
 ROOT = Path(__file__).resolve().parents[2]
 KEY = {"TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"}
-# The workflow grants every job id-token: write, from which build code could mint the token the GCP federation accepts.
+# A job that only builds or reads names contents: read and nothing else.
 READ_ONLY = r"(?m)^    permissions:\n      contents: read\n    \S"
 
 

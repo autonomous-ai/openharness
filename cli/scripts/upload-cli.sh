@@ -2,9 +2,9 @@
 # Publish the `harness` adapter CLI that bundle-cli.sh left in cli/dist to a PUBLIC GCS bucket.
 # Running daemons poll the manifest (ADAPTER_UPDATE_URL) and self-update within ~1 min. See RELEASE.md.
 #
-# Usage: bash cli/scripts/upload-cli.sh <X.Y.Z>
+# Usage: METADATA_PATH=harness/cli/metadata.json bash cli/scripts/upload-cli.sh <X.Y.Z>
 #   <X.Y.Z> is the version bundle-cli.sh baked in. This only reads the three files' bytes: it builds nothing and runs
-#   none of them. GCS_BUCKET, METADATA_PATH and the others below can be set from the environment.
+#   none of them. GCS_BUCKET and the others below can be set from the environment.
 # Prereqs: `gcloud storage` authenticated with WRITE access on the bucket; the
 # bucket/objects must be public-read; `node` and `python3`.
 set -euo pipefail
@@ -23,7 +23,8 @@ GCS_PUBLIC_BASE_URL="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS
 # a different story: immutable once published (never re-upload over an existing version — see
 # RELEASE.md), so CDN caching them is pure upside. Only CLI_URL/NOTIFY_URL/INBOX_URL below use this.
 CDN_ASSET_BASE_URL="${CDN_ASSET_BASE_URL:-https://cdn.autonomous.ai}"
-METADATA_PATH="${METADATA_PATH:-harness/cli/metadata.json}"
+# Named by the caller: a dry run that forgot it must never write the manifest every daemon reads.
+METADATA_PATH="${METADATA_PATH:?name the manifest to write, harness/cli/metadata.json for a release}"
 OTA_KEY="${OTA_KEY:-cli}"   # must match ADAPTER_UPDATE_KEY in src/config/env.ts
 
 VER="${1:-}"

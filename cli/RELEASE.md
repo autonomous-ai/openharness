@@ -17,7 +17,7 @@ make release-cli ARGS="--notes-file notes.md"   # hand-written release notes
 ```
 
 Nothing is built locally and no GCS credentials are needed: the only things `cli/scripts/release-cli.sh`
-touches are git and a public HTTPS read of the manifest. See [`../docs/cicd.md`](../docs/cicd.md) for
+touches are git and a public HTTPS read of the manifest. See [`release.yml`](../.github/workflows/release.yml) for
 what the release workflow itself does, step by step.
 
 **Why the version comes from two places.** `cli/scripts/release-cli.sh` takes the highest of the last

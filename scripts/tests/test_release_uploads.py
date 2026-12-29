@@ -207,7 +207,8 @@ class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
 
     def command(self, *args, **env):
         return subprocess.run(["bash", str(self.tree / "cli/scripts/upload-cli.sh"), *args],
-                              env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
+                              env=dict(self.env, **{"METADATA_PATH": self.MANIFEST, **env}), capture_output=True,
+                              text=True, timeout=60)
 
     FILES = ("harness/cli/1.2.3/cli.js", "harness/cli/1.2.3/notify.mjs", "harness/cli/1.2.3/inbox.mjs")
     MANIFEST = "harness/cli/metadata.json"
@@ -219,6 +220,13 @@ class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn("usage: ", result.stderr)
                 self.assertFalse((self.store / "bucket").exists())
+
+    # Left out by mistake, a dry run would write the manifest every daemon reads.
+    def test_it_takes_no_manifest_for_granted(self):
+        result = self.upload(METADATA_PATH="")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("METADATA_PATH", result.stderr)
+        self.assertFalse((self.store / "bucket").exists())
 
     def test_a_file_the_bundle_lacks_stops_before_any_upload(self):
         for name in ("cli.js", "notify.mjs", "inbox.mjs"):

@@ -298,23 +298,12 @@ jobs:
       contents: read
       id-token: write
     env:
-      # The script's own env override. For a real release this IS harness/cli/metadata.json; for a
+      # The manifest upload-cli.sh writes. For a real release this IS harness/cli/metadata.json; for a
       # dry run it is the scratch manifest nothing polls.
       METADATA_PATH: ${{ needs.version.outputs.metadata_path }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cli-bundle
-          path: cli/dist
-
-      - name: Check the files are the ones build-cli recorded
-        env:
-          RECORDED: ${{ needs.build-cli.outputs.recorded }}
-        run: |
-          bash scripts/check-recorded.sh build-cli uploaded cli/dist cli.js notify.mjs inbox.mjs
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -326,6 +315,18 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
+
+      # Last before the upload, so nothing runs between the check and it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-bundle
+          path: cli/dist
+
+      - name: Check the files are the ones build-cli recorded
+        env:
+          RECORDED: ${{ needs.build-cli.outputs.recorded }}
+        run: |
+          bash scripts/check-recorded.sh build-cli uploaded cli/dist cli.js notify.mjs inbox.mjs
 
       # Uploads the three files to harness/cli/$VERSION/, then merges the `cli` key into $METADATA_PATH.
       - name: Publish the CLI
@@ -650,9 +651,11 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
       - name: Promote the pty payload
+        env:
+          ALLOW_DOWNGRADE: ${{ inputs.promote_pty_allow_downgrade }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.promote_pty_allow_downgrade }}" = true ]; then
+          if [ "$ALLOW_DOWNGRADE" = true ]; then
             bash cli/scripts/promote-pty-payload.sh --allow-downgrade "$VERSION"
           else
             bash cli/scripts/promote-pty-payload.sh "$VERSION"
@@ -712,7 +715,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # narrower than the workflow default only here, where a release is created
+      contents: write   # only here, where a release is created
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

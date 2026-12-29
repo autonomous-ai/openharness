@@ -70,9 +70,13 @@ class CliReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(signing_in, {"preflight", "publish", "pty-sign", "windows-staging", "promote-pty"})
         for name, job in self.release.items():
             with self.subTest(job=name):
-                own = "\n    permissions:\n      contents: read\n      id-token: write\n" in f"\n{header(job)}\n"
-                self.assertEqual(own, name in signing_in)
-                self.assertEqual(job.count("id-token"), int(name in signing_in))
+                # The whole block: a right more than these is seen too.
+                given = re.findall(r"(?m)^    permissions:(.*)\n((?:      .+\n)*)", header(job) + "\n")
+                expected = [("", "      contents: read\n      id-token: write\n" if name in signing_in else
+                             "      contents: write\n" if name == "github-release" else "      contents: read\n")]
+                # A called workflow names its own.
+                self.assertEqual([(rest.strip(), re.sub(r" +#.*", "", block)) for rest, block in given],
+                                 [] if name == "pty-build" else expected)
 
     def test_windows_checks_the_script_out_as_bash_reads_it(self):
         lines = (ROOT / ".gitattributes").read_text().splitlines()
@@ -97,6 +101,13 @@ class CliReleaseWorkflowTests(unittest.TestCase):
                 else:
                     self.assertEqual(done.returncode, 0, done.stderr)
                     self.assertEqual(output, f"version=1.5.4\nmetadata_path={written}\nstaging_prefix={staging}\n")
+
+    def test_no_script_holds_a_workflow_expression(self):
+        # GitHub writes an expression into the script before a shell reads it: a value comes through env instead.
+        for name, job in self.release.items():
+            for step in steps(job) if "\n    steps:\n" in job else ():
+                with self.subTest(job=name, step=step.split("\n", 1)[0]):
+                    self.assertNotIn("${{", "".join(re.split(r"(?:^|\n        )run: ", step)[1:]))
 
     def test_a_promotion_is_refused_for_another_manifest(self):
         job = self.release["version"]
@@ -175,16 +186,29 @@ class CliReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(needed(job), ["version", "preflight", "build-cli", "typecheck"])
         compare = self.step(job, "name: Check the files are the ones build-cli recorded\n")
         self.assertEqual(compare, self.step(job, "uses: actions/download-artifact@") + 1)
-        self.assertLess(compare, self.step(job, "uses: google-github-actions/auth@"))
         step = steps(job)[compare]
         self.assertIn("RECORDED: ${{ needs.build-cli.outputs.recorded }}\n", step)
         self.compares(step, {name: f"the bytes of {name}" for name in BUNDLE}, "build-cli", "uploaded", under="cli/dist")
-        # It makes nothing and starts nothing of the bundle.
-        for text in ("npm ", "npx ", "bundle-cli", "cli.js version", "child_process", "node cli/"):
+        # It makes nothing and starts nothing of the bundle: these steps and no other, and only the download and the check
+        # name its folder. upload-cli.sh is held to the same in test_release_uploads.py.
+        self.assertEqual([re.split(r"@|\n", step)[0] for step in steps(job)],
+                         ["uses: actions/checkout", "uses: actions/setup-node",
+                          "name: Authenticate to GCP (workload identity federation)",
+                          "uses: google-github-actions/setup-gcloud", "uses: actions/download-artifact",
+                          "name: Check the files are the ones build-cli recorded", "name: Publish the CLI",
+                          "name: Verify the published release against the bundle",
+                          "name: Publish and verify the CLI installer"])
+        self.assertEqual([index for index, step in enumerate(steps(job)) if "cli/dist" in step], [compare - 1, compare])
+        for text in ("npm", "npx", "yarn", "child_process", "dist/"):
             with self.subTest(text=text):
-                self.assertNotIn(text, job)
+                self.assertNotIn(text, "".join(steps(job)[compare + 1:]))
+        # A dry run's manifest is the one it writes, and it leaves the installer people run alone.
+        self.assertIn("      METADATA_PATH: ${{ needs.version.outputs.metadata_path }}\n", header(job) + "\n")
+        installer = steps(job)[self.step(job, "name: Publish and verify the CLI installer\n")]
+        self.assertIn("        if: needs.version.outputs.metadata_path == 'harness/cli/metadata.json'\n", installer)
         upload = self.step(job, 'run: bash cli/scripts/upload-cli.sh "$VERSION"\n')
-        self.assertGreater(upload, compare)
+        # Nothing runs between the check and the upload.
+        self.assertEqual(upload, compare + 1)
         self.assertEqual(self.step(job, "name: Verify the published release"), upload + 1)
         self.assertLess(upload + 1, self.step(job, "name: Publish and verify the CLI installer\n"))
 
