@@ -1,0 +1,392 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChiefAgent, Decision } from '../types.js'
+import { LookFailed } from './reason.js'
+import { openReports, readReport, reportSaid, type Line, type Report, type Reports } from './report.js'
+import type { Reason } from './second.js'
+import { FakeReader } from './testing/fakes.js'
+
+const MINUTE = 60_000, START = new Date(2026, 11, 29, 9, 0).getTime()
+let reader: FakeReader, reports: Reports, lines: Line[], changed: number, open: Decision[], asked: string[]
+/** What the model writes for what it is given. */
+let mind: (text: string) => string | Promise<string>
+let onChanged: () => void
+const reason: Reason = async ({ text }) => { asked.push(text); return { text: await mind(text), ms: 1 } }
+const done = (said: string, is = 'yes'): string => JSON.stringify({ done: is, said })
+
+const start = (): Reports => {
+  reports = openReports({ reader, waits: () => open, reason, log: () => {}, changed: () => { changed++; onChanged() } })
+  for (const line of lines) reports.line(line)
+  return reports
+}
+const tell = (line: Line): void => { lines.push(line); reports.line(line) }
+const pass = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+const iso = (): string => new Date().toISOString()
+/** They say [heard] to Chief, and it goes to [agent] as an order does. */
+const order = (agent: ChiefAgent, heard: string, more: Partial<NonNullable<Line['sent']>[number]> = {}): void => {
+  const own = heard.replace(/^(?:tell|ask) \S+ to /, '').replace(/^bảo \S+ /, '')
+  const t = iso()
+  reader.write(agent, 'person', `${own}\n\nWhat I said aloud to Chief: "${heard}"`, { state: 'working' })
+  tell({ t, heard, sent: [{ agent: agent.id, ok: true, ...more }] })
+}
+const ends = (agent: ChiefAgent, text: string, more: Partial<ChiefAgent> = {}): void => { reader.write(agent, 'agent', text, { state: 'idle', ...more }) }
+const said = (): string[] => reports.rows().map((row) => row.said)
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: START })
+  reader = new FakeReader()
+  lines = []
+  open = []
+  asked = []
+  changed = 0
+  onChanged = () => {}
+  mind = () => done('the new photo is up')
+  start()
+})
+afterEach(() => { reports.close(); vi.useRealTimers() })
+
+describe('what came of an order', () => {
+  it('is told once its turn is over, with what it was, and since when', async () => {
+    const shelf = reader.add('Shelf')
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    const id = `${lines[0].t} ${shelf.id}`
+    await pass(4 * MINUTE)
+    expect(reports.rows()).toEqual([])
+    ends(shelf, 'The launch photo is on the first page now. It loads in 2 seconds.')
+    const since = iso()
+    await pass(10_000)
+    expect(reports.rows()).toEqual([{ id, agent: shelf.id, order: 'tell Shelf to use the photo from the launch', said: 'Shelf is done: the new photo is up.', since }])
+    expect(changed).toBe(1)
+    expect(asked[0]).toContain('The launch photo is on the first page now.')
+    expect(asked).toHaveLength(1)
+  })
+
+  it('is told of an answer to its question too, and of a yes to what Chief had offered', async () => {
+    const [porch, kettle, brush] = ['Porch', 'Kettle', 'Brush'].map((name) => reader.add(name))
+    tell({ t: iso(), heard: 'the thick one', sent: [{ agent: porch.id, ok: true }] })
+    reader.write(porch, 'person', 'Print it on thick paper\n\nThat is my answer to "Thick paper, or the thin one?" What I said aloud to Chief: "the thick one"', { state: 'working' })
+    // "Yes" to "Shall I ask Kettle?": it was given their question of before, and nothing of the yes.
+    tell({ t: iso(), heard: 'yes', sent: [{ agent: kettle.id, ok: true }] })
+    reader.write(kettle, 'person', 'How many cups are left', { state: 'working' })
+    // An option on its screen, picked by voice.
+    tell({ t: iso(), heard: 'the second one', sent: [{ agent: brush.id, ok: true }] })
+    reader.write(brush, 'person', 'Keep the old ones', { state: 'working' })
+    await pass(MINUTE)
+    for (const agent of [porch, kettle, brush]) ends(agent, 'All of it is there now.')
+    await pass(10_000)
+    expect(reports.rows().map((row) => row.agent).sort()).toEqual([porch.id, kettle.id, brush.id].sort())
+    // "Yes" and "the second one" are no order: what they stood for is.
+    expect(Object.fromEntries(reports.rows().map((row) => [row.agent, row.order]))).toEqual({ [porch.id]: 'the thick one', [kettle.id]: 'How many cups are left', [brush.id]: 'Keep the old ones' })
+  })
+
+  it('is told of words that were held until its turn was over, and not of those that never arrived', async () => {
+    const [shelf, porch] = [reader.add('Shelf', { state: 'working' }), reader.add('Porch', { state: 'working' })]
+    const text = 'Use the warm colours.\n\nWhat I said aloud to Chief: "tell Shelf to use the warm colours"'
+    tell({ t: iso(), heard: 'tell Shelf to use the warm colours', sent: [{ agent: shelf.id, ok: true, held: true, id: 'h1', text }] })
+    tell({ t: iso(), heard: 'tell Porch to stop', sent: [{ agent: porch.id, ok: true, held: true, id: 'h2', text: 'Stop.' }] })
+    await pass(20 * MINUTE)
+    reader.write(shelf, 'person', text, { state: 'working' })
+    tell({ t: iso(), heard: '', landed: { id: 'h1', ok: true } })
+    tell({ t: iso(), heard: '', landed: { id: 'h2', ok: false } })
+    await pass(MINUTE)
+    ends(shelf, 'The warm colours are in.')
+    ends(porch, 'I went on with the list.')
+    await pass(10_000)
+    expect(reports.rows().map((row) => row.agent)).toEqual([shelf.id])
+  })
+})
+
+describe('what is no report', () => {
+  it('is what they typed, or another agent asked for, also after an order of theirs', async () => {
+    const [shelf, porch, kettle] = ['Shelf', 'Porch', 'Kettle'].map((name) => reader.add(name))
+    reader.write(shelf, 'person', 'use the photo from the launch', { state: 'working' })
+    order(porch, 'tell Porch to clean the list')
+    await pass(20 * MINUTE)
+    reader.write(porch, 'person', 'and sort it by name', { state: 'working' })
+    order(kettle, 'tell Kettle to count the cups')
+    reader.write(kettle, 'other', '[from Shelf] which cups do you have', { state: 'working' })
+    await pass(MINUTE)
+    for (const agent of [shelf, porch, kettle]) ends(agent, 'It is all there now.')
+    await pass(20 * MINUTE)
+    expect(reports.rows()).toEqual([])
+    expect(asked).toEqual([])
+  })
+
+  it('is what they type right after, though Chief had just sent something there', async () => {
+    const [shelf, porch] = [reader.add('Shelf'), reader.add('Porch')]
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    tell({ t: iso(), heard: 'yes', sent: [{ agent: porch.id, ok: true }] })
+    reader.write(porch, 'person', 'How many cups are left', { state: 'working' })
+    await pass(MINUTE)
+    for (const agent of [shelf, porch]) { reader.write(agent, 'person', 'and make it bigger', { state: 'working' }); ends(agent, 'It is bigger now.') }
+    await pass(20 * MINUTE)
+    expect([reports.rows(), asked]).toEqual([[], []])
+  })
+
+  it('is that one has stopped or waits, as they said, or has only understood', async () => {
+    const [shelf, porch, kettle] = ['Shelf', 'Porch', 'Kettle'].map((name) => reader.add(name))
+    order(shelf, 'tell Shelf to stop until tomorrow')
+    ends(shelf, 'Stopped. Nothing is running.')
+    order(porch, 'bảo Porch chờ tới thứ hai')
+    ends(porch, 'Đã dừng.')
+    mind = () => { throw new LookFailed('unreachable') }
+    order(kettle, 'tell Kettle to use the thick paper')
+    ends(kettle, "Got it, I'll use the thick paper for the menu.")
+    await pass(MINUTE)
+    expect(reports.rows()).toEqual([])
+  })
+
+  it('is a failure, a question of its own, or one that waits for something', async () => {
+    const ways: Array<[string, Partial<ChiefAgent>]> = [
+      ['I could not go on.', { state: 'failed' }], ['Which photo, the wide one or the tall one?', { state: 'asking' }], ['The photo is up. Should the old one go?', {}], ['The photo is in. I will report when the check is through.', {}], ['Đang chạy kiểm tra, xong sẽ báo.', {}],
+    ]
+    for (const [i, [text, more]] of ways.entries()) {
+      const agent = reader.add(`Canvas ${i + 2}`)
+      order(agent, 'tell it to use the photo from the launch')
+      await pass(1_000)
+      ends(agent, text, more)
+    }
+    await pass(30 * MINUTE)
+    expect(reports.rows()).toEqual([])
+    expect(asked).toEqual([])
+    // "Let me know if you want it bigger" asks nothing.
+    const ember = reader.add('Ember')
+    order(ember, 'tell Ember to use the photo from the launch')
+    ends(ember, 'The launch photo is on the first page. Let me know if you would like it bigger.')
+    await pass(10_000)
+    expect(said()).toEqual(['Ember is done: the new photo is up.'])
+  })
+
+  it('is one with a decision open since, or that the model says is not done', async () => {
+    const [shelf, porch] = [reader.add('Shelf'), reader.add('Porch')]
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    order(porch, 'tell Porch to clean the list')
+    ends(shelf, 'It is on the first page.')
+    ends(porch, 'The list is long, and half of it has no names.')
+    open = [{ id: 'd1', agent: shelf.id, message: 2 } as Decision]
+    mind = (text) => (text.includes('no names') ? done('', 'no') : done('the new photo is up'))
+    await pass(MINUTE)
+    expect(reports.rows()).toEqual([])
+    // An older question of its own, that this order was not about, holds nothing back.
+    open = [{ id: 'd1', agent: shelf.id, message: 0 } as Decision]
+    reader.change(shelf, {})
+    await pass(10_000)
+    expect(said()).toEqual(['Shelf is done: the new photo is up.'])
+  })
+
+  it('is more than a day old', async () => {
+    const shelf = reader.add('Shelf')
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    ends(shelf, 'It is on the first page.')
+    reports.close()
+    await pass(25 * 60 * MINUTE)
+    start()
+    await pass(MINUTE)
+    expect(reports.rows()).toEqual([])
+  })
+})
+
+describe('its turn is over, and it is not done', () => {
+  it('while a command of its own still runs, or an agent it started is at work', async () => {
+    const [shelf, porch] = [reader.add('Shelf'), reader.add('Porch')], helper = reader.add('Helper', { startedBy: 'Porch', state: 'working' })
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    order(porch, 'tell Porch to clean the list')
+    reader.still.set(shelf.id, 2)
+    ends(shelf, 'The photo is in.')
+    ends(porch, 'The list is clean.')
+    await pass(3 * MINUTE)
+    expect(reports.rows()).toEqual([])
+    reader.still.set(shelf.id, 0)
+    reader.change(helper, { state: 'idle' })
+    await pass(MINUTE + 10_000)
+    expect(reports.rows().map((row) => row.agent).sort()).toEqual([porch.id, shelf.id].sort())
+  })
+
+  it('but a server that is left on holds it back no longer than ten minutes', async () => {
+    const shelf = reader.add('Shelf')
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    reader.still.set(shelf.id, 1)
+    ends(shelf, 'The photo is on the first page, and the page is open for you to see.')
+    await pass(9 * MINUTE)
+    expect(reports.rows()).toEqual([])
+    await pass(2 * MINUTE)
+    expect(said()).toHaveLength(1)
+  })
+
+  it('and a change that says nothing does not begin its sentence anew', async () => {
+    const shelf = reader.add('Shelf')
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    mind = async () => { await new Promise((written) => { setTimeout(written, 12_000) }); return done('the new photo is up') }
+    ends(shelf, 'The photo is on the first page.')
+    for (let i = 0; i < 6; i++) { await pass(3_000); reader.change(shelf, { name: 'Shelf' }) }
+    await pass(1_000)
+    expect(said()).toEqual(['Shelf is done: the new photo is up.'])
+    expect(asked).toHaveLength(1)
+  })
+
+  it('when it goes on by itself: then what it says last is told', async () => {
+    const shelf = reader.add('Shelf')
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    ends(shelf, 'The photo is in.')
+    await pass(2_000)
+    reader.change(shelf, { state: 'working' })
+    await pass(5 * MINUTE)
+    expect([reports.rows(), asked]).toEqual([[], []])
+    ends(shelf, 'The photo is in, on the phone page too.')
+    await pass(10_000)
+    expect(asked[0]).toContain('on the phone page too')
+    // It may even begin again when it was ready to be told.
+    reader.change(shelf, { state: 'working' })
+    expect(reports.rows()).toEqual([])
+  })
+})
+
+describe('each is told once', () => {
+  it('on every computer and after a restart: the line that told it says so', async () => {
+    const shelf = reader.add('Shelf')
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    ends(shelf, 'It is on the first page.')
+    await pass(10_000)
+    const [row] = reports.rows()
+    // Chief starts again before it was told: the same one is there again.
+    reports.close()
+    start()
+    await pass(10_000)
+    expect(reports.rows()).toEqual([row])
+    tell({ t: iso(), heard: '', reported: [row.id] })
+    expect(reports.rows()).toEqual([])
+    reader.change(shelf, { at: iso() })
+    reports.close()
+    start()
+    await pass(MINUTE)
+    expect(reports.rows()).toEqual([])
+  })
+
+  it('and a newer order takes the place of one that was not told yet', async () => {
+    const shelf = reader.add('Shelf')
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    ends(shelf, 'It is on the first page.')
+    await pass(10_000)
+    expect(said()).toHaveLength(1)
+    order(shelf, 'tell Shelf to make it bigger')
+    expect(reports.rows()).toEqual([])
+    mind = () => done('it fills the page now')
+    ends(shelf, 'It fills the page.')
+    await pass(10_000)
+    expect(reports.rows()).toMatchObject([{ order: 'tell Shelf to make it bigger', said: 'Shelf is done: it fills the page now.' }])
+  })
+})
+
+describe('several', () => {
+  it('within ten minutes are one: after one was told the next wait, and come together', async () => {
+    const [shelf, porch, kettle] = ['Shelf', 'Porch', 'Kettle'].map((name) => reader.add(name))
+    for (const agent of [shelf, porch, kettle]) order(agent, `tell ${agent.name} to clean up`)
+    mind = () => done('all is clean')
+    ends(shelf, 'All is clean.')
+    await pass(10_000)
+    expect(said()).toHaveLength(1)
+    tell({ t: iso(), heard: '', reported: reports.rows().map((row) => row.id) })
+    changed = 0
+    await pass(3 * MINUTE)
+    ends(porch, 'All is clean.')
+    await pass(3 * MINUTE)
+    ends(kettle, 'All is clean.')
+    await pass(3 * MINUTE)
+    expect([reports.rows(), changed]).toEqual([[], 0])
+    await pass(MINUTE + 1_000)
+    expect(reports.rows().map((row) => row.agent)).toEqual([porch.id, kettle.id])
+    expect(changed).toBe(1)
+  })
+
+  it('are said with how many, and by what came of each while that fits', () => {
+    const row = (name: string, what: string): Report => ({ id: name, agent: name, order: '', since: '', said: `${name} is done: ${what}.` }), vi = (name: string, what: string): Report => ({ ...row(name, what), said: `${name} xong rồi: ${what}.` })
+    const names = new Map(['Shelf', 'Porch', 'Kettle', 'Brush', 'Ember'].map((name) => [name, name]))
+    expect(reportSaid([row('Shelf', 'the new photo is up')], names, 'en')).toBe('Shelf is done: the new photo is up.')
+    expect(reportSaid([row('Shelf', 'the new photo is up'), row('Porch', 'the list is clean')], names, 'en')).toBe('Two are done. Shelf: the new photo is up. Porch: the list is clean.')
+    expect(reportSaid(['Shelf', 'Porch', 'Kettle', 'Brush', 'Ember'].map((name) => row(name, 'the new photo is up on every page of it')), names, 'en')).toBe('Five are done. Shelf: the new photo is up on every page of it. Porch: the new photo is up on every page of it. Kettle: the new photo is up on every page of it. And two more.')
+    expect(reportSaid(['Shelf', 'Porch', 'Kettle', 'Brush'].map((name) => row(name, `the new photo is up on every page, and ${'so '.repeat(20)}on`)), names, 'en')).toBe(`Four are done. Shelf: the new photo is up on every page, and ${'so '.repeat(20)}on. And three more.`)
+    // Code's own sentence is said as it stands.
+    expect(reportSaid([{ ...row('Shelf', ''), said: 'Shelf is done. It says: All six letters are out.' }, row('Porch', 'the list is clean')], names, 'en')).toBe('Two are done. Shelf: all six letters are out. Porch: the list is clean.')
+    expect(reportSaid([vi('Shelf', 'hình mới đã lên'), vi('Porch', 'danh sách sạch rồi')], names, 'vi')).toBe('Hai việc xong rồi. Shelf: hình mới đã lên. Porch: danh sách sạch rồi.')
+  })
+})
+
+describe('the sentence', () => {
+  const WORDS = 'I replaced the photo on the first page with the one from the launch, and it loads in 2 seconds now. The old one is kept.'
+  const read = (written: string, more: { words?: string; tongue?: 'en' | 'vi' } = {}) => readReport(written, { who: 'Shelf', order: 'use the photo from the launch', words: WORDS, tongue: 'en', ...more })
+  it('is what came of it, held to the agent\'s own words', () => {
+    expect(read(done('the new photo is up'))).toEqual({ said: 'Shelf is done: the new photo is up.' })
+    expect(read(`Here it is: ${done('The launch photo is on the first page, and it loads in 2 seconds.')}`)).toEqual({ said: 'Shelf is done: the launch photo is on the first page, and it loads in 2 seconds.' })
+    expect(read(done('Shelf is done: the launch photo is up'))).toEqual({ said: 'Shelf is done: the launch photo is up.' })
+    expect(read(done('the photo is up, but the old one is kept', 'part'))).toEqual({ said: 'Shelf is partly done: the photo is up, but the old one is kept.' })
+    expect(read(done('hình mới đã lên trang đầu'), { tongue: 'vi' })).toEqual({ said: 'Shelf xong rồi: hình mới đã lên trang đầu.' })
+  })
+  it.each([
+    ['not in the form', 'The photo is up.', 'unreadable'], ['nothing', done(''), 'unsayable'], ['not done', done('', 'no'), 'not done'], ['only that it is done', done('it has finished'), 'unsayable'], ['only that it is done, at length', done('everything you asked for is done and complete'), 'unsayable'],
+    ['a number of its own', done('the photo loads in 3 seconds'), 'unsayable'], ['a name of its own', done('the photo is up on Canvas'), 'unsayable'], ['a file', done('the photo in hero_image.png is up'), 'unsayable'], ['a pull request', done('the photo is up in PR 212'), 'unsayable'], ['builders\' words', done('the photo is on the branch'), 'unsayable'],
+    ['a question', done('the photo is up, is it right?'), 'unsayable'], ['the other language', done('hình mới đã lên trang đầu rồi'), 'unsayable'], ['what the agent did not say', done('the customers got a letter about the prices'), 'unsayable'], ['too much for one breath', done(`the photo is up ${'on the first page of the launch '.repeat(6)}`), 'unsayable'],
+    ['what Chief would do', done('the photo is up, and I would keep the old one'), 'unsayable'],
+  ])('is not said when it is %s', (_, written, not) => { expect(read(written)).toMatchObject({ not }) })
+  it('hides nothing that was left undone', () => {
+    const words = 'The photo is on the first page. I could not change it on the phone page.'
+    expect(read(done('the photo is up'), { words })).toMatchObject({ not: 'unsayable', why: expect.stringContaining('left undone') })
+    expect(read(done('the photo is up, but not on the phone page', 'part'), { words })).toEqual({ said: 'Shelf is partly done: the photo is up, but not on the phone page.' })
+    expect(read(done('all 31 checks pass'), { words: 'All 31 checks pass, 0 failed, and nothing was skipped.' })).toEqual({ said: 'Shelf is done: all 31 checks pass.' })
+  })
+
+  it('is code\'s own when the model is slow, fails or writes what cannot be said', async () => {
+    const shelf = reader.add('Shelf'), say = async (text: string, heard = 'tell Shelf to use the photo from the launch'): Promise<string[]> => {
+      order(shelf, heard)
+      ends(shelf, text)
+      await pass(40_000)
+      return said()
+    }
+    mind = () => new Promise(() => {})
+    expect(await say('# Done\n\nThe launch photo is on the first page now. It loads in 2 seconds.')).toEqual(['Shelf is done. It says: The launch photo is on the first page now.'])
+    mind = () => { throw new LookFailed('unreachable') }
+    expect(await say('Merged the branch.\n\nThe launch photo is on the first page now.')).toEqual(['Shelf is done. It says: The launch photo is on the first page now.'])
+    mind = () => done('the photo loads in 9 seconds')
+    // The first that is about what they asked for, as it can be heard: no file, nothing in brackets, and not whatever comes first.
+    expect(await say('Error rate unchanged. All six letters (template B) are out.', 'ask Shelf to write to the six customers')).toEqual(['Shelf is done. It says: All six letters are out.'])
+    expect(await say('Replaced the photo with `launch-07.jpg` (1.2 MB). Deployed.')).toEqual(['Shelf is done with this: use the photo from the launch.'])
+    expect(await say('Of 2,310 letters sent this morning, 41 bounced: 37 at one provider that blocks new senders, 4 with a wrong address.', 'ask Shelf how many letters bounced')).toEqual(['Shelf is done. It says: Of 2,310 letters sent this morning, 41 bounced: 37 at one provider that blocks new senders, 4 with a wrong address.'])
+    expect(await say('## Findings\n\nThe export sorts everything in memory first. I did not change anything yet.', 'tell Shelf to find out why the export is slow')).toEqual(['Shelf is done. It says: The export sorts everything in memory first.'])
+    expect(await say('**Title updated**\n\nLive on the preview.', 'tell Shelf to make the title shorter')).toEqual(['Shelf is done with this: make the title shorter.'])
+    // Nothing in it can be said: what they had asked for is.
+    expect(await say('Merged the branch, PR 212, `src/hero.ts`.')).toEqual(['Shelf is done with this: use the photo from the launch.'])
+    expect(await say('The launch photo is on the first page now.', 'bảo Shelf dùng hình hôm ra mắt')).toEqual(['Shelf xong việc này: dùng hình hôm ra mắt.'])
+    // Whether it is done is the model's to say where its words leave a doubt.
+    expect(await say('The photo is in, but I could not change the phone page.')).toEqual([])
+  })
+})
+
+describe('a made-up day, far busier than a real one', () => {
+  it('has a report for each order that is done, and a sentence for several', async () => {
+    const team = Object.fromEntries(['Shelf', 'Porch', 'Kettle', 'Brush', 'Canvas', 'Ember', 'Steps', 'Gentle', 'Pumps', 'Timetable'].map((name) => [name, reader.add(name)]))
+    mind = () => done('it is all there now')
+    const DONE = 'It is all there now.'
+    /** At this minute of the day from nine: an order through Chief, one they typed, one of another agent's, or an end. */
+    const day: Array<[number, string, 'chief' | 'typed' | 'other' | 'ends', string?, Partial<ChiefAgent>?]> = [
+      [2, 'Shelf', 'chief'], [3, 'Porch', 'chief'], [4, 'Kettle', 'typed'], [9, 'Shelf', 'ends', DONE], [12, 'Porch', 'ends', DONE], [14, 'Kettle', 'ends', DONE], [15, 'Brush', 'chief'], [16, 'Canvas', 'chief'], [17, 'Ember', 'chief'], [21, 'Brush', 'ends', 'Which brush, the wide one or the thin one?', { state: 'asking' }], [22, 'Brush', 'chief'],
+      [25, 'Canvas', 'ends', DONE], [31, 'Brush', 'ends', DONE], [33, 'Ember', 'ends', 'It broke.', { state: 'failed' }], [35, 'Ember', 'chief'], [50, 'Steps', 'other'], [55, 'Steps', 'ends', DONE], [58, 'Ember', 'ends', DONE], [70, 'Shelf', 'chief'], [75, 'Shelf', 'chief'], [90, 'Shelf', 'ends', DONE], [100, 'Gentle', 'typed'], [130, 'Gentle', 'ends', DONE],
+      [140, 'Pumps', 'chief'], [150, 'Pumps', 'ends', 'The pumps are set. Should the old plan go?'], [152, 'Pumps', 'chief'], [170, 'Pumps', 'ends', DONE], [180, 'Timetable', 'chief'], [181, 'Kettle', 'chief'], [182, 'Porch', 'chief'], [200, 'Timetable', 'ends', DONE], [203, 'Kettle', 'ends', DONE], [206, 'Porch', 'ends', DONE],
+      [240, 'Canvas', 'chief'], [250, 'Canvas', 'other'], [270, 'Canvas', 'ends', DONE], [300, 'Steps', 'chief'], [330, 'Steps', 'ends', DONE], [331, 'Steps', 'typed'], [350, 'Steps', 'ends', DONE], [360, 'Gentle', 'chief'], [400, 'Gentle', 'ends', DONE], [420, 'Shelf', 'other'], [440, 'Shelf', 'ends', DONE], [450, 'Brush', 'chief'], [470, 'Brush', 'ends', DONE],
+    ]
+    const told: number[] = []
+    // Chief can always speak, and says what there is as it comes.
+    onChanged = () => { const rows = reports.rows(); told.push(rows.length); tell({ t: iso(), heard: '', reported: rows.map((row) => row.id) }) }
+    let at = 0
+    for (const [minute, name, what, text, more] of day) {
+      await pass((minute - at) * MINUTE)
+      at = minute
+      const agent = team[name]
+      if (what === 'chief') order(agent, `tell ${name} to do what is next`)
+      else if (what === 'ends') ends(agent, text!, more)
+      else reader.write(agent, what === 'typed' ? 'person' : 'other', 'do what is next', { state: 'working' })
+    }
+    await pass(30 * MINUTE)
+    const orders = day.filter(([, , what]) => what === 'chief').length, over = day.filter(([, , what]) => what === 'ends').length
+    // Of 22 ends 13 are news, told in 12 goes: about one in forty minutes. The nine others: three were typed, three were another
+    // agent's orders, two asked back and one failed.
+    expect({ orders, ends: over, reports: told.reduce((sum, n) => sum + n, 0), goes: told.length }).toEqual({ orders: 18, ends: 22, reports: 13, goes: 12 })
+  })
+})

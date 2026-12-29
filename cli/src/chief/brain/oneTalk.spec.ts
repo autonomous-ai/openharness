@@ -668,7 +668,10 @@ describe('the talk', () => {
     expect(await hears('What is the state of', 'the print shop')).toBe('Three to one, by its last word.')
     expect(asked).toHaveLength(1)
     expect(asked[0]).toContain('They said: "What is the state of the print shop"')
-    expect(await hears('tell Docs to', 'wait until tomorrow')).toMatch(/Docs/)
+    // Put together from two recordings, an order goes with their yes.
+    expect(await hears('tell Docs to', 'wait until tomorrow')).toMatch(/Docs.*\?$/)
+    expect(devices.sends).toEqual([])
+    await say('yes')
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Wait until tomorrow\./) }])
     // Nothing is done on the half of it, and with nothing after it nothing is said; the time to speak begins anew.
     const [ends, missed, clips] = [devices.ends, devices.missed, devices.clips.length]
@@ -777,5 +780,36 @@ describe('"leave it", to a question that offers just that', () => {
     await pass(50)
     expect(await say("Hm, hard to say. Skip that one for now.")).toContain('stays in the list')
     expect([devices.sends.length, decisions.get(prices.id)!.how]).toEqual([0, undefined])
+  })
+})
+
+describe('half a sentence, and what they say after it', () => {
+  const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
+  beforeEach(() => { talk.line({ touch: 'talk' }) })
+  it.each(['tell Shop to stop until tomorrow', 'ask Shop to stop until tomorrow'])('an order of its own is no rest of it: "tell Docs to" ... "%s"', async (next) => {
+    await say('tell Docs to')
+    await say(next)
+    expect(sent()).toEqual([expect.stringMatching(/^Shop: stop until tomorrow/i)])
+  })
+  it.each(['hello yes this is Robert', 'how is Site', 'who took my coffee'])('nor is a question, or the room: "tell Docs to" ... "%s"', async (next) => {
+    await say('tell Docs to')
+    await say(next)
+    expect(sent()).toEqual([])
+  })
+  it('its rest goes with their yes, as it was put together from two recordings', async () => {
+    await say('tell Docs to')
+    expect(await say('stop until tomorrow')).toMatch(/Docs.*\?$/)
+    expect(sent()).toEqual([])
+    await say('yes')
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: stop until tomorrow/i)])
+  })
+  it('and it is forgotten with the next thing they say, also where Chief had thought about that at a pause', async () => {
+    await say('tell Docs to')
+    talk.line({ perhaps: { id: 'p', text: 'how is Site' } })
+    await pass(50)
+    talk.line({ heard: { id: 'p', text: 'how is Site' } })
+    await pass(100)
+    await say('stop until tomorrow')
+    expect(sent()).toEqual([])
   })
 })

@@ -129,6 +129,8 @@ export interface Reader {
   read(id: string, options?: { before?: number; after?: number; limit?: number }): Promise<ChiefMessage[]>
   /** The newest messages holding every word. */
   search(words: string, options?: { agent?: string; since?: string; limit?: number }): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>>
+  /** How many commands the agent still runs though its turn is over, asked of its computer now. Null: nobody can tell. */
+  runs(id: string): Promise<number | null>
   /** Told of a change once what it holds is on disk. */
   follow(changed: (change: ChiefChange) => void): () => void
   machines(): Array<{ id: string; name: string; reachable: boolean }>

@@ -52,6 +52,7 @@ function world(now: number): World {
       accounts: () => [],
       presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {},
       agent: (id) => agents.get(id),
+      runs: async () => 0,
       read: async (id, { before = Infinity, after = 0, limit = 50 } = {}) => {
         const found = (said.get(id) ?? []).filter((message) => message.n < before && message.n > after)
         return after ? found.slice(0, limit) : found.slice(-limit)
