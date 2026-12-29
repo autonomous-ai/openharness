@@ -88,12 +88,13 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
     return deps.elsewhere(words)
   }
   return async (words) => {
+    const began = performance.now()
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<Sent>((resolve) => { timer = setTimeout(() => resolve(no(REASONS.unknown)), SEND_MS) })
     const sent = await Promise.race([send(words), late]).finally(() => clearTimeout(timer))
     // One of our own sentences by its name. Any other may hold a computer's name or the agent's own choices.
     const why = sent.ok ? undefined : Object.entries(REASONS).find(([, reason]) => reason === sent.reason)?.[0] ?? 'other'
-    deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : `refused · ${why}`}`)
+    deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : `refused · ${why}`} · ${Math.round(performance.now() - began)}ms`)
     if (sent.ok && !sent.held) deps.taken(words.agentId)
     return sent
   }

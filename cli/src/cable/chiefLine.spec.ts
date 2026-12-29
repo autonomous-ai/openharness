@@ -10,190 +10,293 @@ afterEach(() => { vi.useRealTimers() })
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
 const AGENT = { id: 'a1', sessionId: 's1', createdAt: 'then', status: 'active' }
-type Answers = Record<string, (payload: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>>
+const WORDS = 'Open it.\nNot to Europe.'
+const TAKEN = { ok: true, held: false }
+type Answers = Record<string, (payload: Record<string, unknown>) => unknown>
 
-/** The far computer, as a line to it answers: an agent whose conversation is [said], and what its screen shows. */
-function there(over: { agents?: Array<Record<string, unknown>>; said?: string[]; screen?: string; answers?: Answers } = {}) {
-  const state = { agents: over.agents ?? [AGENT], said: [...over.said ?? []], screen: over.screen ?? 'idle', sent: [] as string[], closed: 0 }
+/** The other computer, each of its answers [trip] ms away: an agent whose screen shows [screen], and what it was asked. */
+function there(over: { agents?: Array<Record<string, unknown>>; stopped?: Array<Record<string, unknown>>; asked?: string[]; screen?: string; answers?: Answers; trip?: number } = {}) {
+  const state = { agents: over.agents ?? [AGENT], stopped: over.stopped ?? [], asks: [...over.asked ?? []], screen: over.screen ?? 'idle', sent: [] as string[], closed: 0 }
   const asked: string[] = []
   const answers: Answers = {
-    agents_list: () => ({ agents: state.agents }),
-    agent_close: ({ mode }) => { expect(mode).toBe('inspect'); return { activity: state.screen } },
-    session_get: ({ sessionId, limit }) => {
-      expect([sessionId, typeof limit]).toEqual(['s1', 'number'])
-      return { events: [{ type: 'text_delta', payload: { content: 'x' } }, ...state.said.map((content) => ({ type: 'user_message', payload: { content } }))] }
+    agents_watch: ({ agentIds }) => { expect(agentIds).toEqual([]); return { ok: true } },
+    agents_list: ({ includeStopped }) => ({ agents: includeStopped ? [...state.agents, ...state.stopped] : state.agents }),
+    agent_close: ({ agentId, mode, sessionId, createdAt }) => {
+      expect(mode).toBe('inspect')
+      const agent = state.agents.find(({ id }) => id === agentId)
+      return agent && sessionId === (agent.sessionId ?? '') && createdAt === agent.createdAt ? { activity: state.screen } : { error: 'AGENT_CHANGED' }
     },
+    // As lib/commander.ts keeps them: three, flat, the newest first.
+    agent_recent: ({ n }) => ({ asks: state.asks.slice(0, Number(n)), events: [] }),
     // Nothing answers a message.
     message: ({ content }) => { state.sent.push(String(content)); return new Promise(() => {}) },
     ...over.answers,
   }
   const line: Daemon = {
     machineId: 'm2',
-    request: (async (type: string, payload: Record<string, unknown> = {}) => { asked.push(type); return answers[type]!(payload) }) as Daemon['request'],
+    request: (async (type: string, payload: Record<string, unknown> = {}) => {
+      asked.push(type)
+      const answer = answers[type]!(payload)
+      if (over.trip) await new Promise((resolve) => { setTimeout(resolve, over.trip) })
+      return await answer
+    }) as Daemon['request'],
     close: () => { state.closed++ },
   }
-  return { state, asked, open: vi.fn(async (_machineId: string) => line) }
+  const takes = (words: string) => { state.asks = [words.replace(/\s+/g, ' ').trim(), ...state.asks].slice(0, 3) }
+  return { state, asked, takes, open: vi.fn(async (_machineId: string) => line) }
 }
-const logged: string[] = []
-beforeEach(() => { logged.length = 0 })
-/** [words] to that agent, over the line [open] gives. */
-const say = (open: ChiefLineDeps['open'], words = WORDS, over: Partial<ChiefLineDeps> = {}) =>
-  createChiefLine({ open, machine: () => ({ name: 'studio', off: false }), permission: () => false, log: (line) => { logged.push(line) }, ...over }).say('m2', 'a1', words)
-const WORDS = 'Open it.\nNot to Europe.'
+function lineTo(open: ChiefLineDeps['open'], over: Partial<ChiefLineDeps> = {}) {
+  const logged: string[] = []
+  const deps = { open, machine: () => ({ name: 'studio', off: false }), others: () => ['m2'], permission: vi.fn(() => false), log: (line: string) => { logged.push(line) }, ...over }
+  const line = createChiefLine(deps)
+  return { line, logged, deps, say: (words = WORDS) => line.say('m2', 'a1', words) }
+}
+/** Where [promise] is now. */
+async function now<T>(promise: Promise<T>): Promise<T | 'waits'> {
+  let is: T | 'waits' = 'waits'
+  void promise.then((value) => { is = value })
+  await pass(0)
+  return is
+}
 
-describe('words for an agent on another computer', () => {
-  it('are taken once they stand in its conversation, and not a moment before', async () => {
-    const { state, asked, open } = there()
-    const sent = say(open)
-    await pass(1_400)
+describe('words for an agent at rest on another computer', () => {
+  it('are taken once they are the newest it was asked, and not a moment before', async () => {
+    const { state, takes, open } = there({ asked: ['Hello'] })
+    const { say, logged } = lineTo(open)
+    const sent = say()
+    await pass(1_000)
     expect(state.sent).toEqual([WORDS])
-    let answered = false
-    void sent.then(() => { answered = true })
+    expect(await now(sent)).toBe('waits')
+    takes(WORDS)
+    await pass(200)
+    expect(await sent).toEqual(TAKEN)
+    expect(logged).toEqual([expect.stringMatching(/^\[chief\] line · taken · looked \d+ms, then 1200ms$/)])
+  })
+
+  it('the same words as before are taken as they are asked once more, however often they were', async () => {
+    const { state, takes, open } = there({ asked: ['Yes.', 'Go on.'] })
+    const { say } = lineTo(open)
+    const sent = say('Yes.')
+    await pass(1_000)
+    expect(await now(sent)).toBe('waits')
+    takes('Yes.')
+    await pass(200)
+    expect(await sent).toEqual(TAKEN)
+    // Three times over is all that is kept: a fourth changes no list, but the agent works again.
+    takes('Yes.')
+    const again = say('Yes.')
+    await pass(1_000)
+    expect(await now(again)).toBe('waits')
+    state.screen = 'working'
+    await pass(200)
+    expect(await again).toEqual(TAKEN)
+  })
+
+  it('go in two trips once the person was heard to begin, and the looks do not wait for one another', async () => {
+    const { asked, takes, open } = there({ trip: 450 })
+    const { line, say } = lineTo(open)
+    line.warm()
+    await pass(2_000)
+    expect(asked.splice(0)).toEqual(['agents_watch', 'agents_list'])
+    const sent = say()
     await pass(0)
-    expect(answered).toBe(false)
-    // As a pane may have wrapped them.
-    state.said.push('Open it. Not to Europe. ')
-    await pass(500)
-    expect(await sent).toEqual({ ok: true, held: false })
-    expect(open).toHaveBeenCalledWith('m2')
-    expect(state.closed).toBe(1)
-    // Its screen is looked at before a word goes.
-    expect(asked.indexOf('agent_close')).toBeLessThan(asked.indexOf('message'))
+    // What has to be known first is asked at once.
+    expect(asked).toEqual(['agent_close', 'agent_recent'])
+    await pass(450)
+    expect(asked[2]).toBe('message')
+    await pass(400)
+    takes(WORDS)
+    // Three looks are on their way; the one after the turn began tells.
+    expect(asked.filter((type) => type === 'agent_recent').length).toBeGreaterThanOrEqual(3)
+    await pass(200 + 450)
+    expect(await sent).toEqual(TAKEN)
   })
 
-  it('the same words as before are taken when they stand there once more', async () => {
-    const { state, open } = there({ said: ['Yes.', 'Go on.', 'Yes.'] })
-    const sent = say(open, 'Yes.')
-    let answered = false
-    void sent.then(() => { answered = true })
-    await pass(3_000)
-    expect(answered).toBe(false)
-    state.said.push('Yes.')
-    await pass(500)
-    expect(await sent).toEqual({ ok: true, held: false })
-  })
-
-  it('a new agent has no conversation until they start it', async () => {
-    const { state, open } = there({ agents: [{ ...AGENT, sessionId: undefined }] })
-    const sent = say(open)
-    await pass(600)
-    state.agents = [AGENT]
-    state.said.push(WORDS)
-    await pass(500)
-    expect(await sent).toEqual({ ok: true, held: false })
-  })
-
-  it('one at work that has not read them in a few seconds holds them', async () => {
-    const { state, open } = there({ screen: 'working' })
-    const sent = say(open)
-    await pass(5_600)
-    expect(await sent).toEqual({ ok: true, held: true })
-    expect(state.sent).toHaveLength(1)
-    // One that reads them at its next step took them.
-    const next = there({ screen: 'working' })
-    const read = say(next.open)
-    await pass(1_100)
-    next.state.said.push(WORDS)
-    await pass(500)
-    expect(await read).toEqual({ ok: true, held: false })
-  })
-
-  it('an idle one that starts on nothing is never called sent', async () => {
-    const { open } = there()
-    const sent = say(open)
-    await pass(26_000)
+  it('are never called sent when no turn starts by them', async () => {
+    const { open, asked } = there({ asked: ['Hello'] })
+    const { say, logged } = lineTo(open)
+    const sent = say()
+    await pass(25_000)
     expect(await sent).toEqual({ ok: false, reason: REASONS.unknown })
+    expect(logged[0]).toMatch(/not taken/)
+    // Every 200 ms at first, then twice a second.
+    expect(asked.filter((type) => type === 'agent_recent').length).toBeLessThan(60)
+    expect(vi.getTimerCount()).toBe(1) // the line's own, kept
   })
 
-  it('one that asks something just as they come is said to', async () => {
+  it('that come as it asks something are said to wait for that', async () => {
     const { state, open } = there()
-    const sent = say(open)
+    const { say } = lineTo(open)
+    const sent = say()
     await pass(1_000)
     state.screen = 'needs_input'
     await pass(25_000)
     expect(await sent).toEqual({ ok: false, reason: REASONS.question })
   })
+})
 
-  it('a permission on its screen is said to be one, where its computer told of it', async () => {
-    const { state, open } = there({ screen: 'needs_input' })
-    const permission = vi.fn(() => true)
-    expect(await say(open, WORDS, { permission })).toEqual({ ok: false, reason: REASONS.permission })
-    expect(permission).toHaveBeenCalledWith('a1')
-    expect(state.sent).toEqual([])
-    // It is answered as they come: what was told of it is told no more.
-    const over = there()
-    const sent = say(over.open, WORDS, { permission })
-    await pass(100)
-    over.state.said.push(WORDS)
-    await pass(500)
-    expect(await sent).toEqual({ ok: true, held: false })
+describe('words for one that is not at rest', () => {
+  it('at work, it holds them, and that is said at once', async () => {
+    const { state, open } = there({ screen: 'working' })
+    const { say, logged } = lineTo(open)
+    expect(await now(say())).toEqual({ ok: true, held: true })
+    expect(state.sent).toEqual([WORDS])
+    expect(logged[0]).toMatch(/held/)
   })
 
   it.each<[string, Parameters<typeof there>[0], string]>([
     ['there is no such agent', { agents: [] }, REASONS.gone],
+    ['it was stopped', { agents: [], stopped: [{ ...AGENT, status: 'stopped' }] }, REASONS.stopped],
     ['its list is no list', { answers: { agents_list: () => ({ error: 'BUSY' }) } }, REASONS.gone],
-    ['it was stopped', { agents: [{ ...AGENT, status: 'stopped' }] }, REASONS.stopped],
     ['it is offline', { agents: [{ ...AGENT, status: 'offline' }] }, REASONS.stopped],
     ['words wait in its prompt', { screen: 'draft' }, REASONS.draft],
     ['its screen waits for an answer', { screen: 'needs_input' }, REASONS.question],
   ])('%s: nothing is typed, and Chief is told why', async (_name, far, reason) => {
     const { state, open } = there(far)
-    expect(await say(open)).toEqual({ ok: false, reason })
+    expect(await now(lineTo(open).say())).toEqual({ ok: false, reason })
     expect(state.sent).toEqual([])
-    expect(state.closed).toBe(1)
   })
 
-  it('a computer that is off, not linked or not to be reached is named, and is not waited for', async () => {
+  it('a permission on its screen is said to be one, where its computer told of it', async () => {
+    const { state, open } = there({ screen: 'needs_input' })
+    const permission = vi.fn(() => true)
+    expect(await now(lineTo(open, { permission }).say())).toEqual({ ok: false, reason: REASONS.permission })
+    expect(permission).toHaveBeenCalledWith('a1')
+    expect(state.sent).toEqual([])
+  })
+
+  it('one in its maker\'s cloud answers for itself', async () => {
+    const cloud = (answer: Record<string, unknown>) => lineTo(there({ agents: [{ ...AGENT, location: 'cloud' }], answers: { cloud_send: () => answer } }).open).say()
+    expect(await now(cloud({ ok: true }))).toEqual(TAKEN)
+    expect(await now(cloud({ error: 'NOT_YOURS', detail: 'Its maker is not reachable.' }))).toEqual({ ok: false, reason: 'Its maker is not reachable.' })
+    expect(await now(cloud({ error: 'NOT_YOURS' }))).toEqual({ ok: false, reason: REASONS.refused })
+  })
+})
+
+describe('the line to a computer', () => {
+  it('is kept, with the agents that were there: one made or changed since is looked for', async () => {
+    const { state, asked, takes, open } = there()
+    const { line, say } = lineTo(open)
+    line.warm()
+    await pass(0)
+    // Its conversation was cleared: the row from before is not it.
+    state.agents = [{ ...AGENT, sessionId: 's2' }, { ...AGENT, id: 'a2' }]
+    asked.length = 0
+    const sent = say()
+    await pass(200)
+    takes(WORDS)
+    await pass(200)
+    expect(await sent).toEqual(TAKEN)
+    expect(asked.filter((type) => type === 'agents_list')).toHaveLength(1)
+    const other = line.say('m2', 'a2', 'Go on.')
+    await pass(200)
+    takes('Go on.')
+    await pass(200)
+    expect(await other).toEqual(TAKEN)
+    expect(asked.filter((type) => type === 'agents_list')).toHaveLength(1)
+    expect(open).toHaveBeenCalledOnce()
+  })
+
+  it('is warmed at most every ten seconds, to each computer that is there, and closed ten minutes after its last use', async () => {
+    const { state, asked, open } = there()
+    const { line } = lineTo(open, { others: () => ['m2', 'm3'] })
+    line.warm()
+    line.warm()
+    await pass(9_000)
+    line.warm()
+    await pass(0)
+    expect(open.mock.calls).toEqual([['m2'], ['m3']])
+    expect(asked.filter((type) => type === 'agents_list')).toHaveLength(2)
+    await pass(1_000)
+    line.warm()
+    await pass(0)
+    expect(asked.filter((type) => type === 'agents_list')).toHaveLength(4)
+    await pass(10 * 60_000 - 1)
+    expect(state.closed).toBe(0)
+    await pass(1)
+    expect(state.closed).toBe(2)
+    line.warm()
+    await pass(0)
+    expect(open).toHaveBeenCalledTimes(4)
+    line.stop()
+    await pass(0)
+    expect(state.closed).toBe(4)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('that could not be warmed costs nothing, and is opened when it is needed', async () => {
+    const { takes, open } = there()
+    const opens = vi.fn<ChiefLineDeps['open']>().mockRejectedValueOnce(new AgentClientError('MACHINE_UNAVAILABLE', 'x')).mockImplementation(open)
+    const { line, say, logged } = lineTo(opens)
+    line.warm()
+    await pass(0)
+    expect(logged).toEqual([])
+    const sent = say()
+    await pass(200)
+    takes(WORDS)
+    await pass(200)
+    expect(await sent).toEqual(TAKEN)
+  })
+
+  it('kept from before, that died since, is opened once more; the words go once', async () => {
+    const { state, takes, open } = there()
+    const dead = there({ answers: { agent_close: () => { throw new AgentClientError('DISCONNECTED', 'x') } } })
+    const opens = vi.fn<ChiefLineDeps['open']>().mockImplementationOnce(dead.open).mockImplementation(open)
+    const { line, say, logged } = lineTo(opens)
+    line.warm()
+    await pass(0)
+    const sent = say()
+    await pass(200)
+    takes(WORDS)
+    await pass(200)
+    expect(await sent).toEqual(TAKEN)
+    expect([dead.state.sent, state.sent, dead.state.closed]).toEqual([[], [WORDS], 1])
+    expect(logged[0]).toBe('[chief] line · DISCONNECTED · opened again')
+  })
+
+  it('that breaks after the words went says that they may have arrived', async () => {
+    let looks = 0
+    const { open } = there({ answers: { agent_recent: () => { if (looks++ > 0) throw new AgentClientError('DISCONNECTED', 'x'); return { asks: [] } } } })
+    const { say, logged } = lineTo(open)
+    const sent = say()
+    await pass(200)
+    expect(await sent).toEqual({ ok: false, reason: REASONS.unknown })
+    expect(logged).toEqual(['[chief] line · DISCONNECTED · words gone'])
+  })
+
+  it('to a computer that is off, not linked or not to be reached: that computer is named', async () => {
     const open = vi.fn()
-    expect(await say(open, WORDS, { machine: () => ({ name: 'studio', off: true }) })).toEqual({ ok: false, reason: 'studio is off.' })
+    expect(await lineTo(open, { machine: () => ({ name: 'studio', off: true }) }).say()).toEqual({ ok: false, reason: 'studio is off.' })
     expect(open).not.toHaveBeenCalled()
-    expect(await say(async () => { throw new AgentClientError('NO_PEER_LINK', 'x') })).toEqual({ ok: false, reason: 'studio is not linked to this computer.' })
-    expect(await say(async () => { throw new AgentClientError('DISCONNECTED', 'x') })).toEqual({ ok: false, reason: 'studio cannot be reached now.' })
-    // The log says which, by its code alone.
-    expect(logged).toEqual(['[chief] line · NO_PEER_LINK', '[chief] line · DISCONNECTED'])
+    const refused = (code: string) => lineTo(async () => { throw new AgentClientError(code, 'x') })
+    expect(await refused('NO_PEER_LINK').say()).toEqual({ ok: false, reason: 'studio is not linked to this computer.' })
+    const gone = refused('DISCONNECTED')
+    expect(await gone.say()).toEqual({ ok: false, reason: 'studio cannot be reached now.' })
+    expect(gone.logged).toEqual(['[chief] line · DISCONNECTED'])
     // One that opens after it was given up is closed.
     const late = there()
-    const sent = say(() => new Promise((resolve) => { setTimeout(() => void late.open('m2').then(resolve), 20_000) }))
+    const sent = lineTo(() => new Promise((resolve) => { setTimeout(() => void late.open('m2').then(resolve), 20_000) })).say()
     await pass(15_000)
     expect(await sent).toEqual({ ok: false, reason: 'studio cannot be reached now.' })
     await pass(5_000)
     expect(late.state.closed).toBe(1)
-  })
-
-  it('a line that breaks says whether the words had gone', async () => {
-    const broken = () => { throw new AgentClientError('DISCONNECTED', 'x') }
-    expect(await say(there({ answers: { agent_close: broken } }).open)).toEqual({ ok: false, reason: 'studio cannot be reached now.' })
-    let looks = 0
-    const { open } = there({ answers: { session_get: () => { if (looks++ > 0) broken(); return { events: [] } } } })
-    const sent = say(open)
-    await pass(1_000)
-    expect(await sent).toEqual({ ok: false, reason: REASONS.unknown })
-    expect(logged).toEqual(['[chief] line · DISCONNECTED', '[chief] line · DISCONNECTED · words gone'])
-  })
-
-  it('one in its maker\'s cloud answers for itself', async () => {
-    const cloud = (answer: Record<string, unknown>) => there({ agents: [{ ...AGENT, location: 'cloud' }], answers: { cloud_send: () => answer } })
-    expect(await say(cloud({ ok: true }).open)).toEqual({ ok: true, held: false })
-    expect(await say(cloud({ error: 'NOT_YOURS', detail: 'Its maker is not reachable.' }).open)).toEqual({ ok: false, reason: 'Its maker is not reachable.' })
-    expect(await say(cloud({ error: 'NOT_YOURS' }).open)).toEqual({ ok: false, reason: REASONS.refused })
   })
 })
 
 describe('an answer to a question on another computer', () => {
   const ANSWER: QuestionAnswer = { requestId: 'q', answers: { Tea: 'Yes' }, expectedQuestions: [], selectedLabels: { Tea: ['Yes'] }, allowPermissions: false }
   const answer = (reply: Answers[string], over: Partial<ChiefLineDeps> = {}) => {
-    const { state, asked, open } = there({ answers: { question_response: reply, agents_watch: () => ({ ok: true }) } })
-    return { state, asked, sent: createChiefLine({ open, machine: () => ({ name: 'studio', off: false }), permission: () => false, log: (line) => { logged.push(line) }, ...over }).answer('m2', 'a1', ANSWER) }
+    const { asked, open } = there({ answers: { question_response: reply } })
+    return { asked, sent: lineTo(open, over).line.answer('m2', 'a1', ANSWER) }
   }
 
   it('is what its core says became of it, asked with all that core checks', async () => {
-    const reply = vi.fn((_payload: Record<string, unknown>): Record<string, unknown> => ({ ok: true }))
-    const { state, asked, sent } = answer(reply)
-    expect(await sent).toEqual({ ok: true, held: false })
+    const reply = vi.fn((_payload: Record<string, unknown>): unknown => ({ ok: true }))
+    const { asked, sent } = answer(reply)
+    expect(await sent).toEqual(TAKEN)
     // The questions a daemon tells as a line opens carry this answer's id: another reply comes before it is asked.
     expect(asked).toEqual(['agents_watch', 'question_response'])
     expect(reply).toHaveBeenCalledWith({ agentId: 'a1', ...ANSWER })
-    expect(state.closed).toBe(1)
     expect(await answer(() => ({ error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' })).sent).toEqual({ ok: false, reason: 'Answer it on the computer.' })
     expect(await answer(() => ({ error: 'ANSWER_BUSY' })).sent).toEqual({ ok: false, reason: REASONS.refused })
     // What says neither is no refusal: the answer may be in.

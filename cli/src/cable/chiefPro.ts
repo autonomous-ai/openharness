@@ -59,6 +59,8 @@ export interface ChiefDeskDeps {
   lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean }): void; tell(line: ChiefLine): boolean }
   /** Chief's voice, null when this computer has none: it has said why. */
   voice(): Promise<VoiceAccess | null>
+  /** The person begins to talk to Chief, or asks what waits: words for an agent may follow in some seconds. */
+  soon(): void
   /** Starts Chief's process: once, with the first Pro, and again after `without`. */
   start(): { stop(): void }
   /** A Pro with Chief said hello. */
@@ -176,6 +178,10 @@ export class ChiefDesk {
     return this.deps.voice()
   }
 
+  soon(): void {
+    this.deps.soon()
+  }
+
   wakeDisplay(): void {
     this.deps.wakeDisplay()
   }
@@ -196,6 +202,8 @@ export class ChiefPro {
   /** What the light thinks about: a note, by its id, or a touch (none). */
   private thinking: { note?: string; timer: NodeJS.Timeout } | undefined
   private clip: Clip | undefined
+  /** Chief was told that the person speaks to it. */
+  private speaking = false
   /** Until when an open microphone may be the one Chief's own words opened. */
   private listens = 0
   private quietSaid: NodeJS.Timeout | undefined
@@ -254,15 +262,36 @@ export class ChiefPro {
 
   /** Its port closed, or it is no Pro with Chief any more. */
   close(): void {
+    this.speaks(false)
     this.cut()
     this.settle()
     clearTimeout(this.quietSaid)
     this.desk.left(this)
   }
 
+  /** The microphone opened for Chief: what would slow its answer gives way from here on. */
+  begun(): void {
+    this.desk.soon()
+    this.speaks(true)
+  }
+
+  /** What it recorded was taken back, or lost. */
+  dropped(): void {
+    this.speaks(false)
+  }
+
+  private speaks(is: boolean): void {
+    if (this.speaking === is) return
+    this.speaking = is
+    this.desk.tell({ speaking: is })
+  }
+
   /** What a note to Chief says, '' when nothing was made out of it. Whatever was being said is over: they talked. */
   heard(text: string): void {
     this.cut()
+    // Words end it by themselves.
+    if (text) this.speaking = false
+    else this.speaks(false)
     this.listens = 0
     const note = randomUUID()
     const told = this.desk.tell({ heard: { id: note, text } })
@@ -283,6 +312,7 @@ export class ChiefPro {
   private touched({ op, id, agentId }: Frame): void {
     switch (op) {
       case 'next': {
+        this.desk.soon()
         this.cut()
         this.think()
         const light = typeof id === 'number' && Number.isInteger(id) && id >= 0 && id <= 5 ? id : 0

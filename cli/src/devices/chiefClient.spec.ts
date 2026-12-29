@@ -40,10 +40,10 @@ describe('the stream', () => {
     const { client, opens, lines } = byHand()
     client.openChief((line) => lines.push(line))
     expect(opens[0]!.message).toEqual({ type: 'chief' })
-    const good = [PRO, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '' } }, { touch: 'next', light: 3 },
+    const good = [PRO, { speaking: true }, { speaking: false }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '' } }, { touch: 'next', light: 3 },
       { touch: 'next', light: 0, agent: 'a1' }, { touch: 'later' }, { touch: 'stop' }, { said: { id: 7, ok: true } }]
     opens[0]!.say(...good)
-    opens[0]!.say({ pro: true }, { heard: { id: 1, text: 'no' } }, { heard: null }, { touch: 'next' }, { touch: 'next', light: 0.5 },
+    opens[0]!.say({ pro: true }, { speaking: 1 }, { heard: { id: 1, text: 'no' } }, { heard: null }, { touch: 'next' }, { touch: 'next', light: 0.5 },
       { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')
     expect(lines).toEqual(good)

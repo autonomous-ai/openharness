@@ -111,6 +111,7 @@ function deskOf(over: Partial<ChiefDeskDeps> = {}) {
     start: vi.fn(() => ({ stop: stopped })),
     connected: vi.fn(),
     wakeDisplay: vi.fn(),
+    soon: vi.fn(),
     ...over,
   }
   const desk = new ChiefDesk(deps)
@@ -321,6 +322,34 @@ describe('what the person does', () => {
     pro.pro.sleep(false)
     pro.control('wakeDisplay')
     expect(deps.wakeDisplay).toHaveBeenCalledOnce()
+  })
+
+  it('words may follow as they begin to talk, which Chief is told at once, and as they ask what waits', () => {
+    const { deps, lines, plug } = deskOf()
+    const pro = plug()
+    pro.pro.begun()
+    expect(lines).toEqual([{ speaking: true }])
+    expect(deps.soon).toHaveBeenCalledTimes(1)
+    pro.control('next')
+    expect(deps.soon).toHaveBeenCalledTimes(2)
+    for (const op of ['later', 'stop', 'quiet', 'voice']) pro.control(op)
+    expect(deps.soon).toHaveBeenCalledTimes(2)
+  })
+
+  it('a microphone that opened for nothing is told so once; words tell it themselves', () => {
+    const { lines, plug } = deskOf()
+    const pro = plug()
+    pro.pro.begun()
+    pro.pro.dropped()
+    pro.pro.dropped()
+    pro.pro.begun()
+    pro.note('')
+    pro.pro.begun()
+    pro.note('Yes.')
+    pro.pro.begun()
+    pro.pro.close()
+    expect(lines.map((line) => 'heard' in line ? line.heard.text : line)).toEqual([{ speaking: true }, { speaking: false }, { speaking: true }, { speaking: false }, '',
+      { speaking: true }, 'Yes.', { speaking: true }, { speaking: false }])
   })
 
   it('what they say is told with an id of its own each time', () => {

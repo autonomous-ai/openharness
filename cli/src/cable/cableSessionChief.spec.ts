@@ -11,6 +11,7 @@ import { PITCHES, spoken, TAPS, unspoken, type Tap } from './__fixtures__/voiceC
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { CableSession, type CableHost, type CablePort } from './cableSession.js'
 import { ChiefDesk } from './chiefPro.js'
+import { loud } from './chiefSpeech.js'
 import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'
@@ -61,11 +62,12 @@ function deskOf() {
   const sound = Buffer.alloc(9_000, 3)
   const voice: VoiceAccess = { async *speak() { yield sound } }
   const start = vi.fn(() => ({ stop: () => {} }))
+  const soon = vi.fn()
   const desk = new ChiefDesk({
     lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
-    voice: async () => voice, start, connected: vi.fn(), wakeDisplay: vi.fn(),
+    voice: async () => voice, start, connected: vi.fn(), wakeDisplay: vi.fn(), soon,
   })
-  return { desk, lines, states, sound, start, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
+  return { desk, lines, states, sound, start, soon, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
 }
 
 async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof deskOf> | null = deskOf()) {
@@ -185,14 +187,17 @@ describe('which boards are told of Chief', () => {
 
 describe('what the person says to Chief', () => {
   it('goes to Chief, and to nobody else: no agent, router, window or count hears a word, nor does the log', async () => {
-    const { port, host, greet, note, notes, logged, transcribe } = await plugged()
+    const { port, host, greet, note, notes, logged, soon, transcribe } = await plugged()
     await greet()
+    expect(soon).not.toHaveBeenCalled()
     // The greeting asks for the list and the window's agent, as any does.
     vi.mocked(host.listAgents).mockClear()
     vi.mocked(host.appFocus!).mockClear()
     note()
     await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
     await settle()
+    // As it began, for the words that may go out seconds later.
+    expect(soon).toHaveBeenCalledOnce()
     expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
     // The same speech to text as any note's.
     expect(transcribe.mock.calls.map(([pcm, rate, lang]) => [pcm.length, rate, lang])).toEqual([[12_800, 16_000, 'en']])
@@ -238,6 +243,30 @@ describe('what the person says to Chief', () => {
     await vi.waitFor(() => expect(notes()).toEqual(['the newest']))
     await settle()
     expect(port.of('voice.').map(({ uploadId }) => uploadId)).toEqual(['u3'])
+  })
+
+  it('is told of from its first moment, and when nothing comes of it, however that ends', async () => {
+    const { lines, port, greet, note } = await plugged({ transcribe: () => new Promise(() => {}) })
+    await greet()
+    const speaking = () => lines.splice(0).flatMap((line) => 'speaking' in line ? [line.speaking] : [])
+    const begin = (agentId = '@chief') => port.say({ t: 'voice.begin', agentId, lang: 'en', sr: 16_000, uploadId: 'u1' })
+    begin()
+    expect(speaking()).toEqual([true])
+    port.say({ t: 'voice.abort', uploadId: 'u1' })
+    expect(speaking()).toEqual([false])
+    // Taken back while it is still made out.
+    note()
+    await settle()
+    port.say({ t: 'voice.abort', uploadId: 'u1' })
+    expect(speaking()).toEqual([true, false])
+    // The person speaks to an agent instead: that is nothing to Chief.
+    note()
+    await settle()
+    begin('a1')
+    expect(speaking()).toEqual([true, false])
+    begin()
+    await port.close('unplugged')
+    expect(speaking()).toEqual([true, false])
   })
 
   it('a note to an agent is an agent\'s, as before', async () => {
@@ -309,7 +338,7 @@ describe('a clip through the session', () => {
     expect(port.sound.map((packet) => [packet.readUInt32LE(0), packet.readUInt32LE(4), packet.readUInt32LE(8), packet.length])).toEqual([
       [41, 0, 9_000, 4_108], [41, 4_096, 9_000, 4_108], [41, 8_192, 9_000, 820],
     ])
-    expect(Buffer.concat(port.sound.map((packet) => packet.subarray(12))).equals(sound)).toBe(true)
+    expect(Buffer.concat(port.sound.map((packet) => packet.subarray(12))).equals(loud(sound))).toBe(true)
   })
 
   it('an update going over the cable has it to itself', async () => {

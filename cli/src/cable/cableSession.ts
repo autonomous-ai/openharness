@@ -2845,6 +2845,7 @@ export class CableSession {
             ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, againByMs: VOICE_RETRY_BY_MS, short: toChief, log: (line) => this.log(line) })
             : new VoiceSegments({ rate, lang, timer: realTimer, transcribe, short: toChief })
         }
+        if (toChief) this.chief!.begun()
         return
       }
       case 'voice.abort':
@@ -3521,6 +3522,8 @@ export class CableSession {
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
    *  carry, the port closing or the length cap took it. A voice.end already taken says its own (finishVoice). */
   private dropRecording(code?: DialVoiceFailure): void {
+    // Its note may be over and still being made out: no words of it come now.
+    this.chief?.dropped()
     const turn = this.voice
     const refused = this.voiceRefusal?.generation === this.voiceGeneration ? this.voiceRefusal : undefined
     if (!turn && !refused) return

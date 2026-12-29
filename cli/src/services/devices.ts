@@ -1858,6 +1858,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     connected: () => part.call('chief', () => chiefSharing.proCame()),
     wakeDisplay: createDisplayWake(log),
+    soon: () => chiefLine.warm(),
   })
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({
@@ -1874,6 +1875,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const known = machines.find(machineId)
       return { name: known?.name || 'Its computer', off: known?.state === 'offline' }
     },
+    others: () => machines.list().machines.flatMap(({ machineId, local, state }) => !local && state === 'ready' ? [machineId] : []),
     permission: (agentId) => openQuestions.of(agentId)?.permission === true,
     log,
   })
@@ -6204,6 +6206,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('chief', () => {
         chiefSharing.stop()
         chief.stop()
+        chiefLine.stop()
       })
       // Every ask told exit 5 while its stream is still open, and the Eye's files deleted: the listener's close would end
       // the streams with no answer.

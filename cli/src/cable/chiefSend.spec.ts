@@ -13,7 +13,7 @@ function setup(over: Partial<ChiefSendDeps> = {}) {
     pane: vi.fn<ChiefSendDeps['pane']>(() => undefined),
     elsewhere: vi.fn<ChiefSendDeps['elsewhere']>(async () => ({ ok: true, held: false })),
     taken: vi.fn(),
-    log: (line: string) => { logged.push(line) },
+    log: (line: string) => { logged.push(line.replace(/ · \d+ms$/, ' · ms')) },
     ...over,
   }
   return { deps, logged, send: createChiefSend(deps) }
@@ -69,7 +69,7 @@ describe('what became of words Chief sends', () => {
     expect(vi.mocked(deps.taken).mock.calls).toEqual(want.ok && !want.held ? [['a1']] : [])
     // By a fixed word, never what an app or a computer said of itself.
     const why = want.ok ? '' : Object.entries(REASONS).find(([, reason]) => reason === want.reason)?.[0] ?? 'other'
-    expect(logged).toEqual([`[chief] send · ${want.ok ? (want.held ? 'held' : 'taken') : `refused · ${why}`}`])
+    expect(logged).toEqual([`[chief] send · ${want.ok ? (want.held ? 'held' : 'taken') : `refused · ${why}`} · ms`])
   })
 })
 
@@ -87,7 +87,7 @@ describe('a delivery that nobody answers', () => {
     expect(answer).toEqual({ ok: false, reason: REASONS.unknown })
     expect(SEND_MS).toBeLessThanOrEqual(45_000)
     expect(deps.taken).not.toHaveBeenCalled()
-    expect(logged).toEqual(['[chief] send · refused · unknown'])
+    expect(logged).toEqual(['[chief] send · refused · unknown · ms'])
     // One that is answered leaves no timer behind.
     await setup().send(TO)
     expect(vi.getTimerCount()).toBe(0)
