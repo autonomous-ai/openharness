@@ -464,6 +464,62 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(without).toEqual([])
   })
 
+  // "Later.", and at once a question, whose words were there before those of the first: both answers were ready within four milliseconds of each
+  // other, the Pro took one, and nobody said the other again (chiefHurry.e2e.ts, seed 7). Said within a tenth of a second of the microphone's
+  // opening it is lost still: the devices have one word for "it is open" and "they speak".
+  story('the second of two things in a row is answered as well when it is made out before the first', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.setQuiet(true)
+    mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
+    const without: string[] = []
+    for (const [at, after] of [200, 300, 400, 500].entries()) {
+      const lamp = matter(`Lamp ${at + 1}`, 'Hang it up today?')
+      mind.brings.push({ when: lamp.words, open: lamp.open })
+      await it.says(site, lamp.words)
+      await it.pro.light(1)
+      // A stream takes its pace from when the microphone opens.
+      it.backend.speechStream = { wordMs: 20, finalMs: 700 }
+      expect(await hears(it, () => it.pro.tap())).toContain(lamp.spoken)
+      await until('it to listen', () => it.pro.isListening || null, 10_000, 10)
+      it.tell('Later.')
+      it.backend.speechStream = { wordMs: 20, finalMs: 20 }
+      await until('the microphone to be open again', () => it.pro.isListening || it.pro.isSpeaking || null, 10_000, 5)
+      await sleep(after)
+      const since = it.pro.heard.length
+      it.tell('How many orders came in?')
+      const isAnswered = () => it.pro.heard.slice(since).some(({ text }) => text.includes('Four came in this morning.'))
+      await until('an answer', () => isAnswered() || null, ANSWERED_MS, 20).catch(() => { without.push(`${after} ms after it opened: ${JSON.stringify(it.pro.heard.slice(since).map(({ text }) => text))}, refused ${JSON.stringify(it.pro.refused)}`) })
+      it.pro.hangUp()
+      await it.pro.light(0)
+      await sleep(500)
+    }
+    expect(without).toEqual([])
+  })
+
+  // They hear it, go to the agent and answer there. For two minutes after Chief had put it to them nobody looked whether it still waits, and a
+  // tap asked them once more what they had just answered (chiefSecurity.e2e.ts, 2026-12-30).
+  for (const [when, waitMs] of [['at once', 2_500], ['half a minute later', 30_000]] as const) story(`what they answer at the keyboard right after they heard it is not asked again: they tap ${when}`, async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.setQuiet(true)
+    await it.says(site, PHONE.words)
+    await it.pro.light(1)
+    expect(await hears(it, () => it.pro.tap())).toContain('Put them up today?')
+    it.pro.hangUp()
+    await sleep(1_000)
+    mind.settles.push({ when: 'leave them as they are', is: 'answered', option: 1 })
+    it.desk.window.send('message', { agentId: site, content: 'No, leave them as they are' })
+    await until('the agent to have it', () => it.allGiven(site).some((text) => text.includes('leave them as they are')) || null, 20_000, 50)
+    await sleep(waitMs)
+    // Nothing waits any more, so Chief says nothing to a bare tap: it listens.
+    const since = it.pro.heard.length
+    it.pro.tap()
+    await sleep(6_000)
+    expect(it.pro.heard.slice(since).map(({ text }) => text).join(' '), 'asked again').not.toContain('Put them up today?')
+    await it.pro.light(0, 5_000)
+  })
+
   // "Okay. Sent! The card 10 is ready. Print it?" "Not yet." "Shall I tell radio to wait with it?": that was the one before
   // (chiefFirst.e2e.ts).
   for (const words of ['Not yet.', 'No.', 'Not now.', 'Wait with that.']) story(`a no right after “Sent!” and the next question is to that question: ${words}`, async (it) => {
