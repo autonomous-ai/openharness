@@ -1,0 +1,167 @@
+import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
+import { folder } from './testing/fakes.js'
+
+const CLAUDE = fileURLToPath(new URL('./testing/fakeClaude.mjs', import.meta.url))
+const model = { baseUrl: 'https://models.example/qwen', model: 'qwen/qwen4', keyHelper: 'print-key' }
+let session: Session, dir: string, fresh: number, logged: string[]
+
+const open = (more: Partial<SessionOptions> = {}): Session => session = openSession({
+  name: 'talk', system: 'You are Chief.', tools: { url: 'http://127.0.0.1:1/', token: 'tools-token' }, model, folder: dir,
+  log: (line) => { logged.push(line) }, onFresh: () => { fresh++ }, ...more,
+})
+const failure = (asked: Promise<unknown>): Promise<SessionFailed> => asked.then(() => { throw new Error('it answered') }, (error: SessionFailed) => error)
+
+beforeEach(() => {
+  dir = folder()
+  fresh = 0
+  logged = []
+  vi.stubEnv('HARNESSD_TEST_CHIEF_CLAUDE', CLAUDE)
+})
+afterEach(async () => {
+  await session?.close()
+  vi.unstubAllEnvs()
+})
+
+// A script is started by its first line, which Windows does not read; its own start is lib/windows/program.ts's.
+describe.skipIf(process.platform === 'win32')('a session', () => {
+  it('answers in one conversation, one at a time, and tells what it writes as it writes it', async () => {
+    open()
+    const parts: string[] = []
+    const [first, second] = await Promise.all([session.ask('say hello there', { onText: (text) => parts.push(text) }), session.ask('count')])
+    expect(first.text).toBe('hello there')
+    expect(parts).toEqual(['hell', 'hello th', 'hello there'])
+    expect(second.text).toBe('2')
+    expect(first.tokens).toBeGreaterThan(0)
+    expect(fresh).toBe(0)
+  })
+
+  it('has nothing of the person\'s own Claude Code', async () => {
+    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CONFIG_DIR', 'NODE_OPTIONS']) vi.stubEnv(name, name === 'NODE_OPTIONS' ? '--no-warnings' : 'theirs')
+    vi.stubEnv('HARNESS_SOMETHING', 'ours')
+    vi.stubEnv('NO_PROXY', 'example.com')
+    open()
+    const env = async (name: string): Promise<string> => (await session.ask(`env ${name}`)).text
+    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'NODE_OPTIONS']) expect(await env(name), name).toBe('(none)')
+    expect(await env('CLAUDE_CONFIG_DIR')).toBe(join(dir, 'claude', 'talk'))
+    expect(await env('ANTHROPIC_BASE_URL')).toBe(model.baseUrl)
+    expect(await env('NO_PROXY')).toBe('example.com,127.0.0.1,localhost')
+    // The key's helper is Harness's own command, and finds the sign-in by these.
+    expect(await env('HARNESS_SOMETHING')).toBe('ours')
+    const args = JSON.parse((await session.ask('args')).text) as string[]
+    const after = (flag: string): string => args[args.indexOf(flag) + 1]
+    expect(args).toEqual(expect.arrayContaining(['--bare', '--strict-mcp-config', '--disable-slash-commands']))
+    expect(after('--setting-sources')).toBe('')
+    expect(after('--tools')).toBe('')
+    expect(after('--allowedTools')).toBe('mcp__chief')
+    expect(JSON.parse(after('--settings'))).toEqual({ apiKeyHelper: 'print-key' })
+    expect(after('--model')).toBe('qwen/qwen4')
+    expect(readFileSync(after('--system-prompt-file'), 'utf8')).toBe('You are Chief.')
+  })
+
+  it('keeps the tools\' token out of its arguments, which every account of the computer can list', async () => {
+    open()
+    expect((await session.ask('args')).text).not.toContain('tools-token')
+    expect((await session.ask('env CHIEF_TOOLS_TOKEN')).text).toBe('tools-token')
+    expect(statSync(join(dir, 'claude', 'talk')).mode & 0o777).toBe(0o700)
+  })
+
+  it('stops at once when it is cut off, and goes on in the same conversation', async () => {
+    open()
+    const cut = new AbortController()
+    const asked = session.ask('slow', { signal: cut.signal, onText: () => cut.abort() })
+    expect(await failure(asked)).toMatchObject({ kind: 'cancelled', given: true })
+    expect((await session.ask('count')).text).toBe('2')
+    expect(fresh).toBe(0)
+  })
+
+  it('says when a question never reached it', async () => {
+    open()
+    const [first, second] = [new AbortController(), new AbortController()]
+    const slow = failure(session.ask('slow', { signal: first.signal }))
+    const queued = failure(session.ask('say never', { signal: second.signal }))
+    second.abort()
+    expect(await queued).toMatchObject({ kind: 'cancelled', given: false })
+    first.abort()
+    await slow
+    expect((await session.ask('count')).text).toBe('2')
+    expect(await failure(session.ask('say no', { signal: AbortSignal.abort() }))).toMatchObject({ kind: 'cancelled', given: false })
+  })
+
+  it('gives up on an answer that does not come', async () => {
+    open()
+    expect(await failure(session.ask('slow', { timeoutMs: 50 }))).toMatchObject({ kind: 'timeout' })
+    expect((await session.ask('say still here')).text).toBe('still here')
+  })
+
+  it('starts a new one in place of one that no longer listens', async () => {
+    open()
+    expect(await failure(session.ask('deaf', { timeoutMs: 50 }))).toMatchObject({ kind: 'timeout' })
+    expect((await session.ask('count', { timeoutMs: 20_000 })).text).toBe('1')
+    expect(fresh).toBe(1)
+  })
+
+  it('starts again after it died, and says that the question was lost', async () => {
+    open()
+    expect(await failure(session.ask('die'))).toMatchObject({ kind: 'crashed' })
+    expect(fresh).toBe(1)
+    expect((await session.ask('count')).text).toBe('1')
+  })
+
+  it('is not started for ever when it keeps dying', async () => {
+    open()
+    for (let i = 0; i < 5; i++) expect(await failure(session.ask('die'))).toMatchObject({ kind: 'crashed' })
+    expect(await failure(session.ask('say hello'))).toMatchObject({ kind: 'crashed', given: false })
+    expect(fresh).toBe(5)
+    expect(logged.at(-1)).toContain('not started again for now')
+  })
+
+  it('says that the model failed, and begins anew when it fails twice in a row or can read no more', async () => {
+    open()
+    expect(await failure(session.ask('fail'))).toMatchObject({ kind: 'model' })
+    expect((await session.ask('count')).text).toBe('2')
+    await failure(session.ask('fail'))
+    await failure(session.ask('fail'))
+    expect((await session.ask('count')).text).toBe('1')
+    expect(await failure(session.ask('long'))).toMatchObject({ kind: 'model' })
+    expect((await session.ask('count')).text).toBe('1')
+    expect(fresh).toBe(2)
+  })
+
+  it('begins anew once its conversation is long', async () => {
+    open({ holds: 5_000 })
+    expect((await session.ask('holds 4000')).tokens).toBe(4_005)
+    expect((await session.ask('count')).text).toBe('2')
+    await session.ask('holds 6000')
+    expect(fresh).toBe(1)
+    expect((await session.ask('count')).text).toBe('1')
+  })
+
+  it('keeps a week of its own past, and closes for good', async () => {
+    const past = join(dir, 'claude', 'talk', 'projects', 'p')
+    mkdirSync(past, { recursive: true, mode: 0o700 })
+    for (const [name, days] of [['old', 8], ['new', 6]] as const) {
+      writeFileSync(join(past, `${name}.jsonl`), 'x')
+      const at = new Date(Date.now() - days * 24 * 3_600_000)
+      utimesSync(join(past, `${name}.jsonl`), at, at)
+    }
+    open()
+    await session.ask('say hi')
+    expect([existsSync(join(past, 'old.jsonl')), existsSync(join(past, 'new.jsonl'))]).toEqual([false, true])
+    const last = failure(session.ask('slow'))
+    await session.close()
+    expect(await last).toMatchObject({ kind: 'closed' })
+    expect(await failure(session.ask('say hi'))).toMatchObject({ kind: 'closed' })
+  })
+
+  it('logs how long it took and how much it holds, and nothing that was said', async () => {
+    open()
+    await session.ask('say my secret plan')
+    await failure(session.ask('fail'))
+    expect(logged.join('\n')).toMatch(/talk: answered in \d+ ms, first word \d+ ms, 0 tools, \d+ tokens held/)
+    expect(logged.join('\n')).not.toMatch(/secret|Overloaded/)
+  })
+})

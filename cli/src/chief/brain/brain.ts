@@ -9,9 +9,10 @@ import { openTalk, type Talk } from './talk.js'
 import { openThink, type Think } from './think.js'
 import { openTools } from './tools.js'
 
-/** Talk's conversation is kept short: a server that has dropped it from its memory reads it again whole before the first
- *  word, and the person waits for that. */
-const TALK_HOLDS = 30_000
+/** Our server reads a conversation again whole at each turn, and the person waits for that: 1.0 to 1.4 s to the first word at
+ *  6,000 tokens, 1.7 s at 20,000, 3.7 s at 60,000 (measured 2026-12-29). A new one starts at about 6,000. */
+const TALK_HOLDS = 10_000
+const THINKS = 4_000
 
 export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log }) => {
   const [decisions, notes] = await Promise.all([openDecisions({ folder, reader, model: model.model, log }), openNotes({ folder, log })])
@@ -20,7 +21,7 @@ export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log
   let think: Think | undefined
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
   const sessions = {
-    think: openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.fresh() }),
+    think: openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.fresh(), thinks: THINKS }),
     talk: openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS }),
   }
   talk = openTalk({ folder, reader, decisions, notes, delivery, devices, session: sessions.talk, log })

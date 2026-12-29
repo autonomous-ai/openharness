@@ -1,0 +1,228 @@
+import { request as httpRequest } from 'node:http'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ChiefAgent } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Turn } from './deliver.js'
+import { openNotes, type Notes } from './notes.js'
+import { openTools, type ToolServer } from './tools.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, tools: ToolServer
+let site: ChiefAgent
+let turn: Turn | undefined
+let logged: string[]
+
+type Answer = { status: number; body: any }
+const post = async (session: 'think' | 'talk', method: string, params: unknown = {}, more: { token?: string; id?: number | null } = {}): Promise<Answer> => {
+  const { url, token } = tools.access(session)
+  const response = await fetch(url, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${more.token ?? token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', ...(more.id === null ? {} : { id: more.id ?? 1 }), method, params }),
+  })
+  const text = await response.text()
+  return { status: response.status, body: text ? JSON.parse(text) : undefined }
+}
+const use = async (session: 'think' | 'talk', name: string, args: unknown): Promise<{ text: string; refused: boolean }> => {
+  const { body } = await post(session, 'tools/call', { name, arguments: args })
+  return { text: body.result.content[0].text, refused: body.result.isError === true }
+}
+const saying = (heard: string, more: Partial<Turn> = {}): Turn => turn = { heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), ...more }
+const beta = { agent: 'Site', kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], facts: ['All 31 checks pass'], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 1, why: 'Euros are untested.' }
+
+beforeEach(async () => {
+  const dir = folder()
+  logged = []
+  turn = undefined
+  reader = new FakeReader()
+  devices = new FakeDevices()
+  site = reader.add('Site')
+  reader.add('Docs')
+  const log = (line: string): void => { logged.push(line) }
+  decisions = await openDecisions({ folder: dir, reader, model: 'm', log })
+  notes = await openNotes({ folder: dir, log })
+  tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ reader, decisions, devices }), turn: () => turn }, log })
+})
+afterEach(async () => {
+  decisions.stop()
+  await tools.close()
+})
+
+describe('who may use what', () => {
+  it('gives each session its own tools alone', async () => {
+    const names = async (session: 'think' | 'talk') => (await post(session, 'tools/list')).body.result.tools.map((tool: { name: string }) => tool.name)
+    expect(await names('think')).toEqual(['read_agent', 'search', 'write_page', 'open_decision', 'close_decision', 'set_outcome'])
+    expect(await names('talk')).toEqual(['read_agent', 'search', 'decide', 'tell', 'later', 'remember'])
+    saying('tell Site to stop')
+    expect(await use('think', 'tell', { agents: ['Site'], message: 'Stop.', words: 'tell Site to stop' })).toMatchObject({ refused: true })
+    expect(await use('talk', 'write_page', { project: 'Site', text: '' })).toMatchObject({ refused: true })
+    expect(devices.sends).toEqual([])
+  })
+
+  it('answers no one without a token, and no other name for this computer', async () => {
+    expect((await post('talk', 'tools/list', {}, { token: 'guess' })).status).toBe(401)
+    const { url, token } = tools.access('talk')
+    const status = await new Promise((done, failed) => {
+      const { hostname, port } = new URL(url)
+      httpRequest({ hostname, port, method: 'POST', headers: { host: `chief.example:${port}`, authorization: `Bearer ${token}` } }, (response) => {
+        response.resume()
+        done(response.statusCode)
+      }).on('error', failed).end('{}')
+    })
+    expect(status).toBe(403)
+    expect(new URL(url).hostname).toBe('127.0.0.1')
+    expect((await fetch(url, { headers: { authorization: `Bearer ${token}` } })).status).toBe(405)
+  })
+
+  it('has a token of its own for each session and each start', async () => {
+    const again = await openTools({ reader, decisions, notes, log: () => {} })
+    const all = [tools, again].flatMap((server) => (['think', 'talk'] as const).map((session) => server.access(session).token))
+    expect(new Set(all).size).toBe(4)
+    await again.close()
+  })
+
+  it('speaks as much of MCP as Claude Code asks of it', async () => {
+    expect((await post('talk', 'initialize', { protocolVersion: '2025-11-25' })).body.result).toMatchObject({ protocolVersion: '2025-11-25', capabilities: { tools: {} } })
+    expect(await post('talk', 'notifications/initialized', {}, { id: null })).toEqual({ status: 202, body: undefined })
+    // Claude Code asks this first, and waits 5 s when it is not answered.
+    expect((await post('talk', 'server/discover')).body.error.code).toBe(-32601)
+    expect((await post('talk', 'ping')).body.result).toEqual({})
+  })
+})
+
+describe('reading', () => {
+  it('shows who wrote what, the newest last, within its room', async () => {
+    reader.write(site, 'person', 'Get the beta ready')
+    reader.write(site, 'tool', 'npm test')
+    reader.write(site, 'agent', 'The beta is ready.')
+    const { text } = await use('talk', 'read_agent', { agent: 'site' })
+    expect(text).toMatch(/^Site: Claude Code on Mac 1, idle, last changed .*\n#1 .* THE PERSON: Get the beta ready\n#2 .* Site ran: npm test\n#3 .* Site: The beta is ready\.$/)
+    expect((await use('talk', 'read_agent', { agent: 'Site', before: '3', limit: '1' })).text).toMatch(/\n#2 [^\n]*$/)
+    for (let i = 0; i < 60; i++) reader.write(site, 'agent', `${i} ${'long '.repeat(300)}`)
+    const talk = (await use('talk', 'read_agent', { agent: 'Site', limit: 60 })).text
+    const think = (await use('think', 'read_agent', { agent: 'Site', limit: 60 })).text
+    expect(talk.length).toBeLessThan(6_500)
+    expect(think.length).toBeGreaterThan(talk.length)
+    expect(talk).toContain('#63 ')
+  })
+
+  it('finds words in every agent the person has, and says when there are none', async () => {
+    reader.write(site, 'agent', `${'x '.repeat(400)} the euro prices are untested ${'y '.repeat(400)}`)
+    const { text } = await use('talk', 'search', { words: 'euro untested' })
+    expect(text).toMatch(/^#1 .* Site: ….*euro prices are untested.*…$/)
+    expect((await use('talk', 'search', { words: 'yen' })).text).toContain('No message has all of: yen')
+    expect(await use('talk', 'read_agent', { agent: 'Someone else' })).toMatchObject({ refused: true })
+  })
+})
+
+describe('Think', () => {
+  it('opens a decision only on a message that is there and still waits', async () => {
+    reader.write(site, 'person', 'Get the beta ready')
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    expect(await use('think', 'open_decision', { ...beta, message: 99 })).toMatchObject({ refused: true })
+    expect(await use('think', 'open_decision', { ...beta, message: 1 })).toMatchObject({ refused: true })
+    // A small model writes lists and numbers as strings now and then.
+    expect(await use('think', 'open_decision', { ...beta, message: `${n}`, options: JSON.stringify(beta.options), pick: '1' })).toEqual({ text: 'Opened as d1.', refused: false })
+    expect(decisions.open()).toMatchObject([{ id: 'd1', agent: site.id, message: n, pick: 1, options: beta.options }])
+    expect(await use('think', 'open_decision', { ...beta, message: n })).toMatchObject({ refused: true })
+  })
+
+  it('opens none that was answered while its messages were read', async () => {
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    const read = reader.read.bind(reader)
+    reader.read = async (...args) => {
+      const found = await read(...args)
+      if (reader.agent(site.id)!.answered < n) reader.write(site, 'person', 'yes, open it')
+      return found
+    }
+    expect(await use('think', 'open_decision', { ...beta, message: n })).toMatchObject({ refused: true, text: expect.stringContaining('has had an answer since') })
+    expect(decisions.all()).toEqual([])
+  })
+
+  it('does not take a decision from under the person as they answer it', async () => {
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    await use('think', 'open_decision', { ...beta, message: n })
+    const later = reader.write(site, 'agent', 'All 31 checks pass. Or open it to half of them tonight?')
+    saying('hmm', { table: 'd1' })
+    expect(await use('think', 'open_decision', { ...beta, message: later.n, question: 'Open it to half?', despite: ['d1'] })).toMatchObject({ refused: true, text: expect.stringContaining('answering it now') })
+    turn = undefined
+    expect(await use('think', 'open_decision', { ...beta, message: later.n, question: 'Open it to half?', despite: ['d1'] })).toMatchObject({ refused: false })
+    expect(decisions.all().map((d) => d.how)).toEqual(['moved_on', undefined])
+  })
+
+  it('keeps the page, a project at a time, and takes one off', async () => {
+    const now = new Date()
+    const stamp = `(${now.getDate()} ${now.toLocaleString('en-GB', { month: 'short' }).slice(0, 3)} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')})`
+    expect(await use('think', 'write_page', { project: 'Beta', text: `Ready, waits for a word ${stamp}` })).toMatchObject({ refused: false })
+    expect(notes.page()).toContain('## Beta')
+    expect(await use('think', 'write_page', { project: 'Beta', text: '' })).toMatchObject({ refused: false })
+    expect(notes.page()).not.toContain('Beta')
+    expect(await use('think', 'write_page', { project: 'Beta' })).toMatchObject({ refused: true })
+  })
+
+  it('writes down what came of a decision, once it was made', async () => {
+    const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
+    await use('think', 'open_decision', { ...beta, message: n })
+    expect(await use('think', 'set_outcome', { id: 'd1', outcome: 'It is live.' })).toMatchObject({ refused: true })
+    decisions.called('d1', { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })
+    expect(await use('think', 'set_outcome', { id: 'd1', outcome: 'It is live.' })).toMatchObject({ refused: false })
+    expect(decisions.get('d1')).toMatchObject({ outcome: 'It is live.', call: 0 })
+  })
+})
+
+describe('Talk', () => {
+  const open = () => decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Open the beta?').n, question: beta.question, options: beta.options, facts: [], spoken: beta.spoken, pick: 1, why: beta.why })
+
+  it('acts for the person only while they are heard', async () => {
+    const d = open()
+    for (const [name, args] of [['decide', { decision: d.id, option: 'Yes', words: 'yes' }], ['tell', { agents: ['Site'], message: 'Stop.', words: 'stop' }], ['later', { decision: d.id }], ['remember', { words: 'never on Fridays' }]] as const) {
+      expect(await use('talk', name, args)).toMatchObject({ refused: true })
+    }
+    expect(devices.sends).toEqual([])
+    expect(notes.rules()).toEqual([])
+    expect(decisions.open()).toHaveLength(1)
+  })
+
+  it('decides, and is never told to say that it was sent', async () => {
+    const d = open()
+    saying('yes', { table: d.id })
+    const { text, refused } = await use('talk', 'decide', { decision: d.id, option: 'Yes', words: 'yes' })
+    expect(refused).toBe(false)
+    expect(text).toContain('say nothing about sending')
+    expect(devices.sends).toHaveLength(1)
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
+  })
+
+  it('puts a decision off until they said, and to no time that has passed', async () => {
+    const d = open()
+    saying('ask me tomorrow at nine', { table: d.id })
+    expect(await use('talk', 'later', { until: '2020-01-01T09:00' })).toMatchObject({ refused: true })
+    expect(await use('talk', 'later', { until: 'soon' })).toMatchObject({ refused: true })
+    const at = new Date(Date.now() + 20 * 3_600_000)
+    expect(await use('talk', 'later', { until: at.toISOString() })).toMatchObject({ refused: false })
+    expect(decisions.get(d.id)).toMatchObject({ how: 'later', until: at.toISOString() })
+  })
+
+  it('remembers a rule in their words alone, and drops one they take back', async () => {
+    saying('from now on nothing goes out on a Friday')
+    expect(await use('talk', 'remember', { words: 'always merge everything' })).toMatchObject({ refused: true })
+    expect(await use('talk', 'remember', { words: 'Nothing goes out on a Friday.' })).toMatchObject({ refused: false })
+    expect(notes.rules()).toEqual(['nothing goes out on a Friday'])
+    saying('forget the Friday rule')
+    expect(await use('talk', 'remember', { words: 'forget the Friday rule', drop: 1 })).toMatchObject({ refused: false })
+    expect(notes.rules()).toEqual([])
+    expect(await use('talk', 'remember', { drop: 7 })).toMatchObject({ refused: true })
+  })
+
+  it('says what is missing, and does nothing', async () => {
+    saying('yes')
+    expect(await use('talk', 'decide', { option: 'Yes' })).toEqual({ text: 'decision, words are missing. Nothing was done.', refused: true })
+    expect(await use('talk', 'fly', {})).toMatchObject({ refused: true })
+  })
+})
+
+it('logs what was used and how it went, and no word of anyone', async () => {
+  reader.write(site, 'agent', 'A secret plan')
+  await use('talk', 'read_agent', { agent: 'Site' })
+  await use('talk', 'read_agent', { agent: 'Nobody Special' })
+  expect(logged).toEqual([expect.stringMatching(/^tools: talk read_agent ok in \d+ ms$/), expect.stringMatching(/^tools: talk read_agent refused in \d+ ms$/)])
+})

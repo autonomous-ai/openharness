@@ -13,7 +13,7 @@ import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent, ChiefLine, Decision, Devices, Log, Reader } from '../types.js'
 import { handles, isOpen } from './check.js'
-import { optionOf, plain, type Decisions } from './decisions.js'
+import { choiceOf, plain, type Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
 import type { Notes } from './notes.js'
 import { freshPage, stamp } from './page.js'
@@ -33,11 +33,17 @@ export interface Talk {
 const ANSWER_MS = 45_000
 /** What was just asked is what a "yes" is about, for this long. */
 const TABLE_MS = 10 * 60_000
-/** How many exchanges a new session is told, and how many agents have a line. */
+/** How many exchanges a new session is told. */
 const EXCHANGES = 6
-const AGENT_LINES = 60
 const LAST_WORDS = 140
+/** What each part may take, in letters: about 5,000 tokens for all of them, where each 1,000 more is a tenth of a second the
+ *  person waits. What does not fit is counted, and found by the tools. */
+const ROOM = { page: 6_000, waiting: 4_000, agents: 6_000 }
+/** Beside the first ones, a decision that waits is told without its facts. */
+const FACTS_SHOWN = 2
 const KEEP_MS = 30 * 24 * 60 * 60_000
+/** More agents than have room for a line. */
+const READ_AT_START = 60
 const DECIDED = 5
 
 interface Exchange { t: string; heard: string; said: string; table?: string; sent?: number; ms?: number; view?: true }
@@ -95,7 +101,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
   const unfollow = reader.follow(({ agent, messages }) => keepWords(agent.id, messages))
   void (async () => {
-    for (const agent of listed().slice(0, AGENT_LINES)) if (!lastWords.has(agent.id)) keepWords(agent.id, await reader.read(agent.id, { limit: 8 }))
+    for (const agent of listed().slice(0, READ_AT_START)) if (!lastWords.has(agent.id)) keepWords(agent.id, await reader.read(agent.id, { limit: 8 }))
   })().catch((error) => log(`talk: the agents' last words were not all read: ${errorKind(error)}`))
 
   /** The decision they were just asked, while it still waits. */
@@ -117,7 +123,11 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     before = { text, at: now(), listen }
     clip = (clip % 2_147_483_647) + 1
     const taken = await devices.say({ id: clip, text, listen, ...(answers !== undefined && { answers }) })
-    if (!taken) log(`talk: the Pro did not take what Chief had to say (${text.length} letters)`)
+    if (taken) return
+    log(`talk: the Pro did not take what Chief had to say (${text.length} letters)`)
+    // They never heard it: a "yes" that comes next is not about this.
+    before = undefined
+    table = undefined
   }
 
   /** What the model reads this turn. */
@@ -126,38 +136,35 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     const names = handles(reader.agents())
     const nameOf = (id: string): string => names.get(id) ?? 'an agent that is gone'
     const day = new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })
-    const page = freshPage(notes.page(), at).split(/^(?=## )/m).filter((part) => part.trim())
+    const asked = onTable()
     const waiting = decisions.open()
-    const line = (d: Decision): string => `${d.id} · ${[d.agent, ...d.also?.map((side) => side.agent) ?? []].map(nameOf).join(' and ')}: ${d.question} Options: ${d.options.map((option) => `"${option}"`).join(' or ')}.${d.facts.length ? ` Facts: ${d.facts.join('; ')}.` : ''} To put it to them, say: "${d.spoken}"`
+    const waits = (d: Decision): string => [d.agent, ...d.also?.map((side) => side.agent) ?? []].map(nameOf).join(' and ')
+    const line = (d: Decision): string => `${d.id} · ${waits(d)}: ${d.question} Options: ${d.options.map((option) => `"${option}"`).join(' or ')}.${d.facts.length ? ` Facts: ${d.facts.slice(0, FACTS_SHOWN).join('; ')}.` : ''} To put it to them, say: "${d.spoken}"`
     const made = decisions.all().filter((d) => d.how === 'said' || d.how === 'typed' || d.how === 'later').sort((a, b) => ((a.called ?? '') < (b.called ?? '') ? 1 : -1)).slice(0, DECIDED).reverse()
     const call = (d: Decision): string => d.how === 'later' ? `put off until ${stamp(d.until ?? at)}`
-      : `they ${d.how === 'said' ? 'told you' : 'typed'} ${typeof d.call === 'number' ? `"${d.options[d.call]}"` : `"${oneLine(d.words ?? '', 120)}"`} at ${stamp(d.called ?? at)}${d.sent ? (d.sent.every((one) => one.ok && !one.held) ? ', and the agent has it' : ', and the agent has not taken it yet') : ''}${d.outcome ? `. Since then: ${d.outcome}` : ''}`
+      : `they ${d.how === 'said' ? 'told you' : 'typed'} ${typeof d.call === 'number' ? `"${d.options[d.call]}"` : `"${oneLine(d.words ?? '', 120)}"`} at ${stamp(d.called ?? at)}${d.sent ? (d.sent.every((one) => one.ok && !one.held) ? ', and the agent has it' : ', and the agent has not taken it yet') : ''}${d.outcome ? `. Since then: ${oneLine(d.outcome, 160)}` : ''}`
     const agents = listed()
-    const away = reader.machines().filter((machine) => !machine.reachable).map((machine) => machine.name)
     const agentLine = (agent: ChiefAgent): string => {
       const asks = agent.state === 'asking' && agent.question ? ` · asks: "${oneLine(agent.question.text, 200)}"` : ''
       const words = lastWords.get(agent.id)
       return `${nameOf(agent.id)} · ${agent.engine} on ${agent.machineName} · ${agent.state} since ${stamp(agent.at)}${agent.startedBy ? ` · works for ${agent.startedBy}` : ''}${asks || (words ? ` · said: "${words}"` : '')}`
     }
     let text = `It is ${day}, ${stamp(at)}.\n\n`
-    text += told.part('page', page.map((part) => [/^## (.*)/.exec(part)?.[1] ?? '', part.trim()]), 'Nothing yet.')
+    text += told.part('page', within(ROOM.page, freshPage(notes.page(), at).split(/^(?=## )/m).filter((part) => part.trim()).map((part) => [/^## (.*)/.exec(part)?.[1] ?? '', part.trim()]), (n) => `And ${n} projects that moved longer ago.`), 'Nothing yet.')
     text += told.part('rules', notes.rules().map((rule, index) => [`rule ${index + 1}`, `${index + 1}. ${rule}`]), 'None yet.')
-    text += told.part('waiting', waiting.map((d) => [d.id, line(d)]), 'Nothing waits for them.')
+    text += told.part('waiting', within(ROOM.waiting, waiting.map((d) => [d.id, line(d)]), (n) => `And ${n} more after these.`), 'Nothing waits for them.')
     text += told.part('decided', made.map((d) => [d.id, `${d.id} · ${nameOf(d.agent)}: ${d.question} ${call(d)}.`]), 'Nothing yet.')
     text += told.part('agents', [
-      ...agents.slice(0, AGENT_LINES).map((agent): [string, string] => [nameOf(agent.id), agentLine(agent)]),
-      ...(agents.length > AGENT_LINES ? [['the others', `And ${agents.length - AGENT_LINES} more that were quiet for longer: search finds them.`] as [string, string]] : []),
-      ...away.map((name): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
+      ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
+      ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
     ], 'No agent is running.')
     if (unheard.length) {
-      text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${one.heard}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
+      text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
       unheard = []
     }
-    const asked = onTable()
-    if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n`
+    if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
     // Its own pick is in nothing the model reads until they ask for it.
-    const wants = asksView(turn.heard)
-    const viewed = wants ? (asked ? [asked] : waiting) : []
+    const viewed = asksView(turn.heard) ? (asked ? [asked] : waiting.slice(0, 3)) : []
     if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}": ${d.why}`).join(' ')}\n`
     return { text: `${text}They said: "${turn.heard}"`, ...(viewed.length && { view: true as const }) }
   }
@@ -179,7 +186,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     tongue = tongueOf(heard, tongue)
     let view: true | undefined
 
-    const outcome = (): string => outcomeSaid(turn.sent.map((one) => ({ ...one, name: handles(reader.agents()).get(one.agent) ?? 'it' })), tongue)
+    const outcome = (): string => outcomeSaid(turn.sent.map((one) => ({ ...one, who: handles(reader.agents()).get(one.agent) ?? 'it' })), tongue)
     const finish = async (words: string, heardBySession: boolean): Promise<void> => {
       if (turn.spoken || abort.signal.aborted) return
       turn.spoken = true
@@ -194,10 +201,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
 
     try {
       // One of the options, word for word: it is sent before a model could have read it.
-      if (asked && optionOf(asked.options, heard) !== undefined) {
-        await delivery.decide(turn, { decision: asked.id, words: heard })
-        return await finish('', false)
-      }
+      if (asked && choiceOf(asked, heard) !== undefined && (await delivery.decide(turn, { decision: asked.id, words: heard })).ok) return await finish('', false)
       const short = shortOf(heard)
       if (short === 'next') {
         turn.spoken = true
@@ -240,9 +244,11 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
         reply = own((await session.ask('You sent nothing: you called no tool. If they decided or gave an order, call decide or tell now. If not, answer again without saying anything was or will be sent.', { timeoutMs: ANSWER_MS, signal: abort.signal })).text)
         if (reply.claimed && !turn.sent.length && !reply.text) reply.text = SAID.unsent[tongue]
       }
-      await finish(reply.text, true)
+      await finish(reply.text || (turn.sent.length ? '' : turn.did ? SAID.okay[tongue] : SAID.sorry[tongue]), true)
     } catch (error) {
       if (!(error instanceof SessionFailed)) throw error
+      // Cut off before it was read: what it would have told the session is told again.
+      if (!error.given) told.clear()
       if (error.kind === 'cancelled' || error.kind === 'closed') return
       // What was sent is told, whatever became of the rest.
       await finish(turn.sent.length ? '' : error.kind === 'missing' ? SAID.missing[tongue] : SAID.down[tongue], false)
@@ -296,8 +302,9 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       if (closed) return
       if ('heard' in line) {
         cut()
+        // Nothing made out of it: the devices have told the Pro so.
         const heard = redact(line.heard.text.trim())
-        go(heard ? answer(line.heard.id, heard) : devices.end())
+        if (heard) go(answer(line.heard.id, heard))
       } else if ('touch' in line) {
         cut()
         if (line.touch === 'next') go(touched(line.light, line.agent))
@@ -318,6 +325,13 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       unfollow()
     },
   }
+}
+
+/** As many entries as there is room for, in their order, and how many are left. The first is always there. */
+function within(letters: number, entries: Array<[string, string]>, more: (left: number) => string): Array<[string, string]> {
+  let room = letters
+  const fits = entries.findIndex(([, text], index) => (room -= text.length + 1) < 0 && index > 0)
+  return fits < 0 ? entries : [...entries.slice(0, fits), ['the rest', more(entries.length - fits)]]
 }
 
 /** The last month of talk; what is older is taken out of the file. */

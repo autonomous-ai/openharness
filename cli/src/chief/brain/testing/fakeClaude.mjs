@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+/**
+ * Claude Code's side of `--input-format stream-json --output-format stream-json`, as 2.1.358 writes it, with no model: the
+ * question says what happens. `say X` answers X, `slow` begins and waits to be interrupted, `deaf` hears no interrupt,
+ * `die` ends the process, `fail` is a model's error, `long` a conversation past its room, `holds N` counts N tokens,
+ * `env NAME` and `args` show how it was started.
+ */
+import { createInterface } from 'node:readline'
+
+const out = (line) => process.stdout.write(`${JSON.stringify(line)}\n`)
+const event = (one) => out({ type: 'stream_event', event: one })
+const result = (more) => out({ type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', ...more })
+let open = false
+let asked = 0
+
+const answer = (text, tokens = 10) => {
+  event({ type: 'message_start', message: { usage: { input_tokens: tokens, output_tokens: 1 } } })
+  for (const part of text.match(/[^]{1,4}/g) ?? []) event({ type: 'content_block_delta', delta: { type: 'text_delta', text: part } })
+  event({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } })
+  out({ type: 'assistant', message: { content: [{ type: 'text', text }] } })
+  result({ result: text })
+}
+
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line)
+  if (message.type === 'control_request') {
+    if (open !== 'slow') return
+    open = false
+    out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } })
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_streaming' })
+    return
+  }
+  asked++
+  const [word, ...rest] = message.message.content.split(' ')
+  const text = rest.join(' ')
+  if (word === 'say') answer(text)
+  else if (word === 'count') answer(String(asked))
+  else if (word === 'holds') answer('ok', Number(text))
+  else if (word === 'env') answer(process.env[text] ?? '(none)')
+  else if (word === 'args') answer(JSON.stringify(process.argv.slice(2)))
+  else if (word === 'die') process.exitCode = 3, process.stdin.destroy()
+  else if (word === 'fail') result({ is_error: true, result: 'API Error: 529 Overloaded', terminal_reason: 'api_error' })
+  else if (word === 'long') result({ is_error: true, result: 'Prompt is too long', terminal_reason: 'prompt_too_long' })
+  else {
+    open = word
+    event({ type: 'message_start', message: { usage: { input_tokens: 10 } } })
+    event({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'one' } })
+  }
+})

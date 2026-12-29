@@ -1,0 +1,235 @@
+import { appendFileSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChiefAgent, Decision } from '../types.js'
+import { LATER_MS, openDecisions, optionOf, type Decisions } from './decisions.js'
+import { FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, decisions: Decisions, dir: string, site: ChiefAgent, docs: ChiefAgent
+let lights: number[]
+const START = Date.parse('2026-12-29T03:00:00Z')
+
+const reopen = async (): Promise<Decisions> => openDecisions({ folder: dir, reader, model: 'qwen', log: () => {} })
+const ask = (agent: ChiefAgent, question: string, more: Partial<Decision> = {}): Decision => {
+  const { n } = reader.write(agent, 'agent', question)
+  return decisions.add({ kind: 'ship', agent: agent.id, message: n, question, options: ['Yes', 'No'], facts: ['31 of 31 pass'], spoken: `${question}`, pick: 1, why: 'Untested.', ...more })
+}
+const written = (): Decision[] => readFileSync(join(dir, 'decisions.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Decision)
+const settled = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(0) }
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: START, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  dir = folder()
+  reader = new FakeReader()
+  site = reader.add('Site')
+  docs = reader.add('Docs')
+  decisions = await reopen()
+  lights = []
+  decisions.follow((open) => lights.push(open.length))
+})
+afterEach(() => {
+  decisions.stop()
+  vi.useRealTimers()
+})
+
+describe('what waits for the person', () => {
+  it('is brought oldest first, and each is written down with its pick before they answer', async () => {
+    const first = ask(site, 'Open the beta?')
+    vi.advanceTimersByTime(1000)
+    const second = ask(docs, 'Drop the video?')
+    expect(decisions.open().map((d) => d.id)).toEqual([first.id, second.id])
+    expect(lights).toEqual([1, 2])
+    expect(written()).toMatchObject([{ id: 'd1', pick: 1, why: 'Untested.', by: 'qwen', machine: 'm1', t: '2026-12-29T03:00:00.000Z' }, { id: 'd2' }])
+    expect(written()[0]).not.toHaveProperty('call')
+    if (process.platform !== 'win32') expect(statSync(join(dir, 'decisions.jsonl')).mode & 0o777).toBe(0o600)
+  })
+
+  it('stands as it was after a restart, whatever the last line looks like', async () => {
+    ask(site, 'Open the beta?')
+    const done = ask(docs, 'Drop the video?')
+    decisions.called(done.id, { call: 0, words: 'yes', sent: [{ agent: docs.id, ok: true }] })
+    appendFileSync(join(dir, 'decisions.jsonl'), '{"id":"d3","t":"2026')
+    decisions.stop()
+    decisions = await reopen()
+    expect(decisions.all().map((d) => [d.id, d.how])).toEqual([['d1', undefined], ['d2', 'said']])
+    expect(ask(docs, 'Move the page?').id).toBe('d3')
+    decisions.stop()
+    decisions = await reopen()
+    expect(decisions.open().map((d) => d.id)).toEqual(['d1', 'd3'])
+  })
+
+  it('has no key in it, whoever wrote it', () => {
+    const key = `sk-ant-${'a1B2'.repeat(12)}`
+    const d = ask(site, 'Use this?', { question: `Use ${key}?`, facts: [`it is ${key}`], spoken: `Use ${key}?`, why: key, options: [`Yes ${key}`, 'No'] })
+    decisions.called(d.id, { call: 0, words: `yes ${key}`, reason: key, sent: [{ agent: site.id, ok: true }] })
+    decisions.setOutcome(d.id, key)
+    expect(readFileSync(join(dir, 'decisions.jsonl'), 'utf8')).not.toContain(key)
+    expect(JSON.stringify(decisions.all())).not.toContain(key)
+  })
+})
+
+describe('what no longer waits, with no model', () => {
+  it('is closed as typed when the person answers at the keyboard, with their words and the option they are', async () => {
+    const beta = ask(site, 'Open the beta?')
+    const video = ask(docs, 'Drop the video?')
+    reader.write(site, 'person', 'Yes!')
+    // The light is right at once; the record follows.
+    expect(lights.at(-1)).toBe(1)
+    reader.write(docs, 'person', 'keep it for the first week')
+    await settled()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', words: 'Yes!', call: 0, called: '2026-12-29T03:00:00.000Z' })
+    expect(decisions.get(video.id)).toMatchObject({ how: 'typed', words: 'keep it for the first week' })
+    expect(decisions.get(video.id)).not.toHaveProperty('call')
+    // Think says later which option that was, once.
+    expect(decisions.close(video.id, 'typed', { call: 1 })).toMatchObject({ call: 1, how: 'typed' })
+    expect(decisions.close(video.id, 'typed', { call: 0 })).toBeUndefined()
+  })
+
+  it('is closed as moved on when another agent answers, or the agent is gone', async () => {
+    const beta = ask(site, 'Open the beta?')
+    const video = ask(docs, 'Drop the video?')
+    reader.write(site, 'other', 'Yes, open it.')
+    reader.change(docs, { state: 'gone' })
+    expect(lights.at(-1)).toBe(0)
+    await settled()
+    expect([beta, video].map((d) => decisions.get(d.id)!.how)).toEqual(['moved_on', 'moved_on'])
+  })
+
+  it('stays when the agent only writes more', async () => {
+    const beta = ask(site, 'Open the beta?')
+    reader.write(site, 'agent', 'The tests are done. I still wait for your word on the beta.')
+    await settled()
+    expect(decisions.open().map((d) => d.id)).toEqual([beta.id])
+  })
+
+  it('goes with the question on the screen, and waits a moment for its answer to land', async () => {
+    const { n } = reader.write(site, 'agent', 'Which colour?\n- Blue\n- White', { state: 'asking', question: { id: 'q1', text: 'Which colour?', options: ['Blue', 'White'] } })
+    const d = decisions.add({ kind: 'design', agent: site.id, message: n, question: 'Which colour?', options: ['Blue', 'White'], facts: [], spoken: 'Blue or white?', pick: 0, why: 'x' })
+    expect(d.screen).toBe('q1')
+    reader.change(site, { state: 'working', question: undefined })
+    expect(lights.at(-1)).toBe(0)
+    await settled()
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    reader.write(site, 'person', 'Blue')
+    await settled()
+    expect(decisions.get(d.id)).toMatchObject({ how: 'typed', call: 0 })
+  })
+
+  it('is moved on when the question went and nobody answered', async () => {
+    const { n } = reader.write(site, 'agent', 'Allow it?', { state: 'asking', question: { id: 'q1', text: 'Allow it?', options: ['Yes', 'No'] } })
+    const d = decisions.add({ kind: 'access', agent: site.id, message: n, question: 'Allow it?', options: ['Yes', 'No'], facts: [], spoken: 'Allow it?', pick: 0, why: 'x' })
+    reader.change(site, { state: 'working', question: undefined })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(decisions.get(d.id)!.how).toBe('moved_on')
+  })
+
+  it('is found closed at the start when it was answered while Chief was not running', async () => {
+    const beta = ask(site, 'Open the beta?')
+    decisions.stop()
+    reader.write(site, 'person', 'No.')
+    decisions = await reopen()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', call: 1 })
+  })
+
+  it('is off the light while its agent does not run, back when it does, and gone after a day', async () => {
+    const beta = ask(site, 'Open the beta?')
+    reader.change(site, { state: 'stopped' })
+    await settled()
+    expect(decisions.open()).toEqual([])
+    expect(decisions.get(beta.id)!.how).toBeUndefined()
+    reader.change(site, { state: 'idle' })
+    expect(decisions.open()).toHaveLength(1)
+    reader.change(site, { state: 'stopped' })
+    vi.advanceTimersByTime(25 * 60 * 60_000)
+    reader.change(site, { state: 'stopped' })
+    await settled()
+    expect(decisions.get(beta.id)!.how).toBe('moved_on')
+  })
+
+  it('is asked again for the other agent that waits on it, once one has its answer', async () => {
+    const { n } = reader.write(docs, 'agent', 'Blue or white?')
+    const both = ask(site, 'Blue or white?', { options: ['Blue', 'White'], also: [{ agent: docs.id, message: n }] })
+    reader.write(site, 'person', 'blue')
+    await settled()
+    expect(decisions.get(both.id)).toMatchObject({ how: 'typed', call: 0 })
+    expect(decisions.open()).toMatchObject([{ id: 'd2', agent: docs.id, message: n, question: 'Blue or white?', pick: 1 }])
+    expect(decisions.open()[0]).not.toHaveProperty('also')
+  })
+
+  it('drops the other agent from it once that one has its answer', async () => {
+    const { n } = reader.write(docs, 'agent', 'Blue or white?')
+    const both = ask(site, 'Blue or white?', { also: [{ agent: docs.id, message: n }] })
+    reader.write(docs, 'person', 'blue')
+    await settled()
+    expect(decisions.get(both.id)).not.toHaveProperty('also')
+    expect(decisions.open().map((d) => d.id)).toEqual([both.id])
+  })
+})
+
+describe('an answer through Chief', () => {
+  it('is not taken for typing when Listen reads it in the agent\'s conversation', async () => {
+    const beta = ask(site, 'Open the beta?')
+    const over = decisions.answering(beta.id)
+    decisions.sending(site.id, 'Yes\n\nThat is my answer.')
+    reader.write(site, 'person', 'Yes\n\nThat is my answer.')
+    await settled()
+    expect(decisions.open()).toHaveLength(1)
+    decisions.called(beta.id, { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })
+    over()
+    await settled()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'said', call: 0 })
+    expect(lights).toEqual([1, 0])
+  })
+
+  it('counts an order Chief passed on as no answer to the question', async () => {
+    const beta = ask(site, 'Open the beta?')
+    decisions.sending(site.id, 'Fix the footer first.')
+    reader.write(site, 'person', 'Fix the footer first.')
+    await settled()
+    expect(decisions.get(beta.id)!.how).toBe('moved_on')
+    expect(decisions.get(beta.id)).not.toHaveProperty('words')
+  })
+
+  it('is no call while no agent took it', () => {
+    const beta = ask(site, 'Open the beta?')
+    decisions.called(beta.id, { call: 0, words: 'yes', sent: [{ agent: site.id, ok: false, reason: 'It has stopped.' }] })
+    expect(decisions.open()).toHaveLength(1)
+    expect(decisions.get(beta.id)).not.toHaveProperty('call')
+  })
+})
+
+describe('put off', () => {
+  it('comes back when it is time, after a restart too', async () => {
+    const beta = ask(site, 'Open the beta?')
+    decisions.close(beta.id, 'later')
+    expect(lights).toEqual([1, 0])
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'later', until: new Date(START + LATER_MS).toISOString() })
+    decisions.stop()
+    decisions = await reopen()
+    decisions.follow((open) => lights.push(open.length))
+    await vi.advanceTimersByTimeAsync(LATER_MS - 1000)
+    expect(decisions.open()).toEqual([])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(decisions.open().map((d) => d.id)).toEqual([beta.id])
+    expect(decisions.get(beta.id)).not.toHaveProperty('how')
+    expect(lights.at(-1)).toBe(1)
+  })
+
+  it('is closed when it is answered meanwhile', async () => {
+    const beta = ask(site, 'Open the beta?')
+    decisions.close(beta.id, 'later', { until: new Date(START + 60_000).toISOString() })
+    reader.write(site, 'person', 'yes')
+    await settled()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', call: 0 })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(decisions.open()).toEqual([])
+  })
+})
+
+it('knows an option only when the words are exactly that one', () => {
+  expect(optionOf(['Yes', 'Keep it closed'], 'keep it closed.')).toBe(1)
+  expect(optionOf(['Yes', 'Keep it closed'], 'yes but later')).toBeUndefined()
+  expect(optionOf(['Bản xanh', 'Bản trắng'], 'bản xanh')).toBe(0)
+  expect(optionOf(['Yes', 'yes'], 'yes')).toBeUndefined()
+  expect(optionOf(['Yes', '…'], '…')).toBeUndefined()
+})

@@ -17,6 +17,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
 import { spawnTied } from '../../lib/tied.js'
 import { windowsProgram, type Program } from '../../lib/windows/program.js'
+import { KEY_HELPER_TTL_MS } from '../model.js'
 import type { Log, ModelAccess } from '../types.js'
 import type { ToolAccess } from './tools.js'
 
@@ -35,6 +36,8 @@ export interface SessionOptions {
   onFresh?: () => void
   /** Once its conversation is longer than this many tokens, a new one takes its place. */
   holds?: number
+  /** How many tokens it may think before it answers; it does not when left out. */
+  thinks?: number
 }
 
 export interface AskOptions {
@@ -59,7 +62,8 @@ export interface Reply {
 export type SessionFailure = 'cancelled' | 'timeout' | 'model' | 'crashed' | 'missing' | 'closed'
 
 export class SessionFailed extends Error {
-  constructor(readonly kind: SessionFailure) { super(`the session gave no reply: ${kind}`) }
+  /** [given]: the conversation holds the question, though it has no answer. */
+  constructor(readonly kind: SessionFailure, readonly given = false) { super(`the session gave no reply: ${kind}`) }
 }
 
 export interface Session {
@@ -80,8 +84,6 @@ const DEATHS_MS = 5 * 60_000
 /** Failures in a row that a new conversation may mend: one the model cannot read stays broken. */
 const FAILURES = 2
 const KEEP_MS = 7 * 24 * 60 * 60_000
-/** How long a key is used before the helper is asked again (the helper's keys live 30 minutes). */
-const KEY_MS = 10 * 60_000
 /** Past the devices' own bound on a delivery, so `decide` hears what became of it. */
 const TOOL_MS = 130_000
 
@@ -89,7 +91,7 @@ const TOOL_MS = 130_000
  *  would win over the helper's, and be sent to our relay. */
 const THEIRS = /^(?:ANTHROPIC_|CLAUDE|MCP_|OTEL_|DISABLE_|ENABLE_|MAX_|API_TIMEOUT|NODE_OPTIONS$|(?:NO_PROXY|no_proxy)$)/
 
-function environment({ name, model, tools }: SessionOptions, home: string): NodeJS.ProcessEnv {
+function environment({ model, tools, thinks = 0 }: SessionOptions, home: string): NodeJS.ProcessEnv {
   const kept = Object.fromEntries(Object.entries(process.env).filter(([key]) => !THEIRS.test(key)))
   const direct = [process.env.NO_PROXY ?? process.env.no_proxy, '127.0.0.1', 'localhost'].filter(Boolean).join(',')
   return {
@@ -102,16 +104,18 @@ function environment({ name, model, tools }: SessionOptions, home: string): Node
     ANTHROPIC_DEFAULT_HAIKU_MODEL: model.model,
     ANTHROPIC_DEFAULT_SONNET_MODEL: model.model,
     ANTHROPIC_DEFAULT_OPUS_MODEL: model.model,
-    CLAUDE_CODE_API_KEY_HELPER_TTL_MS: String(KEY_MS),
+    CLAUDE_CODE_API_KEY_HELPER_TTL_MS: String(KEY_HELPER_TTL_MS),
     CHIEF_TOOLS_TOKEN: tools.token,
     MCP_TOOL_TIMEOUT: String(TOOL_MS),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
-    // The model thinks for seconds and answers no better (measured on the relay, 2026-12-29).
-    MAX_THINKING_TOKENS: '0',
+    // On 99 real moments (2026-12-29) this model caught 41 of 44 decisions thinking and 33 not, and takes seconds more to
+    // answer the person. In the body itself: for a model Claude Code does not know, 0 alone leaves the field out, and what a
+    // server does then is its own affair.
+    MAX_THINKING_TOKENS: String(thinks),
+    CLAUDE_CODE_EXTRA_BODY: JSON.stringify(thinks ? { thinking: { type: 'enabled', budget_tokens: thinks } } : { thinking: { type: 'disabled' }, temperature: 0.3 }),
     CLAUDE_CODE_EFFORT_LEVEL: 'unset',
-    CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ thinking: { type: 'disabled' }, temperature: 0.3 }),
-    CLAUDE_CODE_MAX_OUTPUT_TOKENS: name === 'talk' ? '1000' : '8000',
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(thinks ? thinks + 8_000 : 1_000),
     CLAUDE_CODE_MAX_RETRIES: '2',
     // Only what every server of this format reads: no deferred tools, no fields of a trial, no line of ours ahead of the
     // prompt, which would keep the server from using what it already read of the conversation.
@@ -159,7 +163,7 @@ interface Turn {
   /** Its reply was given or refused. A turn stopped early stays Claude Code's until it says the turn is over. */
   settled: boolean
   settle(outcome: Reply | SessionFailure): void
-  /** When Claude Code was given it, and when it wrote its first word. */
+  /** When Claude Code was given it, 0 while it waits its turn, and when it wrote its first word. */
   since: number
   first?: number
   said: string
@@ -329,7 +333,7 @@ export function openSession(options: SessionOptions): Session {
             asked.settled = true
             clearTimeout(timer)
             signal?.removeEventListener('abort', cancel)
-            if (typeof outcome === 'string') reject(new SessionFailed(outcome))
+            if (typeof outcome === 'string') reject(new SessionFailed(outcome, asked.since > 0))
             else resolve(outcome)
           },
         }

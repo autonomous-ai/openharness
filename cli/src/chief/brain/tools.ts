@@ -256,6 +256,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const until = text(input.until) ? new Date(text(input.until)).getTime() : now() + LATER_MS
         if (!(until > now()) || until > now() + 60 * 24 * 3_600_000) throw new Refused(`until is a time to come, such as ${new Date(now() + LATER_MS).toISOString().slice(0, 16)}. It is ${stamp(now())} now.`)
         decisions.close(d.id, 'later', { until: new Date(until).toISOString() })
+        turn.did = true
         return `Put off until ${stamp(until)}. Say so in a few words.`
       },
     },
@@ -277,7 +278,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         if (drop && gone === undefined) throw new Refused(`There is no rule ${drop}.`)
         // Taking a rule back is not a rule.
         const kept = words !== undefined && !(drop && /\b(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)\b/iu.test(words)) ? notes.addRule(words) : false
-        if (!drop && !kept) throw new Refused('It is there already, or the rules are full. Say which.')
+        if (!drop && !kept) throw new Refused('That rule is there already, or the rules are full: then one has to be dropped first.')
+        turn.did = true
         return kept ? 'Kept. Say so in a few words.' : 'Dropped. Say so in a few words.'
       },
     },
@@ -357,6 +359,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   })
   // An answer may wait on a delivery, and a delivery on an agent.
   server.requestTimeout = 0
+  // Node closes a quiet connection after 5 s. A call sent on it at that moment is lost, and Claude Code does not send it again.
+  server.keepAliveTimeout = 0
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, '127.0.0.1', resolve)

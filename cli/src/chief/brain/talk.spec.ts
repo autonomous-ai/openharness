@@ -1,0 +1,324 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ChiefAgent, ChiefClip, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { openNotes, type Notes } from './notes.js'
+import { SessionFailed, type AskOptions, type Session } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
+let site: ChiefAgent, docs: ChiefAgent, dir: string
+/** What the model was given, turn by turn, and what it makes of it. */
+let asked: string[]
+let mind: (text: string, options: AskOptions) => Promise<string> | string
+let voices = 0
+
+const session: Session = {
+  ask: async (text, options = {}) => {
+    asked.push(text)
+    const { signal } = options
+    const cut = new Promise<never>((_, reject) => { signal?.addEventListener('abort', () => reject(new SessionFailed('cancelled', true)), { once: true }) })
+    return { text: await Promise.race([Promise.resolve(mind(text, options)), cut]), tokens: 1 }
+  },
+  close: async () => {},
+}
+const start = (): Talk => talk = openTalk({ folder: dir, reader, decisions, notes, delivery, devices, session, log: () => {} })
+const hear = (text: string): string => {
+  const id = `v${++voices}`
+  talk.line({ heard: { id, text } })
+  return id
+}
+const say = async (text: string): Promise<ChiefClip> => {
+  hear(text)
+  return devices.says()
+}
+const tap = async (light = 0, agent?: string): Promise<ChiefClip> => {
+  talk.line({ touch: 'next', light, ...(agent && { agent }) })
+  return devices.says()
+}
+const open = (agent: ChiefAgent, question: string, more: Partial<Decision> = {}): Decision => decisions.add({
+  kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options: ['Yes', 'Keep it closed'], facts: ['31 of 31 checks pass'],
+  spoken: `The work is ready. ${question}`, pick: 1, why: 'Euros are untested.', ...more,
+})
+const decide = (decision: string, words: string, option?: string) => delivery.decide(talk.turn(), { decision, option, words })
+
+beforeEach(async () => {
+  dir = folder()
+  reader = new FakeReader()
+  devices = new FakeDevices()
+  site = reader.add('Site')
+  docs = reader.add('Docs')
+  decisions = await openDecisions({ folder: dir, reader, model: 'm', log: () => {} })
+  notes = await openNotes({ folder: dir, log: () => {} })
+  delivery = openDelivery({ reader, decisions, devices })
+  asked = []
+  mind = () => { throw new Error('no model was needed') }
+  start()
+})
+afterEach(async () => {
+  await talk.close()
+  decisions.stop()
+})
+
+describe('a decision', () => {
+  it('is told at once in the words it has, and the microphone opens', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    open(docs, 'Drop the video?')
+    expect(await tap()).toMatchObject({ text: beta.spoken, listen: true })
+    expect(await tap(1)).toMatchObject({ text: 'The work is ready. Drop the video?', listen: true })
+    expect(await tap(0, docs.id)).toMatchObject({ text: 'The work is ready. Drop the video?' })
+    expect(devices.clips.every((clip) => clip.answers === undefined)).toBe(true)
+    expect(new Set(devices.clips.map((clip) => clip.id)).size).toBe(3)
+    expect(asked).toEqual([])
+  })
+
+  it.each([['Yes.', 0], ['yeah, go ahead', 0], ['Keep it closed', 1]])('answered "%s" is sent with no model, and "sent" is said once the agent has it', async (words, call) => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    let took = (): void => {}
+    devices.taking = () => new Promise((done) => { took = () => done({ ok: true }) })
+    await tap()
+    const voice = hear(words)
+    await devices.until(() => devices.sends.length === 1 || devices.clips.length > 1).catch(() => {})
+    while (!devices.sends.length) await new Promise((done) => setImmediate(done))
+    expect(devices.clips).toHaveLength(1)
+    took()
+    expect(await devices.says()).toMatchObject({ text: 'Sent.', answers: voice, listen: false })
+    expect(decisions.get(beta.id)).toMatchObject({ call, how: 'said' })
+  })
+
+  it('answered in other words is the model\'s to read, and "sent" does not wait for what it writes', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    await tap()
+    mind = async () => {
+      await decide(beta.id, 'let us open it then', 'Yes')
+      return new Promise(() => {})
+    }
+    expect(await say('let us open it then')).toMatchObject({ text: 'Sent.' })
+    expect(asked[0]).toContain(`They were just asked ${beta.id}: "${beta.spoken}"`)
+    expect(asked[0]).toContain('What is known about it: 31 of 31 checks pass.')
+    expect(asked[0]).toMatch(/They said: "let us open it then"$/)
+  })
+
+  it('never says "sent" when it was not, whatever the model says', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
+    await tap()
+    expect(await say('Yes')).toMatchObject({ text: 'That did not reach Site. It has stopped.' })
+    mind = async () => {
+      await decide(beta.id, 'try it again now', 'Yes')
+      return "I've sent it to Site."
+    }
+    expect((await say('try it again now, and how are the docs')).text).not.toMatch(/\bsent\b/i)
+    expect(decisions.open()).toHaveLength(1)
+  })
+
+  it('asks the model again when it claims what it did not do, and says so when it goes on', async () => {
+    const said = ["I'm sending PM the go-ahead.", 'Which one do you mean, Site or Docs?']
+    mind = () => said.shift()!
+    expect(await say('tell them to go')).toMatchObject({ text: 'Which one do you mean, Site or Docs?', listen: true })
+    expect(asked[1]).toContain('You sent nothing')
+    mind = () => 'Sent.'
+    expect(await say('tell them to go')).toMatchObject({ text: 'That is not sent yet. Say it once more?', listen: true })
+    expect(devices.sends).toEqual([])
+  })
+
+  it('keeps its own pick to itself until they ask for it', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    await tap()
+    mind = () => 'All 31 checks pass. Open it tonight?'
+    await say('how many checks did it pass')
+    expect(asked[0]).not.toMatch(/Euros are untested|own view/)
+    mind = () => 'I would keep it closed: euros are untested.'
+    await say('what would you do')
+    expect(asked[1]).toContain(`On ${beta.id} your own view is "Keep it closed": Euros are untested.`)
+  })
+
+  it('is put off by a touch or a word, and nothing else happens', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    const video = open(docs, 'Drop the video?')
+    await tap(1)
+    talk.line({ touch: 'later' })
+    expect(decisions.get(video.id)!.how).toBe('later')
+    await tap()
+    expect(await say('not now')).toMatchObject({ text: 'Later, then.' })
+    expect(decisions.get(beta.id)!.how).toBe('later')
+    expect(await tap()).toMatchObject({ text: 'Nothing needs you right now.', listen: false })
+    expect(devices.sends).toEqual([])
+  })
+
+  it('is followed by the next one when they say so', async () => {
+    open(site, 'Open the beta to everyone tonight?')
+    open(docs, 'Drop the video?')
+    expect((await say("what's next")).text).toContain('Open the beta')
+    expect((await say('next')).text).toContain('Drop the video')
+    expect((await say('next one please')).text).toBe('That was all.')
+  })
+
+  it('is what a yes is about only when they heard it', async () => {
+    open(site, 'Open the beta to everyone tonight?')
+    devices.say = async (clip) => { devices.clips.push(clip); return false }
+    talk.line({ touch: 'next', light: 0 })
+    await new Promise((done) => setImmediate(done))
+    mind = () => '-'
+    hear('yes')
+    while (!asked.length) await new Promise((done) => setImmediate(done))
+    expect(asked[0]).not.toContain('They were just asked')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('that no one made of an agent\'s question is told as the agent asks it', async () => {
+    reader.write(docs, 'agent', 'Blue?', { state: 'asking', question: { id: 'q', text: 'Use the **blue** picture?', options: ['Yes', 'No'] } })
+    expect(await tap(0, docs.id)).toMatchObject({ text: 'Docs: Use the blue picture?', listen: true })
+    expect(await tap(0, site.id)).toMatchObject({ text: 'Nothing needs you right now.' })
+  })
+})
+
+describe('what the person says', () => {
+  it('is answered from what Chief knows, aloud and short', async () => {
+    reader.write(site, 'agent', 'The sign-in page is done.')
+    notes.addRule('nothing goes out on a Friday')
+    mind = () => '**Site** has finished the sign-in page.'
+    const voice = hear("what's Site doing")
+    expect(await devices.says()).toMatchObject({ text: 'Site has finished the sign-in page.', answers: voice, listen: false })
+    expect(asked[0]).toMatch(/Site · Claude Code on Mac 1 · idle since .* · said: "The sign-in page is done\."/)
+    expect(asked[0]).toContain('1. nothing goes out on a Friday')
+    expect(asked[0]).toContain('Nothing waits for them.')
+  })
+
+  it('goes to the model with only what has changed since the last time', async () => {
+    mind = () => 'Fine.'
+    await say('how is it going')
+    await say('and the rest')
+    expect(asked[1]).not.toContain('<agents>')
+    reader.write(docs, 'agent', 'The page is up.')
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    await say('and now')
+    expect(asked[2]).toContain('said: "The page is up."')
+    expect(asked[2]).toContain(`<waiting>\n${beta.id} · Site: Open the beta`)
+    expect(asked[2]).not.toContain('<page>')
+    reader.write(site, 'person', 'yes')
+    await say('and now')
+    expect(asked[3]).toContain('<waiting>\nNothing waits for them.\n</waiting>')
+    talk.fresh()
+    await say('hello again')
+    expect(asked[4]).toMatch(/<page>[^]*<rules>[^]*<waiting>[^]*<agents>[^]*<before>[^]*They: "how is it going" You: "Fine\."/)
+  })
+
+  it('has a bounded length, whatever there is to tell', async () => {
+    for (let i = 0; i < 300; i++) reader.write(reader.add(`Agent ${i}`), 'agent', `Busy with ${'work '.repeat(60)}`)
+    for (let i = 0; i < 40; i++) open(reader.add(`Asker ${i}`), `Shall we do number ${i}, ${'really '.repeat(20)}?`)
+    mind = () => 'Busy.'
+    await say('how is it going')
+    expect(asked[0].length).toBeLessThan(18_000)
+    expect(asked[0]).toMatch(/And \d+ more after these\./)
+    expect(asked[0]).toMatch(/And \d+ more that were quiet for longer/)
+  })
+
+  it('cuts off the answer before it, and nothing is sent for that one any more', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    await tap()
+    let late: unknown
+    mind = (text, { signal }) => new Promise(() => {
+      const turn = talk.turn()
+      signal!.addEventListener('abort', () => { void delivery.decide(turn, { decision: beta.id, option: 'Yes', words: 'well I think so' }).then((answer) => { late = answer }) })
+    })
+    hear('well I think so')
+    while (!asked.length) await new Promise((done) => setImmediate(done))
+    mind = () => 'Which checks do you mean?'
+    expect((await say('wait, are the checks done')).text).toBe('Which checks do you mean?')
+    expect(late).toMatchObject({ ok: false })
+    expect(devices.sends).toEqual([])
+    talk.line({ touch: 'stop' })
+    expect(talk.turn()).toBeUndefined()
+  })
+
+  it('knows in the next turn what became of words that were on their way when it was cut off', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    await tap()
+    let took = (): void => {}
+    devices.taking = () => new Promise((done) => { took = () => done({ ok: true }) })
+    hear('Yes')
+    while (!devices.sends.length) await new Promise((done) => setImmediate(done))
+    talk.line({ touch: 'stop' })
+    took()
+    while (decisions.get(beta.id)!.how !== 'said') await new Promise((done) => setImmediate(done))
+    await new Promise((done) => setImmediate(done))
+    mind = () => 'Site has it.'
+    await say('did Site get my answer')
+    expect(asked[0]).toContain('They: "Yes" You: "Sent."')
+    expect(devices.clips.filter((clip) => clip.text === 'Sent.')).toEqual([])
+  })
+
+  it('is asked again of a new session when the first one dies, and nothing is sent twice', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    await tap()
+    let first = true
+    mind = async () => {
+      await decide(beta.id, 'open it', 'Yes')
+      if (!first) return 'Docs is fine.'
+      first = false
+      talk.fresh()
+      throw new SessionFailed('crashed', true)
+    }
+    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent. Docs is fine.')
+    expect(asked).toHaveLength(2)
+    expect(devices.sends).toHaveLength(1)
+  })
+
+  it.each([['model', 'I cannot think right now. Try again in a minute.'], ['timeout', 'I cannot think right now. Try again in a minute.'], ['missing', 'I need Claude Code on this computer to answer.']] as const)('is told when there is no answer (%s)', async (kind, text) => {
+    mind = () => { throw new SessionFailed(kind) }
+    expect(await say('how is it going')).toMatchObject({ text })
+  })
+
+  it('is asked for once more when the model has nothing to say to it', async () => {
+    mind = () => '-'
+    expect(await say('mumble mumble')).toMatchObject({ text: 'Say that once more?', listen: true })
+    mind = () => { talk.turn()!.did = true; return '-' }
+    expect(await say('never on a Friday')).toMatchObject({ text: 'Okay.', listen: false })
+  })
+
+  it('is answered in the language they spoke', async () => {
+    open(site, 'Mở bản beta tối nay?', { options: ['Có', 'Chưa'], spoken: 'Bản beta xong rồi. Mở cho mọi người tối nay không?' })
+    await tap()
+    expect(await say('Có')).toMatchObject({ text: 'Đã gửi.' })
+    mind = () => { throw new SessionFailed('model') }
+    expect(await say('mọi thứ sao rồi')).toMatchObject({ text: 'Giờ chưa trả lời được. Thử lại sau một phút nhé.' })
+  })
+
+  it('needs no answer when it was nothing', async () => {
+    hear('')
+    hear('never mind')
+    while (!devices.ends) await new Promise((done) => setImmediate(done))
+    expect(devices.clips).toEqual([])
+    expect(asked).toEqual([])
+  })
+
+  it('is said again when they ask', async () => {
+    open(site, 'Open the beta to everyone tonight?')
+    const first = await tap()
+    expect(await say('say that again')).toMatchObject({ text: first.text, listen: true })
+  })
+})
+
+describe('what is kept', () => {
+  it('is what was said both ways, with no key in it, for a month', async () => {
+    const key = `sk-ant-${'a1B2'.repeat(12)}`
+    mind = () => 'Fine.'
+    await say(`use ${key} from now on`)
+    const file = join(dir, 'talk.jsonl')
+    const kept = readFileSync(file, 'utf8')
+    expect(kept).not.toContain(key)
+    expect(asked[0]).not.toContain(key)
+    expect(JSON.parse(kept)).toMatchObject({ said: 'Fine.', ms: expect.any(Number) })
+    const old = { t: new Date(Date.now() - 31 * 24 * 3_600_000).toISOString(), heard: 'old', said: 'old' }
+    writeFileSync(file, `${JSON.stringify(old)}\n${kept}{"cut`)
+    await talk.close()
+    start()
+    expect(readFileSync(file, 'utf8')).toBe(kept)
+    await say('and now')
+    expect(asked[1]).toContain('You: "Fine."')
+  })
+})

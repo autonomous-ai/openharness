@@ -8,7 +8,7 @@ import { plain } from './decisions.js'
 export type Tongue = 'en' | 'vi'
 
 /** What came of words for one agent, with the name the person knows it by. */
-export interface Told { name: string; ok: boolean; held?: boolean; reason?: string }
+export interface Told { who: string; ok: boolean; held?: boolean; reason?: string; name?: true }
 
 const VIETNAMESE = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/iu
 /** Said without a mark in both languages, or in neither: the last language goes on. */
@@ -33,12 +33,12 @@ const sentences = (text: string): string[] => text.match(/[^.!?…]+(?:[.!?…]+
 export function sayable(text: string, most = MOST_LETTERS): string {
   const bare = text
     .replace(/```[^]*?(?:```|$)/g, ' ')
-    .replace(/https?:\/\/\S+/g, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, ' ')
     .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '')
     .replace(/[*_`#>|~]+/g, '')
     .replace(/\s*\((?:d\d+|#\d+)\)|\bd\d+\b[:,]?\s?/g, ' ')
-    .replace(/\s+/g, ' ').trim()
+    .replace(/\s+/g, ' ').replace(/ (?=[.,!?;:](?:\s|$))/g, '').trim()
   if (bare.length <= most) return bare
   let kept = ''
   for (const one of sentences(bare)) {
@@ -57,6 +57,7 @@ const CLAIMS = [
   new RegExp(`${LEAD}(?:all )?done\\b[.!, ]*`, 'iu'),
   /^(?:will do|on it|consider it done)\b/iu,
   /^[\p{Lu}][\p{L}\p{N} '’-]{0,40}? (?:has|have|had) (?:now |just |already )?(?:been (?:told|notified|informed|given)|got (?:it|your)|received (?:it|your))\b/u,
+  /^[\p{Lu}][\p{L}\p{N} '’-]{0,40}? (?:now )?(?:has|have|got|knows|know) (?:now )?(?:your|the) (?:answer|message|word|order|decision|call|go-ahead)\b/u,
   new RegExp(`${LEAD}(?:(?:em|tôi|mình|chief|tớ)\\s+)?(?:đã|vừa|đang|sẽ|mới|vừa mới)\\s+(?:gửi|báo|nhắn|chuyển|truyền|thông báo|nói với|bảo|trả lời)`, 'iu'),
   new RegExp(`${LEAD}(?:gửi|báo|nhắn|chuyển)\\s+(?:rồi|xong|đi rồi)`, 'iu'),
   new RegExp(`${LEAD}xong(?: rồi)?\\s*(?:[.!,]|$)`, 'iu'),
@@ -75,12 +76,13 @@ const some = (names: string[], and: string, others: (n: number) => string): stri
 
 /** What became of what the person decided or ordered in this turn. "Sent" is said of what an agent took, and of nothing else. */
 export function outcomeSaid(told: Told[], tongue: Tongue): string {
-  const names = (of: Told[]): string[] => [...new Set(of.map((one) => one.name))]
+  const names = (of: Told[]): string[] => [...new Set(of.map((one) => one.who))]
   const took = names(told.filter((one) => one.ok && !one.held))
   const held = names(told.filter((one) => one.ok && one.held))
   const not = told.filter((one) => !one.ok)
   const failed = names(not)
-  const only = held.length === 0 && failed.length === 0
+  // Who took it goes without saying when it was their question that was just answered. An order may have gone to the wrong one.
+  const only = held.length === 0 && failed.length === 0 && !told.some((one) => one.name)
   const out: string[] = []
   if (tongue === 'vi') {
     const nhom = (all: string[]) => some(all, 'và', (n) => `${n} agent khác`)
@@ -104,13 +106,15 @@ export const SAID = {
   nothing: { en: 'Nothing needs you right now.', vi: 'Hiện không có gì cần quyết.' },
   noMore: { en: 'That was all.', vi: 'Hết rồi.' },
   later: { en: 'Later, then.', vi: 'Để sau vậy.' },
+  sorry: { en: 'Say that once more?', vi: 'Nói lại giúp nhé?' },
+  okay: { en: 'Okay.', vi: 'Rồi nhé.' },
   unsent: { en: 'That is not sent yet. Say it once more?', vi: 'Chưa gửi được gì. Nói lại giúp nhé?' },
   down: { en: 'I cannot think right now. Try again in a minute.', vi: 'Giờ chưa trả lời được. Thử lại sau một phút nhé.' },
   missing: { en: 'I need Claude Code on this computer to answer.', vi: 'Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
 
 const ASKS_VIEW = [
-  /\bwhat (?:would|do|should|will) (?:you|i|we)\b/i, /\b(?:which|how) (?:one |option )?(?:would|do|should) (?:you|i|we)\b/i,
+  /\bwhat (?:would you|should (?:i|we)|(?:do|did) you (?:think|recommend|suggest|prefer|advise|say|reckon|make of))\b/i, /\b(?:which|how) (?:one |option )?(?:would|do|should) (?:you|i|we)\b/i,
   /\byour (?:own )?(?:pick|choice|call|view|opinion|advice|take|recommendation|suggestion|thoughts?|gut|preference)\b/i,
   /\byou(?:['’]d| would)? (?:think|recommend|suggest|prefer|advise|pick|choose|go with)\b/i, /\b(?:any|a) (?:advice|recommendation|suggestion|thoughts)\b/i,
   /\bshould (?:i|we)\b/i, /\bif you were (?:me|i)\b/i, /\bhelp me (?:decide|choose|pick)\b/i, /\bwhat(?:['’]s| is) (?:best|better|the best|the right)\b/i,

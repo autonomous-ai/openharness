@@ -54,8 +54,33 @@ export const plain = (text: string): string => text.normalize('NFC').toLowerCase
 /** The option [words] are, when they are exactly one. */
 export function optionOf(options: string[], words: string): number | undefined {
   const said = plain(words)
-  const found = options.flatMap((option, index) => (said && plain(option) === said ? [index] : []))
+  return only(options, (option) => said !== '' && option === said)
+}
+const only = (options: string[], is: (option: string) => boolean): number | undefined => {
+  const found = options.flatMap((option, index) => (is(plain(option)) ? [index] : []))
   return found.length === 1 ? found[0] : undefined
+}
+
+const YES = /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|oke|absolutely|definitely|please do|do it|go ahead|go for it|approve|approved|sounds good|có|ừ|ừm|được|được rồi|đồng ý|duyệt|làm đi|làm luôn|ok đi) ?)+$/u
+const NO = /^(?:no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|đừng|đừng làm|chưa|chưa được)$/u
+const NTH = [/^(?:the )?(?:first|1st|number one)(?: one| option)?$|^(?:cái |phương án )?(?:đầu tiên|đầu|thứ nhất|số một|số 1)$/u, /^(?:the )?(?:second|2nd|number two)(?: one| option)?$|^(?:cái |phương án )?(?:thứ hai|thứ 2|số hai|số 2)$/u, /^(?:the )?(?:third|3rd|number three)(?: one| option)?$|^(?:cái |phương án )?(?:thứ ba|thứ 3|số ba|số 3)$/u]
+const MANNERS = /(?: (?:please|thanks|thank you|chief|then|nhé|nha|đi|ạ|luôn))+$/u
+
+/**
+ * The option they chose of a decision they were just asked, when code can tell: its own words, a yes or a no where one option
+ * begins so, "the second one" where they heard the options in that order. Anything more is for the model.
+ */
+export function choiceOf(d: Pick<Decision, 'options' | 'spoken'>, words: string): number | undefined {
+  const exact = optionOf(d.options, words)
+  if (exact !== undefined) return exact
+  const said = plain(words).replace(/^(?:(?:chief|um|uh|well|so|oh) )+/, '')
+  const bare = said.replace(MANNERS, '')
+  const is = (one: RegExp): boolean => one.test(said) || one.test(bare)
+  if (is(YES)) return only(d.options, (option) => /^(?:yes|có|đồng ý)(?= |$)/u.test(option))
+  if (is(NO)) return only(d.options, (option) => /^(?:no|không)(?= |$)/u.test(option))
+  const nth = NTH.findIndex(is)
+  const heard = d.options.map((option) => plain(d.spoken).indexOf(plain(option)))
+  return nth >= 0 && nth < d.options.length && heard.every((at, i) => at >= 0 && (i === 0 || at > heard[i - 1])) ? nth : undefined
 }
 
 function lines(text: string): { decisions: Map<string, Decision>; broken: number } {
