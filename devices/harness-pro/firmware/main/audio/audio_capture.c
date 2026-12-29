@@ -51,7 +51,7 @@ static bool rx_overrun(i2s_chan_handle_t channel, i2s_event_data_t *event, void 
 // Each codec is opened once and stays open. Opening and closing one stops and sets the I2S clocks, and in that very millisecond the
 // USB block lost packets of the computer's frames, or did not answer at all, which resets the Pro (#4851; 2026-12-29: three of three
 // resets, and 18 of 27 lost frames of Chief's voice). It was done at each turn of a talk. Both are opened before the cable starts
-// (app_main); one that could not be is tried again as it is needed.
+// (app_main); one that could not be, or that failed since, is opened as it is needed.
 static bool s_mic_on, s_spk_on;
 static bool codec_on(esp_codec_dev_handle_t dev, bool *on)
 {
@@ -264,10 +264,17 @@ static bool speaker_on(unsigned volume, supply_low_t *low, bool *ok)
     return true;
 }
 
+static void codec_failed(esp_codec_dev_handle_t dev, bool *on)   // the next use opens it anew
+{
+    ESP_LOGW(TAG, "%s failed", dev == s_mic ? "mic read" : "spk write");
+    (void)esp_codec_dev_close(dev);
+    *on = false;
+}
+
 static bool speaker_write(size_t count)
 {
     if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) == ESP_CODEC_DEV_OK) return true;
-    ESP_LOGW(TAG, "spk write failed");
+    codec_failed(s_spk, &s_spk_on);
     return false;
 }
 
@@ -493,9 +500,10 @@ bool audio_capture_start(void)
 
 int audio_capture_read(uint8_t *buf, int len)
 {
-    if (!s_open) return -1;
-    int r = esp_codec_dev_read(s_mic, buf, len);
-    return (r == ESP_CODEC_DEV_OK) ? len : -1;
+    if (!s_open || !codec_on(s_mic, &s_mic_on)) return -1;
+    if (esp_codec_dev_read(s_mic, buf, len) == ESP_CODEC_DEV_OK) return len;
+    codec_failed(s_mic, &s_mic_on);
+    return -1;
 }
 
 void audio_capture_stop(void) { s_open = false; }

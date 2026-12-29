@@ -209,7 +209,14 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
     if (s_writes == s_record_at) s_open = true;   // audio_capture_start, on the recorder's task
     return s_writes == s_fail_write_at ? -1 : ESP_CODEC_DEV_OK;
 }
-int esp_codec_dev_read(esp_codec_dev_handle_t dev, void *data, int len) { (void)dev; (void)data; (void)len; return 0; }
+static int s_fail_reads;
+int esp_codec_dev_read(esp_codec_dev_handle_t dev, void *data, int len) { (void)data; (void)len; CHECK(dev == &s_mic_tok && s_mic_on); return s_fail_reads-- > 0 ? -1 : ESP_CODEC_DEV_OK; }
+int esp_codec_dev_close(esp_codec_dev_handle_t dev)
+{
+    note(dev == &s_spk_tok ? "close" : "mic close");
+    codec_call();
+    return ESP_CODEC_DEV_OK;
+}
 void esp_codec_dev_delete(esp_codec_dev_handle_t dev) { (void)dev; }
 
 void last_words_phase(lw_task_t task, const char *phase)
@@ -552,11 +559,25 @@ int main(void)
     CHECK(audio_capture_start() && !s_log[0] && !audio_capture_overruns());
     audio_capture_stop();
 
-    // A write fails: the amplifier goes off, as after a whole beep.
+    // One that gives nothing is closed, and opened anew by the next read: a recording may still come of it.
+    uint8_t heard[320];
+    clear();
+    CHECK(audio_capture_start() && audio_capture_read(heard, sizeof heard) == sizeof heard && !s_log[0]);
+    s_fail_reads = 1;
+    CHECK(audio_capture_read(heard, sizeof heard) == -1 && !strcmp(s_log, "mic close") && !s_mic_on);
+    CHECK(audio_capture_read(heard, sizeof heard) == sizeof heard && !strcmp(s_log, "mic close mic") && s_mic_on);
+    audio_capture_stop();
+    CHECK(audio_capture_read(heard, sizeof heard) == -1);
+
+    // A write fails: the amplifier goes off, as after a whole beep, and the next one opens the codec anew.
     clear();
     s_fail_write_at = 3;
     play_beep();
-    CHECK(!strcmp(s_log, BEEP) && s_writes == 3);
+    CHECK(!strcmp(s_log, "crumb:beep.open vol crumb:beep.pa_on pa=1 crumb:beep.write write close crumb:beep.pa_off pa=0 crumb:beep.done") && s_writes == 3 && !s_spk_on);
+    CHECK(s_codec_calls_idle == 0 && !audio_beep_active());
+    clear();
+    play_beep();
+    CHECK(!strncmp(s_log, "crumb:beep.open open vol ", 25) && s_writes == blocks && s_spk_on);
     CHECK(s_codec_calls_idle == 0 && !audio_beep_active());
 
     // A recording begins during the second block: the beep stops at the next block, the amplifier off.
