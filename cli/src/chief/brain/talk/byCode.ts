@@ -3,7 +3,7 @@
  * takes.
  */
 import type { Decision } from '../../types.js'
-import { LATELY_MS, took } from '../brief.js'
+import { type Exchange, LATELY_MS, took } from '../brief.js'
 import { changeOf, isForNext, lastOf } from '../change.js'
 import { isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
@@ -45,6 +45,8 @@ export interface ByCode {
   /** What code can say of what they asked, when the model is late, fails, or wrote nothing to be heard: what the agent they ask
    *  about does, or did last. */
   known(turn: Answering): Promise<string | undefined>
+  /** Whether what [d] asks is what the talk is at. Undefined: something else came in between. */
+  isAt(turn: Answering, d: Decision): 'said' | 'near' | undefined
   /** The one decision they name, just put to them or not, and what they say of it. Not a question, nor an order for an agent. */
   saidOfOne(heard: string, asked: Decision | undefined): { d: Decision; words: string; isIt: boolean } | undefined
   /** What needs no model. True once the turn is answered. */
@@ -126,11 +128,14 @@ export function openByCode(talk: Talking): ByCode {
   const isAt = (turn: Answering, d: Decision): 'said' | 'near' | undefined => {
     const { before, stands } = turn
     if (!before || turn.put || turn.isBack || stands.offer || stands.crowd || stands.again || stands.leaves || stands.later || stands.opens || (before.endsWith('?') && plain(before).includes(plain(questionsIn(d.spoken) || d.spoken)))) return 'said'
-    const last = talk.past.findLast((one) => one.heard !== '')
-    if (!last) return 'said'
-    const topic = wantsTopic(talk.waits(), last.heard), isElse = last.sent?.some((to) => to.decision !== d.id) || (topic !== undefined && topic !== d.id) || asksPicture(last.heard) || asksElse(last.heard)
-      || [last.heard, before].some((said) => mentioned(talk.reader.agents(), said).some((one) => one.score >= NAMED && one.agent.id !== d.agent))
-    return isElse ? undefined : before.endsWith('?') ? 'said' : 'near'
+    // All they said since, and not the last of it alone: an order for another agent, "what time is it", and "yes, do that" had sent the yes.
+    const since = talk.past.filter((one) => one.heard !== '' && Date.parse(one.t) >= (turn.tableAt ?? 0))
+    if (!since.length) return 'said'
+    const isElse = (last: Exchange): boolean => {
+      const topic = wantsTopic(talk.waits(), last.heard)
+      return last.sent?.some((to) => to.decision !== d.id) || (topic !== undefined && topic !== d.id) || asksPicture(last.heard) || asksElse(last.heard) || mentioned(talk.reader.agents(), last.heard).some((one) => one.score >= NAMED && one.agent.id !== d.agent)
+    }
+    return since.some(isElse) || mentioned(talk.reader.agents(), before).some((one) => one.score >= NAMED && one.agent.id !== d.agent) ? undefined : before.endsWith('?') ? 'said' : 'near'
   }
   /** The question closes, whether or not its agent could be told: they want nothing of it any more. */
   const letGo = async (turn: Answering, id: string): Promise<void> => {
@@ -593,5 +598,5 @@ export function openByCode(talk: Talking): ByCode {
     await talk.speak({ text, answers: turn.id, keeps: last, from: [turn.step], decision: turn.asked?.id, code: [level === undefined ? 'the Pro did not say how loud it is' : `the volume is ${level} of 10`] })
   }
 
-  return { known, saidOfOne, byCode }
+  return { known, isAt, saidOfOne, byCode }
 }

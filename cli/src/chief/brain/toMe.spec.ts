@@ -305,3 +305,47 @@ describe('what comes after a yes, a no or an okay is no answer for that alone', 
     expect(decisions.get(d.id)!.how).toBe('said')
   })
 })
+
+/** An order for another agent in the same breath as a yes: by the model's call the one that had asked was given all of it, and the other nothing,
+ *  where a third thing had come in between (the end-to-end walk, 2026-12-29). */
+describe('an order for another is no part of an answer', () => {
+  const asks = async (): Promise<Decision> => {
+    const d = decisions.add({ kind: 'other', agent: van.id, message: reader.write(van, 'agent', 'Open the shop tonight?').n, question: 'Open the shop tonight?', options: ['Yes, open it', 'No, keep it closed'], facts: [], spoken: 'Open the shop tonight?', pick: 0, why: 'It is ready.', topic: 'Shop', yes: 0, no: 1 })
+    talk.line({ touch: 'next', decision: d.id })
+    await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open the shop')))
+    devices.sends.length = 0
+    return d
+  }
+  /** As the model did: all of it to the one, and the order to the other. */
+  const doesBoth = (d: Decision, message: string, ...first: Array<'tell' | 'decide'>) => async (): Promise<string> => {
+    const words = talk.turn()!.heard, [turn, one] = [talk.turn(), { decision: d.id, option: words.startsWith('No') ? 'No, keep it closed' : 'Yes, open it', words, clear: true }]
+    for (const what of first) await (what === 'tell' ? delivery.tell(turn, { agents: ['Shelf'], message, words }) : delivery.decide(turn, one))
+    return '<say></say>'
+  }
+  const goes = (): string[] => devices.sends.map((one) => `${one.agentId === van.id ? 'van' : 'shelf'}: ${one.text.split('\n')[0]}`)
+  const between: Array<[string, string[]]> = [['another order', ['tell Shelf to use euros']], ['two orders', ['tell Shelf to use euros', 'Okay.', 'tell Shelf to use dollars']], ['another order, and a question', ['tell Shelf to use euros', 'what time is it']]]
+  it.each(between.flatMap(([what, all]) => [['decide', 'tell'], ['tell', 'decide']].flatMap((order) => ['Yes, and tell Shelf to use title 2.', 'No, and tell Shelf to use title 2.', 'Yes. Tell Shelf to use title 2.'].map((words) => [words, what, order.join(' then '), all, order] as const))))('"%s" with %s in between (%s)', async (words, _, __, all, order) => {
+    const d = await asks()
+    for (const one of all) await say(one)
+    devices.sends.length = 0
+    mind = doesBoth(d, 'Use title 2.', ...order as Array<'tell' | 'decide'>)
+    await say(words)
+    expect(goes().filter((one) => one.startsWith('van'))).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  it.each([['Yes, and tell Shelf to use title 2.', 'van: Yes, open it'], ['No, and tell Shelf to use title 2.', 'van: No, keep it closed'], ['Yes, but only until ten, and tell Shelf to use title 2.', 'van: Yes, but only until ten']])('right after the question each has its own: "%s"', async (words, its) => {
+    const d = await asks()
+    mind = doesBoth(d, 'Use title 2.', 'decide', 'tell')
+    await say(words)
+    expect(goes().sort()).toEqual(['shelf: Use title 2.', its])
+  })
+  it('and a plain yes is not for it either, once something else came in between', async () => {
+    const d = await asks()
+    await say('tell Shelf to use euros')
+    await say('what time is it')
+    devices.sends.length = 0
+    mind = async () => { await delivery.decide(talk.turn(), { decision: d.id, option: 'Yes, open it', words: talk.turn()!.heard, clear: true }); return '<say></say>' }
+    await say('Yes, do that.')
+    expect(goes()).toEqual([])
+  })
+})

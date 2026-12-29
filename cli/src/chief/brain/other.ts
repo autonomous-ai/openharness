@@ -11,6 +11,13 @@ import { order } from './plain.js'
 /** What of [heard] can be an answer: not what they ask Chief, nor a whole order for an agent it names. */
 const answering = (heard: string, agents: ChiefAgent[]): string[] => clauses(heard).filter((one) => !order(one, agents)?.agents)
 
+/** What of [heard] is for [asker]: without a whole order for another agent, and '' where that is all there is. "Yes, and tell the price page to use
+ *  title 2" had gone to the one that asked as it was (2026-12-29). */
+export function theirPart(heard: string, agents: ChiefAgent[], asker: string): string {
+  const all = clauses(heard), own = all.filter((one) => !order(one, agents)?.agents?.some((id) => id !== asker))
+  return own.length === all.length ? heard : own.join(', ')
+}
+
 /** For so long after it was sent they may still change it. */
 export const CHANGE_MS = 2 * 60_000
 /** Those they just answered, by what they could choose there: "the white one was what I wanted" is about that, and not about what

@@ -8,12 +8,12 @@ import { isOpen } from './check.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
-import { against, agrees, answersIt, asksOfChief, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within, type Put } from './heard.js'
+import { afterYes, against, agrees, answersIt, asksOfChief, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within } from './heard.js'
 import { asSaid } from './lead.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { isSame, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
-import { answeredLately, namesOther } from './other.js'
+import { answeredLately, namesOther, theirPart } from './other.js'
 import { bareOption, isUntold, questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
 import { wantsTime } from './time.js'
@@ -49,6 +49,8 @@ export interface Turn {
   /** They were asked about these very words, and said them again. */
   saidTwice?: true
   /** The decision Chief had just put to them. */
+  /** Something else came in between since they were asked that: a yes, or a no, is to it no more. */
+  isFar?: true
   table?: string
   /** When that was. An agent that joined it later asks something they have not heard. */
   tableAt?: number
@@ -284,14 +286,18 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       return give(turn, d, off ?? null, { first: off !== undefined && onScreen(d.agent) ? d.options[off]! : saysDone(turn.heard) ? (isVi ? 'Việc này giải quyết xong rồi.' : 'This is settled already.') : isVi ? 'Việc này không cần nữa.' : 'This is not needed any more.', heard: turn.heard, words: turn.heard, isOver: true })
     },
     async decide(turn, input) {
-      const said = theirs(turn, input.words)
-      if (!said.ok) return said
-      const { words } = said
+      const all_ = theirs(turn, input.words)
+      if (!all_.ok) return all_
       const id = String(input.decision ?? '').trim()
-      const before = said.turn.done.get(`decide ${id}`)
+      const before = all_.turn.done.get(`decide ${id}`)
       if (before) return before
       const d = decisions.get(id)
       if (!d) return no(`No decision is called "${id.slice(0, 20)}". Use an id from <waiting>, or tell for anything else.`)
+      // An order for another agent in the same breath is no part of the answer: all below reads what is left without it.
+      const heard_ = all_.turn.isOffered ? all_.turn.heard : theirPart(all_.turn.heard, reader.agents(), d.agent)
+      if (!heard_) return no(`"${all_.turn.heard}" is an order for another agent, and no answer to ${d.id}. Its agent was sent nothing. Call tell with it.`)
+      const said = heard_ === all_.turn.heard ? all_ : { ...all_, words: theirPart(all_.words, reader.agents(), d.agent) || heard_, turn: new Proxy(all_.turn, { get: (of, key): unknown => (key === 'heard' ? heard_ : Reflect.get(of, key)) }) }
+      const { words } = said
       if (!isOpen(d)) return no(d.how === 'typed' ? `${d.id} is closed: they answered it at the keyboard.` : `${d.id} is closed: ${d.how === 'said' ? 'they have already decided it' : 'its agent moved on without it'}. Use tell to say something else to the agent.`)
       const name = reader.agent(d.agent)?.name ?? ''
       if (isUntold(d)) return no(`They have not heard what ${d.id} is about: they were only asked whether they want to hear it, so nothing they say is its answer yet. Nothing was sent. Ask them again whether they want to hear it.`)
@@ -299,7 +305,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       if (!said.turn.isOffered && wantsTime(said.turn.heard, d)) return no(`They want time for ${d.id}: "${said.turn.heard}" is no answer for its agent. Nothing was sent. Put it off, and say that they may take their time.`)
       // "Yes" is about what they were just asked. For any other decision their words have to say which.
       const about = `${d.question} ${d.options.join(' ')} ${d.spoken} ${name}`
-      const asked = said.turn.table === d.id
+      const asked = said.turn.table === d.id && !said.turn.isFar
       const how = (one: Decision): number => { const known = new Set(content(`${one.question} ${one.options.join(' ')} ${one.spoken} ${one.topic ?? ''} ${reader.agent(one.agent)?.name ?? ''}`)); return new Set(content(said.turn.heard).filter((word) => known.has(word))).size }
       // Of its own words, and not only its agent's name: "no, Docs is fine" and 26 like it went to Docs as the answer to what it
       // asked. Or they said yes to what Chief offered to tell its agent, in the words they had for it.
@@ -312,7 +318,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // One that is on its way is not sent a second time: a slow agent took six seconds, and they had said it again.
       if (decisions.isAnswering(d.id)) return no(`${d.id} is being given to its agent now. It is not sent twice. Say that it is on its way.`)
       if (!asked && !isNamed) {
-        return no(`They have not been asked ${d.id} yet, and "${words}" does not say it is about that. Nothing was sent. Put it to them first, in its own words.`)
+        return no(`${said.turn.isFar ? `Something else came in between since they were asked ${d.id}` : `They have not been asked ${d.id} yet`}, and "${words}" does not say it is about that. Nothing was sent. Put it to them first, in its own words.`)
       }
       // "Try again" is about what they answered before, when no agent took it.
       if (asked && isRetry(words) && d.words !== undefined && d.sent !== undefined) return give(said.turn, d, d.call ?? null, { first: firstOf(d, d.words), heard: d.words, words })
@@ -455,9 +461,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const message = input.message.trim()
       const asked = said.turn.table ? decisions.get(said.turn.table) : undefined
       const aloud = aloudOf(earlier, heard)
-      // What of it is for them: not what they asked Chief beside it, nor what is for another.
-      const toThem = new Set(to.map((agent) => agent.id))
-      const its = clauses(earlier ?? heard).filter((one, _, all) => { const whom = mentioned(reader.agents(), one); return all.length === 1 || !whom.length || whom.some(({ agent }) => toThem.has(agent.id)) }).join(', ') || (earlier ?? heard)
+      // What of it is for them: not what they asked Chief beside it, nor what is for another, nor the yes or no before it with all that belongs to
+      // that: "yes, but only until ten, and tell Shelf to wait".
+      const toThem = new Set(to.map((agent) => agent.id)), parts = clauses(earlier ?? heard)
+      const isTo = (one: string): boolean => mentioned(reader.agents(), one).some(({ agent }) => toThem.has(agent.id)), answers_ = isYesOrNo(parts[0] ?? '') || afterYes(parts[0] ?? '') !== parts[0] ? parts.findIndex(isTo) : 0
+      const its = parts.slice(Math.max(0, answers_)).filter((one, _, all) => all.length === 1 || !mentioned(reader.agents(), one).length || isTo(one)).join(', ') || (earlier ?? heard)
       const isTheirs = isOffered || (isAgreed ? isSameWay(message, questionsIn(before)) : isSameWay(message, its) && saysAll(message, its, questionsIn(before), named))
       const faithful = message !== '' && isTheirs && (isOffered || tellsWhat(message, named)) && message.length <= 2_000 && within(message, `${heard} ${before} ${earlier ?? ''} ${asked?.spoken ?? ''} ${to.map((agent) => `${agent.name} ${nameOf(agent)}`).join(' ')}`)
       // "Site" only says who gets it: the order is in what they had said before.

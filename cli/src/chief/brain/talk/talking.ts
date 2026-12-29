@@ -88,6 +88,8 @@ export interface Answering extends Turn {
   isOurs: boolean
   /** The words themselves make sure of that: they name Chief, an agent or what waits, or answer what was just asked. Else the model is asked. */
   isSure?: boolean
+  /** Something else came in between since they were asked what is before them: a yes, or a no, is to it no more. */
+  isFar?: true
   /** They are for Chief, and nobody doubts it: code is sure, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
    *  never ends in silence. */
   isMine?: true
