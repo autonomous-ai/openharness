@@ -151,20 +151,42 @@ export class ChiefRelay {
 
 export const KEY = `Lamp_${'z'.repeat(32)}`
 
-/** The words as sound, a bit a sample, high or low: what makes a voice louder on its way changes no word. About as long as
- *  they take to say, 15 characters a second. */
+/** Samples to a bit: a millisecond. */
+const BIT = 16
+
+/** The words as sound, a tone for each bit, 2 kHz for a one and 4 kHz for a nought: what makes a voice louder, or takes out
+ *  what a speaker does not play, changes no word. About as long as they take to say, 15 characters a second. */
 function soundOf(text: string): Buffer {
   const words = Buffer.from(text, 'utf8'), size = Buffer.alloc(4)
   size.writeUInt32LE(words.length)
   const said = Buffer.concat([size, words])
-  const pcm = Buffer.alloc(2 * Math.max(1_600, said.length * 8, Math.ceil(text.length / 15 * 16_000)))
-  for (let bit = 0; bit < said.length * 8; bit++) pcm.writeInt16LE((said[bit >> 3] >> (bit & 7)) & 1 ? 900 : -900, bit * 2)
+  const pcm = Buffer.alloc(2 * Math.max(1_600, said.length * 8 * BIT, Math.ceil(text.length / 15 * 16_000)))
+  for (let at = 0; at < said.length * 8 * BIT; at++) {
+    const bit = Math.floor(at / BIT), cycle = (said[bit >> 3] >> (bit & 7)) & 1 ? 8 : 4
+    pcm.writeInt16LE(Math.round(900 * Math.sin(2 * Math.PI * at / cycle + 0.4)), at * 2)
+  }
   return pcm
 }
 /** The words `soundOf` wrote into a clip. */
 export function wordsIn(pcm: Buffer): string {
-  const byte = (at: number): number => { let value = 0; for (let bit = 0; bit < 8; bit++) if (pcm.readInt16LE((at * 8 + bit) * 2) > 0) value |= 1 << bit; return value }
-  const room = Math.floor(pcm.length / 16), bytes = (from: number, count: number) => Buffer.from(Array.from({ length: count }, (_, i) => byte(from + i)))
+  const strength = (from: number, cycle: number): number => {
+    let cos = 0, sin = 0
+    for (let i = 0; i < BIT; i++) {
+      const sample = pcm.readInt16LE((from + i) * 2), turn = 2 * Math.PI * i / cycle
+      cos += sample * Math.cos(turn)
+      sin += sample * Math.sin(turn)
+    }
+    return cos * cos + sin * sin
+  }
+  const byte = (at: number): number => {
+    let value = 0
+    for (let bit = 0; bit < 8; bit++) {
+      const from = (at * 8 + bit) * BIT
+      if (strength(from, 8) > strength(from, 4)) value |= 1 << bit
+    }
+    return value
+  }
+  const room = Math.floor(pcm.length / 2 / 8 / BIT), bytes = (from: number, count: number) => Buffer.from(Array.from({ length: count }, (_, i) => byte(from + i)))
   const length = room >= 4 ? bytes(0, 4).readUInt32LE(0) : 0
   return length > 0 && length <= room - 4 ? bytes(4, length).toString('utf8') : `<${pcm.length} bytes of sound that are no words>`
 }
