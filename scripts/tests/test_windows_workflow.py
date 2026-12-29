@@ -9,6 +9,25 @@ WINDOWS = Path(__file__).resolve().parents[2] / ".github/workflows/windows.yml"
 
 
 class WindowsWorkflowTests(unittest.TestCase):
+    def test_rust_cache_covers_builds_without_entering_release_calls(self):
+        steps = re.split(r"(?m)^      - ", jobs(WINDOWS.read_text())["windows-pty"])[1:]
+        caches = [step for step in steps if "uses: Swatinem/rust-cache@" in step]
+        self.assertEqual(len(caches), 1)
+        cache = caches[0]
+        self.assertIn("if: ${{ !inputs.release }}", cache)
+        self.assertIn("key: ${{ matrix.target }}", cache)
+        self.assertIn("cache-bin: false", cache)
+        # Cache every crate compiled by this job, including both debug and release dependencies.
+        builds = [step for step in steps if re.search(r"(?m)^ *(?:run: )?cargo (build|test)\b", step)]
+        crates = {re.search(r"working-directory: (\S+)", step)[1] for step in builds}
+        cached = set(re.findall(r"(?m)^            (\S+)$", cache))
+        self.assertEqual(cached, crates)
+        toolchain = next(step for step in steps if "uses: dtolnay/rust-toolchain@" in step)
+        self.assertLess(steps.index(toolchain), steps.index(cache))
+        for step in builds:
+            self.assertLess(steps.index(cache), steps.index(step))
+            self.assertNotIn("cache-hit", step)
+
     def test_every_step_that_may_fail_has_a_timeout_of_its_own(self):
         # A hung continue-on-error step runs into the job's limit and fails the job it was not to gate (run 47042959568).
         found = 0
