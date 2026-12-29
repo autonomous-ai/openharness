@@ -864,6 +864,16 @@ On a tester's own Mac, from a checkout of this branch, with a firmware image the
   Until 0.2.0 the Pro takes no other update.
 - `devices/harness-pro/scripts/chief-leave.sh` puts the released Harness and firmware back.
 
+What to try first:
+
+- Tap the light and speak: "What is going on?", "How is Docs doing?". It listens again after each answer, for twenty seconds.
+- Do nothing. When an agent needs you, Chief says so. "Yes", "No", or what you want in your own words goes to that agent; "Later" puts
+  it off; "Which one is that?" is answered. DECISIONS, a swipe away, has all that wait: a tap on a row brings that one.
+- "Tell Docs to use the short title." goes to the agent with that name. Where it is not plain who is meant, Chief asks back.
+- A tap while it listens shuts the microphone, in a loud room too. Holding the light sets Chief quiet, and holding it again ends that.
+- `harness chief watch` shows what it heard, did and said, and why. Mark there what was wrong: an agent that got what you never
+  said is the worst of it. `harness chief forget` has it forget everything, on all your computers.
+
 A test computer needs its own Pro, Claude Code, and its own relay key in `~/.config/harness/pro-relay.key`
 (`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs` and the model under
 `/qwen`; no code holds it, as this repository is public. With no such file Chief asks through the sign-in, which needs a
