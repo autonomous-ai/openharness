@@ -8,14 +8,16 @@ Harness daemon over USB.
 The Pro is where a person talks with Chief, their chief of staff ([how it works](docs/chief.md)). It has three screens, one
 swipe apart, and starts on the one in the middle.
 
-- **The light** is Chief, and shows whose turn it is. Green: yours. A line runs round it for as long as Chief listens, and a
-  light inside opens with your voice. Dim blue with one bright head running round: Chief thinks. Bright blue and moving: Chief
-  speaks. Small and dim: nobody talks (silver: quiet; grey: this computer has no Chief).
+- **The light** is where you talk with Chief, and shows whose turn it is. Green and wide open: yours. Its strands move with
+  your voice, and it draws in as your time runs out. Dim blue with one bright head running round: Chief thinks. Bright blue and
+  moving: Chief speaks. Small and dim: nobody talks (silver: quiet; grey: this computer has no Chief).
 - **Decisions**, a swipe right, is what waits for you, the most pressing first. Tap one to talk about it.
 - **Live**, a swipe left, is your agents.
 
 Tap the light and speak, about anything. When something needs you, Chief begins by itself. After each answer the microphone is
-open for 20 seconds, so neither of you starts over. Say bye, or nothing, and the talk is over.
+open for 20 seconds, so neither of you starts over. Say bye, or nothing, and the talk is over. Whatever you were looking at, the
+light comes as a talk begins and goes again when it is over. Swipe away in the middle of one and it goes on, with a small light
+at the top that leads back.
 
 - Tap while Chief speaks and it stops to listen. Tap while it listens or thinks and the talk is over.
 - Hold the light for quiet, and again to end it. Chief begins nothing while it is quiet.
@@ -33,10 +35,8 @@ A swipe left from the light: a tile for each agent. What you say to one goes to 
 - The names over the tiles choose a team or an app, **All** is everyone. The grid icon goes through 3×3, 2×2 and 1×1, and the
   Pro keeps that size.
 - Whoever you wrote to last comes first, on the Pro or at the computer. The tiles hold still while you scroll, touch or speak.
-- Chief's light is small at the top right here and on Decisions, for a tap or a hold like the big one, in the same colours.
 
-Only a swipe or the side button changes the screen. Without Chief the light is dim, Decisions is empty, and Live works in full.
-It holds 100 agents.
+Without Chief the light is grey, Decisions is empty, and Live works in full. It holds 100 agents.
 
 See any screen without a board, from `firmware/`:
 
