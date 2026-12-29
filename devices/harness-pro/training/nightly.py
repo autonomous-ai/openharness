@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -37,14 +38,27 @@ def stop(why):
     return stopped
 
 
+@contextmanager
+def alone():
+    """One at a time on this computer, whoever it is for: the next one waits its turn."""
+    with open(HERE / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def inside(work):
+    """What a script is started with: no way out to the network, and nowhere to write but `work`."""
+    return {**os.environ, "TMPDIR": str(work), "HF_DATASETS_CACHE": str(work), "HF_HUB_OFFLINE": "1", "TOKENIZERS_PARALLELISM": "false"}
+
+
 def script(name, *arguments, work):
-    """Runs one of the scripts beside this one, with no way out to the network and nowhere to write but `work`."""
+    """Runs one of the scripts beside this one."""
     with subprocess.Popen(
         [sys.executable, HERE / name, *map(str, arguments)],
         stdout=subprocess.PIPE,
         text=True,
         start_new_session=True,
-        env={**os.environ, "TMPDIR": str(work), "HF_DATASETS_CACHE": str(work), "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "TOKENIZERS_PARALLELISM": "false"},
+        env=inside(work),
     ) as child:
         try:
             out, _ = child.communicate()
@@ -110,9 +124,7 @@ def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=MINUTES, 
     signal.signal(signal.SIGALRM, stop(f"out of time, after {minutes} minutes"))
     signal.setitimer(signal.ITIMER_REAL, minutes * 60)
     try:
-        # One run at a time on this computer, whoever it is for: the next one waits its turn.
-        with open(HERE / ".lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with alone():
             try:
                 # A run that lost its power could not clean up after itself.
                 shutil.rmtree(work, ignore_errors=True)
