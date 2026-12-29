@@ -263,8 +263,7 @@ export class RfbShaper {
       if (rest[0] === TEXT && (length === 4 || length > 4 + TEXT_MAX)) return this.shut('RFB text message out of bounds')
       if (length > MAX_MESSAGE) return this.shut(`RFB client message type ${rest[0]} is ${length} bytes`)
       if (length < 0 || rest.length < length) break
-      // A copy: a held message outlives this push's buffer.
-      this.handle(rest.slice(0, length))
+      this.handle(rest.subarray(0, length))
       if (this.closed) return
       at += length
     }
@@ -368,7 +367,8 @@ export class RfbShaper {
 
   private hold(message: Uint8Array): void {
     const waiting = this.waiting!
-    waiting.held.push(message)
+    // A copy: a held message outlives the push whose bytes it is a view of.
+    waiting.held.push(message.slice())
     waiting.heldBytes += message.length
     if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.release('unknown')
   }
