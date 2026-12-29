@@ -85,6 +85,20 @@ biggest feature"). `brain/opening.ts`:
   Once in ten minutes at most, but for a time that they said, as they come back, or when an agent stands still on it with a
   time within the hour.
 
+**Chief reports back** (`brain/report.ts`): what came of an order that went through it, or of an answer, in one sentence:
+"Shelf is done: the new photo is up." So nobody goes from terminal to terminal to see.
+
+- Once the agent's turn is over, its newest order is that one, and nothing it started still runs: no command (one that is
+  left on, a server, holds it back for ten minutes) and no agent of its own at work. Never of a failure or a question of the
+  agent's own, which are decisions, nor where it says that more is to come, nor of "stop" and "wait". What they typed
+  themselves they are looking at: that stays for "Welcome back".
+- The sentence is the model's, held to the agent's own words by code: its numbers and names stand there, it hides nothing
+  that was left undone, and it holds no file, id or builders' word. With none in 20 s it is the agent's own first sentence
+  about the order, or the order itself.
+- Each once, on every computer: the line of the talk that told it keeps its id (`reported`), and all else follows from the
+  talk's lines and the agents, so nothing new is stored. A newer order to the same agent takes its place. After one was told
+  the next wait ten minutes and come together: "Two are done. Shelf: … Porch: …". After a day it is no news.
+
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 
 - LIGHT is Chief: blue, amber while something waits, no words.

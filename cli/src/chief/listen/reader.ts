@@ -176,6 +176,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   return {
     agents,
     agent: (id) => computerOf(id)?.agents.get(id)?.agent,
+    runs: async (id) => await computerOf(id)?.runs(id) ?? null,
     async read(id, options) {
       const computer = computerOf(id)
       if (!computer) return []

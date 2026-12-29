@@ -939,6 +939,19 @@ describe('whether the person is there', () => {
   })
 })
 
+describe('what still runs of an agent whose turn is over', () => {
+  it('is asked of its own computer as it is wanted, and is not known while that is away', async () => {
+    const mine = here.agent('mine', { background: { count: 2 } }), idle = here.agent('idle'), theirs = other.agent('theirs', { background: { count: 1 } })
+    for (const [on, agent] of [[here, mine], [here, idle], [other, theirs]] as const) on.turn(agent, 'hi', 'hello')
+    await open()
+    await until(() => expect(reader!.agents()).toHaveLength(3))
+    expect(await Promise.all([mine, idle, theirs].map(({ id }) => reader!.runs(id)))).toEqual([2, 0, 1])
+    other.drop()
+    await until(() => expect(reader!.machines().find(({ id }) => id === 'other')!.reachable).toBe(false))
+    expect([await reader!.runs(theirs.id), await reader!.runs('nobody')]).toEqual([null, null])
+  })
+})
+
 describe('the accounts', () => {
   const week = (usedPercent: number, resetsAt: number): Record<string, unknown> => ({ labels: true, engines: [{ engine: 'claude', accounts: [{ label: 'System default', state: 'ready', week: { usedPercent, resetsAt }, readAt: here.now }] }] })
 

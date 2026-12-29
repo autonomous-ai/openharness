@@ -443,6 +443,16 @@ export class Computer {
     })().finally(() => { this.looking = null })
   }
 
+  /** How many commands agent [id] still runs though its turn is over, as its row says now: the daemon looks 2 s after a turn and
+   *  each minute from then on, and pushes that to no tool. Null: not listed, or this computer does not answer. */
+  async runs(id: string): Promise<number | null> {
+    try {
+      const { agents } = await this.ask('agents_list', { includeStopped: true }, this.deps.pace.answer)
+      const row = (Array.isArray(agents) ? agents as Array<Frame & { background?: { count?: unknown } }> : []).find((frame) => frame?.id === id)
+      return row ? Number(row.background?.count) || 0 : null
+    } catch { return null }
+  }
+
   private async lookOnce(line: Daemon, isWhole: boolean): Promise<void> {
     const reply = await line.request('agents_list', { includeStopped: isWhole }, this.deps.pace.answer)
     if (!Array.isArray(reply.agents)) throw new AgentClientError(string(reply.error) || 'NO_LIST', 'no list')
