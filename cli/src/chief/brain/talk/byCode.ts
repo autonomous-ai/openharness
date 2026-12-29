@@ -401,7 +401,9 @@ export function openByCode(talk: Talking): ByCode {
         if (chosen.elsewhere) return elsewhere()
         turn.code.push('it is not open any more, so the model is asked')
       }
-      if (endsUnasked(heard, asked, talk.namesIn(heard))) return isTwice(asked.agent, heard) ? false : did('that may end the whole project, and nobody had put it to them: it is said back first, and nothing is sent', () => talk.askEnding(turn, { agent: asked.agent, words: heard, decision: asked.id }))
+      // Where they only have a word like that in them, and speak of nothing that was asked, they may be the room's: the model has them, and what it
+      // would send of them is asked back all the same (deliver.ts).
+      if (endingIn(heard, talk.namesIn(heard)) && endsUnasked(heard, asked, talk.namesIn(heard))) return isTwice(asked.agent, heard) ? false : did('that may end the whole project, and nobody had put it to them: it is said back first, and nothing is sent', () => talk.askEnding(turn, { agent: asked.agent, words: heard, decision: asked.id }))
       if (isTheirAnswer(turn, asked)) {
         if (shaky) return askFirst(asked.agent, heard, asked.id)
         const own = await talk.delivery.decide(turn, { decision: asked.id, words: heard })

@@ -169,6 +169,20 @@ describe('in a talk', () => {
     expect(overheard).toEqual([])
     expect(devices.sends).toHaveLength(1)
   })
+  // "Close the window please, it's cold" has a word of "Keep it closed" in it. Code was sure of that, and asked them "Shall I tell Site: close
+  // the window please, it's cold?".
+  it.each(["open the window please, it's hot in here", 'could you wait for me downstairs', 'somebody left the door open again', 'there are no pens left'])('is asked where a word of an option is all there is, and leaves it to the room: "%s"', async (words) => {
+    await say('how is Site')
+    odds = -5
+    for (const one of ['a ladder, no, the small one', 'they were in there anyway', 'he left it by the door']) await say(one)
+    await puts()
+    const n = overheard.length
+    expect(await say(words)).toBe('')
+    expect([overheard.length - n, devices.sends]).toEqual([1, []])
+    // It is before them all the same.
+    odds = 3
+    expect(await say('yes')).toMatch(/^Sent/)
+  })
   it('asks nobody of an answer to its own beginning, of a word that stops it, and of a change of mind right after it sent something', async () => {
     odds = -6
     await say('how is Site')

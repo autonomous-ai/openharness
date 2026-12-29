@@ -21,7 +21,7 @@ import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, tongueOf, usualTongue, wantsMore, wantsQuiet, type Tongue } from './heard.js'
+import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAbout, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, namesThing, optionOf, ordersIt, plain, readsAsAnswer, saysBye, saysWhen, shares, shortOf, stopsShort, tongueOf, understood, usualTongue, wantsMore, wantsQuiet, type Tongue } from './heard.js'
 import { letsGo } from './letgo.js'
 import { handles, mentioned, NAMED, named, namedIn } from './names.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
@@ -37,6 +37,7 @@ import { openVoice } from './voice.js'
 import { wantsTime } from './time.js'
 import { nearer, openRoom } from './toWhom.js'
 import { loudness } from './volume.js'
+import { choiceOf } from './choice.js'
 import { speaksOfIt } from './could.js'
 import { mostly, readingSaid, type Reading } from './reads.js'
 import { asksLater } from './when.js'
@@ -210,12 +211,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // back?" got twenty-four seconds of silence.
     const names = mentioned(talk.reader.agents(), heard)
     const latest = talk.past.findLast((one) => one.heard !== ''), hasSent = latest?.sent !== undefined && talk.now() - Date.parse(latest.t) < CHANGE_MS
-    const isKnown = whom.to === 'chief' || (asked !== undefined && isAnswer(asked, heard)) || (talk.before?.opens !== undefined && (isYesOrNo(heard) || wantsIt(heard))) || isForChief(heard) || /(?:^| )chief(?= |$)/.test(plain(heard)) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || shortOf(heard) !== undefined || wantsQuiet(heard) || saysBye(heard) || asksAgain(heard) || (hasSent && halts(heard)) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
-    const isNamed = names.some(({ score }) => score >= NAMED) || wantsTopic(talk.waits(), heard) !== undefined
+    // One word that an option has too makes nothing sure: "close the window please" has one of "Keep it closed".
+    const reads = asked !== undefined && isAnswer(asked, heard)
+    const isPlainly = asked !== undefined && reads && (isYesOrNo(heard) || saysWhen(heard) || typeof understood(asked, heard, undefined, talk.before?.text) === 'object' || choiceOf(asked, heard) !== undefined || isAbout(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
+    const isKnown = whom.to === 'chief' || isPlainly || (talk.before?.opens !== undefined && (isYesOrNo(heard) || wantsIt(heard))) || isForChief(heard) || /(?:^| )chief(?= |$)/.test(plain(heard)) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || shortOf(heard) !== undefined || wantsQuiet(heard) || saysBye(heard) || asksAgain(heard) || (hasSent && halts(heard)) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
+    const topic = wantsTopic(talk.waits(), heard), isNamed = names.some(({ score }) => score >= NAMED) || (topic !== undefined && namesThing(heard, talk.waits().find(({ id }) => id === topic)?.topic ?? heard))
     // What people say in another language than the talk's has the same words in it, and is mostly theirs among each other; but a bare yes
     // or no to what was just asked is that in any.
     const isSure = isNamed || (isKnown && (!isOther || (isYesOrNo(heard) && talk.before?.text.endsWith('?') === true)))
-    const isLikely = (isKnown && !isSure) || (asked !== undefined && (handsTo(heard, asked, () => undefined) !== undefined || wantsTime(heard, asked) || letsGo(heard, asked) !== undefined))
+    const isLikely = (isKnown && !isSure) || (reads && !isPlainly) || (asked !== undefined && (handsTo(heard, asked, () => undefined) !== undefined || wantsTime(heard, asked) || letsGo(heard, asked) !== undefined))
     const isOurs = whom.to !== 'room' && (isKnown || isNamed || speaksOfIt(talk.before?.text ?? '', heard, talk.reader.agents()) || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || names.length > 0 || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
     // A question is the model's to tell: "Will it rain?" is asked of Chief as well, and it says that it does not know.
     const isAsked = isQuestion(heard) && !asksAPerson(heard)
