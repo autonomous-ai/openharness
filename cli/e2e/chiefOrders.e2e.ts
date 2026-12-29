@@ -157,13 +157,12 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     const before = given(), since = pro.heard.length
     pro.tap()
     expect((await pro.says(since)).text).toMatch(/delete it\?/i)
-    // The model takes that for a yes, which code does not let through: so they are asked to say it once more.
-    story.hears.push({ when: /which one is that|^okay|^sure/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes, delete it', words: said(look) } }] })
-    const between = await say('Which one is that again?')
-    expect(await got(before)).toEqual([])
-    // Where the question itself is said once more, a yes is to that.
-    const isAsked = /delete/i.test(between), told = await say(words), gets = await got(before)
-    if (!isAsked) expect(gets, `heard “${between}” “${told}”`).toEqual([])
+    // The model has no word for that: so they are asked to say it once more.
+    story.hears.push({ when: /which one is that/i, answer: ['-'] })
+    const between = await say('Which one is that?')
+    expect(between).toMatch(/once more/i)
+    const told = await say(words)
+    expect(await got(before), `heard “${between}” “${told}”`).toEqual([])
     if (pro.waiting) {
       const from = pro.heard.length
       pro.pick(pro.rows[0]!.id)

@@ -38,7 +38,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     for (let at = 0; at < AGENTS.length; at += 2) ids.push(...await Promise.all(AGENTS.slice(at, at + 2).map((name) => world.agent(name))))
     await world.plug()
   }, 240_000)
-  afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
+  afterEach(() => {
+    const broken = world.pro.broken.splice(0)
+    if (broken.length) console.log(`---- the cable\n${world.log.split('\n').filter((line) => /cable: (?!voice|chief)|\[devices\]/.test(line)).slice(-40).join('\n')}`)
+    expect(broken, 'the contract on the cable').toEqual([])
+  })
   afterAll(async () => { await world?.close() })
   const failure = () => onTestFailed(() => {
     console.log(`---- the Pro heard\n${world.pro.heard.slice(-14).map(({ text }) => text).join('\n')}`)

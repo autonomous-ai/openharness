@@ -129,6 +129,7 @@ export class ChiefPro {
   /** Clips that are over: nothing more of one is taken. */
   private readonly over = new Set<number>()
   private readyAt = 0
+  private toldAt = 0
   private shutBy: Over | null = null
   /** The computer made out a word in the recording that is open, or was last. */
   private hasWords = false
@@ -490,7 +491,9 @@ export class ChiefPro {
     }
     if (message.t === 'fw.offer') return this.offered(message)
     // Too much at once resets the real one, and a talk is over with that (#4851).
-    if (message.t === 'chief.ready') this.readyAt = Date.now()
+    // A computer that says hello, for the first time or again, knows of no talk from before it.
+    if (message.t === 'chief.ready' || (message.t === 'welcome' && Date.now() - this.toldAt > 3_000)) this.readyAt = Date.now()
+    this.toldAt = Date.now()
     const { talk } = this
     // A frame alone is one the computer stopped after, as it heard of the talk. Of one from before it started again it never does.
     if (this.isTalker && talk && talk.at > this.readyAt && Date.now() - talk.at > ON_ITS_WAY_MS && LISTS.has(String(message.t))) {
