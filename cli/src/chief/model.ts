@@ -28,6 +28,8 @@ export const KEY_COMMAND = '__chief-key'
 /** The relay's names for what the backend names behind the sign-in (backend/src/lib/chiefRelay.ts). */
 const MODEL = 'qwen/qwen4-35b-a3b'
 const VOICE = { path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04 } }
+/** The voice's maker keeps neither the words nor the sound, as behind the sign-in. No setting of the voice: what is kept of it here stays its own. */
+const KEEPS_NOTHING = '&enable_logging=false'
 /** Which voice that is, to its last setting: the sound that is kept of it is no other's (cable/chiefKept.ts). */
 export const VOICE_ID = JSON.stringify(VOICE)
 
@@ -75,7 +77,7 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
   return found('voice', log, async () => {
     const file = keyFile()
     if (file) {
-      return { speak: (text, signal) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}`, {
+      return { speak: (text, signal) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}${KEEPS_NOTHING}`, {
         method: 'POST', redirect: 'error', signal: over, headers: { 'content-type': 'application/json', 'xi-api-key': file.key },
         body: JSON.stringify({ text, model_id: VOICE.model, voice_settings: VOICE.settings }),
       })) }

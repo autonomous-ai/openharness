@@ -794,7 +794,7 @@ server has it until a release.
 
 Two of these are others' to keep, and are confirmed before a release: that the relay and the GPUs log no request, and that
 the relay's ElevenLabs account has zero retention, which ElevenLabs gives enterprise accounts alone. With a key file the
-computer asks the relay itself, and the voice without that setting: ElevenLabs keeps those words as it does by default.
+computer asks the relay itself, with the same setting.
 
 **Limits a person:** 32 questions and 4 clips at once; 2 billion tokens and 100,000 letters a UTC day; 4 MB a question; 90 s
 without a byte and ten minutes in all for an answer, 10 s and 30 s for a clip. A question has come whole within 30 s. A server
