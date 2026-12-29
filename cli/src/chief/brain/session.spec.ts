@@ -43,7 +43,7 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     open()
     const told: string[] = []
     await session.ask('use Thursday', { onWords: (soFar) => told.push(soFar) })
-    expect(told.at(-1)).toBe('Looking.\nIt is Thursday.')
+    expect(told.at(-1)).toBe('I should look it up.\nLooking.\nIt is Thursday.')
     expect(told.every((one, i) => i === 0 || one.startsWith(told[i - 1]!))).toBe(true)
   })
 

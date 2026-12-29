@@ -40,7 +40,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (word === 'env') answer(process.env[text] ?? '(none)')
   else if (word === 'args') answer(JSON.stringify(process.argv.slice(2)))
   else if (word === 'use') {
+    // Each block in pieces first, then whole, as Claude Code tells of them.
+    event({ type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } })
+    event({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } })
+    for (const thinking of ['I should ', 'look it up.']) event({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking } })
     out({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'I should look it up.' }] } })
+    event({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } })
+    event({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Looking.' } })
     out({ type: 'assistant', message: { content: [{ type: 'text', text: 'Looking.' }] } })
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'mcp__chief__search', input: { words: text } }] } })
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: `found ${text}` }] }] } })

@@ -175,6 +175,7 @@ interface Turn {
   onWords?: (soFar: string) => void
   /** All it thought and wrote so far, kept for [onWords] alone. */
   live: string
+  isNew?: boolean
   /** What it writes now stands beside a tool call. */
   usesTool: boolean
   /** Its reply was given or refused. A turn stopped early stays Claude Code's until it says the turn is over. */
@@ -267,15 +268,23 @@ export function openSession(options: SessionOptions): Session {
     onFresh?.()
   }
 
+  /** What it thinks and writes, each block of it on a line of its own. */
+  const grew = (of: Turn, more: string): void => {
+    if (!of.onWords) return
+    of.live += of.isNew && of.live ? `\n${more}` : more
+    of.isNew = false
+    of.onWords(of.live)
+  }
   const hear = (from: Claude, line: string): void => {
     let message: any
     try { message = JSON.parse(line) } catch { return }
     if (message.type === 'stream_event') {
       const event = message.event
+      if (turn && (event?.type === 'message_start' || event?.type === 'content_block_start')) turn.isNew = true
       if (event?.type === 'message_start') {
         const used = event.message?.usage ?? {}
         from.tokens = (used.input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0)
-        if (turn) { turn.live &&= `${turn.live}\n`; turn.said = ''; turn.usesTool = false }
+        if (turn) { turn.said = ''; turn.usesTool = false }
       } else if (event?.type === 'message_delta') {
         from.tokens += event.usage?.output_tokens ?? 0
       } else if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
@@ -284,8 +293,8 @@ export function openSession(options: SessionOptions): Session {
         turn.first ??= Date.now()
         turn.said += event.delta.text
         turn.onText?.(turn.said, turn.usesTool)
-        turn.onWords?.(turn.live += event.delta.text)
-      } else if (event?.delta?.type === 'thinking_delta' && turn && !turn.settled) turn.onWords?.(turn.live += event.delta.thinking)
+        grew(turn, event.delta.text)
+      } else if (event?.delta?.type === 'thinking_delta' && turn && !turn.settled) grew(turn, event.delta.thinking)
     } else if (message.type === 'assistant' || message.type === 'user') {
       from.letters += JSON.stringify(message.message?.content ?? '').length
       if (turn && Array.isArray(message.message?.content)) for (const block of message.message.content) keepBlock(turn, block)
