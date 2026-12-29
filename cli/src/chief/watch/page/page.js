@@ -562,19 +562,20 @@ function knows({ calls, same, last, kinds, other, own, before }) {
 // --- What was marked ---
 
 async function marks() {
+  // From the click on: nothing else that is loaded takes its place.
   const turn = ++asking
-  // A Chief on another computer may be too old to count.
-  const [all, known] = await Promise.all([ask({ get: 'marks' }), ask({ get: 'known' }).catch(() => ({}))])
-  // They went elsewhere meanwhile.
-  if (turn !== asking) return
   leave()
   isMarks = true
   more = false
+  meanwhile = undefined
+  // A Chief on another computer may be too old to count.
+  const [all, known] = await Promise.all([ask({ get: 'marks' }).catch(() => null), ask({ get: 'known' }).catch(() => ({}))])
+  // They went elsewhere meanwhile.
+  if (turn !== asking) return
+  if (!all) { isMarks = false; void load(); return }
   events.clear()
   unseen = 0
   $('fresh').hidden = true
-  asking += 1
-  meanwhile = undefined
   $('stream').replaceChildren(...knows(known), h('.about', all.length ? `You marked ${count(all.length, 'step')}. ` : 'Nothing is marked yet. Open an event and say whether it was right. ', all.length > 0 && h('a.link', { href: 'marks.jsonl', download: '' }, 'Save them'), ' ', h('button.link', { onclick: () => choose({}) }, 'Back')),
     ...all.map((one) => h('article.event.loud', h('.row', h('span.time', one.brief ? clock(one.brief.at) : ''), h('.cell', h('p', one.brief?.title ?? 'It is no longer kept')), h('.cell', h('p', one.note || '')), h('.cell', h('span', h(`span.tag.${one.right ? 'closed' : 'failed'}`, one.right ? 'Right' : one.cause ? CAUSES[one.cause.what] : 'Wrong')))))))
 }

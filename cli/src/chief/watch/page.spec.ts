@@ -319,6 +319,9 @@ describe.skipIf(!path)('the page', () => {
     await reads('while-1', /It came meanwhile/)
     await goes('marks().then(() => choose({ agent: "" }))', 'while-2')
     await reads('while-2', /It came meanwhile/)
+    // A click on Marks stands, also when more is loaded at that moment, as by a scroll.
+    await page.run('(() => { document.querySelector("#marks").click(); void load(true) })()')
+    await page.until("/^You marked|^Nothing is marked/m.test(document.querySelector('#stream').innerText)")
     expect(page.errors).toEqual([])
     await all()
   })
