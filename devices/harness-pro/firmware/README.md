@@ -71,7 +71,8 @@ pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_
 - `a frame lost some of it: type=<n> has=<B> of=<B>`: the computer's frame stopped short for 300 ms and was given up; short by 64 B,
   one packet of the USB wire is missing.
 - `chief plays volume=<n> peak=<n> rms=<n> ms=<ms>` as a clip begins, and `chief played=<n> total=<n> ok=<0|1> ... dry_ms=<ms>
-  vbus_mv=<mV> vbus_min_mv=<mV> ...` as it ends: samples played of those that came, how long it waited for more, and the supply
-  at its start and at its lowest. `chief supply ...` and `chief turned down to 45` when the supply fell under it.
+  vbus_mv=<mV> vbus_min_mv=<mV> ... mic_before=<n> mic=<n>` as it ends: samples played of those that came, how long it waited for
+  more, the supply at its start and at its lowest, and the mean amplitude at the microphone just before it and during it: a clip
+  that sounded is several times the room. `chief supply ...` and `chief turned down to 45` when the supply fell under it.
 - `voice_ms=<ms> ... room=<n>` after each recording: `room` is how loud it is with nobody speaking, in units of mean amplitude,
   as the threshold for a voice follows it (`main/audio/voice_buffer.c`).

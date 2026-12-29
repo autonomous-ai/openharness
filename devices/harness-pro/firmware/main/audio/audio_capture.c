@@ -297,12 +297,32 @@ static void play_tone(void)
 // The person cut Chief off, or a recording began.
 static bool words_cut(void) { return atomic_load(&s_silenced) || s_open; }
 
+// How loud it is at the microphone while nobody records, as a mean amplitude, and nothing of it is kept: whether a clip could be
+// heard is known from the log alone. The converter's offset and what is under 120 Hz are left out (as voice_buffer.c does).
+typedef struct { uint64_t sum; uint32_t n; int x, y; } mic_t;
+static void mic_hears(mic_t *mic)
+{
+    int16_t pcm[DMA_FRAMES];
+    size_t bytes;
+    for (int i = 0; i < DMA_DESCRIPTORS && s_mic_on && !s_open && i2s_channel_read(s_rx, pcm, sizeof pcm, &bytes, 0) == ESP_OK; i++) {
+        for (size_t k = 0; k < bytes / sizeof pcm[0]; k++) {
+            mic->y = pcm[k] - mic->x + mic->y * 61 / 64;
+            mic->x = pcm[k];
+            mic->sum += (unsigned)(mic->y < 0 ? -mic->y : mic->y);
+        }
+        mic->n += (uint32_t)(bytes / sizeof pcm[0]);
+    }
+}
+static unsigned mic_level(const mic_t *mic) { return mic->n ? (unsigned)(mic->sum / mic->n) : 0; }
+
 // Chief's words, from the first of them on. True when all of them left the speaker.
 static bool play_words(void)
 {
     unsigned volume = speech_volume(), falling = 0, dry_ms = 0;
     supply_low_t low = {0};
     sound_t sound = {0};
+    mic_t before = {0}, mic = {0};
+    mic_hears(&before);   // the last tenth of a second of the room
     // Said before a sample leaves, and the volume kept in the crumb: a power loss then names its cause.
     sound_heard(&sound, atomic_load(&s_have));
     ESP_LOGI(TAG, "chief plays volume=%u peak=%u rms=%u ms=%u", volume, sound.peak, sound.rms, sound.seen / (AUDIO_SAMPLE_RATE / 1000));
@@ -347,6 +367,7 @@ static bool play_words(void)
         atomic_store(&s_speech_level, level < tail ? tail : level > 100 ? 100 : level);
         if (!(ok = speaker_write(count))) break;
         offset += count;
+        mic_hears(&mic);
         // The words give way before the supply does. The codec's volume acts at once, on what is queued too. If it falls all
         // the same, the clip ends.
         if (!supply_falls(&low, (unsigned)((now_us - on_us) / 1000))) {
@@ -370,8 +391,8 @@ static bool play_words(void)
         all = !words_cut() && speaker_write(TONE_BLOCK_SAMPLES);
     all = speaker_off() && all && !words_cut();
     ESP_LOGI(TAG, "chief played=%u total=%u ok=%d volume=%u peak=%u rms=%u dry_ms=%u vbus_mv=%u vbus_min_mv=%u vsys_mv=%u vsys_min_mv=%u "
-             "limited=%u reads=%u lost=%d", (unsigned)offset, sound.seen, all, volume, sound.peak, sound.rms, dry_ms,
-             low.vbus_first, low.vbus_mv, low.vsys_first, low.vsys_mv, low.limited, low.reads, low.lost);
+             "limited=%u reads=%u lost=%d mic_before=%u mic=%u", (unsigned)offset, sound.seen, all, volume, sound.peak, sound.rms, dry_ms,
+             low.vbus_first, low.vbus_mv, low.vsys_first, low.vsys_mv, low.limited, low.reads, low.lost, mic_level(&before), mic_level(&mic));
     return all;
 }
 

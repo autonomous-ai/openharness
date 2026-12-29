@@ -29,6 +29,7 @@ static unsigned s_more_have;
 static bool s_more_whole;
 static bool s_fail_open;
 static int s_stale;   // blocks that wait in the microphone's queue
+static int s_mic_amp, s_mic_blocks;   // how loud those are, on top of an offset; and how many more come with each block played
 static int s_turned_at;   // the block after which a clip was turned down (0: it was not)
 static int s_falls_to = -1;   // what it is turned down to
 static int s_volume = SPEECH_VOLUME;   // what the next clip must play at; a beep always at its own
@@ -130,6 +131,7 @@ esp_err_t i2s_channel_read(i2s_chan_handle_t h, void *data, size_t len, size_t *
 {
     CHECK(h == (i2s_chan_handle_t)(void *)&s_rx_tok && data && len == DMA_FRAMES * 2 && !timeout_ms && !s_open);
     *got = s_stale ? len : 0;
+    for (size_t i = 0; i < len / 2; i++) ((int16_t *)data)[i] = (int16_t)(700 + (i % 16 < 8 ? s_mic_amp : -s_mic_amp));
     return s_stale-- > 0 ? ESP_OK : ESP_FAIL;
 }
 esp_err_t i2s_channel_disable(i2s_chan_handle_t h) { (void)h; return ESP_OK; }
@@ -203,6 +205,7 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
         if (s_writes == s_more_at) audio_speak_more(s_more_have, s_more_whole);
     }
     codec_call();
+    if (audio_speaking() && s_mic_blocks) { s_stale = s_mic_blocks; s_mic_amp = 3000; }   // the clip is heard
     if (s_writes == s_record_at) s_open = true;   // audio_capture_start, on the recorder's task
     return s_writes == s_fail_write_at ? -1 : ESP_CODEC_DEV_OK;
 }
@@ -319,7 +322,15 @@ static void words_say_what_they_drew(void)
     CHECK(!strcmp(s_lines[1], "chief supply ms=0 vbus_mv=4980 vsys_mv=4850 limited=0"));   // each new low of 25 mV, at once
     CHECK(!strcmp(s_lines[2], "chief supply ms=0 vbus_mv=4940 vsys_mv=4850 limited=0"));
     CHECK(!strcmp(s_lines[3], "chief played=8000 total=8000 ok=1 volume=60 peak=32768 rms=3554 dry_ms=0 vbus_mv=5010 vbus_min_mv=4940 vsys_mv=4890 "
-                              "vsys_min_mv=4850 limited=0 reads=26 lost=0"));
+                              "vsys_min_mv=4850 limited=0 reads=26 lost=0 mic_before=0 mic=0"));
+    // What the microphone hears: the room before it, and the clip in it. Its offset is no sound, and nothing is read while they record.
+    say_half(60);
+    s_stale = 11; s_mic_amp = 100; s_mic_blocks = 2;
+    play_beep();
+    s_mic_blocks = s_mic_amp = 0;
+    unsigned before = 0, mic = 0;
+    CHECK(sscanf(strstr(s_lines[s_nlines - 1], " mic_before="), " mic_before=%u mic=%u", &before, &mic) == 2);
+    CHECK(before >= 60 && before <= 140 && mic >= 2000 && mic <= 4000);
     // A chip that stops answering is left alone, and the clip plays on.
     say_half(60);
     s_supply_fails_at = 3;
