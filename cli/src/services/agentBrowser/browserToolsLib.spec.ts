@@ -300,7 +300,8 @@ function chrome(ids: string[], front = ids[0]!) {
           if (method === 'Browser.getWindowForTarget') {
             const target = (params.targetId as string | undefined) ?? id
             if (!(target in windows)) throw new Error('No web contents in the target')
-            return { windowId: windows[target], bounds: { left: 0, top: 0, width: 1000, height: 800, windowState: 'normal' } }
+            // As in Chrome, the window's bounds are as tall as outerHeight says.
+            return { windowId: windows[target], bounds: { left: 0, top: 0, width: 1000, height: view.outerHeight, windowState: 'normal' } }
           }
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: `frame-${id}` } } }
           if (method === 'Page.createIsolatedWorld') return params.frameId === `frame-${id}` ? { executionContextId: 7 } : {}
