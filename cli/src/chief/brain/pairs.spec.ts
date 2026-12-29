@@ -85,3 +85,24 @@ it.each(Object.keys(SAID) as Is[])('two things in one breath, the first of them 
   }
   expect(wrong).toEqual([])
 }, 30_000)
+
+/** The same behind "Shall I tell Van: …?": with a full stop after it the yes had been taken by itself, and what they went on to say heard only then. */
+it('a yes to what was said back sends it, and not where they end in a no, a doubt, later or a limit', async () => {
+  const went: string[] = []
+  for (const then of Object.keys(SAID) as Is[]) for (const words of joined('yes', SAID[then])) {
+    await asks()
+    for (const one of ['how is Shelf', 'put them up tonight']) {
+      const before = devices.clips.length
+      talk.line({ heard: { id: `b${before}`, text: one } })
+      await devices.until(() => devices.clips.length > before)
+      while (talk.turn()) await new Promise((done) => setImmediate(done))
+    }
+    expect(devices.clips.at(-1)!.text).toBe('Shall I tell Van: put them up tonight?')
+    const from = devices.clips.length, over = devices.ends + devices.missed, had = devices.sends.length
+    talk.line({ heard: { id: `v${from}`, text: words } })
+    await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > over)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    if (devices.sends.slice(had).some((one) => /put them up/.test(one.text.split('\n')[0]!)) && !['yes', 'asks', 'tells', 'thanks', 'other', 'asker', 'open'].includes(then)) went.push(words)
+  }
+  expect(went).toEqual([])
+}, 30_000)
