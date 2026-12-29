@@ -1,6 +1,7 @@
 import type { MessageHold } from '../engines/facets/screen.js'
 import type { BoxPictures, SubmissionReading } from '../engines/facets/submission.js'
 import { ANY_PICTURE, picturesBehind } from '../engines/kit/submission.js'
+import type { BOX_NOT_EMPTY as WaitsForBox } from './sessionInput.js'
 import { TMUX_KEYS } from './terminalKeys.js'
 import { enterWithheldReason, terminalActionNotStarted, terminalEnterWithheld, type SubmitStep, type TerminalActionResult } from './terminalTypes.js'
 
@@ -19,8 +20,9 @@ export interface PictureHands {
 
 export type PutPictures =
   | { end: 'taken'; marks: readonly number[]; clean: boolean }
-  /** Nothing put. [hold]: the dialog that stopped it, which the message waits for as for any; without one, it may be begun again. */
-  | { end: 'untouched'; reason: string; hold?: MessageHold }
+  /** Nothing put. [hold]: the dialog that stopped it, which the message waits for as for any. [draft]: a box other than the one
+   *  first read, a person's words, which it waits out as any draft. With neither, it may be begun again. */
+  | { end: 'untouched'; reason: string; hold?: MessageHold; draft?: true }
   | { end: 'question_open' | 'not_taken' | 'shown_twice' | 'unknown_mark' | 'too_long' | 'stopped'; left: boolean; hold?: MessageHold; error?: string }
 
 /** What a message's pictures came to, short of taken or untouched: its writer may take them out ([takeOut]). */
@@ -34,6 +36,10 @@ function pictureRefusal(end: Exclude<PutPictures, { end: 'taken' }>): string {
 }
 
 const same = (a: BoxPictures, b: BoxPictures) => a.rest === b.rest && a.marks.join() === b.marks.join()
+const EMPTY: BoxPictures = { marks: [], rest: '' }
+/** sessionInput's own reason for a person's draft, which a message waits out (#6217); its type keeps the two the same. A value
+ *  import would load sessionInput, and with it core/ (architecture.spec.ts). */
+const BOX_NOT_EMPTY: typeof WaitsForBox = 'box_not_empty'
 /** Claude Code's `Send or clear your message to answer` over a dialog, our marks alone in the box: keys go into the box. */
 const ownBox = (look: PictureLook) => look.hold === 'draft_open' && !!look.box && !look.box.rest
 
@@ -76,8 +82,8 @@ export async function takeOut(clean: boolean, hands: PictureHands, quoted?: stri
  *  Silence may be a slow draw, so a second paste there could attach the same picture twice. Each paste goes within 250 ms of
  *  its look, or not at all: a box read unreadable or changed before the first paste is untouched, as its writer may begin
  *  again (Codex redraws it as a picture comes); after it, the box may hold our mark, an unknown one. Begun again, it starts only
- *  from [from], the box first read: the message's own read of the box is not asked again, so other words there are a person's,
- *  typed since, and would go out with the message. */
+ *  from [from], the box first read, or an empty one where none was: the message's own read of the box is not asked again, so
+ *  other words there are a person's, typed since, and would go out with the message. */
 export async function putPictures(paths: readonly string[], hands: PictureHands, from?: BoxPictures): Promise<PutPictures> {
   const within = hands.until(60_000)
   let left = false
@@ -89,7 +95,7 @@ export async function putPictures(paths: readonly string[], hands: PictureHands,
     if (!allowed()) return end()
     if (first.hold) return { end: 'untouched', reason: first.hold, hold: first.hold }
     if (!first.box) return { end: 'untouched', reason: 'screen_unreadable' }
-    if (from && !same(first.box, from)) return unknown()
+    if (from && !same(first.box, from)) return { end: 'untouched', reason: BOX_NOT_EMPTY, draft: true }
     let before = first.box
     const clean = !before.rest && !before.marks.length
     for (const path of paths) {
@@ -190,7 +196,8 @@ export function pictureHands(writer: PictureWriter, ends: number): PictureHands 
  * again: on a slow computer a paste misses its 250 ms, or Codex is still redrawing its box. A dialog gets one more try, as
  * one may flicker between the message's look and its pictures'; anything else is tried a pause apart for 15 s, the text path's
  * wait for the pane's lease, then waits as for any dialog (`not_started` with its last reason). A dialog in that wait ends it at
- * once, a Stop as `pictures_stopped`, and a box other than the one first read as `pictures_unknown_mark`. A refusal with something put, or one that may have, is never begun again: that could
+ * once, a Stop as `pictures_stopped`, and a box other than the one first read with nothing over it (none read: not empty) as
+ * `box_not_empty`, a person's draft the message waits out; behind a command's words, an Enter withheld. A refusal with something put, or one that may have, is never begun again: that could
  * paste a picture twice; with nothing put it is `pictures_<end>`, not started.
  * With something put in the box, a refusal, or words or an Enter that do not go behind marks already there, is an Enter withheld
  * `pictures_<end, screen or reason>`, with [part]: what the box holds of the message, which an Enter there would send alone, so
@@ -199,22 +206,24 @@ export function pictureHands(writer: PictureWriter, ends: number): PictureHands 
 export async function writePictured({ files, words }: { files: readonly string[]; words: string }, writer: PictureWriter):
   Promise<{ result: TerminalActionResult; part?: string }> {
   const hands = pictureHands(writer, performance.now() + 60_000), first = !picturesBehind(writer.text)
-  // The box as first read, before the first picture, and the marks at the last look that read it: the difference is ours.
+  // The box as first read with nothing over it, before the first picture, and the marks at the last look that read it: the
+  // difference is ours. What a dialog's rows read as is no box.
   let start: BoxPictures | null = null, shown = 0
   const look = hands.look
   hands.look = async (quoted) => {
     const seen = await look(quoted)
-    if (seen.box) [start, shown] = [start ?? seen.box, seen.box.marks.length]
+    if (seen.box && !seen.hold) start ??= seen.box
+    if (seen.box) shown = seen.box.marks.length
     return seen
   }
   // 15 s bounds when a new try may begin; the last one begun may run on to the message's 60 s.
   const put = async (): Promise<PutPictures> => {
     const wait = hands.until(15_000)
     let end = await putPictures(files, hands)
-    for (let tries = 1; end.end === 'untouched' && (!end.hold || tries === 1) && wait(); tries++) {
+    for (let tries = 1; end.end === 'untouched' && !end.draft && (!end.hold || tries === 1) && wait(); tries++) {
       await hands.pause()
       if (!hands.goes()) return { end: 'stopped', left: false }
-      end = await putPictures(files, hands, start ?? undefined)
+      end = await putPictures(files, hands, start ?? EMPTY)
     }
     return end
   }
