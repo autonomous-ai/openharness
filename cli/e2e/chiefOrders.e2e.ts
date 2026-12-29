@@ -34,7 +34,7 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     const { pro } = world, since = pro.heard.length, ends = pro.ended
     world.tell(words)
     // To some words nothing is said.
-    await until(`an end to “${words}”`, () => (pro.thinking === null && (pro.heard.length > since || pro.ended > ends)) || null, 45_000, 25)
+    await until(`an end to “${words}”`, () => (world.isOver && (pro.heard.length > since || pro.ended > ends)) || null, 45_000, 25)
     return pro.heard.slice(since).map(({ text }) => text).join(' ')
   }
   /** The one agent that got something since [before], and what. */

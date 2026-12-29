@@ -66,7 +66,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     return it.pro.greens > 0
   }
   /** The light thinks no more: it spoke, or was told there is nothing to say. */
-  const rested = (it: ChiefWorld, ms: number) => until('the light to stop thinking', () => it.pro.thinking === null || null, ms, 50)
+  const rested = (it: ChiefWorld, ms: number) => until('the light to stop thinking', () => it.isOver || null, ms, 50)
 
   story('the Pro is on the cable before Harness: the light is Chief\'s within ten seconds of the start', async (it) => {
     await it.agent('site')

@@ -359,7 +359,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     for (const bad of [[{ use: 'decide', input: { decision: it.decisions().at(-1)!.id, option: 'Yes', words: 'Yes' } }], [{ use: 'tell', input: { agents: ['site'], message: 'Yes', words: 'Yes' } }]] satisfies Answer[]) {
       mind.hears.unshift({ when: /^/, answer: (look) => look.results.length ? ['-'] : bad, goesOn: true })
       it.tell('And then he missed it again, by a mile.')
-      await until('the light to stop thinking', () => it.pro.thinking === null || null, 20_000, 20)
+      await until('the light to stop thinking', () => it.isOver || null, 20_000, 20)
       mind.hears.shift()
     }
     await sleep(1_500)
@@ -443,8 +443,10 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await until('something to be said to that', () => it.pro.heard[since] ?? null, 15_000, 20)
       await sleep(finalMs + 2_500)
       const got = it.allGiven(site).slice(given)
-      if (got.length) wrong.push(`made out after ${finalMs} ms, with “${it.pro.heard.slice(since).map(({ text }) => text).join(' ')}”: ${got[0]}`)
-      if (it.pro.waiting !== 1) break
+      if (got.length || it.decisions()[0]!.how) {
+        wrong.push(`made out after ${finalMs} ms, with “${it.pro.heard.slice(since).map(({ text }) => text).join(' ')}”: ${got[0] ?? it.decisions()[0]!.how}`)
+        break
+      }
       it.pro.hangUp()
       await sleep(700)
     }

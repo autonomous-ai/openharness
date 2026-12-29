@@ -31,7 +31,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
   const say = async (words: string): Promise<{ text: string; ms: number; renews: boolean }> => {
     const { pro } = world, since = pro.heard.length, ends = pro.ended, missed = pro.missed, at = Date.now()
     world.tell(words)
-    await until(`an end to “${words}”`, () => (pro.thinking === null && (pro.heard.length > since || pro.ended > ends)) || null, 45_000, 20)
+    await until(`an end to “${words}”`, () => (world.isOver && (pro.heard.length > since || pro.ended > ends)) || null, 45_000, 20)
     return { text: pro.heard.slice(since).map(({ text }) => text).join(' '), ms: Date.now() - at, renews: pro.missed === missed }
   }
   /** A talk is on, and Chief has just answered: from here on somebody else may be heard. */

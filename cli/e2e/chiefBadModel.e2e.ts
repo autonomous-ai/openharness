@@ -58,7 +58,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     story.hears.unshift({ when: /^/, answer: model })
     try {
       world.tell(words)
-      await until(`the light to stop thinking after “${words}”`, () => pro.heard.length > since || pro.ended > ends || null, 45_000, 25)
+      await until(`the light to stop thinking after “${words}”`, () => (world.isOver && (pro.heard.length > since || pro.ended > ends)) || null, 45_000, 25)
       return pro.heard.slice(since).map(({ text }) => text).join(' ')
     } finally { story.hears.shift() }
   }

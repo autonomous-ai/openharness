@@ -60,7 +60,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
   const over = async (words: string): Promise<string> => {
     const since = world.pro.heard.length, ends = world.pro.ended
     world.tell(words)
-    await until(`an end to “${words}”`, () => world.pro.heard.length > since || world.pro.ended > ends || null, 40_000, 50)
+    await until(`an end to “${words}”`, () => (world.isOver && (world.pro.heard.length > since || world.pro.ended > ends)) || null, 40_000, 50)
     await new Promise((done) => setTimeout(done, 1_000))
     return world.pro.heard.slice(since).map(({ text }) => text).join(' ')
   }

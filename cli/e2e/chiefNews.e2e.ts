@@ -50,7 +50,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     // "Good" is met with silence, and it is not told again, after a restart neither.
     const since = it.pro.heard.length
     it.tell('Oh, nice.')
-    await until('the light to stop thinking', () => it.pro.thinking === null || null, 20_000, 50)
+    await until('the light to stop thinking', () => it.isOver || null, 20_000, 50)
     expect(it.pro.heard.slice(since).map(({ text }) => text)).toEqual([])
     it.pro.hangUp()
     await it.daemon.stop()

@@ -262,7 +262,15 @@ export class ChiefWorld {
   /** What the person says to Chief, heard as [words]. */
   tell(words: string, pro = this.pro): string {
     this.backend.speech = words
+    this.said = { at: Date.now(), heard: pro.heard.length }
     return pro.speak()
+  }
+  private said = { at: 0, heard: 0 }
+  /** Nothing more is to come to what they said last. The light alone does not tell: before a last word that is made out late it listens
+   *  again, while Chief is still about to answer. */
+  get isOver(): boolean {
+    const isLate = (this.backend.speechStream?.finalMs ?? 0) > 100
+    return this.pro.thinking === null && !this.pro.speaking && (!isLate || this.pro.heard.length > this.said.heard || Date.now() - this.said.at > 7_000)
   }
 
   /** So much later on this computer: its clock is moved on, and [ms] of it pass in no time. */

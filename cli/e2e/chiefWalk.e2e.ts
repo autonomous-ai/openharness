@@ -101,7 +101,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       return told
     }
     const quiet = async () => {
-      await until('the light to rest', () => (pro.thinking === null && !pro.speaking) || null, 60_000, 25)
+      await until('the light to rest', () => world.isOver || null, 60_000, 25)
       await new Promise((done) => setTimeout(done, 1_300))
     }
     const bring = async () => {

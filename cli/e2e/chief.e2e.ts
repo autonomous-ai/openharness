@@ -163,7 +163,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
       since = world.pro.heard.length
       const ends = world.pro.ended
       world.tell(words)
-      await until(`the light to stop thinking after “${words}”`, () => world.pro.heard.length > since || world.pro.ended > ends || null, 30_000, 50)
+      await until(`the light to stop thinking after “${words}”`, () => (world.isOver && (world.pro.heard.length > since || world.pro.ended > ends)) || null, 30_000, 50)
       expect(world.pro.heard.slice(since).map(({ text }) => text).join(' '), words).not.toMatch(SAYS_SENT)
     }
     story.hears.shift()
