@@ -271,11 +271,13 @@ Chief to devices:
   settle. It is brought only where nobody but the person can give it: money, a login, a code, a thing in their hands, a yes to
   delete what cannot be had again.
 - **One that works on for long** is news for the page ten minutes after it wrote something, with no look; the looks at its end
-  read all it wrote.
+  read all it wrote, after a restart too.
 - **Looks are kept over a restart** (`brain/lookBook.ts`), about a message by its time and words. While nobody wrote to its
   agent since, what they made of it holds, and none is taken again: Chief knows in seconds what waits. Those of an earlier
   prompt count until new ones have landed. What they opened, and still waits, is read anew then: where none of three would
-  bring it any more it is taken back, so that what was mended in the prompt does not go on asking.
+  bring it any more it is taken back, so that what was mended in the prompt does not go on asking. Not what a second look, one at
+  circles or Think itself had brought, as no look at its message saw that before either; not what they put off, hear just now or
+  have on the agent's screen. A second look may bring again what was taken back.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and opens
   within seconds of the agent's stop. The check begins at the first yes, while the second look still thinks, and it opens once
   both are done, or 10 s after the second. One opens at a time, held against all that is open by then. Code opens it in the
@@ -291,7 +293,8 @@ Chief to devices:
 - **What it is about** (`brain/about.ts`), for who hears it out of nowhere: "what is that?", "what's the test key for?". Once it is
   open one more call, with time to think, writes two sentences in the person's own world, from what they asked that agent for and
   what it wrote: "It's a key for the tests of your shop alone. The shop has its own." Code holds them to what the messages say
-  and to what can be heard. They come the moment they ask, with the question behind them; asked once more in the same talk, or
+  and to what can be heard: no advice, no name or day that is not there, no "tonight", as they may ask days later. They come the
+  moment they ask, with the question behind them; asked once more in the same talk, or
   with none written yet, the model that talks says it.
 - **What it is called, and its place in the list** (`brain/list.ts`). `topic`: two to four words, its own among those that
   wait, the same for as long as it waits. `due`: a time today that a message names. `decisions.open()` is in the order of the
@@ -378,7 +381,8 @@ Chief to devices:
 - **For whom the words are** (`brain/room.ts`, `brain/toWhom.ts`). What is plainly somebody else's in the room gets no model, no
   answer and no 20 s anew. What is plainly for Chief (the first words after a tap, an agent or what waits by its very name, an answer to
   what it had asked with nothing else in it) is answered. What a colleague may say too ("how is it going", "no, she told me", a word
-  that sounds like a name) is answered at home, and asked about in a full office. For all else the model is asked first, for one word, "chief" or "room", and how sure it is of it:
+  that sounds like a name) is answered at home, as is what they add in a few words right after "Sent!", and asked about in a full
+  office. For all else the model is asked first, for one word, "chief" or "room", and how sure it is of it:
   0.3 s. Three things go with that: what code saw in the words; how loud the voice was against how loud theirs mostly is (`loud` of
   the exchanges code was sure of, a number and no sound); and what else was heard within ten minutes, so that at home all that may
   be for Chief is, and in a full office little. The model may be wrong: who says the same again is heard at home, and who stopped
