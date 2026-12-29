@@ -825,7 +825,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     // An order with a clear name goes in their own words, and no model is waited for.
     const ordered = order(heard, reader.agents())
-    if (ordered) {
+    if (ordered?.agents) {
       turn.onCrowd = (all) => { turn.crowd = all }
       const given = await delivery.tell(turn, { agents: ordered.agents, message: ordered.message, words: heard })
       const crowd = turn.crowd

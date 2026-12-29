@@ -193,7 +193,7 @@ describe('no order that code may carry out', () => {
     expect(got('ask mira to stop', some)).toBe('Mirror PM?: Stop.')
     expect(got('tell the shop to wait', some)).toBe('Shop?: Wait.')
     expect(got('tell shop to wait', some)).toBe('Shop: Wait.')
-    expect(got('tell the shop agent to wait', some)).toBe('Shop: Wait.')
+    for (const heard of ['tell the shop agent to wait', 'have the shop agent wait', 'i want the shop agent to wait']) expect(got(heard, some), heard).toBe('Shop: Wait.')
     for (const heard of ['tell them to wait', 'tell the team to stop', 'ask her to stop', 'bảo tụi nó dừng lại', 'tell shop and mira to stop', 'let the shop run', 'have the shop wait']) expect(got(heard, some), heard).toBe('-')
   })
 

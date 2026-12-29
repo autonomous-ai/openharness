@@ -61,10 +61,10 @@ const ONE_OF = set('other third fourth fifth old number')
 const NAME_WORDS = 12
 
 /** Those named at the start of [text], and what comes after. Undefined: somebody is not. `isMaybe`: one of them was only heard
- *  alike, or may be a thing of that name ("the shop", "the mail guy"). */
-function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: string; isMaybe: boolean } | undefined {
+ *  alike, or may be a thing of that name ("the shop", "the mail guy"). `areAgents`: they are said to be ("the disk agent"). */
+function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: string; isMaybe: boolean; areAgents: boolean } | undefined {
   const words = wordsOf(text), ids: string[] = []
-  let isMaybe = false
+  let isMaybe = false, areAgents = true
   for (let at = 0; ;) {
     const isThing = words[at]?.text === 'the'
     while (words[at] && BESIDE.has(words[at].text)) at++
@@ -78,15 +78,16 @@ function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: str
     at += size
     const isAgent = words[at] !== undefined && AFTER.has(words[at].text), isPerson = words[at] !== undefined && A_PERSON.has(words[at].text)
     if (isAgent || isPerson) at++
+    areAgents &&= isAgent
     if (!found.isWritten || isPerson || (isThing && size === 1 && !isAgent)) isMaybe = true
-    if (!words[at]) return { ids, rest: '', isMaybe }
+    if (!words[at]) return { ids, rest: '', isMaybe, areAgents }
     // "Site's owner" is another.
     if (words[at].text === 's') return undefined
     const between = text.slice(words[at - 1].to, words[at].from)
     if (/^(?:and|plus|và|với|cùng)$/.test(words[at].text)) { at++; continue }
     // "Site, Docs and Shop": after a comma another may come, or what they are to do.
     if (/,/.test(between) && namesAt(text.slice(words[at].from), agents)) continue
-    return { ids, rest: text.slice(words[at].from), isMaybe }
+    return { ids, rest: text.slice(words[at].from), isMaybe, areAgents }
   }
 }
 
@@ -215,7 +216,7 @@ export function order(heard: string, agents: ChiefAgent[]): Order | undefined {
   if (nots(all).join() !== nots(`${/^no,? i said/iu.test(all) ? 'no ' : ''}${message} ${besides}`).join()) return undefined
   const its = { message: `${message.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())}.`, ...(besides && { besides }) }
   // "Let the radio run", "I want Docs to stop": it may be meant for nobody, unless they ask it of Chief.
-  const isWish = !TOLD.test(asked) && !/^let .* know /iu.test(asked) && !(isAsked || /(?<![\p{L}])(?:please|you to|làm ơn)(?![\p{L}])/iu.test(all))
+  const isWish = !whom.areAgents && !TOLD.test(asked) && !/^let .* know /iu.test(asked) && !(isAsked || /(?<![\p{L}])(?:please|you to|làm ơn)(?![\p{L}])/iu.test(all))
   if (!whom.isMaybe && !isWish) return { agents: whom.ids, ...its }
   return whom.ids.length === 1 && !(whom.isMaybe && isWish) ? { asks: whom.ids[0], ...its } : undefined
 }
