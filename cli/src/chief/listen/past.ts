@@ -26,7 +26,7 @@ export async function answersIn(turns: { at(index: number): Promise<Turn | null>
     rows.push(row)
     if (row.at < since) break
   }
-  // The same long words more than once are a schedule's (dates.ts).
+  // The same long words more than once may be a schedule's (dates.ts), and nothing is learnt from those.
   const times = new Map<string, number>()
   for (const { ask } of rows) if (flat(ask).length >= SAID_AGAIN) times.set(flat(ask), (times.get(flat(ask)) ?? 0) + 1)
   return rows.flatMap((row, i) => {

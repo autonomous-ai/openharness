@@ -139,7 +139,7 @@ async function start({ againMs }: { againMs?: number } = {}): Promise<void> {
     where: { port: 1, dataDir: folder, machineId: 'here' },
     open: async (_where, machineId, told) => (machineId === 'here' ? here : other).open(told),
     computers: async () => [{ id: 'here', name: 'Desk', isOn: true }, { id: 'other', name: 'Laptop', isOn: true }],
-    roster: () => ({ isGuest: () => false, isProgram: () => false, close: () => {} }),
+    roster: () => ({ knows: () => true, isGuest: () => false, isProgram: () => false, close: () => {} }),
     starterOf: () => undefined, now: () => NOW, pace: { ...PACE, look: 15, list: 40, soon: 1, settle: 10, retry: 5, most: 40, gone: 60_000, answer: 500 }, listMs: 50, listAfterFallMs: [0, 20],
   })
   decisions = await openDecisions({ book, reader, model: 'm', log: (line) => logs.push(line), now: () => NOW, changed: (now) => changed.push(now) })
