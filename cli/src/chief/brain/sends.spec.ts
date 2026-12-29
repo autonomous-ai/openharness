@@ -127,7 +127,7 @@ describe('sends at once, with no question back', () => {
 
   it.each([
     ['tell Docs to wait', ['Docs'], 'Wait.'], ['tell Site to stop until tomorrow', ['Site'], 'Stop until tomorrow.'], ['Site and Docs should wait until Monday', ['Site', 'Docs'], 'Wait until Monday.'], ['ask Docs how many pages are left', ['Docs'], 'How many pages are left?'],
-    ['have the disk agent stop', ['Free up disk space'], 'Stop.'], ['stop Lamps until tomorrow', ['Lamps'], 'Stop until tomorrow.'], ['tell the lamps one to go on', ['Lamps'], 'Go on.'], ['bảo Docs dừng lại', ['Docs'], 'Dừng lại.'], ['nhắn Site chạy lại bản test', ['Site'], 'Chạy lại bản test.'], ['nói với Mail là chìa khóa tới rồi', ['Mail'], 'Chìa khóa tới rồi.'],
+    ['stop Lamps until tomorrow', ['Lamps'], 'Stop until tomorrow.'], ['tell the lamps one to go on', ['Lamps'], 'Go on.'], ['bảo Docs dừng lại', ['Docs'], 'Dừng lại.'], ['nhắn Site chạy lại bản test', ['Site'], 'Chạy lại bản test.'], ['nói với Mail là chìa khóa tới rồi', ['Mail'], 'Chìa khóa tới rồi.'],
   ] as const)('"%s"', async (words, agents, message) => {
     tries = async () => { await delivery.tell(talk.turn(), { agents: [...agents], message, words }) }
     await say(words)

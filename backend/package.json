@@ -13,6 +13,7 @@
     "usage:report": "node --import tsx src/usageReport.ts",
     "usage:daily": "node --import tsx src/productUsageReport.ts",
     "connectors:import": "tsx src/connectorAppsImport.ts",
+    "voice:heard": "node --import tsx src/heardRight.ts",
     "start": "pm2 start ecosystem.config.cjs",
     "stop": "pm2 stop ecosystem.config.cjs",
     "start:runtime": "pm2-runtime start ecosystem.config.cjs",

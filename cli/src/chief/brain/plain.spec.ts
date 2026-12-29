@@ -167,6 +167,7 @@ describe('no order that code may carry out', () => {
     const like = ['Review handoff and await', 'Review handoff and status', 'Review handoff and git', 'Read handoff and wait', 'Review handoff in physical ai playground with the whole team on friday'].map((name) => agent(name))
     for (const { name } of like) expect(got(`tell ${name.toLowerCase()} to stop until tomorrow`, like), name).toBe(`${name}: Stop until tomorrow.`)
     expect(got('tell review handoff to stop', like)).toBe('-')
+    expect(got('tell desk lamp to stop', [agent('Desk lamp that learns to sing'), ...TEAM])).toBe('Desk lamp that learns to sing: Stop.')
   })
 
   // Words about an agent, for somebody in the room or for a thing of that name: asked back at most, and never sent.
@@ -194,7 +195,27 @@ describe('no order that code may carry out', () => {
     expect(got('tell the shop to wait', some)).toBe('Shop?: Wait.')
     expect(got('tell shop to wait', some)).toBe('Shop: Wait.')
     for (const heard of ['tell the shop agent to wait', 'have the shop agent wait', 'i want the shop agent to wait']) expect(got(heard, some), heard).toBe('Shop: Wait.')
+    // A part of its name is not its name (the lead, 2026-12-29).
+    for (const heard of ['tell mirror to stop', 'tell the mirror agent to stop', 'have the mirror agent stop']) expect(got(heard, some), heard).toBe('Mirror PM?: Stop.')
+    // An order to drop something is no word of theirs taken back, and what is meant by "it" they are asked.
+    for (const [heard, message] of [['tell shop to forget it', 'Forget it.'], ['tell shop to cancel that', 'Cancel that.'], ['ask shop to never mind that', 'Never mind that.'], ['tell shop never mind', 'Never mind.'], ['tell shop to forget about it', 'Forget about it.'], ['bảo shop thôi bỏ đi', 'Thôi bỏ đi.']]) expect(got(heard, some), heard).toBe(`Shop?: ${message}`)
     for (const heard of ['tell them to wait', 'tell the team to stop', 'ask her to stop', 'bảo tụi nó dừng lại', 'tell shop and mira to stop', 'let the shop run', 'have the shop wait']) expect(got(heard, some), heard).toBe('-')
+  })
+
+  // The lead, 2026-12-29: by code alone an order goes to a name as it is written, or to a part of two words or more that no other
+  // agent has. All that is less is asked back.
+  const NAMED = ['Site', 'Docs', 'Mirror PM', 'Mirror customize', 'Builder 2b', 'Reviewer 1', 'Reviewer 4', 'Site monitor', 'Free up disk space', 'Theme', 'chief-brain', 'Camera', 'High frequency inference business model'].map((name) => agent(name))
+  it.each([
+    ['tell Docs to stop', 'Docs'], ['tell Mirror PM to stop', 'Mirror PM'], ['tell mirror pm to stop', 'Mirror PM'], ['tell Site to stop', 'Site'], ['tell the site monitor to stop', 'Site monitor'], ['tell Reviewer 1 to stop', 'Reviewer 1'], ['tell reviewer one to stop', 'Reviewer 1'], ['tell chief brain to stop', 'chief-brain'], ['tell builder two b to stop', 'Builder 2b'],
+    ['ask Camera to stop', 'Camera'], ['tell Free up disk space to stop', 'Free up disk space'], ['tell disk space to stop', 'Free up disk space'], ['tell the disk space agent to stop', 'Free up disk space'], ['tell the business model to stop', 'High frequency inference business model'], ['tell inference business to stop', 'High frequency inference business model'],
+  ])('a name as it is written, or two words of it: "%s" goes to %s', (heard, name) => { expect(got(heard, NAMED)).toBe(`${name}: Stop.`) })
+  it.each([
+    'tell Mirror to stop', 'tell the PM to stop', 'tell the reviewer to stop', 'tell reviewer to stop', 'tell Builder to stop', 'tell the builder to stop', 'tell the disk agent to stop', 'have the disk agent stop', 'tell the monitor to stop', 'tell business to stop', 'tell the inference one to stop', 'tell disc space to stop', 'tell disk spice to stop', 'tell brain to stop', 'tell chief to stop', 'tell Mira to stop',
+    'tell Doc to stop', 'tell Dogs to stop', 'tell Sight to stop', 'tell Kamera to stop', 'tell them to stop', 'tell they to stop', 'tell the team to stop', 'tell everyone to stop', 'tell all of them to stop', 'tell him to stop', 'tell her to stop', 'tell it to stop', 'tell Mirror P to stop', 'tell Reviewer 2 to stop', 'tell Reviewer 14 to stop', 'tell Builder 2 to stop', 'tell Builder 2c to stop',
+  ])('one word of a name, or a sound: "%s" goes to nobody by itself', (heard) => { expect(order(heard, NAMED)?.agents).toBeUndefined() })
+  it('two of one name, or with the same two words in it: it goes to neither', () => {
+    expect(order('tell Docs to stop', [...NAMED, agent('Docs', { id: 'docs-2', machineName: 'Mac 2' })])?.agents).toBeUndefined()
+    for (const state of ['idle', 'stopped'] as const) expect(order('tell disk space to stop', [...NAMED, agent('Disk space report', { state })])?.agents, state).toBeUndefined()
   })
 
   it('never loses a "not" on the way', () => {

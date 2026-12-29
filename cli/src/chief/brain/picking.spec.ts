@@ -100,6 +100,18 @@ describe('which they mean', () => {
     expect(got('cái đèn', lamps, OFFERED)).toBe('which Lamp arm, Lamp voice')
     expect(got('mấy cái đèn', lamps, OFFERED)).toBe('take Lamp arm, Lamp voice')
   })
+  it('is by the words that stand together, where each of them is in another topic too', () => {
+    const all = rows(['Radio price', 'Shop'], ['Radio photo', 'Site'], ['Ladder price', 'Docs'], ['Ladder photo', 'Mail'])
+    for (const before of [OFFERED, NONE, { queue: [], offered: ['d0', 'd1', 'd2', 'd3'] }]) for (const said of ['Just the radio photo and the ladder price.', 'the radio photo, the ladder price', 'radio photo ladder price', 'the photo of the radio and the price of the ladder', 'radio photo then ladder price', 'the radio photo plus the ladder price please']) expect(got(said, all, before), said).toBe('take Radio photo, Ladder price')
+    expect(got('the ladder price and the radio photo', all, OFFERED)).toBe('take Ladder price, Radio photo')
+    expect(got('the radio photo and price', all, OFFERED)).toBe('which Radio price, Ladder price')
+    expect(got('the radio and the ladder photo', all, OFFERED)).toBe('which Radio price, Radio photo')
+    expect(got('not the radio photo or the ladder price', all, OFFERED)).toBe('skip Radio photo, Ladder price')
+    expect(got('chỉ radio photo với ladder price thôi', all, OFFERED)).toBe('take Radio photo, Ladder price')
+    expect(got('just the camera the lamp and the backup plan', EN, OFFERED)).toBe('take Camera prices, Lamp arm, Backup plan')
+    for (const said of ['radio photo of the ladder', 'the radio photo is the best', 'radio ladder']) expect(got(said, all, NONE), said).toBe('-')
+    for (const said of ['the lamp store', 'the camera prices the customer saw']) expect(got(said, EN, NONE), said).toBe('-')
+  })
   it('is by topic before it is by agent', () => {
     // "Shop" is an agent, and in the topic of another's.
     expect(got('the shop one', lamps, OFFERED)).toBe('take Shop prices')
@@ -145,6 +157,18 @@ describe('what is before them', () => {
     expect(got('tomorrow at ten', EN, minute)).toBe('later Shop colours, Launch mail')
     for (const said of ['yes', 'not now', 'later', 'what is it']) expect(got(said, EN, minute), said).toBe('-')
   })
+  it('is not to put a question off where they speak of the work: a day for the launch is no day to ask', () => {
+    const all = rows(['Beta launch', 'Site', 'Launch the beta tonight?'], ['Lamp arm', 'Lamps'], ['Price page', 'Docs'], ['Old files', 'Mail']), vi = rows(['Ra mắt beta', 'Site'], ['Tay đèn', 'Lamps'], ['Trang giá', 'Docs'])
+    for (const before of [NONE, { queue: [], offered: ['d0', 'd1'] }]) {
+      for (const said of ['launch the beta on Friday', 'do the beta launch on Friday', 'move the beta launch to Friday', 'hold the beta launch until Friday', 'push the beta launch to next week', "let's launch the beta tomorrow", 'can we move the beta launch to Monday', 'publish the price page tomorrow', 'postpone the beta launch until Friday', 'open the price page tomorrow', 'launch the beta', 'stop the beta launch', 'send the price page']) expect(got(said, all, before), said).toBe('-')
+      for (const said of ['ra mắt beta thứ sáu', 'dời ra mắt beta sang thứ sáu', 'hoãn ra mắt beta tới thứ sáu', 'mai đăng trang giá']) expect(got(said, vi, before), said).toBe('-')
+      for (const said of ['the beta launch on Monday', 'keep the beta launch for Monday', 'leave the beta launch until Friday', 'ask me about the beta launch on Friday', 'remind me of the beta launch tomorrow', 'the beta launch tomorrow']) expect(got(said, all, before), said).toBe('later Beta launch')
+      for (const said of ['ra mắt beta để thứ sáu', 'thứ sáu nhắc anh ra mắt beta', 'mai hỏi lại ra mắt beta']) expect(got(said, vi, before), said).toBe('later Ra mắt beta')
+      for (const said of ['do the beta launch', 'open the beta launch', "let's do the beta launch first"]) expect(got(said, all, before), said).toBe('take Beta launch')
+    }
+    // Of the list there is no doubt.
+    for (const said of ['do the rest tomorrow', 'move the rest to tomorrow', 'push the others to tomorrow', 'dời mấy cái còn lại qua mai']) expect(got(said, all, { queue: [], offered: ['d0', 'd1'] }), said).toBe('later Price page, Old files')
+  })
   it('can be one that they bring up themselves', () => {
     for (const said of ["let's do the lamp arm", 'what about the lamp arm?', 'lamp arm', 'back to the lamp']) expect(wantsTopic(EN, said), said).toBe('d1')
     for (const said of ['yes', 'the lamp is broken since we moved it to the other room', 'tell Site to stop', 'how is Site', 'the camera and the lamp', 'the lamp tomorrow']) expect(wantsTopic(EN, said), said).toBeUndefined()
@@ -176,12 +200,12 @@ describe('what is said', () => {
     expect([moreWaits(EN.slice(1, 4), 'en'), moreWaits(EN, 'en'), moreWaits(VI.slice(1, 3), 'vi'), moreWaits(VI, 'vi')]).toEqual(['Three more: the lamp arm, Mac 2 and the shop colours.', 'Seven more. The camera prices, the lamp arm and Mac 2 matter most.', 'Còn hai việc: Tay đèn và Máy Mac 2.', 'Còn bảy việc. Gấp nhất là Giá camera, Tay đèn và Máy Mac 2.'])
   })
   it('is what will be put off, said back with how many and until when', () => {
-    expect([restSaid(17, at(1, 9), NOW, 'en'), restSaid(1, at(0, 20), NOW, 'en'), restSaid(3, NOW + 7_200_000, NOW, 'en'), restSaid(4, at(3, 9), NOW, 'en')]).toEqual(['The other seventeen tomorrow at 9?', 'The other one tonight at 8?', 'The other three today at 2?', 'The other four on Friday at 9?'])
-    expect([restSaid(17, at(1, 9), NOW, 'vi'), restSaid(1, at(0, 20), NOW, 'vi'), restSaid(3, NOW + 7_200_000, NOW, 'vi')]).toEqual(['Mười bảy việc còn lại để 9 giờ sáng mai nhé?', 'Cái còn lại để 8 giờ tối nay nhé?', 'Ba việc còn lại để 2 giờ chiều nay nhé?'])
-    expect([laterSaid(['d1'], at(1, 9), EN, NOW, 'en'), laterSaid(EN.map(({ id }) => id), at(1, 9), EN, NOW, 'en'), laterSaid(['d0', 'd1'], at(1, 9), VI, NOW, 'vi')]).toEqual(['The lamp arm tomorrow at 9?', 'All seven tomorrow at 9?', 'Giá camera và Tay đèn để 9 giờ sáng mai nhé?'])
+    expect([restSaid(17, at(1, 9), NOW, 'en'), restSaid(1, at(0, 20), NOW, 'en'), restSaid(3, NOW + 7_200_000, NOW, 'en'), restSaid(4, at(3, 9), NOW, 'en')]).toEqual(['Ask you about the other seventeen tomorrow at 9?', 'Ask you about the other one tonight at 8?', 'Ask you about the other three today at 2?', 'Ask you about the other four on Friday at 9?'])
+    expect([restSaid(17, at(1, 9), NOW, 'vi'), restSaid(1, at(0, 20), NOW, 'vi'), restSaid(3, NOW + 7_200_000, NOW, 'vi')]).toEqual(['Mười bảy việc còn lại, 9 giờ sáng mai hỏi lại nhé?', 'Cái còn lại, 8 giờ tối nay hỏi lại nhé?', 'Ba việc còn lại, 2 giờ chiều nay hỏi lại nhé?'])
+    expect([laterSaid(['d1'], at(1, 9), EN, NOW, 'en'), laterSaid(EN.map(({ id }) => id), at(1, 9), EN, NOW, 'en'), laterSaid(['d0', 'd1'], at(1, 9), VI, NOW, 'vi')]).toEqual(['Ask you about the lamp arm tomorrow at 9?', 'Ask you about all seven tomorrow at 9?', 'Giá camera và Tay đèn, 9 giờ sáng mai hỏi lại nhé?'])
   })
   it('is what was put off, by name, or its time alone', () => {
-    expect([offSaid(['d1'], at(1, 9), EN, NOW, 'en'), offSaid(['d0', 'd1'], at(0, 20), VI, NOW, 'vi'), offSaid([], at(1, 9), EN, NOW, 'en'), offSaid([], at(1, 9), VI, NOW, 'vi')]).toEqual(['[cheerful] Okay, the lamp arm tomorrow at 9.', '[cheerful] Ừ, Giá camera và Tay đèn để 8 giờ tối nay nhé.', '[cheerful] Okay, tomorrow at 9.', '[cheerful] Ừ, 9 giờ sáng mai nhé.'])
+    expect([offSaid(['d1'], at(1, 9), EN, NOW, 'en'), offSaid(['d0', 'd1'], at(0, 20), VI, NOW, 'vi'), offSaid([], at(1, 9), EN, NOW, 'en'), offSaid([], at(1, 9), VI, NOW, 'vi')]).toEqual(['[cheerful] Okay, I will ask you about the lamp arm tomorrow at 9.', '[cheerful] Ừ, 8 giờ tối nay sẽ hỏi lại về Giá camera và Tay đèn.', '[cheerful] Okay, I will ask you tomorrow at 9.', '[cheerful] Ừ, 9 giờ sáng mai sẽ hỏi lại.'])
   })
   it('is which of two', () => {
     expect([whichTopicSaid(['Lamp arm', 'Lamp voice'], 'en'), whichTopicSaid(['Tay đèn', 'Giọng đèn'], 'vi')]).toEqual(['The lamp arm, or the lamp voice?', 'Tay đèn, hay Giọng đèn?'])

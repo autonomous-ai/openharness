@@ -7,7 +7,7 @@
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
 import { content, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
-import { mentioned, NAMED, SURE } from './names.js'
+import { mentioned, NAMED, namesOf, SURE } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 
 export type Order = {
@@ -18,8 +18,8 @@ export type Order = {
 } & (
   /** Whom it is for, by id. */
   | { agents: string[]; asks?: undefined }
-  /** The one it may be for: they are asked first. It was only heard alike ("Mira" for Mirror PM), is a word like any other ("the
-   *  shop"), or this may be a wish and no order ("I want Docs to stop"). */
+  /** The one it may be for: they are asked first. They said one word of its name ("the disk agent") or what sounds like it ("Mira"
+   *  for Mirror PM), it is a word like any other ("the shop"), or this may be a wish and no order ("I want Docs to stop"). */
   | { asks: string; agents?: undefined }
 )
 
@@ -60,8 +60,19 @@ const BESIDE = set('the my our that this both con thằng đứa bên cái cả'
 const ONE_OF = set('other third fourth fifth old number')
 const NAME_WORDS = 12
 
-/** Those named at the start of [text], and what comes after. Undefined: somebody is not. `isMaybe`: one of them was only heard
- *  alike, or may be a thing of that name ("the shop", "the mail guy"). `areAgents`: they are said to be ("the disk agent"). */
+/** How many words [said] begins with that are of [its] name as they are written, where there are two or more and no other agent has
+ *  them all: "disk space" of Free up disk space. Else 0. */
+function partOf(its: ChiefAgent, said: string[], agents: ChiefAgent[]): number {
+  const names = namesOf(agents), known = (agent: ChiefAgent): Set<string> => { const { say, full } = names.get(agent.id)!; return new Set(wordsOf(`${say} ${full}`).map(({ text }) => text)) }
+  const all = known(its), end = said.findIndex((word) => !all.has(word)), part = said.slice(0, end < 0 ? said.length : end)
+  while (BETWEEN.has(part.at(-1)!)) part.pop()
+  return part.length >= 2 && agents.filter((agent) => { const one = known(agent); return part.every((word) => one.has(word)) }).length === 1 ? part.length : 0
+}
+/** Also in a name, and after one: "tell Desk lamp to stop", of a Desk lamp that learns to sing. */
+const BETWEEN = set('to that is and not of the là')
+
+/** Those named at the start of [text], and what comes after. Undefined: somebody is not. `isMaybe`: of one of them
+ *  they said one word, or what only sounds like it, or it may be a thing ("the shop", "the mail guy"). `areAgents`: they are said to be ("the disk agent"). */
 function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: string; isMaybe: boolean; areAgents: boolean } | undefined {
   const words = wordsOf(text), ids: string[] = []
   let isMaybe = false, areAgents = true
@@ -74,12 +85,13 @@ function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: str
     const [found, other] = mentioned(agents, `tell ${next}`).filter(({ heard, score }) => score >= SURE && `${next} `.startsWith(`${heard} `))
     if (!found || (other && found.score - other.score < (found.score === 1 ? 0.04 : 0.1))) return undefined
     if (!ids.includes(found.agent.id)) ids.push(found.agent.id)
-    const size = found.heard.split(' ').length
+    // By code alone an order goes to a name as it is written, or to two words that are its alone (the lead, 2026-12-29).
+    const isWhole = found.score === 1, part = isWhole ? 0 : partOf(found.agent, words.slice(at).map(({ text }) => text), agents), size = part || found.heard.split(' ').length
     at += size
     const isAgent = words[at] !== undefined && AFTER.has(words[at].text), isPerson = words[at] !== undefined && A_PERSON.has(words[at].text)
     if (isAgent || isPerson) at++
     areAgents &&= isAgent
-    if (!found.isWritten || isPerson || (isThing && size === 1 && !isAgent)) isMaybe = true
+    if ((!isWhole && !part) || isPerson || (isThing && size === 1 && !isAgent)) isMaybe = true
     if (!words[at]) return { ids, rest: '', isMaybe, areAgents }
     // "Site's owner" is another.
     if (words[at].text === 's') return undefined
@@ -121,6 +133,8 @@ function besidesAt(text: string, agents: ChiefAgent[]): number | null {
   return -1
 }
 
+/** All they want told is to drop it. After anything else the same words take that back. */
+const DROPS = new RegExp(`^(?:please )?(?:${either('forget|cancel|drop|skip|scratch|never ?mind')}(?: about)?(?: (?:it|that|this))?|(?:thôi |khỏi |huỷ |hủy )?bỏ(?: (?:nó|cái đó|cái này|việc đó))?(?: đi)?)$`, 'iu')
 /** They took it back, or are not sure of it. */
 const TAKEN_BACK = has('(?:just |only )?(?:kidding|joking)|a joke|đùa|giỡn|no wait|wait no|actually|i mean|i meant|sorry|scratch that|never ?mind|forget (?:it|that)|on second thought|maybe|perhaps|i think|i guess|not sure|probably|no no|no (?:tell|ask)|hold on|strike that|or'
   + '|(?<!(?:send|make|do|with|has|have|had|is|are|was|were|there|and|but|add|use|leave|show|take|want|wants|need|needs|get|give|write|allow|say|says|in|at|by|for|of|means|so) )no(?! (?:more|longer|one)(?= |$)) \\p{L}+|không (?:thứ|mai|ngày|hôm|tuần|tối|sáng|chiều|\\d+)'
@@ -188,6 +202,8 @@ const NOTS = /(?<![\p{L}\p{M}])(?:not|no|never|nobody|nothing|none|without|nor|n
 /** Each "not" of [heard], and "don't" for any with an n't in it. */
 const nots = (text: string): string[] => (text.match(NOTS) ?? []).map((word) => word.toLowerCase().replace(/^\p{L}+n't$/u, 'not').replace('cannot', 'not')).sort()
 const LONGEST = 60
+/** As a sentence. */
+const ended = (text: string): string => `${text.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())}.`
 
 /** The order in [heard] that code can carry out as it is, or nothing. [agents]: all there are. */
 export function order(heard: string, agents: ChiefAgent[]): Order | undefined {
@@ -208,13 +224,14 @@ export function order(heard: string, agents: ChiefAgent[]): Order | undefined {
   const own = (at < 0 ? first : first.slice(0, at).replace(/[,;]? (?:(?:oh )?and also|(?:oh )?and then|(?:oh )?and|also|but|then|còn|rồi|và|với lại|nhưng) $|[,; ]+$/iu, ''))
   if (/\?\s*$/.test(own) && !isAsked) return undefined
   const bare = own.replace(/[.!?…\s]+$/, '').replace(NICETIES, '').trim(), message = turned(bare, way)
+  if (message && DROPS.test(message) && whom.ids.length === 1) return { asks: whom.ids[0], message: ended(message), ...(besides && { besides }) }
   if (!message || TAKEN_BACK.test(bare) || OF_THE_TALK.test(bare) || POINTS.test(message) || CUT_OFF.test(/^(?:là|rằng|biết) /iu.test(whom.rest) ? message.replace(/ rồi$/iu, '') : message) || (ASKS_VI.test(message) && !/^(?:đừng|không|khỏi|chưa) .* gì$/iu.test(message)) || wordsOf(message).length > LONGEST) return undefined
   if ((way !== 'tell' || VERBS.has(wordsOf(message)[0].text)) && RUNS_ON.test(message)) return undefined
   // "Bảo Site Docs dừng": both, or that of the one to the other.
   if (way === 'bảo' && !/^(?:là|rằng|biết) /iu.test(whom.rest) && namesAt(message, agents)) return undefined
   if (CONDITION.test(message.replace(SEEN, ' ')) || (WAITS_FOR.test(message) && !message.match(SEEN))) return undefined
   if (nots(all).join() !== nots(`${/^no,? i said/iu.test(all) ? 'no ' : ''}${message} ${besides}`).join()) return undefined
-  const its = { message: `${message.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())}.`, ...(besides && { besides }) }
+  const its = { message: ended(message), ...(besides && { besides }) }
   // "Let the radio run", "I want Docs to stop": it may be meant for nobody, unless they ask it of Chief.
   const isWish = !whom.areAgents && !TOLD.test(asked) && !/^let .* know /iu.test(asked) && !(isAsked || /(?<![\p{L}])(?:please|you to|làm ơn)(?![\p{L}])/iu.test(all))
   if (!whom.isMaybe && !isWish) return { agents: whom.ids, ...its }
