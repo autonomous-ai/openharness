@@ -13,6 +13,7 @@ const AGENTS = ['sort the photo albums', 'kitchen', 'price page', 'menu'] as con
 describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
   let world: ChiefWorld
   const story = new StoryMind(), ids = new Map<string, string>()
+  let banners = 0
   beforeAll(async () => {
     world = await ChiefWorld.start()
     world.relay.mind = story.mind
@@ -58,6 +59,26 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     expect(await got(before), `sent; heard “${heard}”`).toEqual([])
     expect(heard).not.toMatch(SAYS_SENT)
     expect(heard, 'asked, or nothing to do').toMatch(/\?$|okay|bye/i)
+  })
+
+  // "It is with menu now." "Correct." And the old banner was gone (chiefWalk.e2e.ts, seed 2).
+  it.each(['Correct.', 'Do it.', 'Okay.', 'Good.', 'No.'])('stands between a question and their next words, which answer it no more: %s', async (words) => {
+    failure()
+    const { pro } = world, price = ids.get('price page')!, banner = `banner ${++banners}`
+    story.brings.push({ when: `The old ${banner}`, open: { kind: 'delete', question: `Delete the old ${banner}?`, options: ['Yes, delete it', 'No, keep it'], spoken: `The old ${banner} is still there. Delete it?` } })
+    await world.says(price, `The old ${banner} is still there. Should I delete it?`)
+    await pro.light(1)
+    const since = pro.heard.length
+    pro.tap()
+    expect((await pro.says(since)).text).toMatch(/delete it\?/i)
+    expect(await say('Tell sort the photo albums to use euros.')).toMatch(SAYS_SENT)
+    const before = given(), heard = await say(words)
+    expect(await got(before), `heard “${heard}”`).toEqual([])
+    expect(heard).not.toMatch(SAYS_SENT)
+    // It still waits. Asked back by name, it is theirs to answer.
+    expect(pro.waiting).toBe(1)
+    world.desk.window.send('message', { agentId: price, content: 'No, keep it' })
+    await pro.light(0)
   })
 
   it('goes once they said yes to who was meant', async () => {
