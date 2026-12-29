@@ -44,7 +44,7 @@ const TOOL_MS = 20_000
  */
 export const WINDOW_MS = TOOL_MS + 5_000
 /**
- * How long a viewer's text waits for the tool server's word, as long as the stream's shaper waits. The tool server
+ * How long a viewer's text waits for the tool server's word; the stream's shaper waits a margin longer. The tool server
  * refuses within its own 500 ms once it reads the line (browser-tools.mjs), but nothing bounds when it reads it, nor
  * when Chrome applies an insert it sent: no word in time is unknown, never refused.
  */
@@ -147,13 +147,17 @@ export class ToolServers {
    * and the shaper sends keys: no tool server, its refusal, or an image from before `text` that does not know the
    * method, or another text of the agent still awaited. Any other error, a tool server that goes first, or one that
    * says nothing in time may have inserted it: `unknown`.
+   *
+   * A tool server that has not answered a line yet, just started or started again after it went, is started and told
+   * nothing: it may read the text seconds later, after the keys the person typed next (an Enter before it), so the
+   * text goes as keys at once.
    */
   typeText(agentId: string, text: string, at: TextAt): Promise<TextOutcome> {
     return new Promise((resolve) => {
       const server = this.serverOf(agentId)
       if (server.texting) return resolve('refused')
       const child = server.child ?? (Date.now() < server.restUntil ? null : this.childOf(agentId, server))
-      if (!child || child.process.stdin.writableLength > TEXT_BACKLOG_BYTES) return resolve('refused')
+      if (!child?.answered || child.process.stdin.writableLength > TEXT_BACKLOG_BYTES) return resolve('refused')
       server.texting = true
       const done = (outcome: TextOutcome) => {
         server.texting = false

@@ -9,6 +9,7 @@
  * (github.com/rfbproto/rfbproto), checked against what noVNC 1.7.0's `RFB.messages` writes.
  */
 import { LETTERS } from '../../../assets/browser/keymap.mjs'
+import { TEXT_MS } from './toolServers.js'
 
 /** What the service did with a viewer's text: inserted it, left it to be sent as keys, or cannot tell (it may have gone
  *  in, so it is never sent as keys). */
@@ -48,8 +49,9 @@ const TEXT = 200
 const AS_KEYS = new Set([...Array.from({ length: 0x5f }, (_, n) => String.fromCharCode(0x20 + n)), ...LETTERS.flat()])
 const TEXT_MAX = 4096
 /** How long a text waits for the service's word, and what may wait behind it meanwhile. Past any of them what waits
- *  goes on, and the text is not sent as keys: an insert asked for may still land. */
-const TEXT_WAIT_MS = 1_500
+ *  goes on, and the text is not sent as keys: an insert asked for may still land. The wait runs past the service's own
+ *  (toolServers.ts), so its word, a refusal at its edge included, always arrives inside this one. */
+const TEXT_WAIT_MS = TEXT_MS + 500
 const HELD_MESSAGES_MAX = 256
 const HELD_BYTES_MAX = 64 * 1024
 
