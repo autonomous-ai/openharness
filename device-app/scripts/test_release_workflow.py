@@ -646,7 +646,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(Path(folder, folder_name, name).read_bytes(), data)
                 self.assertEqual(Path(folder, "GITHUB_OUTPUT").read_text(),
                                  f"sha256={dotted(hashlib.sha256(data).hexdigest())}\n")
-                self.assertIn("    outputs:\n      sha256: ${{ steps.take.outputs.sha256 }}\n", header(self.job(job)))
+                self.assertIn("    outputs:\n      sha256: ${{ steps.take.outputs.sha256 }}\n", header(self.job(job)) + "\n")
                 upload = steps(self.job(job))[self.step(self.job(job), "actions/upload-artifact@")]
                 self.assertIn(f"path: {folder_name}\n", upload)
                 self.assertIn("retention-days: 1", upload)

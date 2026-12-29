@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks a Harness Device release in DIR (what release-build.sh wrote on this OS) before anything leaves the build job.
+# Checks a Harness Device release in DIR (what release-build.sh wrote on this OS) before anything is published.
 # PUBKEY is the updater's public key as tauri.conf.json holds it (base64). --notarized adds Apple's checks on macOS and
 # --signed Authenticode's on Windows, which a local or test build cannot pass.
 # Prints "ok: <check>" for each check, or "FAILED: <check>" and exits 1 at the first that fails.
@@ -185,21 +185,23 @@ case "$os" in
     fi
     ;;
   linux)
-    # This host's AppImage: 62 is EM_X86_64, 183 EM_AARCH64.
-    case "$(uname -m)" in
-      x86_64) arch=x64 machine=3e00 ;;
-      aarch64) arch=arm64 machine=b700 ;;
-      *)
-        echo "release-check: checks Linux on x86_64 or aarch64 only" >&2
-        exit 2
-        ;;
-    esac
-    appimage="$dir/Harness-Device-linux-$arch.AppImage"
-    check "the AppImage and its update signature" with_signature "$appimage"
-    check "the AppImage is $(uname -m)" elf_machine "$appimage" "$machine"
-    check "the AppImage's runtime is static: it needs no libfuse2" static_runtime "$appimage"
-    check "the AppImage's update signature" update_signed "$appimage"
-    check "the update signature is for $version" signed_version "$appimage"
+    shopt -s nullglob
+    appimages=("$dir"/Harness-Device-linux-*.AppImage)
+    check "an AppImage" test ${#appimages[@]} -gt 0
+    for appimage in "${appimages[@]}"; do
+      name="$(basename "$appimage")"
+      # The arch it names, whatever this host's: 62 is EM_X86_64, 183 EM_AARCH64.
+      case "$name" in
+        Harness-Device-linux-x64.AppImage) arch=x86_64 machine=3e00 ;;
+        Harness-Device-linux-arm64.AppImage) arch=aarch64 machine=b700 ;;
+        *) check "$name names an arch we build" false ;;
+      esac
+      check "$name and its update signature" with_signature "$appimage"
+      check "$name is $arch" elf_machine "$appimage" "$machine"
+      check "$name's runtime is static: it needs no libfuse2" static_runtime "$appimage"
+      check "$name's update signature" update_signed "$appimage"
+      check "$name's update signature is for $version" signed_version "$appimage"
+    done
     ;;
   windows)
     shopt -s nullglob dotglob
