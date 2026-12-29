@@ -14,8 +14,6 @@ import { atomicWriteFileAsync } from '../lib/secureState.js'
 import { reportFailure } from './reportFailure.js'
 
 const SEND_EVERY_MS = 6 * 3_600_000
-/** The backend is switched on for everybody at once: the first question for the start day waits up to this long, at random. */
-const ASK_WITHIN_MS = 10 * 60_000
 const RETRY_WITHIN_MS = 30 * 60_000
 /** The devices write every few seconds while they count: a file this old has no writer. */
 const UNWRITTEN_MS = 86_400_000
@@ -52,7 +50,7 @@ export function createAccountUsage(deps: AccountUsageDeps) {
   const file = join(deps.dataDir, ACCOUNT_USAGE_FILE), choiceFile = join(deps.dataDir, ACCOUNT_USAGE_CHOICE_FILE)
   // `revision`: the choice counted under now, null while nothing is. `going`: what the choice file says of it.
   let revision: number | null = null, going: Going | null = null
-  // When the start day is asked for, and before when nothing is sent after a failure.
+  // Before when the start day is not asked for again once that was refused, and before when nothing is sent after a failure.
   let askAt = 0, retryAt = 0
   let running: Promise<void> | null = null, stopped = false, leftover = false
   // Several days were refused together: they go one at a time, so the wrong one takes no other with it.
@@ -141,9 +139,12 @@ export function createAccountUsage(deps: AccountUsageDeps) {
     }
     if (answer.status === 200 && result?.accepted === false) {
       const changed = result.reason === 'CHOICE_CHANGED'
-      // Still on, saved again since: what waits stays for the start day the next question brings. A question refused itself is
-      // asked again like the first, so a backend that always refuses is not asked in a loop.
+      // Still on, saved again since: what waits stays for the start day the next question brings.
       if (changed && result.enabled === true && from) { revision = null; going = null } else off()
+      // Asked again under the same choice, it waits: a backend that always refuses is not asked at every tick.
+      const wait = now() + Math.floor(random() * RETRY_WITHIN_MS)
+      if (from) retryAt = wait
+      else askAt = wait
       if (changed) deps.choiceStale()
       return
     }
@@ -194,12 +195,15 @@ export function createAccountUsage(deps: AccountUsageDeps) {
       const same = saved?.machineId === deps.machineId && saved.sending?.revision === value.revision
       revision = value.revision
       going = same ? { ...saved, sending: saved.sending! } : null
-      retryAt = 0; single = false
+      single = false
       if (same) return
+      retryAt = 0
       // One person's change, a choice saved anew or another account signed in, is asked about at once: until then the devices count
-      // under the old one. Whether what waits stays is the answer's start day to say.
-      askAt = saved ? now() : now() + Math.floor(random() * ASK_WITHIN_MS)
-      if (saved) void tick()
+      // under the old one. Whether what waits stays is the answer's start day to say. A computer with no start day asks at the next
+      // tick, whose own moment is random (productUsage.ts): what a new customer does before the answer is not counted.
+      if (!saved) return
+      askAt = 0
+      void tick()
     },
     /** Removes the days past their fourteen from a file nobody writes, signed in or not: the devices do it only as they write. Never
      *  at a start, when the devices may hold counts they have not written yet. */

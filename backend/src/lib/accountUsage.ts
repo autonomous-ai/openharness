@@ -72,17 +72,21 @@ export async function accountUsageFrom(userId: string): Promise<Date | null> {
   return user && saved?.enabled ? saved.accountUsageFrom : null
 }
 
-/** The account's start day: the next whole UTC day for one that has none. Null when the choice changed meanwhile. */
+/** The account's start day. One that never had any starts today: its computers count nothing before they are told. One whose day was
+ *  cleared (sharing turned off, or its rows erased) starts on the next whole UTC day, so what a computer still holds of today stays
+ *  out. Null when the choice changed meanwhile. */
 async function startDay(userId: string, revision: number, now: Date): Promise<Date | null> {
   const where = { userId }
   const saved = await prisma.productUsagePreference.findUnique({ where, select: { accountUsageFrom: true } })
   if (saved?.accountUsageFrom) return saved.accountUsageFrom
-  const from = new Date((Math.floor(now.getTime() / DAY) + 1) * DAY)
   const made = await saveChoice(async tx => {
     if (!(await tx.user.findUnique({ where: { id: userId }, select: { id: true } }))) return null
     const row = await tx.productUsagePreference.findUnique({ where })
     if (row && (!row.enabled || row.revision !== revision)) return null
     if (row?.accountUsageFrom) return row.accountUsageFrom
+    // Cleared is stored as null; never set is not stored.
+    const cleared = row && !(await tx.productUsagePreference.findFirst({ where: { userId, accountUsageFrom: { isSet: false } }, select: { id: true } }))
+    const from = new Date((Math.floor(now.getTime() / DAY) + (cleared ? 1 : 0)) * DAY)
     // An account that never chose has no row; revision 0 is what it is told it has (productUsageChoice).
     if (row) await tx.productUsagePreference.update({ where, data: { accountUsageFrom: from } })
     else await tx.productUsagePreference.create({ data: { userId, enabled: true, revision, accountUsageFrom: from } })

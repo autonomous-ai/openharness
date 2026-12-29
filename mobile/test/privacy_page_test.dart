@@ -21,7 +21,7 @@ const _dailyCounts =
     'and how often a tap opened an agent or failed to. Kept 10 weeks. '
     'For 13 months after a dial’s last day: its ID and model, its first and last day, '
     'and whether you had it before these counts began. '
-    'A few people at Autonomous can read them, and each reading is logged. '
+    'A few people at Autonomous can read them. '
     'Deleted within a day after you turn sharing off.';
 
 void main() {

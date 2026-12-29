@@ -11,6 +11,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/daemons/daemon_brain.dart';
 import 'package:harness/daemons/roster.dart';
 import 'package:harness/widgets/daemon_slot.dart';
+import 'package:harness/widgets/transient_menus.dart';
 import 'package:harness/daemons/zoo.dart';
 import 'package:harness/daemons/zoo_controller.dart';
 import 'package:harness/screens/swarm_screen.dart';
@@ -2105,6 +2106,8 @@ void main() {
       });
       await tester.pump();
       expect(find.byKey(const ValueKey('daemon-brief')), findsOneWidget);
+      // A note that comes by itself never blanks the viewers.
+      expect(transientMenusVisible.value, isFalse);
       // Each item exactly as sent, keys first.
       expect(
         find.text('migration@office: Run npm test? (40m)'),
