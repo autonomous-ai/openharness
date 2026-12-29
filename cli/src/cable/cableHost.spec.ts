@@ -537,10 +537,19 @@ describe('DaemonCableHost.voiceTerms', () => {
   }
 
   it('to Chief: what waits, with the options of what they talk about, whom they talk about, the tab in front, the computers, and the other options last', () => {
-    const waits: ChiefRow[] = [{ id: 'd2', topic: 'The label', agent: 'Porch', options: ['Keep the label', 'Drop it'] }, { id: 'd1', topic: 'Phone prices', agent: 'desk plants', options: ['Take them'] }, { id: 'd3', topic: 'A key', agent: 'Porch' }]
+    const waits: ChiefRow[] = [{ id: 'd2', topic: 'The label', agent: 'Porch', options: ['Keep the label', 'Drop it'] }, { id: 'd1', topic: 'Phone prices', agent: 'desk plants', options: ['Take them', 'The small one'] }, { id: 'd3', topic: 'A key', agent: 'Porch' }]
     expect(hostWith({ waits, order: ['h4', 'h2'] }).voiceTerms(CHIEF)).toEqual(
-      ['The label', 'Porch', 'Keep the label', 'Drop it', 'Phone prices', 'desk plants', 'A key', 'Garden image', 'shop checkout fix', 'login', 'Shop', 'MacbookPro', 'Take them'])
+      ['The label', 'Porch', 'Keep the label', 'Phone prices', 'desk plants', 'A key', 'Garden image', 'shop checkout fix', 'login', 'Shop', 'MacbookPro', 'The small one'])
     expect(hostWith({ waits: [], order: [] }).voiceTerms(CHIEF)).toEqual(['shop checkout fix', 'login', 'Shop', 'MacbookPro'])
+  })
+
+  // Somebody's first hour: thirty agents, and twenty of them have asked something.
+  it('to Chief with twenty that wait, those they talk with are among them all the same', () => {
+    const waits: ChiefRow[] = Array.from({ length: 20 }, (_, i) => ({ id: `d${i}`, topic: `Topic ${'abcdefghijklmnopqrst'[i]}a`, agent: `Agent ${'abcdefghijklmnopqrst'[i]}b`, options: ['Yes', `Way ${'abcdefghijklmnopqrst'[i]}c`] }))
+    const terms = hostWith({ waits, order: ['h4', 'h2'] }).voiceTerms(CHIEF)
+    expect(terms.slice(0, 3)).toEqual(['Topic aa', 'Agent ab', 'Way ac'])
+    expect(terms.slice(17, 23)).toEqual(['Garden image', 'Desk plants', 'shop checkout fix', 'login', 'Shop', 'MacbookPro'])
+    expect(terms.slice(45)).toEqual(['Topic ta', 'Agent tb', 'Way bc', 'Way cc', 'Way dc'])
   })
 
   it('to an agent its own name and its tab\'s, and to whomever the words turn out to be for, the tab in front', () => {

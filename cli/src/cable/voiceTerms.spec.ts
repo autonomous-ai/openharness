@@ -6,7 +6,7 @@ import { saidName, VOICE_TERMS_HEADER, VOICE_TERMS_MAX, voiceTerms } from './voi
 describe('the words a note is likely to hold', () => {
   it('are names as they are said, a short choice whole, and each once, the likeliest first', () => {
     expect(voiceTerms(['Phone prices', 'Keep the label', 'Drop it', 'phone prices', 'desk-check', 'kim@studio: ~/work/desk-plants', 'Giá điện thoại', 'Kim\'s Mac Studio']))
-      .toEqual(['Phone prices', 'Keep the label', 'Drop it', 'desk check', 'desk plants', 'Giá điện thoại', "Kim's Mac Studio"])
+      .toEqual(['Phone prices', 'Keep the label', 'desk check', 'desk plants', 'Giá điện thoại', "Kim's Mac Studio"])
   })
 
   it('an agent\'s long title is what Chief calls it, never with a key in it', () => {
@@ -15,9 +15,21 @@ describe('the words a note is likely to hold', () => {
   })
 
   it('of a long choice are the words that say what it is about', () => {
-    expect(voiceTerms(['Keep the label on the clock face until Friday, and tell them why'])).toEqual(['Keep', 'label', 'clock', 'face', 'Friday'])
+    expect(voiceTerms(['Keep the label on the clock face until Friday, and tell them why'])).toEqual(['label', 'clock', 'face', 'Friday'])
     // Vietnamese is written a syllable at a time: three on end are one thing said.
     expect(voiceTerms(['Giữ nhãn trên trang chủ cho đến thứ sáu'])).toEqual(['Giữ nhãn trên', 'trang chủ cho', 'đến thứ sáu'])
+  })
+
+  // A recognizer hears what it is told to expect more easily, also where it was not said, and a yes sends.
+  it.each([
+    ['an agent called as people talk', ['Yes', 'No', 'ok', 'Later', 'Stop', 'Send', 'Hello', 'What can you do?', 'Not now']],
+    ['the ways to answer', ['Yes', 'Not yet', 'Keep it', 'Send it', 'Delete it', 'Yes, do it', 'No, leave it', 'Có', 'Không', 'Để sau', 'Gửi đi', 'Chưa', 'Xóa luôn đi']],
+  ])('are none of the words that everybody says, and nobody is misheard with: %s', (_what, texts) => {
+    expect(voiceTerms(texts)).toEqual([])
+  })
+
+  it('but one with a name or a thing in it stays whole', () => {
+    expect(voiceTerms(['Send it to Mia', 'Yes, on Friday', 'Docs', 'api', 'Keep the label', 'Gửi cho Lan'])).toEqual(['Send it to Mia', 'Yes on Friday', 'Docs', 'api', 'Keep the label', 'Gửi cho Lan'])
   })
 
   it('hold no key, no path, no address and nothing nobody says', () => {

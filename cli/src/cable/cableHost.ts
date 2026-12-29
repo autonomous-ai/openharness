@@ -355,6 +355,9 @@ const REFUSALS = new Set(['NEEDS_LINK', 'UNKNOWN_MACHINE', 'NOT_YOURS', 'BILLING
 /** The sources whose own send marks its words on their way: the observed one, and the two apps' by their wake (appWake.ts). */
 const MARKING_SOURCES: ReadonlySet<string> = new Set(['observed', 'claude-app', 'codex-app'])
 
+/** Of what waits, so many before the names of whom they talk with: with twenty of them those had no place among the words that help. */
+const FIRST_WAITS = 8
+
 export class DaemonCableHost implements CableHost {
   /** A third of what a Pro was measured to take before its USB block faulted (105 KB/s, #4851): what it asks for after a
    *  lost frame left at once, at 1 MB/s. A clip goes frame by frame too, each after the Pro's word on the last. */
@@ -2110,20 +2113,22 @@ export class DaemonCableHost implements CableHost {
   }
 
   /**
-   * The words a note is likely to hold, the likeliest first (voiceTerms.ts). To Chief: what waits, with the options of the
-   * one they talk about, whom they talked with last, the tab in front, the computers, and the other options. To an agent,
-   * or with none to whomever the words turn out to be for: its own name and its tab's.
+   * The words a note is likely to hold, the likeliest first (voiceTerms.ts). To Chief: what waits first of all, with the options of the
+   * one they talk about, whom they talked with last, the tab in front, the computers, the rest of what waits, and the other options. To
+   * an agent, or with none to whomever the words turn out to be for: its own name and its tab's.
    */
   voiceTerms(to?: string): string[] {
     const chief = to === CHIEF ? this.chief : undefined, waits = chief?.waits ?? []
     const isFor = to === undefined || to === CHIEF ? undefined : to
     const tab = this.swarms?.swarms.find(({ id, agentIds }) => isFor === undefined ? id === this.swarms!.active : agentIds.includes(isFor))
     const agents = [...(isFor === undefined ? chief?.order ?? [] : [isFor]), ...(tab?.agentIds ?? [])].flatMap((id) => this.describe(id) ?? [])
+    const named = (some: typeof waits): string[] => some.flatMap(({ topic, agent }, i) => [topic, agent, ...(some[i] === waits[0] ? waits[0].options ?? [] : [])])
     return voiceTerms([
-      ...waits.flatMap(({ topic, agent, options }, i) => [topic, agent, ...(i === 0 && options ? options : [])]),
+      ...named(waits.slice(0, FIRST_WAITS)),
       ...agents.map(({ name }) => saidName(name)),
       tab?.name ?? '',
       ...(chief ? [this.wiring.machineName(), ...agents.map(({ machine }) => machine)].map((name) => name.replace(/\.local$/i, '')) : []),
+      ...named(waits.slice(FIRST_WAITS)),
       ...waits.slice(1).flatMap(({ options }) => options ?? []),
     ])
   }
