@@ -83,6 +83,8 @@ export type OpenReader = (options: { folder: string; log: Log }) => Promise<Read
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
   | { pro: boolean; quiet: boolean }
+  /** They began to say something to Chief, or stopped with nothing to hear: `heard` follows otherwise. */
+  | { speaking: boolean }
   | { heard: { id: string; text: string } }
   /** [agent]: a waiting agent's own tile was touched. */
   | { touch: 'next'; light: number; agent?: string }

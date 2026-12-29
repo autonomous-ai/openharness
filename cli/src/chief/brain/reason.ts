@@ -1,6 +1,9 @@
 /**
  * One call to the model with room to think, and no session: a look at an agent (look.ts), a second thought behind an answer
- * (second.ts). At most [AT_ONCE] at a time, and those the person waits for before the others.
+ * (second.ts). At most [AT_ONCE] at a time, and those of an agent that asks before the others.
+ *
+ * The person comes before all of them. With looks on the same model the first word of an answer took 4.7 s, and 0.5 s
+ * without (their first try, 2026-12-29). So while Talk holds them no look begins, and one that had is stopped and begins again.
  */
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { ModelAccess } from '../types.js'
@@ -28,18 +31,89 @@ export interface Reasoned {
   signal?: AbortSignal
   /** Before those that wait and are not. */
   first?: boolean
+  /** The person waits for it: it begins at once, whoever is in the line. */
+  theirs?: boolean
 }
 
 /** What it wrote, and what it thought before that, whole. */
 export interface Reasoning { text: string; thought?: string; ms: number; tokens?: number }
 
+interface Call extends Reasoned {
+  resolve(found: Reasoning): void
+  reject(error: Error): void
+  /** Stops it while it runs. */
+  stop?: AbortController
+  /** It was stopped to give way, and begins again. */
+  isBack?: boolean
+}
+const waiting: Call[] = []
+const running = new Set<Call>()
+let holds = 0
+let whenFree: Array<() => void> = []
+
 /** One call. Rejects with LookFailed. */
 export function reason(asked: Reasoned): Promise<Reasoning> {
-  return inLine(asked.first ?? false, () => {
-    if (asked.signal?.aborted) throw new LookFailed('cancelled')
-    const limit = AbortSignal.timeout(asked.timeoutMs)
-    return once(asked, asked.signal ? AbortSignal.any([asked.signal, limit]) : limit)
+  return new Promise((resolve, reject) => {
+    const call: Call = { ...asked, resolve, reject }
+    if (asked.signal?.aborted) return reject(new LookFailed('cancelled'))
+    asked.signal?.addEventListener('abort', () => {
+      const at = waiting.indexOf(call)
+      if (at < 0) return
+      waiting.splice(at, 1)
+      reject(new LookFailed('cancelled'))
+    }, { once: true })
+    line(call, asked.first ?? false)
+    begin()
   })
+}
+
+/**
+ * The person speaks, or waits for an answer: no look begins until what this returns is called, and those that run are stopped
+ * and go back to the front of the line. Counted: two holds need two releases.
+ */
+export function holdLooks(): () => void {
+  holds++
+  for (const call of running) if (!call.theirs) { call.isBack = true; call.stop!.abort() }
+  let held = true
+  return () => {
+    if (!held) return
+    held = false
+    if (--holds > 0) return
+    for (const go of whenFree.splice(0)) go()
+    begin()
+  }
+}
+/** Resolves once nobody holds the looks; undefined when nobody does. For Think's session, which is not in the line. */
+export const untilFree = (): Promise<void> | undefined => (holds === 0 ? undefined : new Promise((go) => { whenFree.push(go) }))
+
+function line(call: Call, first: boolean): void {
+  const at = first ? waiting.findIndex((one) => !one.first) : -1
+  waiting.splice(at < 0 ? waiting.length : at, 0, call)
+}
+
+function begin(): void {
+  for (;;) {
+    // Theirs runs beside the looks, and takes no place of one.
+    const looks = [...running].filter((call) => !call.theirs).length
+    const at = waiting.findIndex((call) => call.theirs || (holds === 0 && looks < AT_ONCE))
+    if (at < 0) return
+    void run(waiting.splice(at, 1)[0])
+  }
+}
+
+async function run(call: Call): Promise<void> {
+  running.add(call)
+  call.isBack = false
+  const stop = call.stop = new AbortController()
+  try {
+    call.resolve(await once(call, AbortSignal.any([stop.signal, AbortSignal.timeout(call.timeoutMs), ...(call.signal ? [call.signal] : [])])))
+  } catch (error) {
+    if (call.isBack && !call.signal?.aborted) line(call, true)
+    else call.reject(error as Error)
+  } finally {
+    running.delete(call)
+    begin()
+  }
 }
 
 async function once({ system, text, access, thinking, maxTokens }: Reasoned, signal: AbortSignal): Promise<Reasoning> {
@@ -78,18 +152,4 @@ async function once({ system, text, access, thinking, maxTokens }: Reasoned, sig
     if (error instanceof LookFailed) throw error
     throw new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
   }
-}
-
-interface Turn { first: boolean; go(): void }
-const waiting: Turn[] = []
-let running = 0
-async function inLine<T>(first: boolean, call: () => Promise<T>): Promise<T> {
-  if (running >= AT_ONCE) {
-    await new Promise<void>((go) => {
-      const after = first ? waiting.findIndex((t) => !t.first) : -1
-      waiting.splice(after < 0 ? waiting.length : after, 0, { first, go })
-    })
-  } else running++
-  // Whoever ends hands its place on, so the count stays as it is until nobody waits.
-  try { return await call() } finally { const next = waiting.shift(); if (next) next.go(); else running-- }
 }

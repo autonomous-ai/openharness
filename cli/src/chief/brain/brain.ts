@@ -6,7 +6,7 @@ import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
-import { reason } from './reason.js'
+import { reason, untilFree } from './reason.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { openSession } from './session.js'
 import { chained, decisionStep, untraced } from './steps.js'
@@ -33,13 +33,13 @@ export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log
   let think: Think | undefined
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace })
   const sessions = {
-    think: openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.fresh(), thinks: THINKS, trace }),
+    think: openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.fresh(), thinks: THINKS, waits: untilFree, trace }),
     talk: openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace }),
   }
   talk = openTalk({
     folder, reader, decisions, notes, delivery, devices, session: sessions.talk, log, trace, about: last,
     behind: () => think?.behind() ?? { agents: 0, starting: true },
-    reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, first: true }),
+    reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
   })
   think = openThink({ folder, reader, decisions, notes, session: sessions.think, ask: asking(model), log, trace })
   const light = (): void => { void devices.light(decisions.open().length) }

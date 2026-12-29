@@ -80,6 +80,20 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(statSync(join(dir, 'claude', 'talk')).mode & 0o777).toBe(0o700)
   })
 
+  it('waits with a turn until it may have the model', async () => {
+    let free: (() => void) | undefined
+    let held: Promise<void> | undefined = new Promise((go) => { free = () => { held = undefined; go() } })
+    open({ waits: () => held })
+    let answered = false
+    const asked = session.ask('say hello').then((reply) => { answered = true; return reply.text })
+    const other = session.ask('count').then((reply) => reply.text)
+    await new Promise((done) => setTimeout(done, 100))
+    expect(answered).toBe(false)
+    free!()
+    expect(await asked).toBe('hello')
+    expect(await other).toBe('2')
+  })
+
   it('stops at once when it is cut off, and goes on in the same conversation', async () => {
     open()
     const cut = new AbortController()

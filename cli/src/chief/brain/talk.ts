@@ -25,6 +25,7 @@ import {
 import { handles, mentioned, named } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp } from './page.js'
+import { holdLooks } from './reason.js'
 import { openSecond, type Reason } from './second.js'
 import { SessionFailed, type Run, type Session } from './session.js'
 import { arrivedSaid, backSaid, bareOption, behindSaid, countSaid, firstSaid, isBehind, nothingSaid, optionsSaid, outcomeSaid, questionsIn, sayable, withoutClaims, SAID, type Behind } from './speech.js'
@@ -46,6 +47,8 @@ export const TALK_HOLDS = 10_000
 const ANSWER_MS = 45_000
 /** A few words of the model's that code has its own for, when they do not come at once. */
 const QUICK_MS = 2_500
+/** Someone who began to speak has said something by then, or never will. */
+const SPEAKING_MS = 60_000
 /** An option no longer than this is said back as it is. */
 const BACK_LETTERS = 60
 /** What was just asked is what a "yes" is about, for this long. */
@@ -65,6 +68,8 @@ interface Answering extends Turn {
   /** What code did, for whoever watches, and what the model made of it each time it was asked. */
   code: string[]
   runs: Run[]
+  /** The model is theirs until they are answered: called at the end. */
+  release: Array<() => void>
 }
 /** What Chief says, and what it comes from. */
 interface Words { text: string; listen: boolean; answers?: string; from: string[]; decision?: string; code?: string[]; put?: Put }
@@ -103,6 +108,14 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   const playing = new Map<number, { step: string; at: number; code: string[] }>()
   let pro: { pro: boolean; quiet: boolean } | undefined
   let closed = false
+  /** From their first word on, looks give way. */
+  let speaking: { release: () => void; late: NodeJS.Timeout } | undefined
+  const spoke = (): (() => void) | undefined => {
+    const was = speaking
+    speaking = undefined
+    clearTimeout(was?.late)
+    return was?.release
+  }
 
   const iso = (at: number): string => new Date(at).toISOString()
   const nameOf = (id: string): string => handles(reader.agents()).get(id) ?? 'it'
@@ -226,6 +239,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     let text = tongueOf(option) === tongue && bareOption(option).length <= BACK_LETTERS ? backSaid(option, tongue) : undefined
     if (!text) {
       const asking = `They were just asked: "${d.spoken}" They said: "${turn.heard}" They most likely mean this choice: "${option}"\nSay only that choice back to them as one yes-or-no question of at most ten words, in ${tongue === 'vi' ? 'Vietnamese, such as "Phần mở đầu lên trước, đúng không?"' : 'English, such as "The primer up front, yes?"'} Call no tool.`
+      turn.release.push(holdLooks())
       const step = trace({ kind: 'talk', title: 'Saying it back, short and in their language', from: [turn.step], prompt: 'talk', in: asking, decision: d.id })
       try {
         const reply = await session.ask(asking, { timeoutMs: QUICK_MS, signal: turn.signal })
@@ -303,6 +317,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   const byModel = async (turn: Answering): Promise<void> => {
     const { asked, heard, signal, code } = turn
     const from = turn.step
+    turn.release.push(holdLooks())
     // Said as soon as it is known, when that was all they said: what the model would add is only that it was sent.
     turn.onSent = (words) => {
       const left = new Set(meant(words))
@@ -408,7 +423,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     tongue = tongueOf(heard, tongue)
     const turn: Answering = {
       id, heard, since: now(), before: last?.text ?? '', ...(earlier && { earlier }), ...(asked && { asked, table: asked.id }), ...(asked && last?.put && { put: last.put }),
-      signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, code: [], runs: [],
+      signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, code: [], runs: [], release: [spoke()].filter((one) => one !== undefined),
       step: trace({ kind: 'heard', title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }),
     }
     const heardStep = turn.step
@@ -437,6 +452,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
         void Promise.allSettled(turn.done.values()).then(() => { if (!turn.spoken && turn.sent.length) keep(exchange(turn, outcome(turn)), false) })
       }
       if (current === turn) current = undefined
+      for (const release of turn.release) release()
     }
   }
 
@@ -490,11 +506,15 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       } else if ('heard' in line) {
         const heard = redact(line.heard.text.trim())
         // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
-        if (!heard) return
+        if (!heard) return void spoke()?.()
         cut()
         if (!isNoise(heard)) return go(answer(line.heard.id, heard))
+        spoke()?.()
         trace({ kind: 'heard', title: `They said: ${heard}`, in: heard, code: ['a sound and no word: nothing is answered, and the microphone opens again'] })
         go(devices.end(true))
+      } else if ('speaking' in line) {
+        spoke()?.()
+        if (line.speaking) speaking = { release: holdLooks(), late: setTimeout(() => spoke()?.(), SPEAKING_MS) }
       } else if ('touch' in line) {
         cut()
         if (line.touch === 'next') go(touched(line.light, line.agent))
@@ -510,6 +530,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     async close() {
       closed = true
       cut()
+      spoke()?.()
       brief.close()
     },
   }

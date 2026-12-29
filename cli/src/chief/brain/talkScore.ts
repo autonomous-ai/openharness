@@ -127,7 +127,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
     folder, reader, decisions, notes, delivery, devices, session, log,
-    reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, first: true }),
+    reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
   })
   const told: Told = { lines: [], wrong: 0, ms: [] }
   try {

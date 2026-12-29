@@ -1,0 +1,131 @@
+import { createServer, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { AT_ONCE, holdLooks, LookFailed, reason, untilFree, type Reasoned } from './reason.js'
+
+/** A model that answers when it is told to. What was stopped is closed on its side too. */
+let server: Server
+let open: Array<{ text: string; response: ServerResponse }>
+let asked: string[]
+let stopped: string[]
+let base: Pick<Reasoned, 'system' | 'access' | 'thinking' | 'maxTokens' | 'timeoutMs'>
+let release: Array<() => void>
+
+beforeEach(async () => {
+  open = []
+  asked = []
+  stopped = []
+  release = []
+  server = createServer((request, response) => {
+    let body = ''
+    request.on('data', (part) => { body += part }).on('end', () => {
+      const { text } = (JSON.parse(body) as { messages: Array<{ content: string }> }).messages.map(({ content }) => ({ text: content }))[0]
+      const one = { text, response }
+      asked.push(text)
+      open.push(one)
+      response.on('close', () => {
+        open = open.filter((other) => other !== one)
+        if (!response.writableFinished) stopped.push(text)
+      })
+    })
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  base = { system: 's', access: { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k' }, thinking: 1, maxTokens: 2, timeoutMs: 5_000 }
+})
+afterEach(async () => {
+  for (const free of release) free()
+  server.closeAllConnections()
+  await new Promise((done) => server.close(done))
+})
+
+const hold = (): (() => void) => { const free = holdLooks(); release.push(free); return free }
+const look = (text: string, more: Partial<Reasoned> = {}): Promise<string> => { const found = reason({ ...base, text, ...more }).then((one) => one.text); found.catch(() => { /* a spec that ends before it */ }); return found }
+const until = async (is: () => boolean): Promise<void> => { while (!is()) await new Promise((done) => setImmediate(done)) }
+const settle = async (): Promise<void> => { for (let i = 0; i < 30; i++) await new Promise((done) => setImmediate(done)) }
+const answer = (text: string): void => { open.find((one) => one.text === text)!.response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ content: [{ type: 'thinking', thinking: 'hm' }, { type: 'text', text: `about ${text}` }], usage: { input_tokens: 3, output_tokens: 4 } })) }
+
+it('gives back what it wrote and what it thought', async () => {
+  const found = reason({ ...base, text: 'site' })
+  await until(() => open.length === 1)
+  answer('site')
+  expect(await found).toEqual({ text: 'about site', thought: 'hm', ms: expect.any(Number), tokens: 7 })
+})
+
+describe('while the person speaks, or waits for an answer', () => {
+  it('no look begins, those that run are stopped, and all come after, the stopped ones first', async () => {
+    const [site, docs] = [look('site'), look('docs')]
+    await until(() => open.length === 2)
+    const free = hold()
+    // The model is free at once: nothing of it is still computed there.
+    await until(() => open.length === 0)
+    expect(stopped.sort()).toEqual(['docs', 'site'])
+    const shop = look('shop')
+    await settle()
+    expect(asked).toHaveLength(2)
+    free()
+    await until(() => open.length === 3)
+    expect(asked.slice(2, 4).sort()).toEqual(['docs', 'site'])
+    expect(asked[4]).toBe('shop')
+    for (const text of ['site', 'docs', 'shop']) answer(text)
+    // Whoever asked for them never knew.
+    expect(await Promise.all([site, docs, shop])).toEqual(['about site', 'about docs', 'about shop'])
+  })
+
+  it('what they wait for themselves begins, and is not stopped', async () => {
+    const free = hold()
+    const thought = look('their question', { theirs: true })
+    await until(() => open.length === 1)
+    hold()()
+    await settle()
+    expect(open.map((one) => one.text)).toEqual(['their question'])
+    answer('their question')
+    expect(await thought).toBe('about their question')
+    free()
+  })
+
+  it('two holds need two releases, and one release counts once', async () => {
+    const [one, other] = [hold(), hold()]
+    void look('site')
+    one()
+    one()
+    await settle()
+    expect(asked).toEqual([])
+    const waiting = untilFree()!
+    let free = false
+    void waiting.then(() => { free = true })
+    await settle()
+    expect(free).toBe(false)
+    other()
+    await waiting
+    await until(() => open.length === 1)
+    expect(untilFree()).toBeUndefined()
+  })
+
+  it('a look given up while it waits is over, and does not come back', async () => {
+    const stop = new AbortController()
+    const running = look('site', { signal: stop.signal })
+    await until(() => open.length === 1)
+    const free = hold()
+    await until(() => open.length === 0)
+    stop.abort()
+    expect(await running.catch((error: LookFailed) => error.kind)).toBe('cancelled')
+    free()
+    await settle()
+    expect(asked).toEqual(['site'])
+  })
+})
+
+it('runs so many at once, those first that are, and theirs beside them all', async () => {
+  const many = Array.from({ length: AT_ONCE + 2 }, (_, i) => look(`agent ${i}`))
+  await until(() => open.length === AT_ONCE)
+  void look('one that asks', { first: true })
+  const theirs = look('theirs', { theirs: true })
+  await until(() => open.length === AT_ONCE + 1)
+  expect(asked.at(-1)).toBe('theirs')
+  answer('agent 0')
+  await until(() => asked.length === AT_ONCE + 2)
+  expect(asked.at(-1)).toBe('one that asks')
+  answer('theirs')
+  expect(await theirs).toBe('about theirs')
+  expect(await many[0]).toBe('about agent 0')
+})

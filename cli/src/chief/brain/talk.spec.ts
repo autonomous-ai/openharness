@@ -5,6 +5,7 @@ import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
+import { untilFree } from './reason.js'
 import { SessionFailed, type AskOptions, type Session } from './session.js'
 import type { Behind } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
@@ -530,6 +531,51 @@ describe('the questions a chief of staff is asked', () => {
     mind = () => said.shift()!
     expect((await say('where is Site now')).text).toBe('Site finished the price page this morning.')
     expect(asked[1]).toMatch(/\nAnswer in English\.$/)
+  })
+})
+
+describe('the model is theirs', () => {
+  it('from their first word until they are answered, and not for what code answers', async () => {
+    open(site, 'Open the beta to everyone tonight?')
+    talk.line({ speaking: true })
+    expect(untilFree()).toBeDefined()
+    mind = () => { expect(untilFree()).toBeDefined(); return 'All 31 checks pass.' }
+    await say('how many checks did it pass')
+    await untilFree()
+    expect(untilFree()).toBeUndefined()
+    // With no word of the devices that they speak, from what was heard on.
+    await say('and how is Docs')
+    await untilFree()
+    await tap()
+    hear('yes')
+    expect(untilFree()).toBeUndefined()
+    await devices.says()
+  })
+
+  it('no longer than they speak, when nothing comes of it', async () => {
+    for (const over of [() => talk.line({ speaking: false }), () => hear(''), () => hear('uh')]) {
+      talk.line({ speaking: true })
+      talk.line({ speaking: true })
+      expect(untilFree()).toBeDefined()
+      over()
+      await untilFree()
+      expect(untilFree()).toBeUndefined()
+    }
+    talk.line({ speaking: true })
+    await talk.close()
+    expect(untilFree()).toBeUndefined()
+  })
+
+  it('also when they cut an answer off, or it fails', async () => {
+    mind = () => new Promise(() => {})
+    hear('how is Docs')
+    while (!asked.length) await new Promise((done) => setImmediate(done))
+    talk.line({ touch: 'stop' })
+    await untilFree()
+    mind = () => { throw new SessionFailed('model', true) }
+    await say('how is Docs')
+    await untilFree()
+    expect(untilFree()).toBeUndefined()
   })
 })
 

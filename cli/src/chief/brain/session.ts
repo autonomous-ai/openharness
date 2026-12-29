@@ -38,6 +38,8 @@ export interface SessionOptions {
   holds?: number
   /** How many tokens it may think before it answers; it does not when left out. */
   thinks?: number
+  /** What a turn waits for before it is given: nothing, when undefined. */
+  waits?: () => Promise<void> | undefined
   trace?: Trace
 }
 
@@ -318,9 +320,10 @@ export function openSession(options: SessionOptions): Session {
   }
 
   const next = (): void => {
-    if (turn || closed) return
-    const asked = waiting.shift()
-    if (!asked) return
+    if (turn || closed || !waiting.length) return
+    const wait = options.waits?.()
+    if (wait) return void wait.then(next)
+    const asked = waiting.shift()!
     if (asked.settled) return next()
     if (!claude && !start()) {
       asked.settle(missing ? 'missing' : 'crashed')

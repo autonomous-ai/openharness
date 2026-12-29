@@ -81,6 +81,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | Line | Meaning |
 |---|---|
 | `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not. Sent as the stream opens and on each change. |
+| `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
 | `{"heard":{"id":"<voice>","text":"…"}}` | What the person said. Empty text: nothing was made out, and the devices have ended it on the Pro (`missed`): a `chiefSay` for it is 409. |
 | `{"touch":"next","light":0}`, `{"touch":"later"}`, `{"touch":"stop"}` | The controls above. `next` has `agent` when it is about one. |
 | `{"said":{"id":7,"ok":true}}` | What came of a `chiefSay`. |
