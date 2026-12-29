@@ -3586,7 +3586,7 @@ export class CableSession {
      *  was made out of it, whatever the reason. */
     const toChief = async (words: string): Promise<boolean> => {
       const sent = await reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
-      if (current()) this.chief?.heard(words)
+      if (current()) this.chief?.heard(words, performance.now() - arrived)
       return sent
     }
     this.voice = null

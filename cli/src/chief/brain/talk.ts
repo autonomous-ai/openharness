@@ -112,6 +112,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   let clip = randomInt(2_000_000_000)
   /** Clips the Pro took, until it says what came of them. */
   const playing = new Map<number, { step: string; at: number; code: string[] }>()
+  /** The step of what they are saying now, there from the moment the microphone opened. */
+  let listening: { step: string; at: number } | undefined
   let pro: { pro: boolean; quiet: boolean } | undefined
   let closed = false
   /** From their first word on, looks give way. */
@@ -463,7 +465,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     return { who: nameOf(d.agent), ...(order && { order: oneLine(order.text, 400) }), ...(wrote && { wrote: oneLine(wrote.text, 700) }) }
   }
 
-  const answer = async (id: string, heard: string): Promise<void> => {
+  const answer = async (id: string, heard: string, ms?: number): Promise<void> => {
     const abort = new AbortController()
     const last = recent(), asked = onTable()
     // A new order, or a question, leaves the one before it.
@@ -472,9 +474,9 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     const turn: Answering = {
       id, heard, since: now(), before: last?.text ?? '', ...(earlier && { earlier }), ...(asked && { asked, table: asked.id }), ...(asked && last?.put && { put: last.put }),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, code: [], runs: [], release: [spoke()].filter((one) => one !== undefined),
-      step: trace({ kind: 'heard', title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }),
+      step: heardStep({ title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }, ms),
     }
-    const heardStep = turn.step
+    const first = turn.step
     current = turn
     try {
       if (!await byCode(turn)) await byModel(turn)
@@ -491,7 +493,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       // What was sent is told, whatever became of the rest.
       await finish(turn, said)
     } finally {
-      if (turn.step !== heardStep) {
+      if (turn.step !== first) {
         const text = turn.runs.at(-1)?.out.trim() || 'nothing'
         trace({ id: turn.step, title: turn.signal.aborted ? `Cut off while answering: ${heard}` : `Answered: ${text}`, ms: now() - turn.since, runs: turn.runs, ...(turn.code.length && { code: turn.code }) })
       }
@@ -569,6 +571,18 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       await devices.end().catch(() => { /* no Pro */ })
     })
   }
+  const heardNothing = (): void => {
+    if (listening) trace({ id: listening.step, title: 'Heard nothing', ms: Date.now() - listening.at })
+    listening = undefined
+  }
+  /** Their words, in the step that listened to them where there is one. */
+  const heardStep = (step: { title: string; in: string; from?: string[]; decision?: string; code?: string[] }, ms?: number): string => {
+    const heard = listening
+    listening = undefined
+    if (!heard) return trace({ kind: 'heard', ...step, ...(ms !== undefined && { ms, spent: [{ what: 'Their words made out', ms }] }) })
+    const all = Date.now() - heard.at, made = Math.min(ms ?? 0, all)
+    return trace({ id: heard.step, ...step, ms: all, spent: [{ what: 'They spoke', ms: all - made }, { what: 'Their words made out', ms: made }] })
+  }
   const played = (id: number, whole: boolean): void => {
     second?.played(id, whole)
     const one = playing.get(id)
@@ -581,6 +595,10 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     line(line) {
       if (closed) return
       if ('said' in line) played(line.said.id, line.said.ok)
+      else if ('speaks' in line) {
+        const { id, voice, began } = line.speaks, one = playing.get(id)
+        if (one) trace({ id: one.step, spent: [{ what: 'Its voice made', ms: voice }, { what: 'Sent to the Pro', ms: Math.max(0, began - voice) }] })
+      }
       else if ('pro' in line) {
         if (!line.pro || line.quiet) second?.drop()
         if (line.pro !== pro?.pro) trace({ kind: 'touch', title: line.pro ? 'A Pro is there' : 'No Pro is there', ...(line.quiet && { code: ['it is set quiet'] }) })
@@ -589,14 +607,16 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       } else if ('heard' in line) {
         const heard = redact(line.heard.text.trim())
         // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
-        if (!heard) return void spoke()?.()
+        if (!heard) { heardNothing(); return void spoke()?.() }
         cut()
-        if (!isNoise(heard)) return go(answer(line.heard.id, heard))
+        if (!isNoise(heard)) return go(answer(line.heard.id, heard, line.heard.ms))
         spoke()?.()
-        trace({ kind: 'heard', title: `They said: ${heard}`, in: heard, code: ['a sound and no word: nothing is answered, and the microphone opens again'] })
+        heardStep({ title: `They said: ${heard}`, in: heard, code: ['a sound and no word: nothing is answered, and the microphone opens again'] }, line.heard.ms)
         go(devices.end(true))
       } else if ('speaking' in line) {
         spoke()?.()
+        if (line.speaking) listening ??= { step: trace({ kind: 'heard', title: 'Listening' }), at: Date.now() }
+        else heardNothing()
         if (line.speaking) speaking = { release: holdLooks(), late: setTimeout(() => spoke()?.(), SPEAKING_MS) }
       } else if ('touch' in line) {
         cut()

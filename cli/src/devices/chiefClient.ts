@@ -48,10 +48,11 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, speaking, heard, touch, light, agent, said } = value
+  const { pro, quiet, speaking, heard, speaks, touch, light, agent, said } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
-  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text } }
+  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }) } }
+  if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
   if (touch === 'next' && typeof light === 'number' && Number.isInteger(light)) return { touch, light, ...(typeof agent === 'string' && { agent }) }
   if (touch === 'later' || touch === 'stop') return { touch }
   if (object(said) && typeof said.id === 'number' && typeof said.ok === 'boolean') return { said: { id: said.id, ok: said.ok } }

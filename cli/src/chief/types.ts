@@ -85,10 +85,14 @@ export type ChiefLine =
   | { pro: boolean; quiet: boolean }
   /** They began to say something to Chief, or stopped with nothing to hear: `heard` follows otherwise. */
   | { speaking: boolean }
-  | { heard: { id: string; text: string } }
+  /** [ms]: from the end of their words to the words read. */
+  | { heard: { id: string; text: string; ms?: number } }
   /** [agent]: a waiting agent's own tile was touched. */
   | { touch: 'next'; light: number; agent?: string }
   | { touch: 'later' | 'stop' }
+  /** The Pro has begun to speak a clip: [voice], from the asking until its sound was made, and [began], until the Pro had
+   *  the first of it. */
+  | { speaks: { id: number; voice: number; began: number } }
   | { said: { id: number; ok: boolean } }
   /** Whether this computer's Chief is the one that thinks. What is older than [from] was thought about elsewhere. */
   | { thinks: boolean; from?: string }
@@ -201,6 +205,8 @@ export interface Step {
   /** When it began, ISO, and how long it took. */
   at: string
   ms?: number
+  /** Where that time went, in order, where the part that took it knows. */
+  spent?: Array<{ what: string; ms: number }>
   kind: 'message' | 'look' | 'check' | 'think' | 'decision' | 'touch' | 'heard' | 'talk' | 'said' | 'sent' | 'page' | 'rule' | 'fault'
   /** What happened, in one plain line. */
   title: string
@@ -211,8 +217,9 @@ export interface Step {
   /** What went in, whole: all the model was told but its standing prompt, which [prompt] names. */
   in?: string
   prompt?: string
-  /** What the model made of it, whole, each time it was asked: three for a look. */
-  runs?: Array<{ thought?: string; tools?: Array<{ name: string; in: string; out: string; ms: number }>; out: string; ms: number; tokens?: number; failed?: string }>
+  /** What the model made of it, whole, each time it was asked: three for a look. [waited]: before the model was given it,
+   *  apart from [ms]; [first]: from then to its first word. */
+  runs?: Array<{ thought?: string; tools?: Array<{ name: string; in: string; out: string; ms: number }>; out: string; ms: number; waited?: number; first?: number; tokens?: number; failed?: string }>
   /** What code did with that, a line each: the rule that held, what it changed, held back or refused. */
   code?: string[]
 }

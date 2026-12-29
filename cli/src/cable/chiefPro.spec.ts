@@ -562,6 +562,10 @@ describe('a clip on its way', () => {
     expect(pro.starts).toEqual([0, 4_096, 8_192, 12_288, 16_384, 20_480, 24_576, 28_672])
     expect(pro.spoken!.equals(sound)).toBe(true)
     expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+    // Once, as the Pro has the first of it.
+    const speaks = lines.flatMap((line) => ('speaks' in line ? [line.speaks] : []))
+    expect(speaks).toEqual([{ id: 7, voice: expect.any(Number), began: expect.any(Number) }])
+    expect(speaks[0]!.began).toBeGreaterThanOrEqual(speaks[0]!.voice)
     expect(pro.sentOf('chief.end')).toEqual([])
     expect(pro.logged).toEqual([expect.stringMatching(/^chief: clip 1\.0s · voice \d+ms · played$/)])
   })

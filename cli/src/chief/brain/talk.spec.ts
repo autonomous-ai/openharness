@@ -987,6 +987,26 @@ describe('for whoever watches', () => {
     expect(step.code).toEqual(['they gave an answer or an order: only a tool can carry it out', 'took out "I\'ve told Site to go on.": nothing was sent or done', 'it called no tool, so nothing was done, and it is asked once more'])
   })
 
+  it('listens from the moment the microphone opens, and says where the time went', async () => {
+    talk.line({ speaking: true })
+    expect(story()).toEqual(['s1 heard: Listening'])
+    talk.line({ speaking: false })
+    expect(steps.get('s1')).toMatchObject({ title: 'Heard nothing', ms: expect.any(Number) })
+    mind = () => 'It is done.'
+    talk.line({ speaking: true })
+    await new Promise((done) => setTimeout(done, 30))
+    talk.line({ heard: { id: 'v1', text: 'how is Docs', ms: 10 } })
+    const said = await devices.says()
+    talk.line({ speaks: { id: said.id, voice: 700, began: 900 } })
+    talk.line({ said: { id: said.id, ok: true } })
+    await settle()
+    const heard = steps.get('s2')!
+    expect(heard).toMatchObject({ kind: 'heard', title: 'They said: how is Docs', in: 'how is Docs', spent: [{ what: 'They spoke' }, { what: 'Their words made out', ms: 10 }] })
+    expect(heard.spent![0].ms + 10).toBe(heard.ms)
+    expect(steps.get('s3')).toMatchObject({ kind: 'talk', from: ['s2'] })
+    expect([...steps.values()].find((one) => one.kind === 'said')!.spent).toEqual([{ what: 'Its voice made', ms: 700 }, { what: 'Sent to the Pro', ms: 200 }])
+  })
+
   it('what was held back, cut off or went wrong is shown too', async () => {
     mind = () => { throw new SessionFailed('timeout', true) }
     await say('why is it slow')

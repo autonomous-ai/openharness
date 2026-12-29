@@ -83,8 +83,9 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 |---|---|
 | `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not. Sent as the stream opens and on each change. |
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
-| `{"heard":{"id":"<voice>","text":"…"}}` | What the person said. Empty text: nothing was made out, and the devices have ended it on the Pro (`missed`): a `chiefSay` for it is 409. |
+| `{"heard":{"id":"<voice>","text":"…","ms":640}}` | What the person said, and how long after its end the words were there. Empty text: nothing was made out, and the devices have ended it on the Pro (`missed`): a `chiefSay` for it is 409. |
 | `{"touch":"next","light":0}`, `{"touch":"later"}`, `{"touch":"stop"}` | The controls above. `next` has `agent` when it is about one. |
+| `{"speaks":{"id":7,"voice":700,"began":900}}` | The Pro has the first of a clip: its sound was made 700 ms after the `chiefSay`, and got there at 900. |
 | `{"said":{"id":7,"ok":true}}` | What came of a `chiefSay`. |
 | `{"thinks":true,"from":"<ISO>"}` | Whether this computer's Chief is the one that thinks, and from when on: what is older was thought about elsewhere. |
 | `{"shared":true}` | Another computer's lines were written in Chief's files. |
@@ -188,6 +189,8 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
   of Chief's slower, and a disk that is full stops nothing. A step that takes time is there from its start, with what went
   in, and what comes of it is added under the same id: a look is watched while it is taken.
+- **Where the time went**, from the end of the person's words to Chief's first: `spent` on what was heard and said, `waited` and
+  `first` on each time the model was asked. A `heard` step is there from the moment the microphone opens.
 - **The page** is served by the command itself on 127.0.0.1, at an address only it knows, until it ends. It refuses every
   other host and site, and loads nothing from outside. Chief's process has no port for it and does not know whether anyone
   watches: it writes `running.json`, and the command looks at the files' sizes four times a second while the page is open.

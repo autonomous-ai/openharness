@@ -316,15 +316,15 @@ export class ChiefPro {
     this.desk.tell({ speaking: is })
   }
 
-  /** What a note to Chief says, '' when nothing was made out of it. Whatever was being said is over: they talked. */
-  heard(text: string): void {
+  /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they talked. */
+  heard(text: string, ms?: number): void {
     this.cut()
     // Words end it by themselves.
     if (text) this.speaking = false
     else this.speaks(false)
     this.listens = 0
     const note = randomUUID()
-    const told = this.desk.tell({ heard: { id: note, text } })
+    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }) } })
     this.think(note)
     if (!text || !told) this.end(!text)
   }
@@ -453,7 +453,9 @@ export class ChiefPro {
         return false
       }
       const made = performance.now()
-      const played = await this.play(clip, said.pcm, { answer, listen })
+      const played = await this.play(clip, said.pcm, { answer, listen }, () => {
+        this.desk.tell({ speaks: { id: clip.id, voice: Math.round(made - asked), began: Math.round(performance.now() - asked) } })
+      })
       this.port.log(`chief: clip ${(said.pcm.length / 32_000).toFixed(1)}s${said.whole ? '' : ' · its last sentences left out'} · voice ${Math.round(made - asked)}ms · ${played}`)
       if (played !== 'played') return false
       this.listens = listen ? performance.now() + LISTEN_MS : 0
@@ -465,7 +467,7 @@ export class ChiefPro {
   }
 
   /** The clip to the Pro, a frame at a time, and what became of it, in the log's words. */
-  private async play(clip: Clip, pcm: Buffer, how: { answer: boolean; listen: boolean }): Promise<string> {
+  private async play(clip: Clip, pcm: Buffer, how: { answer: boolean; listen: boolean }, began: () => void): Promise<string> {
     const { id, stop: { signal } } = clip
     let held = 0
     let over: string | undefined
@@ -494,6 +496,7 @@ export class ChiefPro {
       else if (at === held && held < pcm.length) soon()
       // Where to go on, also when that is less than was sent.
       else if (at > held && at <= pcm.length) {
+        if (!held) began()
         held = at
         wake()
       }

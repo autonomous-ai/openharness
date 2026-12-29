@@ -335,7 +335,7 @@ describe('a clip through the session', () => {
       if (held === total) port.say({ t: 'chief.played', id, ok: true })
     }
     expect(desk.say({ id: 41, text: 'The beta is ready.', listen: true })).toBe(true)
-    await vi.waitFor(() => expect(lines).toEqual([{ said: { id: 41, ok: true } }]))
+    await vi.waitFor(() => expect(lines).toEqual([{ speaks: { id: 41, voice: expect.any(Number), began: expect.any(Number) } }, { said: { id: 41, ok: true } }]))
     expect(port.of('chief.say')).toEqual([{ t: 'chief.say', id: 41, answer: false, listen: true }])
     expect(port.sound.map((packet) => [packet.readUInt32LE(0), packet.readUInt32LE(4), packet.readUInt32LE(8), packet.length])).toEqual([
       [41, 0, 9_000, 4_108], [41, 4_096, 9_000, 4_108], [41, 8_192, 9_000, 820],

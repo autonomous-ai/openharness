@@ -39,11 +39,18 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(fresh).toBe(0)
   })
 
+  it('says how long a turn waited for the one before it', async () => {
+    open()
+    const [first, second] = await Promise.all([session.ask('say hi'), session.ask('say hi')])
+    expect(first.run!.waited).toBeUndefined()
+    expect(second.run!.waited).toBeGreaterThan(0)
+  })
+
   it('gives the whole of a turn to whoever watches: its thoughts, its tools, and all it wrote', async () => {
     open()
     const { text, run } = await session.ask('use Thursday')
     expect(text).toBe('It is Thursday.')
-    expect(run).toEqual({ thought: 'I should look it up.', tools: [{ name: 'search', in: '{"words":"Thursday"}', out: 'found Thursday', ms: expect.any(Number) }], out: 'Looking.\nIt is Thursday.', ms: expect.any(Number), tokens: expect.any(Number) })
+    expect(run).toEqual({ thought: 'I should look it up.', tools: [{ name: 'search', in: '{"words":"Thursday"}', out: 'found Thursday', ms: expect.any(Number) }], out: 'Looking.\nIt is Thursday.', ms: expect.any(Number), first: expect.any(Number), tokens: expect.any(Number) })
     // The next turn begins with nothing of it, and one that failed says what there was.
     expect((await session.ask('say hi')).run).toMatchObject({ out: 'hi', tools: [] })
     const cut = new AbortController()

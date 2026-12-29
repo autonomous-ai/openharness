@@ -172,6 +172,8 @@ interface Turn {
   settle(outcome: Reply | SessionFailure): void
   /** When Claude Code was given it, 0 while it waits its turn, and when it wrote its first word. */
   since: number
+  /** When it was asked for. */
+  at: number
   first?: number
   said: string
   thought: string[]
@@ -293,7 +295,8 @@ export function openSession(options: SessionOptions): Session {
     }
   }
   const runOf = (of: Turn, more: Partial<Run> = {}): Run => ({
-    ...(of.thought.length && { thought: of.thought.join('\n') }), tools: of.tools, out: of.wrote.join('\n') || of.said, ms: of.since ? Date.now() - of.since : 0, ...more,
+    ...(of.thought.length && { thought: of.thought.join('\n') }), tools: of.tools, out: of.wrote.join('\n') || of.said, ms: of.since ? Date.now() - of.since : 0,
+    ...(of.since > of.at && { waited: of.since - of.at }), ...(of.first && { first: of.first - of.since }), ...more,
   })
 
   /** Claude Code said the turn is over, answered or not. */
@@ -356,7 +359,7 @@ export function openSession(options: SessionOptions): Session {
     ask(text, { timeoutMs = ASK_MS, signal, onText } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {
-          text, onText, settled: false, since: 0, said: '', thought: [], wrote: [], tools: [], calls: new Map(),
+          text, onText, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
           settle(outcome) {
             if (asked.settled) return
             asked.settled = true
