@@ -38,8 +38,11 @@ export interface Why {
 export interface WatchedAgent { id: string; name: string; engine: string; machine: string; state: ChiefState; at: string; why: Why }
 
 export interface Now {
-  /** `off`: no Chief runs here. `no-model`: it waits for the key or the server. `starting`: it reads the agents. */
-  chief: 'ready' | 'starting' | 'no-model' | 'off'
+  /** `off`: no Chief runs there. `no-model`: it waits for the key or the server. `starting`: it reads the agents.
+   *  `away`: the computer it runs on does not answer. */
+  chief: 'ready' | 'starting' | 'no-model' | 'off' | 'away'
+  /** The computer it runs on, when that is another one. */
+  on?: string
   since?: string
   computers: Array<{ name: string; reachable: boolean }>
   agents: WatchedAgent[]
@@ -51,7 +54,7 @@ export interface Now {
   /** Since midnight here. */
   today: { looks: number; opened: number; faults: number }
   page: string
-  /** Every decision's agent and question by its id, for the stream. */
+  /** How many are kept. */
   steps: number
   /** Older days are still being read. */
   loading?: true
@@ -102,8 +105,42 @@ export interface Answers {
 }
 export type Answer = Answers[keyof Answers] | { error: string }
 
-/** What is new: steps told for the first time or added to, and how all stands. */
-export interface News { now?: Now; steps?: Brief[] }
+const KINDS = ['message', 'look', 'check', 'think', 'decision', 'touch', 'heard', 'talk', 'said', 'sent', 'page', 'rule', 'fault'] as const satisfies readonly StepKind[]
+const WORDS = 500
+const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const short = (value: unknown): value is string => typeof value === 'string' && value.length <= WORDS
+const maybe = (value: unknown): value is string | undefined => value === undefined || short(value)
+
+/** A question as the page or another computer sent it; null for anything else. */
+export function askIn(value: unknown): Ask | null {
+  if (!object(value)) return null
+  const { get, mark, filter = {}, before, limit } = value
+  if (object(mark)) {
+    const { step, right, note } = mark
+    return short(step) && typeof right === 'boolean' && (note === undefined || typeof note === 'string') ? { mark: { step, right, ...(note !== undefined ? { note } : {}) } } : null
+  }
+  switch (get) {
+    case 'now': case 'marks': case 'cases': return { get }
+    case 'step': return short(value.id) ? { get, id: value.id } : null
+    case 'story': return short(value.of) ? { get, of: value.of } : null
+    case 'why': return short(value.agent) ? { get, agent: value.agent } : null
+    case 'steps': {
+      if (!object(filter) || !maybe(before) || (limit !== undefined && !Number.isSafeInteger(limit))) return null
+      const { agent, kinds = [], decision, words } = filter
+      if (!maybe(agent) || !maybe(decision) || !maybe(words) || !Array.isArray(kinds)) return null
+      return { get, filter: { agent, decision, words, kinds: KINDS.filter((kind) => kinds.includes(kind)) }, ...(before ? { before } : {}), ...(limit !== undefined ? { limit: limit as number } : {}) }
+    }
+    default: return null
+  }
+}
+
+/** What is new: how all stands, and the steps told for the first time or added to. */
+export interface News {
+  now?: Now
+  steps?: Brief[]
+  /** What was told before may lack something: ask for the steps again. */
+  again?: true
+}
 
 /** Whoever holds the steps: this computer's files (watcher.ts), or another computer. */
 export interface Watched {

@@ -79,7 +79,14 @@ export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decisio
   return { is: 'left', text: yes ? `Only ${yes} of ${said} looks would bring it.` : `None of ${said} looks would bring it.`, step }
 }
 
-export function openWatcher(folder: string, log: Log = () => {}): Watched & { ready: Promise<void> } {
+export interface Watcher extends Watched {
+  /** Every step that is kept has been read. */
+  ready: Promise<void>
+  /** Those of [ids] that are kept, by time. */
+  briefs(ids: string[]): Brief[]
+}
+
+export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   const dir = stepsFolder(folder)
   const entries = new Map<string, Entry>()
   /** By time, oldest first. */
@@ -214,7 +221,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watched & { re
     if (list || !stepFiles.length) stepFiles = (await stepsFiles(dir)).slice(-2)
     let changed = false
     const look = async (path: string, name: string, take: () => Promise<void>): Promise<void> => {
-      const at = await stat(path).then((is) => `${is.ino} ${is.size} ${is.mtimeMs}`, () => 'none')
+      const at = await stat(path).then((is) => `${is.size} ${is.mtimeMs}`, () => 'none')
       if (seen.get(name) === at) return
       seen.set(name, at)
       await take()
@@ -228,8 +235,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watched & { re
     .catch((error: NodeJS.ErrnoException) => log(`a file of Chief's could not be read: ${error.code ?? error.name}`))
     .finally(() => { sweeping = undefined })
   const run = (): void => {
-    if (closed || !followers.size) { beat = undefined; return }
-    beat = setTimeout(() => void refresh((beats += 1) % LIST_BEATS === 0).then(run), BEAT_MS)
+    if (closed || !followers.size || beat) return
+    beat = setTimeout(() => { beat = undefined; void refresh((beats += 1) % LIST_BEATS === 0).then(run) }, BEAT_MS)
   }
 
   /** A look under way or a Chief that was killed changes no file: how all stands is told again when it reads differently. */
@@ -250,7 +257,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watched & { re
     for (const map of [entries, read, marks, lastLook, decisions, seen]) map.clear()
     fresh.clear()
     order = []; agents = []; computers = []; page = ''; stepFiles = []
-    tell()
+    for (const one of followers) one({ now: now(), again: true })
   }
 
   const ready = (async () => {
@@ -292,7 +299,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watched & { re
         if (brief.kind === 'fault') today.faults += 1
       }
       if (brief.at >= hourAgo) for (const run of brief.runs ?? []) if (run.failed === undefined) calls.push(run.ms); else failed += 1
-      if (running && brief.kind === 'look' && !brief.runs && brief.at >= running.since && at - Date.parse(brief.at) < LOOK_OVER_MS) looking += 1
+      if (running && brief.kind === 'look' && !brief.runs && !brief.code && brief.at >= running.since && at - Date.parse(brief.at) < LOOK_OVER_MS) looking += 1
     }
     for (const d of decisions.values()) if (d.t >= midnight && !d.imported) today.opened += 1
     calls.sort((a, b) => a - b)
@@ -428,7 +435,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watched & { re
 
   async function ask(it: Ask): Promise<Answer> {
     // With nobody following, this is when the files are read.
-    if (!loading && !beat) await refresh()
+    if (!loading && !followers.size) await refresh()
     if ('mark' in it) return putMark(it.mark)
     switch (it.get) {
       case 'now': return now()
@@ -448,18 +455,22 @@ export function openWatcher(folder: string, log: Log = () => {}): Watched & { re
         return { t, step, right, ...(note ? { note } : {}), ...(brief ? { brief } : {}) }
       })
       case 'cases': return [...marks.values()].flatMap(caseOf)
-      default: return { error: 'Not a question.' }
     }
   }
 
   return {
     ready, ask,
+    briefs: (ids) => ids.flatMap((id) => { const e = entries.get(id); return e?.brief.at ? [e.brief] : [] }).sort((a, b) => a.at.localeCompare(b.at)),
     follow(one) {
       followers.add(one)
       one({ now: now() })
-      if (!beat) void ready.catch(() => {}).then(() => { if (!beat) run() })
+      void ready.catch(() => {}).then(run)
       const slow = setInterval(tellIfOther, SLOW_MS)
-      return () => { clearInterval(slow); followers.delete(one) }
+      return () => {
+        clearInterval(slow)
+        followers.delete(one)
+        if (!followers.size) { clearTimeout(beat); beat = undefined }
+      }
     },
     close() { closed = true; clearTimeout(beat); followers.clear() },
   }

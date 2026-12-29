@@ -1,0 +1,50 @@
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { runWatch, type WatchDeps } from './command.js'
+import { makeSteps, type Made } from './testing/madeSteps.js'
+import { openWatcher } from './watcher.js'
+
+let made: Made
+let said: string[], wrong: string[]
+let over: AbortController
+const run = (args: string[], more: Partial<WatchDeps> = {}) => runWatch(args, { folder: () => made.folder, out: (line) => said.push(line), err: (line) => wrong.push(line), open: () => true, signal: over.signal, found: { computers: async () => [], open: async () => { throw new Error('none') } }, ...more })
+beforeEach(() => { made = makeSteps({ count: 30, folder: mkdtempSync(join(tmpdir(), 'chief-command-')) }); said = []; wrong = []; over = new AbortController() })
+afterEach(() => { over.abort(); rmSync(made.folder, { recursive: true, force: true }) })
+
+it('serves the page until it is ended, and no longer', async () => {
+  let url = ''
+  const running = run([], { open: (at) => { url = at; return false } })
+  await vi.waitFor(() => expect(said[0]).toContain(url || 'http'))
+  expect((await fetch(url)).status).toBe(200)
+  over.abort()
+  expect(await running).toBe(0)
+  await expect(fetch(url)).rejects.toThrow()
+})
+
+it('prints each step whole as it comes, one under way once it landed', async () => {
+  const running = run(['--json'])
+  const file = join(made.folder, 'steps', `${new Date().toISOString().slice(0, 10)}.jsonl`)
+  // It prints what comes after it is there: written again until it is.
+  await vi.waitFor(() => {
+    appendFileSync(file, `${JSON.stringify({ id: 'under way', at: new Date().toISOString(), kind: 'look', title: 'Looking' })}\n${JSON.stringify({ id: 'said', at: new Date().toISOString(), kind: 'said', title: 'Said: hello', in: 'hello' })}\n`)
+    expect(said.length).toBeGreaterThan(0)
+  }, { timeout: 8_000, interval: 400 })
+  expect(said.map((line) => (JSON.parse(line) as { id: string }).id)).not.toContain('under way')
+  expect(JSON.parse(said[0]!)).toMatchObject({ id: 'said', in: 'hello' })
+  over.abort()
+  expect(await running).toBe(0)
+})
+
+it('prints what was marked and ends, and refuses what it does not know', async () => {
+  const watcher = openWatcher(made.folder)
+  await watcher.ready
+  await watcher.ask({ mark: { step: made.steps.find((step) => step.kind === 'look')!.id, right: true } })
+  watcher.close()
+  expect(await run(['--cases'])).toBe(0)
+  expect(said.map((line) => JSON.parse(line) as object)).toMatchObject([{ kind: 'look', right: true }])
+  expect([await run(['--all']), await run(['--json', '--cases']), await run(['--help'])]).toEqual([2, 2, 0])
+  expect(await run([], { folder: () => null })).toBe(1)
+  expect(wrong.at(-1)).toContain('harness login')
+})

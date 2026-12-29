@@ -1,0 +1,71 @@
+import { request } from 'node:http'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Ask, News, Watched } from './protocol.js'
+import { serve } from './serve.js'
+
+let server: Awaited<ReturnType<typeof serve>>
+let asked: Ask[]
+let tell: Set<(news: News) => void>
+const watched: Watched = {
+  async ask(ask) { asked.push(ask); return 'get' in ask && ask.get === 'cases' ? [] : { ok: true } },
+  follow(told) { tell.add(told); return () => { tell.delete(told) } },
+  close() {},
+}
+beforeEach(async () => { asked = []; tell = new Set(); server = await serve(watched) })
+afterEach(() => server.close())
+
+/** As any program may: fetch sets Host and Origin by itself. */
+const send = (path: string, { method = 'GET', headers = {}, body = '' }: { method?: string; headers?: Record<string, string>; body?: string } = {}) => new Promise<{ status: number; headers: Record<string, unknown>; text: string }>((done, fail) => {
+  const { hostname, port } = new URL(server.url)
+  const one = request({ hostname, port, path, method, headers }, (response) => { let text = ''; response.on('data', (part) => { text += part }).on('end', () => done({ status: response.statusCode!, headers: response.headers, text })) })
+  one.on('error', fail).end(body)
+})
+const path = (name = '') => new URL(server.url).pathname + name
+const origin = () => new URL(server.url).origin
+const json = () => ({ origin: origin(), 'content-type': 'application/json' })
+
+describe('what it refuses', () => {
+  it('listens on this computer alone, behind an address nobody can guess', async () => {
+    expect(server.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[\w-]{32}\/$/)
+    for (const wrong of ['/', '/page.js', `/${'x'.repeat(32)}/`, `${path()}../page.js`, path('page.ts'), path('constructor'), path('a/b')]) expect((await send(wrong)).status).toBe(404)
+    expect((await send(path())).status).toBe(200)
+  })
+  it('answers no other host or site, also with the secret', async () => {
+    const { port } = new URL(server.url)
+    for (const headers of [{ host: `evil.example:${port}` }, { host: `localhost:${port}` }, { origin: 'https://evil.example' }, { origin: 'null' }, { 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }] as Array<Record<string, string>>) {
+      expect((await send(path(), { headers })).status).toBe(403)
+      expect((await send(path('ask'), { method: 'POST', headers: { ...json(), ...headers }, body: '{"get":"now"}' })).status).toBe(403)
+    }
+    expect(asked).toEqual([])
+  })
+  it('takes a question only from its page, in JSON, short, and of those it knows', async () => {
+    const post = async (headers: Record<string, string>, body: string) => (await send(path('ask'), { method: 'POST', headers, body })).status
+    expect(await post({ 'content-type': 'application/json' }, '{"get":"now"}')).toBe(403)
+    expect(await post({ origin: origin(), 'content-type': 'text/plain' }, '{"get":"now"}')).toBe(403)
+    for (const body of ['', '[]', 'null', '{"get":"file"}', '{"get":"step"}', '{"get":"step","id":7}', '{"mark":{"step":"a"}}', '{"get":"steps","filter":{"kinds":"look"}}']) expect(await post(json(), body)).toBe(400)
+    expect(await post(json(), `{"get":"now","x":"${'x'.repeat(70_000)}"}`)).toBe(413)
+    expect((await send(path('ask'))).status).toBe(404)
+    expect(asked).toEqual([])
+    expect(await post(json(), '{"get":"steps","filter":{"kinds":["look","none"]}}')).toBe(200)
+    expect(asked).toEqual([{ get: 'steps', filter: { kinds: ['look'] } }])
+  })
+  it('lets the page load and reach nothing else', async () => {
+    const { headers, text } = await send(path())
+    expect(headers['content-security-policy']).toMatch(/default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'/)
+    expect(headers).toMatchObject({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY' })
+    for (const file of [text, (await send(path('page.js'))).text, (await send(path('page.css'))).text]) expect(file.replaceAll('http://www.w3.org/2000/svg', '')).not.toMatch(/https?:\/\/|innerHTML|insertAdjacentHTML|document\.write|\beval\(/)
+  })
+})
+
+it('pushes what is new, and lets go of one that left', async () => {
+  const over = new AbortController()
+  const response = await fetch(new URL('events', server.url), { signal: over.signal })
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  await vi.waitFor(() => expect(tell.size).toBe(1))
+  for (const told of tell) told({ steps: [{ id: 'a', at: '', kind: 'said', title: 'two\nlines' }] })
+  let text = ''
+  while (!text.includes('data:')) text += (await reader.read()).value
+  expect(JSON.parse(text.slice(text.indexOf('data:') + 5))).toEqual({ steps: [{ id: 'a', at: '', kind: 'said', title: 'two\nlines' }] })
+  over.abort()
+  await vi.waitFor(() => expect(tell.size).toBe(0))
+})

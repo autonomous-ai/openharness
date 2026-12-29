@@ -80,7 +80,7 @@ const nameOf = (id) => agentOf(id)?.name ?? 'an agent that is gone'
 const filtered = () => !!(filter.agent || filter.kinds.length || filter.decision || filter.words)
 const bringing = (step) => step.runs?.filter((run) => run.bring).length ?? 0
 const underWay = (step) => (step.kind === 'look' || step.kind === 'think' || step.kind === 'check' || step.kind === 'talk') && !step.runs && !step.code && step.ms === undefined
-  && now?.chief !== 'off' && Date.now() - Date.parse(step.at) < 5 * 60_000
+  && (now?.chief === 'ready' || now?.chief === 'starting') && Date.now() - Date.parse(step.at) < 5 * 60_000
 /** What leaves the person alone: there is a lot of it, and it is told in one line. */
 const leaves = (step) => (step.kind === 'message' || step.kind === 'page' || (step.kind === 'look' && bringing(step) < 2) || (step.kind === 'think' && !step.decision)) && !step.mark && !underWay(step)
 
@@ -121,7 +121,8 @@ function listen() {
   events.onmessage = ({ data }) => {
     const news = JSON.parse(data)
     if (news.now) { const was = now; now = news.now; toldNow(was) }
-    if (news.steps) toldSteps(news.steps)
+    if (news.again) void load()
+    else if (news.steps) toldSteps(news.steps)
   }
   // The browser tries again by itself while the command runs.
   events.onerror = () => { link = opened ? 'over' : 'opening'; drawNow() }
@@ -157,11 +158,12 @@ function drawNow() {
   if (!now) { top.replaceChildren(h('.state', h('.light.off'), h('div', h('h1', link === 'over' ? 'The monitor has ended' : 'Opening Chief')))); return }
   const waits = now.waiting.filter((one) => !one.until || Date.parse(one.until) <= Date.now()).length, put = now.waiting.length - waits
   const say = link === 'over' ? ['fault', 'The monitor has ended', 'Run harness chief watch again. What is below stays as it was.']
-    : now.chief === 'off' ? ['off', 'Chief is not running here', 'It starts with a Harness Pro on the cable. What it did before is below.']
+    : now.chief === 'away' ? ['fault', `${now.on} does not answer`, 'Chief runs there. It is asked again until it does.']
+    : now.chief === 'off' ? ['off', `Chief is not running${now.on ? ` on ${now.on}` : ' here'}`, 'It starts with a Harness Pro on the cable. What it did before is below.']
       : now.chief === 'no-model' ? ['fault', 'Chief has no model', 'It waits for its key or the Harness server, and looks again every minute.']
         : now.chief === 'starting' ? ['off', 'Chief is reading your agents', `It started ${since(now.since)} ago.`.replace('now ago', 'just now')]
           : waits ? ['waits', `${count(waits, 'decision waits', 'decisions wait')} for you`, now.waiting.find((one) => !one.until || Date.parse(one.until) <= Date.now()).question]
-            : ['well', 'Nothing waits for you', `Chief has run since ${when(now.since)}`]
+            : ['well', 'Nothing waits for you', `Chief has run ${now.on ? `on ${now.on} ` : ''}since ${when(now.since)}`]
   const here = now.computers.filter((one) => one.reachable).length, away = now.computers.length - here
   const figure = (value, name, title, bad) => h(bad ? 'div.bad' : 'div', { title }, h('dt', name), h('dd', value))
   document.title = waits && now.chief === 'ready' ? `(${waits}) Chief` : 'Chief'
@@ -191,7 +193,7 @@ function row(step, { inside = false, date = false, open = () => go('step', step.
     { onclick: open, 'data-step': step.id, 'aria-current': shown.step === step.id },
     h('time', { dateTime: step.at, title: new Date(step.at).toLocaleString() }, date ? when(step.at) : clock(step.at)), h('span.kind', KINDS[step.kind] ?? step.kind),
     h('span.title', title, name && !title.includes(name) && h('span.who', ` · ${name}`)),
-    h('span.side', (step.kind === 'look' || step.kind === 'check') && step.runs?.length ? pips(step.runs) : null, step.ms !== undefined && h('span', took(step.ms)), markOf(step)))
+    h('span.side', step.kind === 'look' && step.runs?.length ? pips(step.runs) : null, step.ms !== undefined && h('span', took(step.ms)), markOf(step)))
 }
 
 function foldRow(group, key) {
@@ -364,18 +366,17 @@ function marking(step) {
   const { mark } = step
   const note = h('input', { id: 'note', type: 'text', placeholder: 'Why, for whoever fixes it', 'aria-label': 'Note', value: mark?.note ?? '', maxLength: 2000, hidden: !mark })
   const say = async (right) => {
+    // First: with the person in the note, what comes meanwhile does not draw this again.
+    if (note.hidden) { note.hidden = false; note.focus() }
     const answer = await ask({ mark: { step: step.id, right, note: note.value } }).catch((error) => ({ error: error.message }))
     if (answer.error) { told.textContent = answer.error; return }
     told.textContent = 'Kept'
     yes.setAttribute('aria-pressed', right); no.setAttribute('aria-pressed', !right)
     step.mark = { right, note: note.value }
-    const first = note.hidden
-    note.hidden = false
-    if (first) note.focus()
   }
   const yes = h('button.button.right', { id: 'right', 'aria-pressed': mark?.right === true, onclick: () => say(true) }, 'Right')
   const no = h('button.button.wrong', { id: 'wrong', 'aria-pressed': mark?.right === false, onclick: () => say(false) }, 'Wrong')
-  const told = h('span.soft.small', { role: 'status' })
+  const told = h('span.soft.small', { role: 'status' }, mark && 'Kept')
   note.addEventListener('change', () => say(step.mark?.right ?? true))
   note.addEventListener('keydown', (event) => { if (event.key === 'Enter') note.blur() })
   return [yes, no, note, told]
@@ -440,7 +441,8 @@ async function storyView(of) {
   const d = story.decision, last = steps.at(-1)
   shown.ids = new Set(steps.map((step) => step.id))
   const inner = (step) => {
-    if (step.kind === 'look' || step.kind === 'check') return [step.runs && whys(step.runs), step.code?.length && codeLines(step.code)]
+    if (step.kind === 'look') return [step.runs && whys(step.runs), step.code?.length && codeLines(step.code)]
+    if (step.kind === 'check') return [judged(step.runs?.[0] ?? { out: '' }).said?.why && h('p', judged(step.runs[0]).said.why), step.code?.length && codeLines(step.code)]
     if (step.kind === 'think') return [step.code?.length && codeLines(step.code)]
     return [step.in && !step.title.includes(step.in.trim()) && whole(step.in, `story ${step.id}`, { raw: false, short: 420 }), step.kind === 'talk' && step.runs?.[0]?.out && !step.title.includes(step.runs[0].out.trim()) && whole(step.runs[0].out, `story ${step.id} out`, { raw: false, short: 420 }), step.code?.length && codeLines(step.code)]
   }

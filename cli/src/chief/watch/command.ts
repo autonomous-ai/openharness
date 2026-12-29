@@ -1,13 +1,16 @@
 /** `harness chief watch`: Chief's brain at work, in the browser, or as lines (devices/harness-pro/docs/chief.md, "Watching it"). */
+import { accountMachines, isLinked } from '../../accounts/computers.js'
+import { openDaemon, whereFor } from '../../agentClient/daemon.js'
 import { openInBrowser } from '../../lib/openInBrowser.js'
 import type { Answers, Brief, Watched } from './protocol.js'
+import { findChief, watchElsewhere, whereOf, type Found } from './remote.js'
 import { serve } from './serve.js'
 import { openWatcher } from './watcher.js'
 
 export const WATCH_USAGE = `Usage: harness chief watch [--json | --cases]
 
 Opens a page that shows Chief's brain at work: what went in, what it thought, what it decided, live and back seven days.
-It stays on this computer, and ends with Ctrl-C.
+It finds the computer of yours that Chief runs on. The page is on this one, and ends with Ctrl-C.
 
   --json   print each step whole as it comes, a line each, instead of the page
   --cases  print what you marked right or wrong, a line each, and end`
@@ -18,6 +21,28 @@ export interface WatchDeps {
   err: (line: string) => void
   open: (url: string) => boolean
   signal: AbortSignal
+  found: Found
+}
+
+/** Over the paired relay every `harness` verb with `--machine` takes. */
+const paired: Found = {
+  async computers() {
+    return (await accountMachines()).filter((one) => !one.local && one.state !== 'offline' && isLinked(one.machineId)).map((one) => ({ id: one.machineId, name: one.name }))
+  },
+  async open(id) {
+    let line = await openDaemon(whereFor(undefined), id)
+    return {
+      async ask(payload, timeoutMs) {
+        try { return await line.request('notice_post', payload, timeoutMs) } catch (error) {
+          // The line is gone, not only this answer: the next question has a new one.
+          line.close()
+          line = await openDaemon(whereFor(undefined), id)
+          throw error
+        }
+      },
+      close: () => line.close(),
+    }
+  },
 }
 
 const until = (signal: AbortSignal): Promise<void> => new Promise((done) => {
@@ -41,7 +66,7 @@ async function lines(watched: Watched, { out, signal }: Pick<WatchDeps, 'out' | 
 }
 
 export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<WatchDeps, 'folder'>): Promise<number> {
-  const { out, err, open, folder: find } = { out: console.log, err: console.error, open: openInBrowser, ...deps }
+  const { out, err, open, found, folder: find } = { out: console.log, err: console.error, open: openInBrowser, found: paired, ...deps }
   if (args.length > 1 || (args[0] !== undefined && args[0] !== '--json' && args[0] !== '--cases')) {
     const help = args[0] === '--help' || args[0] === '-h'
     out(WATCH_USAGE)
@@ -55,14 +80,15 @@ export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<W
     for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(name, () => over.abort())
     signal = over.signal
   }
-  const watched = openWatcher(folder, err)
+  const there = await findChief(await whereOf(folder), found)
+  const watched = there ? watchElsewhere(there, err) : openWatcher(folder, err)
   try {
+    if ('ready' in watched) { if (args[0]) await watched.ready } else err(`Chief runs on ${there!.name}.`)
     if (args[0] === '--cases') {
-      await watched.ready
       for (const one of await watched.ask({ get: 'cases' }) as Answers['cases']) out(JSON.stringify(one))
       return 0
     }
-    if (args[0] === '--json') { await watched.ready; await lines(watched, { out, signal }); return 0 }
+    if (args[0] === '--json') { await lines(watched, { out, signal }); return 0 }
     const server = await serve(watched)
     try {
       out(open(server.url) ? `Chief's brain is open in your browser: ${server.url}\nCtrl-C ends it.` : `Open this in a browser on this computer: ${server.url}\nCtrl-C ends it.`)

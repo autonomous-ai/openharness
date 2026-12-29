@@ -8,7 +8,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { PAGE_FILES, pageFile, type PageFile } from './page.js'
-import type { Ask, Watched } from './protocol.js'
+import { askIn, type Ask, type Watched } from './protocol.js'
 
 const BODY_BYTES = 64 * 1024
 const STREAMS = 16
@@ -74,9 +74,9 @@ export async function serve(watched: Watched, { secret = randomBytes(24).toStrin
     if (origin === undefined || !request.headers['content-type']?.startsWith('application/json')) return end(403)
     const text = await body(request)
     if (text === null) return end(413)
-    let ask: Ask
-    try { ask = JSON.parse(text) as Ask } catch { return end(400) }
-    if (typeof ask !== 'object' || ask === null) return end(400)
+    let ask: Ask | null = null
+    try { ask = askIn(JSON.parse(text)) } catch { /* not even JSON */ }
+    if (!ask) return end(400)
     end(200, 'application/json', JSON.stringify(await watched.ask(ask)))
   }
 
