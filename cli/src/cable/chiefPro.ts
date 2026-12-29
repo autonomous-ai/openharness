@@ -297,8 +297,8 @@ export class ChiefPro {
   private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[] } | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
-  /** The Pro was told that a word of the recording under way was made out. */
-  private isMadeOut = false
+  /** So many letters of the recording under way the Pro was told were made out. */
+  private madeOut = 0
   /** Until when an open microphone may be one that has heard nothing yet. */
   private listens = 0
   private quietSaid: NodeJS.Timeout | undefined
@@ -435,7 +435,7 @@ export class ChiefPro {
     if (!this.talk) this.touched({ t: 'chief.control', op: 'talk' })
     this.goes('they')
     this.goesOn()
-    this.isMadeOut = false
+    this.madeOut = 0
     this.speaks(true)
   }
 
@@ -445,13 +445,17 @@ export class ChiefPro {
     this.speaks(false)
   }
 
-  /** There may be more words of the note under way. The Pro is told of the first, as its own ear misses some short ones, and in
-   *  a pause Chief is told of them once they are all there. */
+  /** There may be more words of the note under way. The Pro is told each time there are, as its own ear misses a low voice and
+   *  ends the recording a pause after the last it knows of. In a pause Chief is told of them once they are all there. */
   listened(): void {
     const words = this.port.words()
     if (!words?.text) return
-    if (!this.isMadeOut) void this.port.send({ t: 'chief.heard' })
-    this.isMadeOut = true
+    // Letters, as not every script has words apart; a mark or a capital that comes later is no more of them.
+    const letters = words.text.replace(/[^\p{L}\p{N}]+/gu, '').length
+    if (letters > this.madeOut) {
+      this.madeOut = letters
+      void this.port.send({ t: 'chief.heard' })
+    }
     // The pause itself has none: the last word is before it.
     if (this.paused === undefined || words.behindMs > PAUSE_MS + performance.now() - this.paused) return
     const { text, isFinal, unsure } = words

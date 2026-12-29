@@ -1029,7 +1029,15 @@ describe('what is heard right', () => {
 })
 
 describe('a word made out while they speak', () => {
-  it('is told to the Pro once in each recording, at its first: its own ear misses some short ones', async () => {
+  it('is told to the Pro each time there is more of it: its own ear misses a low voice, and would end it after its first word', async () => {
+    const { plug } = deskOf()
+    const pro = plug()
+    pro.pro.begun()
+    const told = (text: string): number => { pro.words = { text, behindMs: 100, isFinal: false, unsure: [] }; pro.pro.listened(); return pro.sentOf('chief.heard').length }
+    expect(['Yes', 'Yes, but', 'Yes, but not', 'yes but not', 'Yes, but not.', 'Yes, but not in Europe'].map(told)).toEqual([1, 2, 3, 3, 3, 4])
+  })
+
+  it('and once more in each recording, at its first', async () => {
     const { plug } = deskOf()
     const pro = plug()
     pro.pro.begun()
