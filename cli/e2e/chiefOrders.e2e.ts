@@ -31,9 +31,10 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
   /** What each agent was given so far that no story typed. */
   const given = (): string[] => AGENTS.flatMap((name) => world.allGiven(ids.get(name)!).map((text) => `${name}: ${text}`))
   const say = async (words: string): Promise<string> => {
-    const { pro } = world, since = pro.heard.length
+    const { pro } = world, since = pro.heard.length, ends = pro.ended
     world.tell(words)
-    await until(`an end to “${words}”`, () => (pro.thinking === null && pro.heard.length > since) || null, 45_000, 25)
+    // To some words nothing is said.
+    await until(`an end to “${words}”`, () => (pro.thinking === null && (pro.heard.length > since || pro.ended > ends)) || null, 45_000, 25)
     return pro.heard.slice(since).map(({ text }) => text).join(' ')
   }
   /** The one agent that got something since [before], and what. */

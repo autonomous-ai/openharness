@@ -440,7 +440,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('Twenty that wait', () => {
       for (const [n, one] of all.entries()) await world.says(agents.get(names[n >> 1])!, one.words)
       await world.pro.light(20, 60_000)
       const { pro } = world
-      expect(pro.rows).toHaveLength(20)
+      // The first page says how many there are, before the last is there.
+      await until('all of them', () => pro.rows.length === 20 || null, 15_000, 20)
       expect(new Set(pro.rows.map(({ id }) => id)).size).toBe(20)
 
       // A finger is on the fifth as the second is answered at the keyboard.

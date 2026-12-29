@@ -129,6 +129,9 @@ export class ChiefPro {
   /** Clips that are over: nothing more of one is taken. */
   private readonly over = new Set<number>()
   private welcomedAt = 0
+  private shutBy: Over | null = null
+  /** The computer made out a word in the recording that is open, or was last. */
+  private hasWords = false
   private strays = 0
   /** When the person's last words ended, until an answer to them begins. */
   private asked = 0
@@ -214,10 +217,7 @@ export class ChiefPro {
     if (this.wishes()) return
     this.seen()
     if (this.clip?.began) this.cut()
-    else if (this.mic?.isHeard) {
-      this.release()
-      this.paused = 0
-    } else if (this.thinking && Date.now() - this.paused < LATE_TAP_MS) return
+    else if (this.mic?.isHeard || (this.thinking && Date.now() - this.paused < LATE_TAP_MS)) this.last('tap')
     else if (this.talk) this.ends('tap')
     else {
       this.begins('tap')
@@ -228,6 +228,13 @@ export class ChiefPro {
         if (this.mic === mic && !mic!.isHeard) this.dial.send({ t: 'chief.control', op: 'nothing', id: 0 })
       }, LEAD_MS)
     }
+  }
+  /** The microphone is shut for good: what they said is answered, only that opens it again, and with no answer the talk is over. */
+  private last(by: Over): void {
+    this.dial.send({ t: 'chief.control', op: 'last', id: 0 })
+    if (this.mic) this.release()
+    this.paused = 0
+    this.shutBy = by
   }
   /** They end the talk that is on, by a touch: until it is over, what comes from the agents waits. */
   hangUp(): void { if (this.talk && !this.clip?.began) this.ends('tap') }
@@ -306,7 +313,7 @@ export class ChiefPro {
     if (by === 'elsewhere' && this.clip?.began) this.dial.send({ t: 'chief.played', id: this.clip.id, ok: false })
     this.shut('voice.abort')
     clearTimeout(this.silence)
-    this.thinking = this.lit = null
+    this.thinking = this.lit = this.shutBy = null
     this.drop()
     if (!talk) return
     talk.over = by
@@ -317,6 +324,7 @@ export class ChiefPro {
   private open(ms: number): void {
     const uploadId = `chief-${++this.uploads}`
     this.until = Date.now() + ms
+    this.hasWords = false
     this.opened.push(Date.now())
     this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId })
     this.mic = { uploadId, isHeard: false, room: setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200) }
@@ -493,9 +501,13 @@ export class ChiefPro {
       if (this.isTalker ? message.renews !== true : message.missed === true) this.missed++
       const isDue = this.isTalker && this.thinking !== null && this.talk !== null
       this.thinking = null
-      // Twenty seconds anew, or what is left of them.
-      if (isDue) this.goesOn(message.renews === true ? TALK_MS : this.until - Date.now())
+      const by = this.shutBy
+      this.shutBy = null
+      // Twenty seconds anew, where a word was made out, or what is left of them.
+      if (isDue && by) this.ends(by)
+      else if (isDue) this.goesOn(message.renews === true && this.hasWords ? TALK_MS : this.until - Date.now())
     }
+    if (message.t === 'chief.heard') this.hasWords = true
     if (message.t !== 'chief.say') return
     const { id, answer } = message
     const listen = this.isTalker ? message.ends !== true : message.listen
@@ -524,6 +536,7 @@ export class ChiefPro {
       if (!answer && this.thinking) return refuse('the light thinks, and this is no answer')
       if (!answer && !this.talk && (this.quiet || this.isTouched)) return refuse(this.quiet ? 'quiet' : 'a finger is on it')
     } else if (this.quiet && !answer && this.thinking !== 'touch') return refuse('quiet')
+    this.shutBy = null
     // From v5 on the light thinks until the clip begins: one that never does leaves the person's turn to the next.
     if (!this.isTalker) this.thinking = null
     this.drop()

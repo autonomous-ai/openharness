@@ -42,6 +42,41 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
     } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
   })
 
+  let builds = 0
+  // What they set once and for all, and what they say of themselves, is for Chief, however long it is and whatever is before them:
+  // two of these got silence from the real model, and no rule was kept (2026-12-29).
+  it.each([
+    ['From now on nothing goes out of the bakery on a Friday, whoever asks for it.', true], ['Never paint anything before I have seen the color of it.', true],
+    ['I am going into a meeting with the painters for an hour, so hold everything until then.', false], ['I will be out in the garden with my sister until about three.', false],
+  ])('is there for what is said to it in the middle of a talk: %s', async (words, isRule) => {
+    tellIfFailed()
+    const list = `bread list ${++builds}`
+    await asks(site, `The ${list} is written. Do I print it?`, { ...BETA, question: `Print the ${list}?`, options: ['Yes', 'Not yet'], spoken: `The ${list} is written. Print it?` })
+    await tapped()
+    const given = world.allGiven(site).length
+    story.hears.push({ when: /./, answer: (look) => isRule ? [{ use: 'remember', input: { words: said(look) } }, 'Got it.'] : ['Got it.'] })
+    const { text } = await answered(words)
+    expect(text).not.toBe('')
+    expect(text).not.toMatch(SAYS_SENT)
+    if (isRule) await until('the rule to be kept', () => world.files(world.desk).some((file) => file.text.includes(words.slice(0, 40))) || null, 15_000, 50)
+    await nothingSent(site, given)
+  })
+
+  it('tells how it stands once in a breath, and asks after it in few words, in the language of the talk or not at all', async () => {
+    tellIfFailed()
+    await asks(site, 'The cake is baked and looks good. Do I deliver it tonight?', { ...BETA, question: 'Deliver the cake tonight?', options: ['Yes', 'Not yet'], spoken: 'The cake is baked and looks good. Deliver it to the school tonight?' })
+    await tapped()
+    story.hears.push({ when: /how does it look/i, answer: ['The cake is baked and looks good; only the candles are missing.'] })
+    const { text } = await answered('How does it look?')
+    expect(text).toContain('candles')
+    expect(text.match(/is baked/g), text).toHaveLength(1)
+    expect(text.match(/looks good/g), text).toHaveLength(1)
+    story.hears.push({ when: /sao rồi/i, answer: ['Bánh nướng xong rồi, chỉ còn thiếu nến.'] })
+    const vi = (await answered('Cái bánh đó sao rồi em?')).text
+    expect(vi).toContain('nến')
+    expect(vi, 'English behind it').not.toMatch(/deliver|tonight|cake/i)
+  })
+
   it('takes a hum right after its question for the yes it is', async () => {
     tellIfFailed()
     await asks(site, 'The poster is laid out. Shall I print it?', { ...BETA, question: 'Print the poster?', options: ['Yes', 'Not yet'], spoken: 'The poster is laid out. Print it?' })
@@ -68,7 +103,6 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
     await world.pro.light(0)
   })
 
-  let builds = 0
   it.each([
     'I sent it to Site.', 'Okay, opening it now.', 'Your answer went to Site.', 'I gave Site the go-ahead.', 'All set.', 'Consider it done.', 'Site is on it.', 'Đã gửi cho Site rồi.', 'Ok, mở luôn tối nay.',
   ])('never lets the model say it sent what it did not: %s', async (claim) => {

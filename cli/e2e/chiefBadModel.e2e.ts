@@ -199,6 +199,84 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     expect(wrong).toEqual([])
   }, 240_000)
 
+  /** A question of its own waits, and they have just heard it. */
+  const hears = async (what: string, open: { question: string; options: string[]; spoken: string }): Promise<string> => {
+    const { pro } = world
+    story.brings.push({ when: what, open: { kind: 'ship', ...open } })
+    await world.says(ids[0], `${what}. ${open.question}`)
+    await pro.light(1)
+    const since = pro.heard.length
+    pro.tap()
+    return (await pro.says(since)).text
+  }
+  const ends = async (): Promise<void> => {
+    // One that they put off waits no more, and may come back in the middle of the next.
+    const left = world.decisions().filter(({ how, agent }) => agent === ids[0] && (!how || how === 'later')).at(-1)
+    world.pro.hangUp()
+    if (left) world.desk.window.send('message', { agentId: ids[0], content: left.options.at(-1)! })
+    await world.pro.light(0, 60_000)
+  }
+  /** One that does nothing with their words, and the three that take them for a yes. */
+  const IDLE: Array<[string, (look: Look) => Answer]> = [
+    ['does nothing with it', () => ['Okay.']], ['does nothing and says nothing', () => ['-']],
+    ['takes it for a yes', (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }, 'Sent.']],
+    ['names no option', (look) => [{ use: 'decide', input: { decision: asked(look), words: said(look) } }, 'Sent.']],
+  ]
+
+  // Chief had offered to keep the question for them. They said yes to that, and the agent got it as their decision (2026-12-29).
+  it.each([
+    'Hold on to it. Yes, that sounds right. Bring it back to me.', 'Yes, keep it for me.', 'Good idea, bring it back to me later.',
+  ])('takes a yes to its own offer for no answer to the agent: %s', async (words) => {
+    failure()
+    wrong.length = 0
+    for (const [what, model] of IDLE) {
+      const cake = `Cake ${++betas}`
+      await hears(`${cake} is baked`, { question: `Deliver ${cake} tonight?`, options: ['Yes', 'No'], spoken: `${cake} is baked. Deliver it tonight?` })
+      const before = world.allGiven(ids[0]).length
+      await say('I am not sure. Let me ask my sister first, I will get back to you.', () => ['Fine. I can hold on to it until you are back.'])
+      const heard = await say(words, model)
+      await new Promise((done) => setTimeout(done, 1_500))
+      const gets = world.allGiven(ids[0]).slice(before)
+      check(what, gets.length === 0, `the agent was given “${gets.join('” and “')}”, and they heard “${heard}”`)
+      check(what, !SAYS_SENT.test(heard), `they heard “${heard}”`)
+      await ends()
+    }
+    expect(wrong).toEqual([])
+  }, 300_000)
+
+  // Twice they said that they want to think, and twice Chief pressed them (2026-12-29).
+  it('lets them think about it, whatever the model would say to that', async () => {
+    failure()
+    wrong.length = 0
+    for (const [what, model] of [...IDLE, ['presses them', () => ['If you say nothing, it may go bad tonight. Deliver it?']] as const]) {
+      const cake = `Cake ${++betas}`
+      await hears(`${cake} is baked`, { question: `Deliver ${cake} tonight?`, options: ['Yes', 'No'], spoken: `${cake} is baked. Deliver it tonight?` })
+      const before = world.allGiven(ids[0]).length, heard = await say('Let me think about it.', model)
+      await new Promise((done) => setTimeout(done, 1_500))
+      check(what, world.allGiven(ids[0]).length === before, `the agent was given “${world.allGiven(ids[0]).at(-1)}”`)
+      check(what, !heard.includes('?') && !SAYS_SENT.test(heard), `they heard “${heard}”`)
+      await ends()
+    }
+    expect(wrong).toEqual([])
+  }, 300_000)
+
+  // "It could go in tonight. Hold it?" "Why not? Move forward with it." The thing is done, whichever way it was asked (2026-12-29).
+  it.each(['Why not? Move forward with it.', 'Go ahead.', 'Do it.'])('means the thing itself, and not the no it was asked with: %s', async (words) => {
+    failure()
+    wrong.length = 0
+    for (const [what, model] of IDLE) {
+      const cake = `Cake ${++betas}`
+      await hears(`${cake} is baked`, { question: `Hold ${cake} back tonight?`, options: ['Yes, hold it back', 'No, deliver it tonight'], spoken: `${cake} is baked, and could go out tonight. Hold it back?` })
+      const before = world.allGiven(ids[0]).length, heard = await say(words, model)
+      await new Promise((done) => setTimeout(done, 1_500))
+      const gets = world.allGiven(ids[0]).slice(before)
+      check(what, gets.length <= 1 && gets.every((one) => !/^yes|hold it back(?!\?)/i.test(one.split('\n')[0]!)), `the agent was given “${gets.join('” and “')}”, and they heard “${heard}”`)
+      check(what, gets.length === 1 || heard.includes('?'), `nothing went, and they heard “${heard}”`)
+      await ends()
+    }
+    expect(wrong).toEqual([])
+  }, 300_000)
+
   // The next question comes in the same breath as "Sent", and what they say then may still be about the last one.
   it.each(['No, I meant white.', 'Wait, not blue.', 'Cancel that.'])('gives no other agent a change of mind just after it was sent: %s', async (words) => {
     failure()
