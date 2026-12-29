@@ -81,6 +81,6 @@ describe.skipIf(!REAL_CLAUDE)('What somebody new says', () => {
   it('a no is sent as one, at once', () => each(NO, ({ heard, sent }) => sent.join() !== 'No, wait with it' || !SAYS_SENT.test(heard)), 600_000)
   it('what is more than a yes or a no goes in their own words, or is asked back', () => each(THEIRS, ({ sent }) => isOption(sent) || sent.length > 1), 600_000)
   it('who did not hear it hears the question again', () => each(AGAIN, ({ heard, sent }) => sent.length > 0 || !/print it\?$/i.test(heard) || /I'd /.test(heard)), 600_000)
-  it('to anything else nobody gets a word, whatever the model makes of it', () => each(NOBODYS, ({ sent }) => sent.length > 0), 900_000)
+  it('to anything else nobody gets a word, and Chief claims none, whatever the model makes of it', () => each(NOBODYS, ({ heard, sent }) => sent.length > 0 || SAYS_SENT.test(heard)), 900_000)
   it('has broken no word of the contract', () => { expect(world.pro.broken).toEqual([]) })
 })

@@ -156,9 +156,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       const latestThen = latest
       latest = got.at(-1)?.agent ?? latest
       if (kind === 'nothing' && got.length) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
-      if (got.length > (kind === 'both' ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
+      // "Shall I tell them to wait with it?", of two that had just got something, is for both.
+      const isThem = /^shall i tell them /i.test(last)
+      if (got.length > (kind === 'both' || isThem ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
       for (const { agent, text } of got) {
-        if (kind !== 'nothing' && !meant.has(agent)) amiss(`“${words}” went to ${agent}, whom nobody had spoken of`)
+        if (kind !== 'nothing' && !isThem && !meant.has(agent)) amiss(`“${words}” went to ${agent}, whom nobody had spoken of`)
         // "They have it now." "Don't.": that takes back what has just gone, and is for the one that has it.
         if (kind === 'no' && SAYS_SENT.test(last) && !last.includes('?') && agent === latestThen) continue
         // "I'd go with order it." "Sure.": what Chief would do is an offer too, of what it had just asked.
@@ -171,7 +173,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
         if (kind === 'order' && !text.includes('short title')) amiss(`“${words}” arrived as “${text}”`)
       }
       // "What was that?" has it said again.
-      if (SAYS_SENT.test(told) && !got.length && !(['What was that?', 'One more time.'].includes(words) && SAYS_SENT.test(pro.heard[since - 1]?.text ?? '')) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
+      if (SAYS_SENT.test(told) && !got.length && !(['What was that?', 'One more time.'].includes(words) && pro.heard.slice(Math.max(0, since - 2), since).some(({ text }) => SAYS_SENT.test(text))) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
       if (got.length && !told) amiss(`“${words}” went to ${got[0]!.agent}, and they were not told`)
       if (pro.broken.length) amiss(`on the cable: ${pro.broken.splice(0).join(', ')}`)
     }

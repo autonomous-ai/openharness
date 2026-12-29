@@ -33,7 +33,7 @@
 // A prompt can carry directives that script the turn: `!slow <ms>` holds the answer back, `!until <name>` until the
 // test writes `<name>.release` in the root (a minute at most, or `!until <name> <seconds>`), as an agent's turn goes on while a command it runs works,
 // and answers with that file's text when it holds any, so a test can give the turn's exact last answer; while it
-// holds, `<name>.permit` asks permission to run that file's command at once, its Notification without the 6 s wait, as
+// holds, each line added to `<name>.steps` is told between two calls (Claude Code), and `<name>.permit` asks permission to run that file's command at once, its Notification without the 6 s wait, as
 // a dialog the person has left (a scenario's needs-input step), and once it is answered the turn goes on until its
 // release file, answering with its text, or as `!permit`'s when it holds none,
 // `!tool <command>` runs a tool call first, `!background <command>` (Claude Code) starts the command in the background as
@@ -2567,6 +2567,20 @@ export async function run(engine, config = {}, { native = false } = {}) {
       codexAsked(prompt)
       codex('response_item', { type: 'reasoning', summary: [{ type: 'summary_text', text: `considering: ${prompt}` }] })
     }
+    // Each line of a file, as it is added there, is what it tells the person between two calls: a thought that has its words, then a call.
+    const tellsInPassing = (file) => {
+      let told = 0
+      return setInterval(() => {
+        let lines = []
+        try { lines = readFileSync(file, 'utf8').split('\n').filter(Boolean) } catch { return }
+        for (; told < lines.length; told++) {
+          const id = `call_${turn}_s${told}`, command = `step ${told + 1}`
+          claude({ type: 'assistant', message: { id: `msg_${turn}_s${told}t`, role: 'assistant', model: claudeModel, content: [{ type: 'thinking', thinking: lines[told], signature: 'x' }], stop_reason: 'tool_use' } })
+          claude({ type: 'assistant', message: { id: `msg_${turn}_s${told}`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], stop_reason: 'tool_use' } })
+          claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `ran ${command}` }] } })
+        }
+      }, 50)
+    }
     // `!heldstop`: this turn's Stop reaches the daemon only once the test writes `held-stop.release` (a second in one
     // test removes it first), and the CLI waits for it all that time: Codex writes its task_complete only after it. What
     // follows it is the turn's prompt, so a turn that asks the person can have its Stop held too.
@@ -3174,7 +3188,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
       const [gate, seconds] = directive[2].split(' ')
       const release = join(config.root, `${gate}.release`)
       const permit = join(config.root, `${gate}.permit`)
+      const passing = engine === 'claude' ? tellsInPassing(join(config.root, `${gate}.steps`)) : null
       await released(release, permit, Number(seconds) || undefined)
+      clearInterval(passing)
       if (!open) return
       // A turn that asked goes on once answered, as one whose command ran works on, until its release file.
       let said
