@@ -4549,10 +4549,10 @@ export class CableSession {
    *  lock or an unlock. A glass dial has no idle sleep and never lights on its own, so it would stay lit all night after
    *  a lock, or dark after an unlock until touched. Either frame is harmless where the glass already holds it: a wake to
    *  a lit glass and a sleep to a dark one are no-ops in the firmware. Accepted: a glass the person turned off with the
-   *  button lights again when its link comes back while unlocked (rare; the Desktop's re-post on each new devices
-   *  connection, #5553 PR 3, does the same). Never at a keepalive, which comes every 15 s and would cut short the
-   *  firmware's minute awake on a touch while locked. This dial alone: the fleet's last state and its 5 s stay as they
-   *  are. The fleet counts it with no dial's id; the dial's own log keeps its trace. */
+   *  button lights again when its link comes back while unlocked (rare; the Desktop's re-post to a new devices
+   *  process, #5553 PR 3, does the same). Never at a keepalive, which comes every 15 s and would cut short the
+   *  firmware's minute awake on a touch while locked. This dial alone: the fleet's last state stays as it is. The
+   *  fleet counts it with no dial's id; the dial's own log keeps its trace. */
   private async replayGlass(): Promise<void> {
     const state = this.glassOn ? this.host.glassState?.() : undefined
     if (!state) return
