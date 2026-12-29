@@ -6,6 +6,7 @@ import { readClaudePluginBundle } from './scripts/lib/claudePluginBundle.mjs'
 import { readOrcaPluginBundle } from './scripts/lib/orcaPluginBundle.mjs'
 import { readVscodeExtensionBundle } from './scripts/lib/vscodeExtensionBundle.mjs'
 import { readBuiltinBundle, readHarnessMonitorBundle, readMemoriesBundle, readModelManagerBundle } from './scripts/lib/modelManagerBundle.mjs'
+import { readChiefPrompts } from './scripts/lib/chiefPrompts.mjs'
 import { fileURLToPath } from 'node:url'
 const modelManagerBundle = JSON.stringify(readModelManagerBundle(fileURLToPath(new URL('../store/agents/autonomous-grid', import.meta.url))))
 const devicesBundle = JSON.stringify(readBuiltinBundle(fileURLToPath(new URL('../store/agents/devices', import.meta.url)), ['harness.json', 'AGENTS.md', 'LICENSE', 'template']))
@@ -80,6 +81,8 @@ try {
       // Claude Code's marketplace with Harness's two plugins, each versioned by its own files alone: Claude Code installs
       // them from the data folder, with no git.
       __CLAUDE_PLUGIN__: JSON.stringify(readClaudePluginBundle()),
+      // What Chief's two sessions are told (src/chief/brain/prompts/).
+      __CHIEF_PROMPTS__: JSON.stringify(readChiefPrompts()),
     },
     logLevel: 'info',
   })

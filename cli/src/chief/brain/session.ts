@@ -1,7 +1,22 @@
 /**
  * One of Chief's two minds: a long-lived headless Claude Code on Chief's own model, with Chief's own system prompt and
  * its own tools alone. It reads none of the person's Claude Code: not its settings, sign-in, plugins or history.
+ *
+ * What was measured on Claude Code 2.1.358, and why each flag is there:
+ * - `--bare` reads no keychain, hooks, plugins or CLAUDE.md, and leaves out the block about this computer ("# Environment",
+ *   how to use curl) that otherwise goes to the model in the middle of the conversation. Start to first request: 110 ms.
+ * - A turn costs 3 to 5 ms beyond the model's own time, so a session held open is as fast as the API.
+ * - `interrupt` on stdin ends a turn within 2 ms, in the middle of an answer or of a tool, and the conversation goes on.
  */
+import type { ChildProcess } from 'node:child_process'
+import { readdirSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { engineNearby } from '../../lib/engineBin.js'
+import { errorKind } from '../../lib/log.js'
+import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
+import { spawnTied } from '../../lib/tied.js'
+import { windowsProgram, type Program } from '../../lib/windows/program.js'
 import type { Log, ModelAccess } from '../types.js'
 import type { ToolAccess } from './tools.js'
 
@@ -18,9 +33,12 @@ export interface SessionOptions {
   log: Log
   /** A new session has taken the place of one that was full or died: the next `ask` is the first thing it hears. */
   onFresh?: () => void
+  /** Once its conversation is longer than this many tokens, a new one takes its place. */
+  holds?: number
 }
 
 export interface AskOptions {
+  /** From the moment it is asked. */
   timeoutMs?: number
   /** Aborted, the turn is stopped and `ask` rejects at once. */
   signal?: AbortSignal
@@ -34,8 +52,11 @@ export interface Reply {
   tokens: number
 }
 
-/** Why there is no reply. `model`: it answered with an error; `crashed`: it died more often than it is started again. */
-export type SessionFailure = 'cancelled' | 'timeout' | 'model' | 'crashed' | 'closed'
+/**
+ * Why there is no reply. `model`: the model answered with an error, or could not be reached; `crashed`: Claude Code ended
+ * in the middle of it, or ends each time it is started; `missing`: Claude Code is not on this computer.
+ */
+export type SessionFailure = 'cancelled' | 'timeout' | 'model' | 'crashed' | 'missing' | 'closed'
 
 export class SessionFailed extends Error {
   constructor(readonly kind: SessionFailure) { super(`the session gave no reply: ${kind}`) }
@@ -47,6 +68,298 @@ export interface Session {
   close(): Promise<void>
 }
 
-export function openSession(_options: SessionOptions): Session {
-  throw new Error('not built yet')
+/** The model holds 262,144 tokens, and one batch of Think's is up to 60,000. */
+const HOLDS = 150_000
+const ASK_MS = 60_000
+/** An interrupted turn ends in milliseconds. One that has not by then is stuck, and so is its process. */
+const STOP_MS = 3_000
+const CLOSE_MS = 2_000
+/** This many deaths in this long, and it is not started again until one of them is that old. */
+const DEATHS = 5
+const DEATHS_MS = 5 * 60_000
+/** Failures in a row that a new conversation may mend: one the model cannot read stays broken. */
+const FAILURES = 2
+const KEEP_MS = 7 * 24 * 60 * 60_000
+/** How long a key is used before the helper is asked again (the helper's keys live 30 minutes). */
+const KEY_MS = 10 * 60_000
+/** Past the devices' own bound on a delivery, so `decide` hears what became of it. */
+const TOOL_MS = 130_000
+
+/** What of this process's environment Claude Code is not given: the person's own account and settings for it. Their key
+ *  would win over the helper's, and be sent to our relay. */
+const THEIRS = /^(?:ANTHROPIC_|CLAUDE|MCP_|OTEL_|DISABLE_|ENABLE_|MAX_|API_TIMEOUT|NODE_OPTIONS$|(?:NO_PROXY|no_proxy)$)/
+
+function environment({ name, model, tools }: SessionOptions, home: string): NodeJS.ProcessEnv {
+  const kept = Object.fromEntries(Object.entries(process.env).filter(([key]) => !THEIRS.test(key)))
+  const direct = [process.env.NO_PROXY ?? process.env.no_proxy, '127.0.0.1', 'localhost'].filter(Boolean).join(',')
+  return {
+    ...kept,
+    // Its tools are on this computer: never through the person's proxy.
+    NO_PROXY: direct, no_proxy: direct,
+    CLAUDE_CONFIG_DIR: home,
+    ANTHROPIC_BASE_URL: model.baseUrl,
+    ANTHROPIC_MODEL: model.model,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: model.model,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: model.model,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: model.model,
+    CLAUDE_CODE_API_KEY_HELPER_TTL_MS: String(KEY_MS),
+    CHIEF_TOOLS_TOKEN: tools.token,
+    MCP_TOOL_TIMEOUT: String(TOOL_MS),
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    DISABLE_AUTOUPDATER: '1',
+    // The model thinks for seconds and answers no better (measured on the relay, 2026-12-29).
+    MAX_THINKING_TOKENS: '0',
+    CLAUDE_CODE_EFFORT_LEVEL: 'unset',
+    CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ thinking: { type: 'disabled' }, temperature: 0.3 }),
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS: name === 'talk' ? '1000' : '8000',
+    CLAUDE_CODE_MAX_RETRIES: '2',
+    // Only what every server of this format reads: no deferred tools, no fields of a trial, no line of ours ahead of the
+    // prompt, which would keep the server from using what it already read of the conversation.
+    ENABLE_TOOL_SEARCH: 'false',
+    CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1',
+    CLAUDE_CODE_ATTRIBUTION_HEADER: '0',
+    // A new session with the page takes its place; a summary of its own would cost a minute and lose the numbers.
+    DISABLE_COMPACT: '1',
+  }
+}
+
+function launch(options: SessionOptions, home: string): Program | null {
+  const env = environment(options, home)
+  const prompt = join(home, 'system.md')
+  secureStateDirectory(home)
+  atomicWriteFile(prompt, options.system, 'cache')
+  const args = [
+    '--bare', '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+    '--setting-sources', '', '--settings', JSON.stringify({ apiKeyHelper: options.model.keyHelper }),
+    '--tools', '', '--disable-slash-commands', '--no-chrome', '--permission-mode', 'dontAsk',
+    '--strict-mcp-config', '--allowedTools', 'mcp__chief',
+    // The token is named here and lives in the environment: any account of this computer can list a process's arguments.
+    '--mcp-config', JSON.stringify({ mcpServers: { chief: { type: 'http', url: options.tools.url, headers: { Authorization: 'Bearer ${CHIEF_TOOLS_TOKEN}' } } } }),
+    '--model', options.model.model, '--system-prompt-file', prompt,
+  ]
+  const file = process.env.HARNESSD_TEST_CHIEF_CLAUDE || engineNearby('claude')
+  if (!file) return null
+  return process.platform === 'win32' ? { env, ...windowsProgram(file, args, { environment: env }) } : { file, args, env }
+}
+
+/** Its past conversations, which Claude Code writes in its folder: a week of them. */
+function forgetOld(home: string): void {
+  const root = join(home, 'projects')
+  try {
+    for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+      const file = join(entry.parentPath, entry.name)
+      if (entry.isFile() && Date.now() - statSync(file).mtimeMs > KEEP_MS) rmSync(file, { force: true })
+    }
+  } catch { /* none yet, or one that went meanwhile */ }
+}
+
+interface Turn {
+  text: string
+  onText?: (soFar: string) => void
+  /** Its reply was given or refused. A turn stopped early stays Claude Code's until it says the turn is over. */
+  settled: boolean
+  settle(outcome: Reply | SessionFailure): void
+  /** When Claude Code was given it, and when it wrote its first word. */
+  since: number
+  first?: number
+  said: string
+  tools: number
+}
+
+interface Claude { child: ChildProcess; tokens: number; letters: number }
+
+export function openSession(options: SessionOptions): Session {
+  const { name, log, onFresh, holds = HOLDS } = options
+  const home = join(options.folder, 'claude', name)
+  const waiting: Turn[] = []
+  let claude: Claude | null = null
+  let turn: Turn | null = null
+  let stuck: NodeJS.Timeout | undefined
+  let deaths: number[] = []
+  let failures = 0
+  let closed = false
+  let missing = false
+
+  const write = (to: Claude, line: unknown): void => { to.child.stdin?.write(`${JSON.stringify(line)}\n`) }
+
+  const start = (): boolean => {
+    deaths = deaths.filter((at) => Date.now() - at < DEATHS_MS)
+    if (closed || deaths.length >= DEATHS) return false
+    let program: Program | null
+    try {
+      program = launch(options, home)
+    } catch (error) {
+      log(`${name}: Claude Code could not be started: ${errorKind(error)}`)
+      deaths.push(Date.now())
+      return false
+    }
+    if (!program) {
+      if (!missing) log(`${name}: Claude Code is not on this computer, and Chief cannot think without it`)
+      missing = true
+      return false
+    }
+    missing = false
+    forgetOld(home)
+    const child = spawnTied(program.file, program.args, { cwd: home, env: program.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const started: Claude = { child, tokens: 0, letters: options.system.length }
+    claude = started
+    let gone = false
+    const ended = (why: string): void => {
+      if (gone) return
+      gone = true
+      if (claude !== started) return
+      claude = null
+      clearTimeout(stuck)
+      if (closed) return
+      deaths.push(Date.now())
+      log(`${name}: Claude Code ended by itself (${why}), ${deaths.length} in 5 minutes${deaths.length >= DEATHS ? ': not started again for now' : ''}`)
+      const lost = turn
+      turn = null
+      start()
+      onFresh?.()
+      lost?.settle('crashed')
+      next()
+    }
+    child.once('error', (error) => ended(errorKind(error)))
+    child.once('exit', (code, signal) => ended(signal ?? `exit ${code}`))
+    // A write to one that has just died is told by its exit.
+    child.stdin?.on('error', () => { /* its exit follows */ })
+    // Read and dropped: it can quote the conversation, and a full pipe would stop it.
+    child.stderr?.resume()
+    if (child.stdout) createInterface({ input: child.stdout }).on('line', (line) => { if (claude === started) hear(started, line) })
+    return true
+  }
+
+  /** A new conversation in place of this one. */
+  const replace = (): void => {
+    const old = claude
+    claude = null
+    old?.child.kill()
+    start()
+    onFresh?.()
+  }
+
+  const hear = (from: Claude, line: string): void => {
+    let message: any
+    try { message = JSON.parse(line) } catch { return }
+    if (message.type === 'stream_event') {
+      const event = message.event
+      if (event?.type === 'message_start') {
+        const used = event.message?.usage ?? {}
+        from.tokens = (used.input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0)
+        if (turn) turn.said = ''
+      } else if (event?.type === 'message_delta') {
+        from.tokens += event.usage?.output_tokens ?? 0
+      } else if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
+        if (turn) turn.tools++
+      } else if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta' && turn && !turn.settled) {
+        turn.first ??= Date.now()
+        turn.said += event.delta.text
+        turn.onText?.(turn.said)
+      }
+    } else if (message.type === 'assistant' || message.type === 'user') {
+      from.letters += JSON.stringify(message.message?.content ?? '').length
+    } else if (message.type === 'result') {
+      over(from, message)
+    }
+  }
+
+  /** Claude Code said the turn is over, answered or not. */
+  const over = (from: Claude, result: any): void => {
+    clearTimeout(stuck)
+    const done = turn
+    turn = null
+    if (!done) return
+    // A server that counts no tokens still fills: about three letters each, in any language.
+    const tokens = Math.max(from.tokens, Math.round(from.letters / 3))
+    const took = Date.now() - done.since
+    if (!done.settled) {
+      const failed = result.is_error === true || typeof result.result !== 'string'
+      failures = failed ? failures + 1 : 0
+      log(failed ? `${name}: the model failed after ${took} ms (${String(result.terminal_reason ?? result.subtype).slice(0, 40)})`
+        : `${name}: answered in ${took} ms, first word ${done.first ? done.first - done.since : took} ms, ${done.tools} tools, ${tokens} tokens held`)
+      done.settle(failed ? 'model' : { text: result.result, tokens })
+    }
+    if (tokens > holds || failures >= FAILURES || result.terminal_reason === 'prompt_too_long') {
+      failures = 0
+      replace()
+    }
+    next()
+  }
+
+  const next = (): void => {
+    if (turn || closed) return
+    const asked = waiting.shift()
+    if (!asked) return
+    if (asked.settled) return next()
+    if (!claude && !start()) {
+      asked.settle(missing ? 'missing' : 'crashed')
+      return next()
+    }
+    turn = asked
+    asked.since = Date.now()
+    claude!.letters += asked.text.length
+    write(claude!, { type: 'user', message: { role: 'user', content: asked.text } })
+  }
+
+  /** Its reply is no longer wanted: Claude Code is told to stop, and has a moment to. */
+  const stop = (asked: Turn, why: SessionFailure): void => {
+    if (asked.settled) return
+    asked.settle(why)
+    if (turn !== asked || !claude) return
+    const at = claude
+    write(at, { type: 'control_request', request_id: `stop-${Date.now()}`, request: { subtype: 'interrupt' } })
+    stuck = setTimeout(() => {
+      log(`${name}: a stopped turn did not end; Claude Code is started again`)
+      turn = null
+      if (claude === at) replace()
+      next()
+    }, STOP_MS)
+  }
+
+  start()
+
+  return {
+    ask(text, { timeoutMs = ASK_MS, signal, onText } = {}) {
+      return new Promise<Reply>((resolve, reject) => {
+        const asked: Turn = {
+          text, onText, settled: false, since: 0, said: '', tools: 0,
+          settle(outcome) {
+            if (asked.settled) return
+            asked.settled = true
+            clearTimeout(timer)
+            signal?.removeEventListener('abort', cancel)
+            if (typeof outcome === 'string') reject(new SessionFailed(outcome))
+            else resolve(outcome)
+          },
+        }
+        const cancel = (): void => stop(asked, 'cancelled')
+        const timer = setTimeout(() => {
+          log(`${name}: no answer in ${timeoutMs} ms`)
+          stop(asked, 'timeout')
+        }, timeoutMs)
+        if (closed) return asked.settle('closed')
+        if (signal?.aborted) return asked.settle('cancelled')
+        signal?.addEventListener('abort', cancel, { once: true })
+        waiting.push(asked)
+        next()
+      })
+    },
+    async close() {
+      if (closed) return
+      closed = true
+      clearTimeout(stuck)
+      turn?.settle('closed')
+      for (const asked of waiting.splice(0)) asked.settle('closed')
+      const child = claude?.child
+      claude = null
+      if (!child || child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
+      await new Promise<void>((done) => {
+        const kill = setTimeout(() => child.kill('SIGKILL'), CLOSE_MS)
+        child.once('exit', () => { clearTimeout(kill); done() })
+        child.stdin?.end()
+        child.kill()
+      })
+    },
+  }
 }

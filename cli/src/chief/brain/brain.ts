@@ -1,6 +1,41 @@
 /** Chief's brain, put together: the decisions, the tools, and the two sessions that think and talk. */
 import type { OpenBrain } from '../types.js'
+import { openDecisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { prompt } from './prompts.js'
+import { openSession } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { openThink, type Think } from './think.js'
+import { openTools } from './tools.js'
 
-export const openBrain: OpenBrain = async () => {
-  throw new Error('not built yet')
+/** Talk's conversation is kept short: a server that has dropped it from its memory reads it again whole before the first
+ *  word, and the person waits for that. */
+const TALK_HOLDS = 30_000
+
+export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log }) => {
+  const [decisions, notes] = await Promise.all([openDecisions({ folder, reader, model: model.model, log }), openNotes({ folder, log })])
+  const delivery = openDelivery({ reader, decisions, devices })
+  let talk: Talk | undefined
+  let think: Think | undefined
+  const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
+  const sessions = {
+    think: openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.fresh() }),
+    talk: openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS }),
+  }
+  talk = openTalk({ folder, reader, decisions, notes, delivery, devices, session: sessions.talk, log })
+  think = openThink({ folder, reader, decisions, notes, session: sessions.think, log })
+  const light = (): void => { void devices.light(decisions.open().length) }
+  const unfollow = decisions.follow(light)
+  light()
+
+  return {
+    line(line) { talk.line(line) },
+    async close() {
+      unfollow()
+      decisions.stop()
+      await Promise.all([talk.close(), think.close(), sessions.think.close(), sessions.talk.close()])
+      await tools.close()
+    },
+  }
 }

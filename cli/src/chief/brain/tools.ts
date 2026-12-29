@@ -1,37 +1,392 @@
 /**
  * The only way either session reads, writes or sends: an MCP server on 127.0.0.1, with a token for each session that
- * opens that session's own tools and no other. What code decides and never the model is decided here and in
- * decisions.ts.
+ * opens that session's own tools and no other. What code decides and never the model is decided behind them: deliver.ts
+ * (what is sent), check.ts (what is opened and closed), decisions.ts (what waits).
+ *
+ * One JSON answer to each POST, as MCP's Streamable HTTP transport allows: nothing is pushed, so there is no stream.
  */
-import type { Devices, Log, Reader } from '../types.js'
-import type { Decisions } from './decisions.js'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { errorKind } from '../../lib/log.js'
+import type { ChiefAgent, ChiefMessage, Log, Reader } from '../types.js'
+import { checkClose, checkOpen, findAgent, handles, isOpen, type CloseInput, type OpenInput } from './check.js'
+import { LATER_MS, type Decisions } from './decisions.js'
+import { theirWords, type Delivery, type Turn } from './deliver.js'
 import type { Notes } from './notes.js'
+import { stamp, writeSection } from './page.js'
 
 export interface ToolAccess { url: string; token: string }
-
-/** What the person said, while Chief answers it. Nothing is sent outside one, nor on words that are not in it. */
-export interface Turn {
-  /** Their words. */
-  heard: string
-  /** Aborted by a cut-in: nothing more is sent. */
-  signal: AbortSignal
-  /** What the deliveries of this turn answered, in order. */
-  sent: Array<{ agent: string; ok: boolean; held?: boolean; reason?: string }>
-}
 
 export interface ToolServer {
   access(session: 'think' | 'talk'): ToolAccess
   close(): Promise<void>
 }
 
-export async function openTools(_options: {
+type Input = Record<string, unknown>
+type Property = { type: 'string' | 'integer' | 'boolean' | 'array' | 'object'; description?: string; items?: Property; properties?: Record<string, Property>; required?: string[]; enum?: string[] }
+interface Tool {
+  name: string
+  description: string
+  properties: Record<string, Property>
+  required: string[]
+  run(input: Input): Promise<string>
+}
+
+/** What a tool will not do, in words the model can act on. */
+class Refused extends Error {}
+
+const BODY_BYTES = 1024 * 1024
+/** One answer to `read_agent` or `search`: Talk waits for it with the person, so it reads less. */
+const LETTERS = { think: 14_000, talk: 6_000 }
+const MESSAGE_LETTERS = 1_800
+const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '')
+const count = (value: unknown, least: number, most: number, otherwise: number): number => {
+  const n = Math.floor(Number(value))
+  return value === undefined || value === null || value === '' || !Number.isFinite(n) ? otherwise : Math.min(Math.max(n, least), most)
+}
+
+const short = (words: string, most: number): string => {
+  const one = words.trim()
+  return one.length <= most ? one : `${one.slice(0, Math.floor(most * 0.65))} … ${one.slice(-Math.floor(most * 0.3))}`
+}
+
+/** One message as either session reads it: its number, when, who wrote it. */
+export function messageLine(message: ChiefMessage, agent: string, most = MESSAGE_LETTERS): string {
+  const who = { person: 'THE PERSON', agent, other: 'another agent or a program', tool: `${agent} ran`, harness: 'notice' }[message.from]
+  return `#${message.n} ${stamp(message.at)} ${who}: ${short(message.text, most)}`
+}
+
+/** Where the words were found, with what is around them. */
+function around(words: string, found: string): string {
+  const flat = found.replace(/\s+/g, ' ').trim()
+  const at = Math.max(0, Math.min(...words.toLowerCase().split(/\s+/).map((word) => flat.toLowerCase().indexOf(word)).filter((i) => i >= 0), flat.length) - 120)
+  return `${at > 0 ? '…' : ''}${flat.slice(at, at + 320)}${flat.length > at + 320 ? '…' : ''}`
+}
+
+export async function openTools({ reader, decisions, notes, talk, log, now = Date.now }: {
   reader: Reader
   decisions: Decisions
   notes: Notes
   /** Left out by the replay, which only thinks: Talk's tools then answer that nobody is talking. */
-  talk?: { devices: Devices; turn: () => Turn | undefined }
+  talk?: { delivery: Delivery; turn: () => Turn | undefined }
   log: Log
   now?: () => number
 }): Promise<ToolServer> {
-  throw new Error('not built yet')
+  const agentOf = (said: unknown): ChiefAgent => {
+    const found = findAgent(reader.agents(), said)
+    if (!found.ok) throw new Refused(found.why)
+    return found.agent
+  }
+  const nameOf = (agent: ChiefAgent): string => handles(reader.agents()).get(agent.id) ?? agent.name
+  const world = () => ({ reader, decisions: decisions.all(), now: now() })
+
+  const reading = (session: 'think' | 'talk'): Tool[] => [
+    {
+      name: 'read_agent',
+      description: 'What was said in one agent\'s conversation, oldest first: the newest messages, or those before a number. Use it before you answer about an agent beyond its one line.',
+      properties: {
+        agent: { type: 'string', description: 'The agent\'s name as it is listed.' },
+        before: { type: 'integer', description: 'Only messages before this number, to read further back.' },
+        limit: { type: 'integer', description: `How many messages, ${session === 'talk' ? 12 : 20} when left out, at most 60.` },
+      },
+      required: ['agent'],
+      async run(input) {
+        const agent = agentOf(input.agent)
+        const limit = count(input.limit, 1, 60, session === 'talk' ? 12 : 20)
+        const before = count(input.before, 1, Number.MAX_SAFE_INTEGER, 0)
+        const lines = (await reader.read(agent.id, { limit, ...(before && { before }) })).map((message) => messageLine(message, nameOf(agent)))
+        let letters = 0
+        let from = lines.length
+        while (from > 0 && letters + lines[from - 1].length <= LETTERS[session]) letters += lines[--from].length
+        // The newest is shown however long it is.
+        const kept = lines.slice(Math.min(from, Math.max(0, lines.length - 1)))
+        const state = `${nameOf(agent)}: ${agent.engine} on ${agent.machineName}, ${agent.state}, last changed ${stamp(agent.at)}.`
+        return kept.length ? `${state}\n${kept.join('\n')}` : `${state} Nothing was written${before ? ` before #${before}` : ''}.`
+      },
+    },
+    {
+      name: 'search',
+      description: 'Find words in every agent\'s conversation, newest first. Every word must be in the message, so give one to three that matter, not a sentence.',
+      properties: {
+        words: { type: 'string', description: 'One to three words.' },
+        agent: { type: 'string', description: 'Only in this agent\'s conversation.' },
+        hours: { type: 'integer', description: 'Only in the last so many hours.' },
+      },
+      required: ['words'],
+      async run(input) {
+        const words = text(input.words)
+        const hours = count(input.hours, 1, 24 * 30, 0)
+        const found = await reader.search(words, {
+          limit: session === 'talk' ? 8 : 12, ...(text(input.agent) && { agent: agentOf(input.agent).id }), ...(hours && { since: new Date(now() - hours * 3_600_000).toISOString() }),
+        })
+        if (!found.length) return `No message has all of: ${words}. Try fewer or other words.`
+        return found.map(({ agent, message }) => messageLine({ ...message, text: around(words, message.text) }, nameOf(agent))).join('\n')
+      },
+    },
+  ]
+
+  const think: Tool[] = [
+    {
+      name: 'write_page',
+      description: 'Replace one project\'s lines on the page. Give all of its lines each time; none takes the project off.',
+      properties: {
+        project: { type: 'string', description: 'The project\'s name.' },
+        text: { type: 'string', description: 'Its lines, at most 6, one fact each, ending with the time of the message it is from, such as (29 Dec 14:05).' },
+      },
+      required: ['project', 'text'],
+      async run(input) {
+        const page = writeSection(notes.page(), text(input.project), text(input.text), now())
+        if (!page.ok) throw new Refused(page.why)
+        notes.writePage(page.page)
+        return 'Written.'
+      },
+    },
+    {
+      name: 'open_decision',
+      description: 'Bring the person a choice only they can make, that an agent waits on now.',
+      properties: {
+        agent: { type: 'string', description: 'The agent that waits, by name.' },
+        message: { type: 'integer', description: 'The number of its message that needs the person.' },
+        kind: { type: 'string', enum: ['ship', 'design', 'scope', 'order', 'access', 'spend', 'delete', 'fix', 'other'] },
+        question: { type: 'string', description: 'The choice, in one question.' },
+        options: { type: 'array', items: { type: 'string' }, description: '2 to 4 answers, each a few words the agent can act on.' },
+        facts: { type: 'array', items: { type: 'string' }, description: 'Up to 5 facts from the messages that bear on the choice.' },
+        spoken: { type: 'string', description: 'What the person hears: which work, the choice, the one fact that decides it. Under 180 letters, a question, never your own view.' },
+        pick: { type: 'integer', description: 'The option you would choose: 0 for the first.' },
+        why: { type: 'string', description: 'Why, in one sentence. Kept from the person unless they ask.' },
+        also: { type: 'array', items: { type: 'object', properties: { agent: { type: 'string' }, message: { type: 'integer' } }, required: ['agent', 'message'] }, description: 'Other agents the same answer settles it for.' },
+        despite: { type: 'array', items: { type: 'string' }, description: 'Only after a refusal that names decisions in the way: their ids.' },
+      },
+      required: ['agent', 'message', 'kind', 'question', 'options', 'facts', 'spoken', 'pick', 'why'],
+      async run(input) {
+        const checked = await checkOpen(input as unknown as OpenInput, world())
+        if (!checked.ok) throw new Refused(checked.why)
+        const { decision, replaces } = checked
+        // The answer may have come while the messages were read.
+        for (const side of [decision, ...decision.also ?? []]) {
+          const agent = reader.agent(side.agent)
+          if (!agent || agent.answered > side.message) throw new Refused(`${agent ? nameOf(agent) : 'It'} has had an answer since. Nothing is left to decide there.`)
+        }
+        if (replaces.some((id) => talk?.turn()?.table === id)) throw new Refused('The person is answering it now. Try again at the next look.')
+        for (const id of replaces) decisions.close(id, 'moved_on')
+        return `Opened as ${decisions.add(decision).id}.`
+      },
+    },
+    {
+      name: 'close_decision',
+      description: 'A decision that needs the person no longer, or which option they chose at the keyboard. Name the message that settled it.',
+      properties: {
+        id: { type: 'string', description: 'The decision, such as d12.' },
+        agent: { type: 'string', description: 'The agent whose conversation has the message that settled it.' },
+        message: { type: 'integer', description: 'That message\'s number.' },
+        call: { type: 'integer', description: 'The option the person chose, 0 for the first, when their words say so.' },
+      },
+      required: ['id'],
+      async run(input) {
+        const checked = await checkClose(input as unknown as CloseInput, world())
+        if (!checked.ok) throw new Refused(checked.why)
+        decisions.close(checked.id, checked.how, checked.settled)
+        return 'Closed.'
+      },
+    },
+    {
+      name: 'set_outcome',
+      description: 'What came of a decision the person made, once an agent\'s message says so.',
+      properties: { id: { type: 'string', description: 'The decision, such as d12.' }, outcome: { type: 'string', description: 'In one sentence.' } },
+      required: ['id', 'outcome'],
+      async run(input) {
+        const d = decisions.get(text(input.id))
+        if (!d) throw new Refused(`No decision is called "${text(input.id).slice(0, 20)}".`)
+        if (isOpen(d)) throw new Refused(`${d.id} is still open: nothing has come of it.`)
+        decisions.setOutcome(d.id, text(input.outcome))
+        return 'Kept.'
+      },
+    },
+  ]
+
+  /** The turn of talk that is open, for what only the person may ask for. */
+  const spokenTurn = (): Turn => {
+    const turn = talk?.turn()
+    if (!turn || turn.signal.aborted) throw new Refused('Nobody is talking to you now. Nothing was done.')
+    return turn
+  }
+  const delivered = async (doing: ReturnType<Delivery['decide']> | undefined): Promise<string> => {
+    const answer = await (doing ?? Promise.resolve({ ok: false as const, why: 'Nobody is talking to you now, so nothing was sent.' }))
+    if (!answer.ok) throw new Refused(answer.why)
+    return 'Done. They hear what became of it without you: say nothing about sending. Answer what else they asked, or write only a dash.'
+  }
+  const talking: Tool[] = [
+    {
+      name: 'decide',
+      description: 'The person has just decided one of the waiting decisions. This records it and sends it to the agent. Only when they clearly answered; if it could mean two things, ask.',
+      properties: {
+        decision: { type: 'string', description: 'Its id, such as d12.' },
+        option: { type: 'string', description: 'The option they chose, word for word. Leave it out when they want something that is none of them.' },
+        words: { type: 'string', description: 'Their own words that decide it, copied from what they just said.' },
+        reason: { type: 'string', description: 'Why, when they said why, copied from what they just said.' },
+      },
+      required: ['decision', 'words'],
+      run: (input) => delivered(talk?.delivery.decide(talk.turn(), { decision: text(input.decision), option: input.option as string | number | undefined, words: text(input.words), reason: text(input.reason) })),
+    },
+    {
+      name: 'tell',
+      description: 'Pass on an order or an answer the person just gave for one or more agents, when it is not one of the waiting decisions.',
+      properties: {
+        agents: { type: 'array', items: { type: 'string' }, description: 'Who gets it, by name.' },
+        message: { type: 'string', description: 'What the agent should read: their order, in the language they spoke, with "it" and "that" spelled out. Add nothing they did not say.' },
+        words: { type: 'string', description: 'Their own words that order it, copied from what they just said.' },
+      },
+      required: ['agents', 'message', 'words'],
+      run: (input) => delivered(talk?.delivery.tell(talk.turn(), { agents: (Array.isArray(input.agents) ? input.agents : [input.agents ?? input.agent]).map(text).filter(Boolean), message: text(input.message), words: text(input.words) })),
+    },
+    {
+      name: 'later',
+      description: 'They want a waiting decision brought back later.',
+      properties: {
+        decision: { type: 'string', description: 'Its id. Left out: the one they were just asked.' },
+        until: { type: 'string', description: 'When, as 2026-12-30T09:00, if they named a time. Left out: in two hours.' },
+      },
+      required: [],
+      async run(input) {
+        const turn = spokenTurn()
+        const id = text(input.decision) || turn.table || ''
+        const d = decisions.get(id)
+        if (!d || !isOpen(d)) throw new Refused('That is not a waiting decision. Give the id of one that is.')
+        const until = text(input.until) ? new Date(text(input.until)).getTime() : now() + LATER_MS
+        if (!(until > now()) || until > now() + 60 * 24 * 3_600_000) throw new Refused(`until is a time to come, such as ${new Date(now() + LATER_MS).toISOString().slice(0, 16)}. It is ${stamp(now())} now.`)
+        decisions.close(d.id, 'later', { until: new Date(until).toISOString() })
+        return `Put off until ${stamp(until)}. Say so in a few words.`
+      },
+    },
+    {
+      name: 'remember',
+      description: 'Keep how they want things done from now on, when they say so ("from now on", "always", "never", "remember"). Or drop a rule they take back.',
+      properties: {
+        words: { type: 'string', description: 'The rule in their own words, copied from what they just said.' },
+        drop: { type: 'integer', description: 'The number of the rule this takes back or replaces.' },
+      },
+      required: [],
+      async run(input) {
+        const turn = spokenTurn()
+        const drop = count(input.drop, 1, 1_000, 0)
+        const words = text(input.words) ? theirWords(turn.heard, text(input.words)) : undefined
+        if (text(input.words) && words === undefined) throw new Refused(`They did not say that. words is a part of what they just said: "${turn.heard}"`)
+        if (!drop && words === undefined) throw new Refused('Give the rule in words, or the number of one to drop.')
+        const gone = drop ? notes.dropRule(drop) : undefined
+        if (drop && gone === undefined) throw new Refused(`There is no rule ${drop}.`)
+        // Taking a rule back is not a rule.
+        const kept = words !== undefined && !(drop && /\b(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)\b/iu.test(words)) ? notes.addRule(words) : false
+        if (!drop && !kept) throw new Refused('It is there already, or the rules are full. Say which.')
+        return kept ? 'Kept. Say so in a few words.' : 'Dropped. Say so in a few words.'
+      },
+    },
+  ]
+
+  const sets = { think: [...reading('think'), ...think], talk: [...reading('talk'), ...talking] }
+  const digest = (token: string): Buffer => createHash('sha256').update(token).digest()
+  const keys = (['think', 'talk'] as const).map((session) => ({ session, token: randomBytes(32).toString('base64url') }))
+  const digests = keys.map(({ session, token }) => ({ session, digest: digest(token) }))
+  const sessionOf = (request: IncomingMessage): 'think' | 'talk' | undefined => {
+    const given = digest(/^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? '')
+    return digests.find((one) => timingSafeEqual(one.digest, given))?.session
+  }
+
+  const call = async (session: 'think' | 'talk', params: Input): Promise<unknown> => {
+    const tool = sets[session].find((one) => one.name === params.name)
+    const since = Date.now()
+    const say = (words: string, isError = false) => {
+      log(`tools: ${session} ${tool?.name ?? 'none'} ${isError ? 'refused' : 'ok'} in ${Date.now() - since} ms`)
+      return { content: [{ type: 'text', text: words }], ...(isError && { isError }) }
+    }
+    if (!tool) return say(`No tool is called that. There are: ${sets[session].map((one) => one.name).join(', ')}.`, true)
+    const input = asMeant(tool, params.arguments)
+    // A project with no lines is one taken off the page: there, and only there, nothing is something.
+    const lacking = tool.required.filter((name) => input[name] === undefined || input[name] === null || (input[name] === '' && tool.name !== 'write_page'))
+    if (lacking.length) return say(`${lacking.join(', ')} ${lacking.length === 1 ? 'is' : 'are'} missing. Nothing was done.`, true)
+    try {
+      return say(await tool.run(input))
+    } catch (error) {
+      if (error instanceof Refused) return say(error.message, true)
+      log(`tools: ${tool.name} failed: ${errorKind(error)}`)
+      return say('That did not work here. Go on without it.', true)
+    }
+  }
+
+  const answer = async (session: 'think' | 'talk', message: Input): Promise<unknown> => {
+    const params = (message.params ?? {}) as Input
+    if (message.method === 'initialize') return { result: { protocolVersion: text(params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'chief', version: '1' } } }
+    if (message.method === 'ping') return { result: {} }
+    if (message.method === 'tools/list') {
+      return { result: { tools: sets[session].map(({ name, description, properties, required }) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } })) } }
+    }
+    if (message.method === 'tools/call') return { result: await call(session, params) }
+    // Claude Code first asks a server what it is with a method of its own (`server/discover`), and waits 5 s for a word.
+    return { error: { code: -32601, message: 'no such method' } }
+  }
+
+  const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    const end = (status: number, body?: unknown): void => {
+      response.writeHead(status, body === undefined ? {} : { 'content-type': 'application/json' }).end(body === undefined ? undefined : JSON.stringify(body))
+    }
+    // A page in a browser may reach 127.0.0.1 under a name of its own: only this address is answered.
+    if (request.headers.host !== host) return end(403)
+    const session = sessionOf(request)
+    if (!session) return end(401)
+    if (request.method !== 'POST') return end(405)
+    const parts: Buffer[] = []
+    let size = 0
+    for await (const part of request as AsyncIterable<Buffer>) {
+      size += part.length
+      if (size > BODY_BYTES) return end(413)
+      parts.push(part)
+    }
+    let message: Input
+    try { message = JSON.parse(Buffer.concat(parts).toString('utf8')) as Input } catch { return end(400) }
+    if (message === null || typeof message !== 'object' || Array.isArray(message)) return end(400)
+    // A notice: nothing to answer.
+    if (message.id === undefined || message.id === null) return end(202)
+    end(200, { jsonrpc: '2.0', id: message.id, ...await answer(session, message) as object })
+  }
+
+  const server = createServer((request, response) => {
+    void serve(request, response).catch((error) => {
+      log(`tools: a request failed: ${errorKind(error)}`)
+      response.destroy()
+    })
+  })
+  // An answer may wait on a delivery, and a delivery on an agent.
+  server.requestTimeout = 0
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const host = `127.0.0.1:${(server.address() as AddressInfo).port}`
+
+  return {
+    access: (session) => ({ url: `http://${host}/`, token: keys.find((one) => one.session === session)!.token }),
+    close: () => new Promise<void>((done) => {
+      server.close(() => done())
+      server.closeAllConnections()
+    }),
+  }
+}
+
+/** The arguments as the model meant them: a small one writes a list or a number as a string now and then. */
+function asMeant({ properties }: Tool, given: unknown): Input {
+  let input: unknown = given
+  if (typeof input === 'string') { try { input = JSON.parse(input) } catch { /* no arguments, then */ } }
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return {}
+  return Object.fromEntries(Object.entries(input as Input).map(([key, value]) => {
+    const type = properties[key]?.type
+    if (typeof value !== 'string') return [key, value]
+    if (type === 'array' || type === 'object') {
+      try {
+        const read: unknown = JSON.parse(value)
+        if (typeof read === 'object' && read !== null) return [key, read]
+      } catch { /* one item, written alone */ }
+      return [key, type === 'array' && value.trim() ? [value] : value]
+    }
+    return [key, type === 'integer' && /^\s*#?-?\d+\s*$/.test(value) ? Number(value.replace('#', '')) : value]
+  }))
 }

@@ -16,6 +16,7 @@ import * as esbuild from 'esbuild'
 import { createHash } from 'node:crypto'
 import { appendFileSync, mkdtempSync, readFileSync, copyFileSync, rmSync, writeFileSync } from 'fs'
 import { readDshRegistry } from './scripts/lib/dshRegistry.mjs'
+import { readChiefPrompts } from './scripts/lib/chiefPrompts.mjs'
 import { readClaudePluginBundle } from './scripts/lib/claudePluginBundle.mjs'
 import { readOrcaPluginBundle } from './scripts/lib/orcaPluginBundle.mjs'
 import { readVscodeExtensionBundle } from './scripts/lib/vscodeExtensionBundle.mjs'
@@ -118,6 +119,8 @@ const options = {
     // Claude Code's marketplace with Harness's two plugins, each versioned by its own files alone: Claude Code installs
     // them from the data folder, with no git.
     __CLAUDE_PLUGIN__: JSON.stringify(readClaudePluginBundle()),
+    // What Chief's two sessions are told (src/chief/brain/prompts/).
+    __CHIEF_PROMPTS__: JSON.stringify(readChiefPrompts()),
     __BUILTIN_REVISIONS__: JSON.stringify(builtinRevisions),
     __DARWIN_PROCESS_IMAGES__: processImages ? JSON.stringify(processImages) : 'undefined',
     __DARWIN_DEV_WATCH__: devWatch ? JSON.stringify(devWatch) : 'undefined',

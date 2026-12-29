@@ -1,0 +1,94 @@
+/** Chief's neighbours for the specs: agents in memory, and a Pro that keeps what it was given. */
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, Devices, Reader } from '../../types.js'
+
+export const folder = (): string => mkdtempSync(join(tmpdir(), 'chief-brain-'))
+
+export class FakeReader implements Reader {
+  readonly list = new Map<string, ChiefAgent>()
+  readonly said = new Map<string, ChiefMessage[]>()
+  away: string[] = []
+  private readonly followers = new Set<(change: ChiefChange) => void>()
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  add(name: string, more: Partial<ChiefAgent> = {}): ChiefAgent {
+    const agent: ChiefAgent = {
+      id: `${name.toLowerCase().replace(/\W/g, '-')}-0000-4000`, machine: 'm1', machineName: 'Mac 1', name, engine: 'Claude Code', folder: `/work/${name}`,
+      state: 'idle', last: 0, answered: 0, person: 0, personAt: '', at: new Date(this.now()).toISOString(), ...more,
+    }
+    this.list.set(agent.id, agent)
+    this.said.set(agent.id, [])
+    return agent
+  }
+
+  /** One more message in its conversation, and what that changes. */
+  write(agent: ChiefAgent, from: ChiefMessage['from'], text: string, more: Partial<ChiefAgent> = {}): ChiefMessage {
+    const is = this.list.get(agent.id)!
+    const at = new Date(this.now()).toISOString()
+    const message: ChiefMessage = { n: is.last + 1, at, from, text }
+    this.said.get(agent.id)!.push(message)
+    this.change(agent, {
+      last: message.n, at, ...(from === 'person' && { person: message.n, personAt: at, answered: message.n }), ...(from === 'other' && { answered: message.n }), ...more,
+    }, [message])
+    return message
+  }
+
+  change(agent: ChiefAgent, more: Partial<ChiefAgent>, messages: ChiefMessage[] = []): void {
+    const next = { ...this.list.get(agent.id)!, ...more }
+    this.list.set(agent.id, next)
+    for (const follower of this.followers) follower({ agent: next, messages, ended: next.state !== 'working' })
+  }
+
+  agents(): ChiefAgent[] { return [...this.list.values()] }
+  agent(id: string): ChiefAgent | undefined { return this.list.get(id) }
+  async read(id: string, { before = Infinity, after = 0, limit = 50 }: { before?: number; after?: number; limit?: number } = {}): Promise<ChiefMessage[]> {
+    const found = (this.said.get(id) ?? []).filter((message) => message.n < before && message.n > after)
+    return after ? found.slice(0, limit) : found.slice(-limit)
+  }
+  async search(words: string, { agent, since, limit = 10 }: { agent?: string; since?: string; limit?: number } = {}): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>> {
+    const want = words.toLowerCase().split(/\s+/)
+    return this.agents().filter((one) => !agent || one.id === agent)
+      .flatMap((one) => this.said.get(one.id)!.map((message) => ({ agent: one, message })))
+      .filter(({ message }) => (!since || message.at >= since) && want.every((word) => message.text.toLowerCase().includes(word)))
+      .reverse().slice(0, limit)
+  }
+  follow(changed: (change: ChiefChange) => void): () => void {
+    this.followers.add(changed)
+    return () => { this.followers.delete(changed) }
+  }
+  machines(): Array<{ id: string; name: string; reachable: boolean }> {
+    return [...new Set(this.agents().map((agent) => agent.machineName))].map((name) => ({ id: name, name, reachable: !this.away.includes(name) }))
+  }
+  async close(): Promise<void> { this.followers.clear() }
+}
+
+export class FakeDevices implements Devices {
+  readonly lights: number[] = []
+  readonly clips: ChiefClip[] = []
+  readonly sends: Array<{ agentId: string; text: string }> = []
+  ends = 0
+  /** What the agent does with words: takes them, unless a spec says otherwise. */
+  taking: (to: { agentId: string; text: string }) => Promise<{ ok: boolean; held?: boolean; reason?: string }> = async () => ({ ok: true })
+  private waiting: Array<() => void> = []
+  private seen = 0
+
+  async light(waiting: number): Promise<void> { this.lights.push(waiting); this.wake() }
+  async say(clip: ChiefClip): Promise<boolean> { this.clips.push(clip); this.wake(); return true }
+  async end(): Promise<void> { this.ends++; this.wake() }
+  async send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }> {
+    this.sends.push(to)
+    return this.taking(to)
+  }
+  /** What Chief says next. */
+  async says(): Promise<ChiefClip> {
+    while (this.clips.length <= this.seen) await new Promise<void>((done) => this.waiting.push(done))
+    return this.clips[this.seen++]
+  }
+  async until(true_: () => boolean): Promise<void> {
+    while (!true_()) await new Promise<void>((done) => this.waiting.push(done))
+  }
+  private wake(): void { for (const done of this.waiting.splice(0)) done() }
+}
