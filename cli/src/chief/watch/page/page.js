@@ -247,6 +247,12 @@ const drawWhich = () => $('which').replaceChildren(...[['', 'Everything'], ['you
 
 // --- What it does this moment ---
 
+/** Only while it is so. */
+function modelLine({ is, since, what, now: takes, usual }) {
+  const s = (ms) => ms < 9_950 ? Math.round(ms / 100) / 10 : Math.round(ms / 1_000)
+  return is === 'silent' ? `The model does not answer. Since ${clock(since).slice(0, 5)}.` : `The model is slow: ${what === 'first' ? 'first words' : 'an answer'} after ${s(takes)} s, usually ${s(usual)}.`
+}
+
 function drawNow() {
   const top = $('now')
   if (!now) { top.replaceChildren(h('.light.off'), h('div', h('h1', link === 'over' ? 'The dashboard has ended' : 'Opening Chief'))); return }
@@ -262,7 +268,8 @@ function drawNow() {
               : looks.length ? `Reading ${and(looks.map((step) => nameOf(step.agent)))}` : doing('think').length || doing('check').length ? 'Thinking about what is new' : `Following ${count(now.agents.length, 'agent')} on ${count(here, 'computer')}`]
   document.title = waits.length && now.chief === 'ready' ? `(${waits.length}) Chief` : 'Chief'
   top.replaceChildren(h(`.light.${light}`), h('div', h('h1', title),
-    h('p', { title: waits.map((one) => one.question).join('\n') }, line !== undefined ? line : waits.length ? [h('span.count', `${count(waits.length, 'decision waits', 'decisions wait')} for you: `), waits.map((one) => one.topic ?? one.question).join(' · ')] : 'Nothing waits for you.')))
+    h('p', { title: waits.map((one) => one.question).join('\n') }, line !== undefined ? line : waits.length ? [h('span.count', `${count(waits.length, 'decision waits', 'decisions wait')} for you: `), waits.map((one) => one.topic ?? one.question).join(' · ')] : 'Nothing waits for you.'),
+    now.model && now.chief === 'ready' && link !== 'over' && h('p.model', { role: 'status' }, modelLine(now.model))))
 }
 
 // --- Live ---

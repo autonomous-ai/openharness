@@ -295,6 +295,9 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
 - **A thought is seen as it is written** (`live.ts`): the page's side opens a door on 127.0.0.1 and leaves its port and key in
   `watching/` while a page is open; Chief looks there as it asks the model, and tells the last 600 letters four times a second
   at most, in memory alone, once each has shown that it has the key. With nobody watching it asks the model as ever.
+- **When the model is slow** the page says so at its top, and Chief's log once as it begins and as it ends (`pace.ts`): the last ten
+  calls, letter for letter, take 2.5 times the middle of that kind of call that day. It says that the model does not answer once
+  three calls of two steps in a row had none. What was slow is no part of what is usual.
 - **The page is one stream** in three columns: what came in, what it thought, what it did. An event with nothing for the person
   is one quiet line; one that reached them has all three. A click opens it in place, with all that was given, thought and written.
 - **A talk is one block.** A `conversation` step is there from its start (`began`, and why in `code`) and is added to at its
@@ -344,6 +347,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `list.json`: DECISIONS as the Pro shows it, in its order | each time it is sent | under 20 KB | replaced |
 | `watching/`: a port and a key for each page that is open | while it is open | 100 bytes | as it closes; one that was left, by Chief |
 | `running.json`: that Chief runs, since when, and what it waits for | as it starts and is ready | 100 bytes | as it ends |
+| `pace.json`: how long each of the model's last calls took, 200 of a kind, and whether it is slow; no word of any | once a minute at most, and as it begins or ends | under 150 KB | replaced; calls after a day |
 | `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
 | `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |
 | `run.lock`: whose the folder is, for as long as Chief runs; `book.lock`: one write at a time | by whoever has it | 200 bytes | as it is let go |

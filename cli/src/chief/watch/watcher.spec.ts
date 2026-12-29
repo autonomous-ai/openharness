@@ -142,6 +142,21 @@ describe('how it stands', () => {
     for (const id of ['h', 't', 's']) expect((await ask<'step'>(one, { get: 'step', id })).took?.ms).toBe(4_000)
   })
 
+  it('says that the model is slow as Chief\'s own trace finds it, and nothing of it once Chief is off', async () => {
+    tellRunning(folder, { since: now(), doing: 'ready' })
+    const said: string[] = [], trace = openTrace(folder, (line) => said.push(line)), one = await watcher(), told: News[] = []
+    one.follow((news) => told.push(news))
+    const look = (ms: number): void => { const id = trace({ kind: 'look', title: 'Looking' }); trace({ id, runs: [{ out: 'x'.repeat(100), ms }] }) }
+    for (let i = 0; i < 20; i++) look(1_000 + i)
+    expect(stands(one)).not.toHaveProperty('model')
+    for (let i = 0; i < 10; i++) look(4_000 + i)
+    await vi.waitFor(() => expect(told.at(-1)?.now?.model).toMatchObject({ is: 'slow', what: 'whole', usual: expect.any(Number) }), { timeout: 5_000 })
+    expect(said).toEqual(['the model is slow: an answer after 4 s, usually 1'])
+    await trace.close()
+    tellRunning(folder, null)
+    await vi.waitFor(() => expect(told.at(-1)?.now).not.toHaveProperty('model'), { timeout: 5_000 })
+  })
+
   it('knows that a Chief that was killed runs no more', async () => {
     writeFileSync(join(folder, 'running.json'), JSON.stringify({ pid: 2 ** 22 + 12_345, since: now(), doing: 'ready' }))
     expect(stands(await watcher()).chief).toBe('off')

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -52,6 +52,19 @@ describe.skipIf(!path)('the page', () => {
     await page.click('#which button', 'What reached you')
     await page.until("document.querySelector('.event') && !document.querySelector('.event.quiet')")
     await all()
+  })
+
+  it('says at its top that the model is slow, or does not answer, and only while it is so', async () => {
+    const pace = (is: object | null): void => writeFileSync(join(made.folder, 'pace.json'), JSON.stringify({ pace: is, calls: [] }))
+    expect(await text('#now .model')).toBe('')
+    pace({ is: 'slow', since: at(60_000), what: 'first', now: 4_020, usual: 480 })
+    await page.until("document.querySelector('#now .model')?.innerText === 'The model is slow: first words after 4 s, usually 0.5.'")
+    // Beside what waits for them, not in its place.
+    expect(await text('#now')).toMatch(/2 decisions wait for you/)
+    pace({ is: 'silent', since: new Date(2026, 11, 29, 13, 5).toISOString() })
+    await page.until("document.querySelector('#now .model')?.innerText === 'The model does not answer. Since 13:05.'")
+    pace(null)
+    await page.until("!document.querySelector('#now .model')")
   })
 
   it('opens an event in place under its own columns, and Esc closes it', async () => {

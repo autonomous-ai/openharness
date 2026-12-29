@@ -8,6 +8,7 @@ import { readFileSync, rmSync } from 'node:fs'
 import { appendFile, chmod, mkdir, readdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { openTeller } from './live.js'
+import { openPace } from './pace.js'
 import { atomicWriteJson } from '../../lib/secureState.js'
 import type { Log, Step, Trace } from '../types.js'
 
@@ -111,15 +112,16 @@ export function openTrace(folder: string, log: Log, limits: Partial<StoreLimits>
       const line = `${JSON.stringify({ ...step, id, at })}\n`
       if (waitingBytes + line.length > most) { fault({ code: 'the disk is behind' }); return id }
       waiting.push(line)
+      pace.step(id, step)
       waitingBytes += line.length
       writing ??= new Promise<void>((done) => setImmediate(done)).then(drain)
     } catch (error) { fault(error) }
     return id
   }
-  const teller = openTeller(folder)
+  const teller = openTeller(folder), pace = openPace(folder, log, now)
   return Object.assign(trace as Trace, {
     words: teller.words,
-    async close() { closed = true; teller.close(); while (writing) await writing },
+    async close() { closed = true; teller.close(); pace.close(); while (writing) await writing },
   })
 }
 
