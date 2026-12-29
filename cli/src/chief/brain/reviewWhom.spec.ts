@@ -15,9 +15,9 @@ describe('a judge that is wrong as it can be', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, beta: Decision
   /** What the model says of whom words were for, what it was asked of, and what the talk's own model was. */
   let odds: number | undefined | (() => Promise<number | undefined>), overheard: Overheard[], asked: string[], voices: number
-  let mind: string
+  let mind: string, book: Book
   beforeEach(async () => {
-    const book = new Book(folder())
+    book = new Book(folder())
     reader = new FakeReader()
     devices = new FakeDevices()
     ;[site] = ['Site', 'Shelf'].map((name) => reader.add(name))
@@ -322,6 +322,43 @@ describe('a judge that is wrong as it can be', () => {
   })
   it('N15 and a no from there ends it, as nothing is sent for that', async () => {
     await doubted(); await say('No.', -34); await say('No.', -34); expect(await say('Yes.', -20)).not.toMatch(/Sent|Done/); expect(whose()).toHaveLength(1)
+  })
+  // Whoever sits at the next desk talks as much as they do. Each sentence of that one that was taken for theirs was learned from, until its loudness
+  // was "how loud they mostly are", and nothing from there was far any more: one sentence in twenty-five went to the wrong agent.
+  describe('how loud they are is learned from what is surely theirs', () => {
+    /** The next desk's, taken for theirs by the words alone. */
+    const beside = async (loud: number): Promise<void> => { odds = 6; for (let i = 0; i < 12; i++) await say(i % 2 ? 'Thanks.' : 'how is it going', loud) }
+    const isDoubted = async (loud: number): Promise<boolean> => { await puts(); const n = whose().length, said = await say('Yes.', loud); return whose().length === n && /\?$/.test(said) }
+    it('L1 and not from the next desk, however much is said there', async () => {
+      for (const _ of [1, 2, 3]) await say('how is Site', -19)
+      await beside(-30); odds = -6; await say('they sat there for an hour', -30); odds = 6
+      expect([await isDoubted(-30), await isDoubted(-19)]).toEqual([true, false])
+    })
+    it('L2 with nothing known yet it is the sentence they tapped for, whatever was heard before it', async () => {
+      await say('Tell me a joke.', -19); await beside(-34); odds = -6; await say('they sat there for an hour', -34); odds = 6
+      expect([await isDoubted(-34), await isDoubted(-19)]).toEqual([true, false])
+    })
+    it('L4 nor at another computer of theirs, whose Pro hears them from elsewhere', async () => {
+      const there = new Book(folder('bbbbbbbb'))
+      for (let i = 0; i < 20; i++) there.write('talk', { t: new Date(Date.now() - 60_000 + i).toISOString(), heard: 'how is Site', said: 'It works.', loud: -36 })
+      there.readOn(); book.readOn()
+      const base = book.have(); book.take(there.after(base, 1e6).lines, base); talk.shared()
+      await say('how is Site', -19); await beside(-36); odds = -6; await say('they sat there for an hour', -36); odds = 6
+      expect([await isDoubted(-36), await isDoubted(-19)]).toEqual([true, false])
+    })
+    it('L3 and where they sit down farther away from it, their own agents by their names teach it that', async () => {
+      for (const _ of [1, 2, 3]) await say('how is Site', -19)
+      odds = -6; await say('they sat there for an hour', -30); odds = 6
+      expect(await isDoubted(-30)).toBe(true); await say('Yes, open it.', -30)
+      for (let i = 0; i < 12; i++) await say(i % 2 ? 'how is Shelf' : 'how is Site', -30)
+      expect(await isDoubted(-30)).toBe(false)
+    })
+  })
+  // "What waits?" from there was doubted, though nothing is sent for that, and what came next from there went for it.
+  it('N16 a doubt is about what Chief then asked, and not about what is said next', async () => {
+    await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
+    await puts(); await say('What waits?', -34)
+    expect(await say('No, wait.', -34)).toMatch(/\?$/); expect(whose()).toEqual([])
   })
   it('N4 and where nobody else was heard their first yes goes at once', async () => {
     await puts(); expect(await say('yes', -45)).toMatch(/^Sent/)

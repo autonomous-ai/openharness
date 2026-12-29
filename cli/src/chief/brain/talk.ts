@@ -360,7 +360,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)
     if (turn.isChiefs) room.heardChief()
     else if (isTheirs) room.heard(-Infinity)
-    const known = talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud])), voice = nearer(turn.loud, known)
+    // At this desk: another Pro of theirs hears them from elsewhere.
+    const known = talk.past.flatMap(({ loud, on }) => (loud === undefined || (on !== undefined && on !== talk.book.me) ? [] : [loud])), voice = nearer(turn.loud, known)
+    // Their own agent by its name, or the sentence they tapped for, or one that came from as near as theirs do. Learned from whatever was taken for
+    // theirs, "how loud they mostly are" sank to the next desk's loudness, and nothing from there was far any more (2026-12-30).
+    turn.isMeasure = turn.isNamed === true || (turn.isFresh === true && voice > FAR) || (turn.isSure && known.length > 0 && voice >= 0)
     /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, as soon as anybody else
      *  was heard here lately. So is, in a full office, the first of somebody new, whose voice nothing tells from the others yet. What they say
      *  to that is theirs from wherever they stand: who is farther away themselves would be asked for ever. But a yes that does not say what it
@@ -368,10 +372,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
      *  somebody else has asked something: it is to whoever asked last. */
     const doubtsWhose = (): void => {
       const isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard), isFar = known.length > 0 && voice <= FAR
-      const isEnough = isDoubted && !(isFar && isYes(yesOrNoIn(turn.heard) ?? '') && !shares(turn.heard, turn.before))
+      // It was asked back: a doubt of a question, for which nothing is sent, says nothing of what comes after that.
+      const { offer, crowd, again, later, leaves } = turn.stands, isBack = turn.put?.how === 'back' || [offer, crowd, again, later, leaves].some((one) => one !== undefined)
+      const isEnough = isDoubted && isBack && !(isFar && isYes(yesOrNoIn(turn.heard) ?? '') && !shares(turn.heard, turn.before))
       isDoubted = isToThem || (turn.loud !== undefined && (known.length ? isFar && room.hasOthers() : room.lean() <= 0) && !isEnough)
-      if (!isDoubted) return
-      Object.assign(turn, { unsure: turn.heard.split(/\s+/), loud: undefined })
+      // With nothing known, what they say to that is the first to learn from.
+      if (!isDoubted) return void (turn.isMeasure ||= isEnough && !known.length)
+      Object.assign(turn, { unsure: turn.heard.split(/\s+/), isMeasure: turn.isNamed === true })
       turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : known.length ? 'they were heard from much farther away than they mostly are, and somebody else is here' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
     }
     if (isTheirs) return true

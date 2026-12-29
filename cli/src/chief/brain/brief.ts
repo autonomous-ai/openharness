@@ -47,6 +47,8 @@ export interface Exchange {
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number
+  /** The computer it was said at, of what was read from the file. */
+  on?: string
   view?: true
   /** What their next words are to, on whichever computer they say them. */
   stands?: Stands
