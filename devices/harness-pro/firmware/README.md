@@ -68,6 +68,8 @@ pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_
   failed ones, and the longest. `touch_press_*` (#5491): press to read, from the GT911's INT edge for a finger's first
   report to the read that saw it, since boot. `touch_held_reads_per_s`: how often the controller is read while a
   finger is down, since boot.
+- `a frame lost some of it: type=<n> has=<B> of=<B>`: the computer's frame stopped short for 300 ms and was given up; short by 64 B,
+  one packet of the USB wire is missing.
 - `chief plays volume=<n> peak=<n> rms=<n> ms=<ms>` as a clip begins, and `chief played=<n> total=<n> ok=<0|1> ... dry_ms=<ms>
   vbus_mv=<mV> vbus_min_mv=<mV> ...` as it ends: samples played of those that came, how long it waited for more, and the supply
   at its start and at its lowest. `chief supply ...` and `chief turned down to 45` when the supply fell under it.

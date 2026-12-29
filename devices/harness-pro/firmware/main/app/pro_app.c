@@ -317,7 +317,12 @@ static void copy_cut(char *dst, size_t cap, const char *src)
 // buffer is the speaker's until audio_speaking() clears. READY: enough is in hand to begin. OVER: the computer was told.
 // `at` is atomic for the reader's look at every tick; the rest is under the lock. `total` is 0 until the last frame says it.
 enum { CLIP_NONE, CLIP_COMING, CLIP_READY, CLIP_PLAYING, CLIP_ENDED, CLIP_OVER };
-#define CLIP_START_BYTES 8000   // 250 ms
+// He begins with this much in hand: half a second, as a frame that lost some of it on the wire is there again within a quarter, and
+// one was often lost just as the speaker began (2026-12-29: 27 of 73 clips stood still for 0.7 s). Or with half of it, where the
+// voice comes no faster than that.
+#define CLIP_START_BYTES 16000
+#define CLIP_LEAST_BYTES 8000
+#define CLIP_SLOW_MS 100u
 static EXT_RAM_BSS_ATTR int16_t s_clip_pcm[16 * AUDIO_SAMPLE_RATE];
 static struct { uint32_t id, held, total, came_ms; char about[DEC_ID_MAX]; bool ends, cut, ok; } s_clip;
 static atomic_int s_clip_at;
@@ -1626,6 +1631,7 @@ void pro_app_tick(void)
         chief->gap = gap;
         change();
     }
+    if (atomic_load(&s_clip_at) == CLIP_COMING && s_clip.held >= CLIP_LEAST_BYTES && now - s_clip.came_ms >= CLIP_SLOW_MS) atomic_store(&s_clip_at, CLIP_READY);
     // The first of it came, too little to begin with, and then nothing: over, as a clip that runs dry while it plays.
     if (atomic_load(&s_clip_at) == CLIP_COMING && s_clip.held && now - s_clip.came_ms >= SPEECH_DRY_MS) clip_end(false);
     const char *tell = NULL;   // after the lock

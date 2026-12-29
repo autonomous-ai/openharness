@@ -60,7 +60,8 @@ static const char *TAG = "cable";
 // whole 64-byte packets) or the host stopped mid-write. Waiting for the rest would swallow the next frame instead:
 // a legal-length header holds the decoder until its payload length is met. Only time the reader spent waiting for
 // bytes counts (#5472): while it is away (a callback's flash erase, the tick) the tail waits in the ring, and the next
-// read brings it at once.
+// read brings it at once. 4 KB take 8 ms on this wire, but a busy computer may write a frame in parts. A frame of Chief's voice
+// does not wait for this: the computer sends it again after 120 ms, and the decoder finds it behind the broken one.
 #define FRAME_IDLE_US INT64_C(300000)
 
 // How long a write waits for the host to make room. Finite, and that is the point: an unplugged cable or
@@ -236,8 +237,11 @@ static void reader_step(const uint8_t *chunk, int n, int64_t waited_us)
     s_idle_us += waited_us;
     if (s_decoder.len && s_idle_us >= FRAME_IDLE_US) {
         const uint32_t corrupt = s_decoder.corrupt_frames;
+        const unsigned has = (unsigned)s_decoder.len, type = s_decoder.buf[3];
+        const unsigned of = CABLE_HEADER_BYTES + (s_decoder.buf[4] | (unsigned)s_decoder.buf[5] << 8) + CABLE_CRC_BYTES;
         cable_decoder_expire(&s_decoder, count_frame, s_ctx);
         if (s_decoder.corrupt_frames != corrupt) {
+            if (has >= CABLE_HEADER_BYTES) ESP_LOGW(TAG, "a frame lost some of it: type=%u has=%u of=%u", type, has, of);
             atomic_fetch_add_explicit(&s_expired, 1, memory_order_relaxed);
             if (n > 0) atomic_fetch_add_explicit(&s_expired_late, 1, memory_order_relaxed);
         }
