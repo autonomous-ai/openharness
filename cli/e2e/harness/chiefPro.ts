@@ -236,7 +236,7 @@ export class ChiefPro {
   private shutsIt(): void { if (this.mic?.isHeard) this.last('tap'); else this.ends('tap') }
   /** The microphone is shut for good: what they said is answered, only that opens it again, and with no answer the talk is over. */
   private last(by: Over): void {
-    this.dial.send({ t: 'chief.control', op: 'last', id: 0 })
+    this.dial.send({ t: 'chief.control', op: 'last', id: 0, by: by === 'silence' ? 'time' : 'tap' })
     if (this.mic) this.release()
     this.paused = 0
     this.shutBy = by
