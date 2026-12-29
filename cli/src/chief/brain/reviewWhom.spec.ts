@@ -135,6 +135,34 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('khoan đã em ơi, chị thấy mấy cái hình trên đó chưa đẹp lắm, để thứ hai chị coi lại với mọi người rồi chị nói em biết nha')).toBe('Đợi đến thứ hai à?')
   })
 
+
+  // A yes from across a full office is no yes yet: what it would send is said back first. Theirs, beside the Pro, goes at once.
+  const whose = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
+  const known = async (isFull: boolean): Promise<void> => {
+    for (const words of ['how is Site', 'how is Shelf', 'how is Site', 'how is Shelf', 'how is Site']) await say(words, -20)
+    odds = -6; if (isFull) for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train', 'he never called me back']) expect(await say(words, -33)).toBe('')
+    odds = 6
+  }
+  it.each(['yes', 'yeah', 'okay', 'yes, open it', 'no', 'có'])('F1 "%s" from far away', async (words) => {
+    await known(true); await puts()
+    expect(await say(words, -34)).toMatch(/\?$/); expect(whose()).toEqual([])
+    await say('yes', -21); expect(whose()).toHaveLength(1)
+  })
+  it.each(['yes', 'no', 'yes, open it'])('F2 "%s" beside the Pro, and at home however quiet', async (words) => {
+    await known(true); await puts(); expect(await say(words, -23)).toMatch(/^Sent/)
+  })
+  it('F6 who stands farther away themselves is asked once, and not for ever', async () => {
+    await known(true); await puts(); expect(await say('yes', -34)).toMatch(/\?$/); expect(await say('yes', -34)).toMatch(/Sent|Done|have it/); expect(whose()).toEqual(['Site: Yes, open it'])
+  })
+  it('F3 at home a quiet yes is one', async () => { await known(false); await puts(); expect(await say('yes', -34)).toMatch(/^Sent/) })
+  it('F4 an order from far away is asked first as well', async () => {
+    await known(true); expect(await say('tell Shelf to stop', -34)).toMatch(/^Shall I tell Shelf/); expect(whose()).toEqual([])
+    expect(await say('tell Site to wait', -20)).toMatch(/^Sent/); expect(whose()).toEqual(['Site: Wait.'])
+  })
+  it('F5 and where nobody can say how loud it was, or how loud they mostly are, it is as before', async () => {
+    odds = -6; await say('how is Site'); for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train', 'he never called me back']) await say(words)
+    await puts(); expect(await say('yes', -50)).toMatch(/^Sent/)
+  })
 })
 
 describe('a slow one', () => {

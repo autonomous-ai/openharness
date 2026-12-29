@@ -86,6 +86,8 @@ const ASKED_MS = 45_000
 const SPEAKING_MS = 60_000
 /** So long nothing of an agent's is quoted, once one of their messages was refused. */
 const BARE_MS = 10 * 60_000
+/** This far under how loud they mostly are (toWhom.ts `nearer`), it is more often somebody else. */
+const FAR = -1.5
 /** Who got silence says it again within this. */
 const AGAIN_MS = 45_000
 const WENT_ON = 'they went on, so this is not answered any more'
@@ -309,6 +311,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** Whether [turn] is for Chief, where code is not sure: the model is asked first, for one word (toWhom.ts). Nothing was said or done yet. */
   const room = openRoom(() => talk.now())
+  /** When words from far away were last asked back. */
+  let farAt: number | undefined
   /** What the model took for the room's last. Who says it again had meant Chief. */
   let passed: { heard: string; at: number } | undefined
   /** The same thing said again, in the same words or nearly. */
@@ -318,7 +322,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Code itself is sure whose they are.
     const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)
     if (isTheirs) room.heard(-Infinity)
-    if (turn.isSure || isTheirs) return true
+    const voice = nearer(turn.loud, talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud])))
+    /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, once. */
+    const doubtsFar = (): void => {
+      if (voice > FAR || room.lean() > 0 || talk.now() - (farAt ?? -Infinity) < ASKED_MS) return
+      farAt = talk.now()
+      Object.assign(turn, { unsure: turn.heard.split(/\s+/), loud: undefined })
+      turn.code.push('they were heard from much farther away than they mostly are, in a full office: what that would send is asked first')
+    }
+    if (isTheirs) return true
+    if (turn.isSure) { doubtsFar(); return true }
     const wasPassed = passed && talk.now() - passed.at < AGAIN_MS && isSame(turn.heard, passed.heard)
     passed = undefined
     // They say again what had got silence, and nobody else is there: it was theirs the first time too.
@@ -332,7 +345,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (odds === undefined || turn.signal.aborted) return true
     // What code saw in it speaks for Chief, and more so where it reads as an answer or a known ask, is the first after Chief began or was
     // stopped by a touch, comes right after it sent something, or is said for the second time.
-    const seen = (turn.isOurs ? 1 : 0) + (turn.isLikely ? 2 : 0) + (!here.some((one) => one.heard !== '') || here.at(-1)?.sent?.length || turn.isAfterStop ? 2 : 0) + (wasPassed ? 3 : 0), voice = nearer(turn.loud, talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud])))
+    const seen = (turn.isOurs ? 1 : 0) + (turn.isLikely ? 2 : 0) + (!here.some((one) => one.heard !== '') || here.at(-1)?.sent?.length || turn.isAfterStop ? 2 : 0) + (wasPassed ? 3 : 0)
     const lean = room.lean(), sure = odds + seen + voice + lean
     room.heard(odds + voice)
     const signed = (is: number): string => `${is < 0 ? '' : '+'}${is.toFixed(1)}`
@@ -340,6 +353,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Where code was in doubt for want of any sign, this is one.
     if (sure >= 0 && turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
     if (sure < 0) passed = { heard: turn.heard, at: talk.now() }
+    else doubtsFar()
     return sure >= 0
   }
 
