@@ -140,6 +140,8 @@ describe('Chief on a Harness Pro\'s cable', () => {
     expect(pro.lit).toBe('d1-abc')
     pro.touch()
     await hears('its end', (line) => 'over' in line, since)
+    // They see that it is over: a tap within 0.4 s of that is still for that talk.
+    await new Promise((resolve) => setTimeout(resolve, 500))
     pro.touch()
     // They lead: Chief says nothing by itself, until they have said nothing for a while.
     await hears('the talk', (line) => 'touch' in line && line.touch === 'talk', since)
