@@ -74,6 +74,11 @@ export const saysEnough = (said: string): boolean => ENDS.test(said)
 /** Of those words, what a question may be about as well: "Is one lamp enough?" */
 export const OF_AN_END: ReadonlySet<string> = new Set('enough stop pause done finished finish end rest others đủ dừng ngừng nghỉ'.split(' '))
 
+/** What they want said to the one that asks, with nobody named: "no" of "tell him no", "yes" of "just say yes". */
+const PASSED = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:tell|give|answer|reply|say)(?: (?:to )?(?:him|her|them|it|that one))?(?: (?:that|with|to|a))?|(?:bảo|nói|nhắn|trả lời|đáp)(?: (?:với|cho))?(?: (?:nó|họ|bên đó|bên kia))?(?: (?:là|rằng))?) (.+)$`, 'u')
+/** [said] as plain() has it (heard.ts). */
+export const passedOn = (said: string): string | undefined => PASSED.exec(said)?.[1]
+
 /** They have time, and want nothing: to "Give me a minute." */
 const HAS_TIME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no'])}(?:${KINDS.okays}|take (?:your|all the) time(?: you need)?|(?:there s )?no (?:rush|hurry|problem|worries|stress)|not a problem|all good|(?:i ll|i can|i will) wait|i(?: ve| have)? (?:got |have )?time|(?:cứ )?(?:từ từ|thong thả)|không (?:sao|vội|gấp|cần vội)|cứ (?:đọc|làm) đi)(?: (?:chief|then|thanks|please|thôi|nhé|nha|đi|em|mà|đâu))*$`, 'u')
 /** [said] as plain() has it (heard.ts). */

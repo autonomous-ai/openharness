@@ -1960,3 +1960,48 @@ it('and "What do you say?" is that', async () => {
   const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
   expect(await say('What do you say?')).toMatch(/^I'd /)
 })
+
+// To the one that asks, by Chief: "Tell him no." went there in these very words, and "Say yes." was asked back.
+describe('a yes or a no that they have passed on', () => {
+  it.each([['Tell him no.', 1], ['Tell them yes.', 0], ['Tell her not yet.', 1], ['Answer yes.', 0], ['Say no.', 1], ['Just say yes.', 0], ['Tell it to go ahead.', 0], ['Bảo nó là có.', 0], ['Trả lời là không.', 1]])('"%s" is that, to what they were just asked', async (words, call) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say(words as string)
+    expect([decisions.get(d!.id)!.call, devices.sends.length, asked]).toEqual([call, 1, []])
+    expect(devices.sends[0]!.text).toMatch(call ? /^No, leave it\n/ : /^Yes, do it\n/)
+  })
+  it('and right after something went to another, "him" may be that one', async () => {
+    const [d] = await there('Beta', 'Lamps')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say('tell Mail to stop the letters'); await say('what else')
+    const from = devices.sends.length
+    await say('Tell him no.')
+    for (const { text } of devices.sends.slice(from)) expect(text).not.toMatch(/^No, leave it\n/)
+  })
+  it('and with a question of Chief\'s own in between, or none, it is not', async () => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say('tell Mail to stop the letters')
+    await say('Tell him no.')
+    expect(decisions.get(d!.id)!.call).toBeUndefined()
+  })
+  it.each(['Tell him no more than two.', 'Say yes to the first one.', 'tell Docs yes', 'Tell him no, use the blue one.'])('"%s" says more than that', async (words) => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say(words)
+    for (const { text } of devices.sends) expect(text).not.toMatch(/^(?:Yes, do it|No, leave it)\n/)
+  })
+})
+it.each(['Quiet.', 'Quiet, please.'])('"%s" is to Chief, but where it is one of their options', async (words) => {
+  await there('Beta'); talk.line({ touch: 'talk' }); await say('how is Site')
+  asked = []
+  await say(words)
+  expect([asked, devices.clips.at(-1)!.ends]).toEqual([[], true])
+  const d = waits('Horn', { question: 'Loud or quiet?', options: ['Loud', 'Quiet'], spoken: 'The horn is in. Loud or quiet?', topic: 'Horn', yes: undefined, no: undefined })
+  talk.line({ touch: 'next', decision: d.id }); await pass(50)
+  await say('Quiet.')
+  expect(decisions.get(d.id)!.call).toBe(1)
+})
+it.each(['See you tomorrow.', 'See you on Monday.', 'Mai gặp nhé.'])('"%s" is a goodbye', async (words) => {
+  await there('Beta'); talk.line({ touch: 'talk' }); await say('how is Site')
+  asked = []
+  await say(words)
+  expect([asked, devices.clips.at(-1)!.ends]).toEqual([[], true])
+})
