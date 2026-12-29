@@ -170,6 +170,7 @@ int esp_codec_dev_open(esp_codec_dev_handle_t dev, esp_codec_dev_sample_info_t *
 {
     CHECK(fs->sample_rate == AUDIO_SAMPLE_RATE && fs->channel == 1 && fs->bits_per_sample == 16);
     note(dev == &s_spk_tok ? "open" : "mic");
+    CHECK(dev != &s_spk_tok || !s_mic_on);   // it stops the clock that the microphone runs on too
     codec_call();
     return s_fail_open ? -1 : ESP_CODEC_DEV_OK;
 }
@@ -331,6 +332,8 @@ static void words_say_what_they_drew(void)
     CHECK(!strcmp(s_lines[3], "chief played=8000 total=8000 ok=1 volume=60 peak=32768 rms=3554 dry_ms=0 vbus_mv=5010 vbus_min_mv=4940 vsys_mv=4890 "
                               "vsys_min_mv=4850 limited=0 reads=26 lost=0 mic_before=0 mic=0"));
     // What the microphone hears: the room before it, and the clip in it. Its offset is no sound, and nothing is read while they record.
+    CHECK(audio_capture_start() && s_mic_on);   // a speaker that failed had closed it
+    audio_capture_stop();
     say_half(60);
     s_stale = 11; s_mic_amp = 100; s_mic_blocks = 2;
     play_beep();
@@ -516,12 +519,12 @@ int main(void)
     const int blocks = (int)((beep_tone_samples() + TONE_BLOCK_SAMPLES - 1) / TONE_BLOCK_SAMPLES);
     CHECK(blocks > 3);
 
-    // Init: the pin is low before it is an output, and nothing else touches it; the codec can drive no pin. Both codecs are opened.
-    // A speaker that does not open then is tried again as it is needed, and the amplifier is never raised without it.
+    // Init: the pin is low before it is an output, and nothing else touches it; the codec can drive no pin. Both codecs are opened,
+    // the microphone last. A speaker that does not open then is tried again as it is needed, and the amplifier is never raised without it.
     clear();
     s_fail_open = true;
     audio_beep_init();
-    CHECK(!strcmp(s_log, "pa=0 pa:out mic open") && s_mic && !s_mic_on && !s_spk_on);
+    CHECK(!strcmp(s_log, "pa=0 pa:out open mic") && s_mic && !s_mic_on && !s_spk_on);
     clear();
     s_fail_open = true;
     play_beep();
@@ -569,7 +572,8 @@ int main(void)
     audio_capture_stop();
     CHECK(audio_capture_read(heard, sizeof heard) == -1);
 
-    // A write fails: the amplifier goes off, as after a whole beep, and the next one opens the codec anew.
+    // A write fails: the amplifier goes off, as after a whole beep, and the next one opens the codec anew. The microphone's, whose clock
+    // that stops, is closed for it, and opened by the next recording.
     clear();
     s_fail_write_at = 3;
     play_beep();
@@ -577,8 +581,11 @@ int main(void)
     CHECK(s_codec_calls_idle == 0 && !audio_beep_active());
     clear();
     play_beep();
-    CHECK(!strncmp(s_log, "crumb:beep.open open vol ", 25) && s_writes == blocks && s_spk_on);
+    CHECK(!strncmp(s_log, "crumb:beep.open mic close open vol ", 35) && s_writes == blocks && s_spk_on && !s_mic_on);
     CHECK(s_codec_calls_idle == 0 && !audio_beep_active());
+    clear();
+    CHECK(audio_capture_start() && !strcmp(s_log, "mic") && s_mic_on);
+    audio_capture_stop();
 
     // A recording begins during the second block: the beep stops at the next block, the amplifier off.
     clear();

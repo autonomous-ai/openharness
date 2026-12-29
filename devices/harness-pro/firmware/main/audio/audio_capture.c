@@ -51,11 +51,17 @@ static bool rx_overrun(i2s_chan_handle_t channel, i2s_event_data_t *event, void 
 // Each codec is opened once and stays open. Opening and closing one stops and sets the I2S clocks, and in that very millisecond the
 // USB block lost packets of the computer's frames, or did not answer at all, which resets the Pro (#4851; 2026-12-29: three of three
 // resets, and 18 of 27 lost frames of Chief's voice). It was done at each turn of a talk. Both are opened before the cable starts
-// (app_main); one that could not be, or that failed since, is opened as it is needed.
+// (audio_beep_init); one that could not be, or that failed since, is opened as it is needed.
+// Opening the speaker stops the clock that the microphone runs on too, and sets it anew. The ES7210 is started on a clock that stays, as
+// at every recording before: the speaker is opened first, and for one that failed later the microphone is closed.
 static bool s_mic_on, s_spk_on;
 static bool codec_on(esp_codec_dev_handle_t dev, bool *on)
 {
     if (*on) return true;
+    if (dev == s_spk && s_mic_on) {
+        (void)esp_codec_dev_close(s_mic);
+        s_mic_on = false;
+    }
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
     *on = esp_codec_dev_open(dev, &fs) == ESP_CODEC_DEV_OK;
     if (*on && dev == s_mic) {
@@ -136,7 +142,6 @@ bool audio_capture_init(void)
     };
     s_mic = esp_codec_dev_new(&dev_cfg);
     if (!s_mic) return capture_init_failed("device allocation");
-    if (!codec_on(s_mic, &s_mic_on)) ESP_LOGW(TAG, "mic (ES7210) does not open yet");
     ESP_LOGI(TAG, "mic (ES7210) ready");
     return true;
 }
@@ -469,6 +474,7 @@ void audio_beep_init(void)
         return;
     }
     if (!codec_on(s_spk, &s_spk_on)) ESP_LOGW(TAG, "speaker (ES8311) does not open yet");
+    if (!codec_on(s_mic, &s_mic_on)) ESP_LOGW(TAG, "mic (ES7210) does not open yet");
     ESP_LOGI(TAG, "speaker (ES8311) ready");
 }
 

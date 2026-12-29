@@ -62,7 +62,7 @@ void app_main(void)
         for (;;) vTaskDelay(portMAX_DELAY);
     }
     pro_voice_init();    // the PSRAM ring and the microphone, while the heap is unfragmented
-    audio_beep_init();   // the ES8311 speaker for the notification beep
+    audio_beep_init();   // the ES8311 speaker, and both codecs opened
     pod_model_random(esp_random);   // each turn draws the chef or the builder (pod_agent_t.work_alt)
     pro_app_start();     // the render task, whose first frame is the light, dim and still
     pro_touch_start();
