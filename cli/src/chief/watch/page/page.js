@@ -170,7 +170,7 @@ function drawNow() {
   top.replaceChildren(
     h('.state', h(`.light.${say[0]}`), h('div', h('h1', say[1]), h('p', say[2], put ? ` ${count(put, 'more is', 'more are')} put off.` : ''))),
     h('dl.figures',
-      figure(number(now.agents.length), here === 1 ? 'agents, 1 computer' : `agents, ${here} computers`, away ? `Not reachable: ${now.computers.filter((one) => !one.reachable).map((one) => one.name).join(', ')}` : now.computers.map((one) => one.name).join(', ')),
+      figure(number(now.agents.length), `${now.agents.length === 1 ? 'agent' : 'agents'}, ${count(here, 'computer')}`, away ? `Not reachable: ${now.computers.filter((one) => !one.reachable).map((one) => one.name).join(', ')}` : now.computers.map((one) => one.name).join(', ')),
       figure(number(now.looking), 'being looked at'),
       now.model && figure(now.model.calls ? took(now.model.middle) : 'none', 'model answers in', `The last hour: ${count(now.model.calls, 'call')}, the slowest ${took(now.model.slowest)}, ${now.model.failed} failed`, now.model.failed > now.model.calls),
       figure(number(now.today.looks), 'looks today'),
@@ -403,7 +403,7 @@ function parts(step) {
   if (runs.length) {
     const each = (run, i) => (looks && runs.length > 1 ? h('header.soft.small', `Look ${i + 1} · `, run.bring === undefined ? 'no answer' : run.bring ? 'bring it' : 'leave it') : null)
     const thought = runs.some((run) => run.thought)
-    out.push(part('What it thought', !thought && 'It was not asked to think first.', thought && h('.columns', { style: { '--of': runs.length } }, runs.map((run, i) => h('.card', each(run, i), run.thought ? whole(run.thought, `${key} thought ${i}`, { raw: false, short: 900 }) : h('span.faint', 'Nothing'))))))
+    out.push(part('What it thought', !thought && step.kind === 'talk' ? 'It answers at once, with no thinking first.' : 'It gave no thoughts.', thought && h('.columns', { style: { '--of': runs.length } }, runs.map((run, i) => h('.card', each(run, i), run.thought ? whole(run.thought, `${key} thought ${i}`, { raw: false, short: 900 }) : h('span.faint', 'Nothing'))))))
     const tools = runs.flatMap((run) => run.tools ?? [])
     if (tools.length) out.push(part('What it used', count(tools.length, 'call'), h('.card', tools.map((tool, i) => h('details.tool', { open: openTexts.has(`${key} tool ${i}`), ontoggle: (event) => { if (event.target.open) openTexts.add(`${key} tool ${i}`); else openTexts.delete(`${key} tool ${i}`) } },
       h('summary', h('b', tool.name), ' ', h('span.soft', `${given(tool.in)} · ${took(tool.ms)}`)), h('h4.soft.small', 'Asked'), whole(tool.in, `${key} tool ${i} in`), h('h4.soft.small', 'Got'), whole(tool.out, `${key} tool ${i} out`))))))

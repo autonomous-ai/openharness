@@ -173,10 +173,10 @@ details.tool .text, details.tool .raw { margin-top: 8px; }
 .agents button { display: grid; grid-template-columns: minmax(8rem, 15rem) minmax(0, 1fr) auto; gap: 2px 16px; width: 100%; padding: 9px 16px; text-align: left; background: none; border: 0; align-items: baseline; }
 .agents button:hover { background: var(--well); }
 .agents .name { font-weight: 600; overflow-wrap: anywhere; } .agents .is { color: var(--soft); overflow-wrap: anywhere; }
-.agents .waits .is { color: var(--amber); font-weight: 600; } .agents .fault .is, .agents .held .is { color: var(--red); } .agents .looking .is { color: var(--blue); }
+.agents .waits .is { color: var(--amber); font-weight: 600; } .agents .fault .is { color: var(--red); } .agents .held .is { color: var(--ink); } .agents .looking .is { color: var(--blue); }
 .find { margin-left: auto; height: 32px; width: 13rem; max-width: 50%; font-size: 15px; font-weight: 400; background: var(--card); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 10px; }
 .big-why { border-left: 4px solid var(--line-strong); padding: 2px 0 2px 14px; margin-top: 16px; font-size: 20px; line-height: 1.4; }
-.big-why.waits { border-color: var(--amber-fill); } .big-why.held, .big-why.fault { border-color: var(--red); } .big-why.looking { border-color: var(--blue); }
+.big-why.waits { border-color: var(--amber-fill); } .big-why.held { border-color: var(--ink); } .big-why.fault { border-color: var(--red); } .big-why.looking { border-color: var(--blue); }
 .big-why .whys { font-size: 16px; margin-top: 8px; }
 .list { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); overflow: hidden; }
 .list .row { padding-top: 8px; padding-bottom: 8px; } .list .row + .row { border-top: 1px solid var(--line); }

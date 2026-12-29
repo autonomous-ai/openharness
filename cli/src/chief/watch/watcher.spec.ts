@@ -113,6 +113,11 @@ describe('why not', () => {
     expect(whyOf(agent(its), looked, waits as Decision | undefined, true)).toMatchObject({ is, text: expect.stringMatching(text) })
   })
 
+  it('says what became of one the looks agreed on, once that is written', () => {
+    const became = { id: 'd', at: new Date(Date.now() + 1_000).toISOString(), kind: 'decision' as const, title: 'Not opened: the same is open for shop' }
+    expect(whyOf(agent(), look([run(true), run(true)], { code: 'It opens.' }), undefined, true, became).text).toBe('2 of 2 looks would bring it. Not opened: the same is open for shop')
+  })
+
   it('brings the agent\'s own last words and the look at them', async () => {
     const made = makeSteps({ count: 40, folder })
     const its = made.steps.findLast((step) => step.kind === 'look')!.agent!

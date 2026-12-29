@@ -59,8 +59,8 @@ export const bringing = (brief: Brief): number => brief.runs?.filter((run) => ru
 const heardBack = (brief: Brief): boolean => brief.runs?.some((run) => run.bring !== undefined) ?? false
 const middle = (sorted: number[]): number => sorted[Math.floor(sorted.length / 2)]!
 
-/** Why an agent's last message is where it is. [look]: the last look at it. */
-export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decision | undefined, running: boolean): Why {
+/** Why an agent's last message is where it is. [look]: the last look at it. [became]: the last decision step about it. */
+export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decision | undefined, running: boolean, became?: Brief): Why {
   const step = look?.id
   if (waits) return { is: 'waits', text: `Waits for you: ${waits.question}`, step }
   const current = look && Date.parse(look.at) >= Date.parse(agent.at) - 60_000 ? look : undefined
@@ -77,7 +77,7 @@ export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decisio
   const said = current.runs!.filter((run) => run.bring !== undefined).length
   if (!heardBack(current)) return { is: 'fault', text: `No look came through: ${current.runs![0]?.failed ?? 'no answer'}.`, step }
   const yes = bringing(current)
-  if (yes >= AGREE) return { is: 'held', text: `${yes} of ${said} looks would bring it. ${current.code ?? 'It is not open now.'}`, step }
+  if (yes >= AGREE) return { is: 'held', text: `${yes} of ${said} looks would bring it. ${became && became.at >= current.at ? became.title : current.code ?? 'It is not open now.'}`, step }
   const because = current.runs!.find((run) => run.bring === false)?.why
   return { is: 'left', text: `${yes ? `Only ${yes}` : 'None'} of ${said} looks would bring it.`, ...(because ? { because } : {}), step }
 }
@@ -97,6 +97,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   const read = new Map<string, number>()
   const marks = new Map<string, Mark>()
   const lastLook = new Map<string, Brief>()
+  const lastDecision = new Map<string, Brief>()
   let decisions = new Map<string, Decision>()
   let agents: ChiefAgent[] = []
   let computers: Now['computers'] = []
@@ -135,6 +136,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     }
     const now = entries.get(step.id)!.brief
     if (now.kind === 'look' && now.agent && !(lastLook.get(now.agent)?.at! > now.at)) lastLook.set(now.agent, now)
+    if (now.kind === 'decision' && now.agent && !(lastDecision.get(now.agent)?.at! > now.at)) lastDecision.set(now.agent, now)
     fresh.add(step.id)
   }
 
@@ -259,7 +261,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   /** `harness chief forget`: all this holds goes too. */
   const forgotten = (): void => {
-    for (const map of [entries, read, marks, lastLook, decisions, seen]) map.clear()
+    for (const map of [entries, read, marks, lastLook, lastDecision, decisions, seen]) map.clear()
     fresh.clear()
     order = []; agents = []; computers = []; page = ''; stepFiles = []
     for (const one of followers) one({ now: now(), again: true })
@@ -285,7 +287,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   const watchedAgent = (agent: ChiefAgent, running: boolean): WatchedAgent => ({
     id: agent.id, name: agent.name, engine: agent.engine, machine: agent.machineName, state: agent.state, at: agent.at,
-    why: whyOf(agent, lastLook.get(agent.id), waitsFor(agent.id), running),
+    why: whyOf(agent, lastLook.get(agent.id), waitsFor(agent.id), running, lastDecision.get(agent.id)),
   })
 
   function now(): Now {
