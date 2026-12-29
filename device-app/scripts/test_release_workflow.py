@@ -6,6 +6,7 @@ import itertools
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,8 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parent
 WORKFLOWS = SCRIPTS.parents[1] / ".github" / "workflows"
 WINDOWS_JOBS = ("tauri-cli-windows", "build-windows", "sign-windows", "check-windows")
+MACOS_JOBS = ("tauri-cli-macos", "build-macos", "sign-macos", "check-macos")
+UPDATER_KEY = {"TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"}
 SIGNING = "uses: ./.github/actions/windows-signing"
 # Tauri's object form, so each path is one argument and needs no quoting.
 SIGN_COMMAND = ('"signCommand":{"cmd":"pwsh","args":["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",'
@@ -191,20 +194,22 @@ class ReleaseWorkflowTests(unittest.TestCase):
                       "the jobs after it follow\n", done.stdout)
 
     # Each part, the job that records its sums and the name publish reads them under.
-    PARTS = (("macos", "build", "MACOS_SUMS"), ("windows", "sign-windows", "WINDOWS_SUMS"),
-             ("linux-x64", "build-linux", "LINUX_X64_SUMS"), ("linux-arm64", "build-linux", "LINUX_ARM64_SUMS"))
+    PARTS = (("macos", "sign-macos", "MACOS_SUMS"), ("windows", "sign-windows", "WINDOWS_SUMS"),
+             ("linux-x64", "sign-linux", "LINUX_X64_SUMS"), ("linux-arm64", "sign-linux", "LINUX_ARM64_SUMS"))
 
     def test_publish_reads_back_the_sums_each_job_wrote(self):
         sums = '{"a file": "its sum"}'
         right = hashlib.sha256(sums.encode()).hexdigest()
-        for part, job, _ in self.PARTS:
-            with self.subTest(writes=part), tempfile.TemporaryDirectory() as folder:
-                Path(folder, "out").mkdir()
+        # sign-linux records both of its parts.
+        for job, names in (("sign-macos", ["sha256"]), ("sign-windows", ["sha256"]), ("sign-linux", ["x64", "arm64"])):
+            with self.subTest(writes=job), tempfile.TemporaryDirectory() as folder:
+                for arch in ("x64", "arm64"):
+                    Path(folder, "out", arch).mkdir(parents=True)
                 done = self.run_step(job, "device-manifest.py sums", folder, SUMS=sums, RUNNER_TEMP=folder, REFUSED="none",
-                                     ARCH=part.removeprefix("linux-"), SUM_MARK=" *-" if part == "windows" else "  -")
+                                     SUM_MARK=" *-" if job == "sign-windows" else "  -")
                 self.assertEqual(done.returncode, 0, done.stderr)
-                name = part.removeprefix("linux-") if job == "build-linux" else "sha256"
-                self.assertEqual(Path(folder, "GITHUB_OUTPUT").read_text(), f"{name}={dotted(right)}\n")
+                self.assertEqual(Path(folder, "GITHUB_OUTPUT").read_text(),
+                                 "".join(f"{name}={dotted(right)}\n" for name in names))
 
         def check(**env):
             with tempfile.TemporaryDirectory() as folder:
@@ -280,9 +285,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         before = reversed(self.text[:found.start()].splitlines())
         comment = list(itertools.takewhile(lambda line: line.lstrip().startswith("#"), before))
         self.assertTrue(any("temporary" in line.lower() for line in comment), comment)
-        # The macOS build runs whatever the input says, as it did before the input existed.
-        self.assertNotRegex(self.job("build"), r"(?m)^    if:")
-        self.assertNotIn("platforms", self.job("build"))
+        # The macOS jobs run whatever the input says, as they did before the input existed.
+        for name in MACOS_JOBS:
+            with self.subTest(job=name):
+                self.assertNotRegex(self.job(name), r"(?m)^    if:")
+                self.assertNotIn("platforms", self.job(name))
 
     def test_windows_and_linux_build_only_for_all(self):
         for name in ("tauri-cli-windows", "build-windows", "build-linux"):
@@ -291,7 +298,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # Skipped with build-windows: no condition of their own could run them without it.
         self.assertRegex(self.job("sign-windows"), r"(?m)^    needs: \[version, tauri-cli-windows, build-windows\]$")
         self.assertRegex(self.job("check-windows"), r"(?m)^    needs: \[version, sign-windows\]$")
-        for name in ("sign-windows", "check-windows"):
+        self.assertRegex(self.job("sign-linux"), r"(?m)^    needs: \[version, build-linux\]$")
+        for name in ("sign-windows", "check-windows", "sign-linux"):
             with self.subTest(job=name):
                 self.assertNotRegex(self.job(name), r"(?m)^    if:")
 
@@ -303,15 +311,20 @@ class ReleaseWorkflowTests(unittest.TestCase):
                           "{ arch: arm64, target: aarch64-pc-windows-msvc }"])
         self.assertIn("DEVICE_TARGET: ${{ matrix.target }}", header(job))
 
-    def test_the_job_that_compiles_windows_holds_no_identity_and_no_secret(self):
-        job = self.job("build-windows")
-        self.assertIn('release-build.sh compile "$VERSION"', job)
-        for text in ("secrets.", "id-token", "environment:", "permissions:"):
-            with self.subTest(text=text):
-                self.assertNotIn(text, job)
+    def test_the_jobs_that_compile_hold_no_identity_and_no_secret(self):
+        for name in ("build-macos", "build-windows", "build-linux"):
+            job = self.job(name)
+            self.assertIn('release-build.sh compile "$VERSION"', job)
+            for text in ("secrets.", "id-token", "environment:", "permissions:", "macos-signing", "sign-update"):
+                with self.subTest(job=name, text=text):
+                    self.assertNotIn(text, job)
         # Nor from the workflow's own permissions, which every job without its own takes.
         top = re.search(r"(?m)^permissions:\n((?:  .*\n)+)", self.text).group(1)
         self.assertEqual(top, "  contents: read\n")
+        # Each other job compiles nothing.
+        self.assertEqual({name for name, job in self.jobs.items() if "release-build.sh compile" in job},
+                         {"build-macos", "build-windows", "build-linux"})
+        job = self.job("build-windows")
         # What it hands on: the unsigned exe alone, for a day. Its Tauri CLI ran beside the build's code.
         upload = steps(job)[self.step(job, "actions/upload-artifact@")]
         self.assertIn("name: device-windows-${{ matrix.arch }}-unsigned", upload)
@@ -320,9 +333,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("cargo-tauri", job)
 
     def test_the_tauri_cli_is_made_where_no_app_code_runs(self):
-        job = self.job("tauri-cli-windows")
+        for name, runner, copy in (("tauri-cli-macos", "macos-15", 'cp "$(command -v cargo-tauri)" tauri/\n'),
+                                   ("tauri-cli-windows", "windows-latest", "(Get-Command cargo-tauri).Source")):
+            with self.subTest(job=name):
+                self.the_tauri_cli_is_made_alone(name, runner, copy)
+
+    def the_tauri_cli_is_made_alone(self, name, runner, copy):
+        job = self.job(name)
         self.assertRegex(job, r"(?m)^    needs: version$")
-        self.assertIn("runs-on: windows-latest", job)
+        self.assertIn(f"runs-on: {runner}\n", job)
         self.assertIn("release-setup.sh tauri-cli", job)
         # The app's code is not even checked out: only the release scripts.
         self.assertIn(
@@ -332,9 +351,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertNotIn(text, job)
         upload = steps(job)[self.step(job, "actions/upload-artifact@")]
-        self.assertIn("name: tauri-cli-windows", upload)
+        self.assertIn(f"name: {name}\n", upload)
+        self.assertIn("path: tauri\n", upload)
         self.assertIn("retention-days: 1", upload)
-        self.assertIn("cargo-tauri", steps(job)[self.step(job, "Copy-Item")])
+        self.assertIn(copy, steps(job)[self.step(job, "id: take\n")])
 
     def test_only_the_signing_job_is_in_the_release_environment_with_an_id_token(self):
         self.job("sign-windows")
@@ -385,11 +405,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         sums = steps(job)[self.step(job, "device-manifest.py sums")]
         self.assertIn("id: sums\n", sums)
         self.assertLess(sums.index("device-manifest.py sums"), sums.index('sha256sum <out/sums.json'))
-        self.assertIn("    outputs:\n      sums: ${{ steps.sums.outputs.sha256 }}\n", header(self.job("build")))
-        self.assertEqual(leg_outputs(self.job("build-linux"), "sums"), OWN_NAMES)
+        self.assertIn("    outputs:\n      sums: ${{ steps.sums.outputs.sha256 }}\n", header(self.job("sign-macos")))
+        self.assertIn("    outputs:\n      x64: ${{ steps.sums.outputs.x64 }}\n      arm64: ${{ steps.sums.outputs.arm64 }}\n",
+                      header(self.job("sign-linux")))
         publish = self.job("publish")
-        for name, output in (("MACOS", "build.outputs.sums"), ("WINDOWS", "sign-windows.outputs.sums"),
-                             ("LINUX_X64", "build-linux.outputs.x64"), ("LINUX_ARM64", "build-linux.outputs.arm64")):
+        for name, output in (("MACOS", "sign-macos.outputs.sums"), ("WINDOWS", "sign-windows.outputs.sums"),
+                             ("LINUX_X64", "sign-linux.outputs.x64"), ("LINUX_ARM64", "sign-linux.outputs.arm64")):
             self.assertIn(f"      {name}_SUMS: ${{{{ needs.{output} }}}}\n", header(publish) + "\n")
         check = steps(publish)[self.step(publish, '--part "$part" --check')]
         compare = check.index('"$(sha256sum <"$folder/sums.json")" != "${sum//./}  -"')
@@ -494,38 +515,193 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # release-setup.sh installs Tauri's packages through PR CI's apt installer.
         self.assertIn("            /scripts/apt-install.sh\n", job)
 
-    def test_only_sign_update_holds_the_updater_key_on_linux(self):
-        # Compile runs the build's code, and the AppImage bundler runs linuxdeploy downloaded unpinned: neither holds
-        # it.
+    def take_the_appimages(self, change=lambda folder: None, **env):
+        """sign-linux's step that takes the AppImages, over a folder change alters: how it ended and what it left."""
+        files = {f"Harness-Device-linux-{arch}.AppImage": arch.encode() for arch in ("x64", "arm64")}
+        recorded = " ".join(f"{name}={dotted(hashlib.sha256(data).hexdigest())}" for name, data in files.items())
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "scripts").mkdir()
+            shutil.copy(WORKFLOWS.parents[1] / "scripts/check-recorded.sh", Path(folder, "scripts"))
+            Path(folder, "unsigned").mkdir()
+            for name, data in files.items():
+                Path(folder, "unsigned", name).write_bytes(data)
+            change(Path(folder, "unsigned"))
+            done = self.run_step("sign-linux", "RECORDED:", folder, SUM_MARK="  -", **{"RECORDED": recorded, **env})
+            left = {path.relative_to(folder).as_posix(): path.read_bytes() for path in Path(folder).glob("out/*/*")}
+            return done, left
+
+    def test_the_appimages_are_signed_only_as_build_linux_recorded_them(self):
+        both = {f"out/{arch}/Harness-Device-linux-{arch}.AppImage": arch.encode() for arch in ("x64", "arm64")}
+        done, left = self.take_the_appimages()
+        self.assertEqual((done.returncode, left), (0, both), done.stdout + done.stderr)
+        # A file nobody recorded stays behind: the step that signs never sees it.
+        done, left = self.take_the_appimages(lambda folder: (folder / "another.AppImage").write_bytes(b"another"))
+        self.assertEqual((done.returncode, left), (0, both), done.stdout + done.stderr)
+        for arch in ("x64", "arm64"):
+            name = f"Harness-Device-linux-{arch}.AppImage"
+            for change in (lambda folder: (folder / name).write_bytes(b"another"), lambda folder: (folder / name).unlink()):
+                done, left = self.take_the_appimages(change)
+                self.assertEqual((done.returncode, left), (1, {}), done.stdout + done.stderr)
+        done, left = self.take_the_appimages(RECORDED=" ")
+        self.assertEqual((done.returncode, left), (1, {}), done.stdout + done.stderr)
+        self.assertIn("::error::build-linux handed on no sha256 of Harness-Device-linux-x64.AppImage", done.stdout)
+
+    def test_build_linux_records_each_appimage_under_its_architectures_name(self):
         job = self.job("build-linux")
-        for text in ("secrets.", "id-token", "environment:"):
-            self.assertNotIn(text, header(job))
-        holders = [index for index, step in enumerate(steps(job)) if "secrets." in step]
+        self.assertEqual(leg_outputs(job, "take"), OWN_NAMES)
+        for arch in ("x64", "arm64"):
+            name = f"Harness-Device-linux-{arch}.AppImage"
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as folder:
+                Path(folder, "out").mkdir()
+                Path(folder, "out", name).write_bytes(b"an AppImage")
+                done = self.run_step("build-linux", "id: take\n", folder, RUNNER_TEMP=folder, ARCH=arch, SUM_MARK="  -")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(Path(folder, "GITHUB_OUTPUT").read_text(),
+                                 f"{arch}={name}={dotted(hashlib.sha256(b'an AppImage').hexdigest())}\n")
+        upload = steps(job)[self.step(job, "actions/upload-artifact@")]
+        self.assertIn("name: device-linux-${{ matrix.arch }}-unsigned\n", upload)
+        self.assertIn("retention-days: 1", upload)
+        sign = self.job("sign-linux")
+        self.assertIn("RECORDED: ${{ needs.build-linux.outputs.x64 }} ${{ needs.build-linux.outputs.arm64 }}\n",
+                      steps(sign)[self.step(sign, "RECORDED:")])
+
+    def test_only_sign_update_holds_the_updater_key_on_linux(self):
+        job = self.job("sign-linux")
+        self.assertNotIn("secrets.", header(job))
         update = self.step(job, "release-build.sh sign-update")
-        self.assertEqual(holders, [update])
-        self.assertIn('sign-update "$VERSION" "$RUNNER_TEMP/out"', steps(job)[update])
-        self.assertLess(self.step(job, "release-build.sh compile"), self.step(job, "release-build.sh bundle"))
-        self.assertLess(self.step(job, "release-build.sh bundle"), update)
-        self.assertLess(update, self.step(job, "release-check.sh"))
-        self.assertEqual(set(re.findall(r"secrets\.(\w+)", steps(job)[update])),
-                         {"TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"})
+        self.assertEqual([index for index, step in enumerate(steps(job)) if "secrets." in step], [update])
+        self.assertEqual(set(re.findall(r"secrets\.(\w+)", job)), UPDATER_KEY)
+        order = [self.step(job, "release-setup.sh minisign"), self.step(job, "RECORDED:"), update,
+                 self.step(job, "release-check.sh"), self.step(job, "device-manifest.py sums")]
+        self.assertEqual(order, sorted(order))
+        for arch in ("x64", "arm64"):
+            self.assertLess(order[-1], self.step(job, f"path: out/{arch}\n"))
+        # It builds and installs nothing but the pinned minisign.
+        for text in ("cargo", "npm", "setup-node", "release-build.sh bundle", "apt"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, job)
+
+    def test_only_the_signing_jobs_and_publish_hold_a_secret(self):
+        self.assertEqual({name for name, job in self.jobs.items() if "secrets." in job},
+                         {"sign-macos", "sign-windows", "sign-linux", "publish"})
+
+    def take_for_macos(self, change=lambda folder: None, **env):
+        """sign-macos's step that takes the Tauri CLI and the app, over folders change alters, with right sums but env's:
+        how it ended, what it put on PATH, and what it left to bundle with its mode."""
+        # An artifact keeps no mode: what comes out of one can't be run.
+        files = {"tauri/cargo-tauri": b"the Tauri CLI", "unsigned/harness-device": b"the app"}
+        sums = [dotted(hashlib.sha256(data).hexdigest()) for data in files.values()]
+        with tempfile.TemporaryDirectory() as folder:
+            for name, data in files.items():
+                Path(folder, name).parent.mkdir()
+                Path(folder, name).write_bytes(data)
+                Path(folder, name).chmod(0o644)
+            change(Path(folder))
+            done = self.run_step("sign-macos", "TAURI_CLI_SHA256:", folder, **{
+                **dict(zip(("TAURI_CLI_SHA256", "APP_SHA256"), sums)), **env})
+            left = {path.relative_to(folder).as_posix(): (path.read_bytes(), path.stat().st_mode & 0o777)
+                    for path in Path(folder).glob("device-app/**/*") if path.is_file()}
+            cli = Path(folder, "tauri/cargo-tauri")
+            return done, Path(folder, "GITHUB_PATH").read_text(), left, cli.exists() and cli.stat().st_mode & 0o777
+
+    def test_the_macos_app_is_signed_only_as_build_macos_recorded_it(self):
+        done, path, left, cli = self.take_for_macos()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(path.endswith("/tauri\n"), path)
+        # Where Tauri looks for what a build left, and both can run.
+        self.assertEqual((left, cli), (
+            {"device-app/src-tauri/target/universal-apple-darwin/release/harness-device": (b"the app", 0o755)}, 0o755))
+        for name, job, file, data, what in (
+                ("TAURI_CLI_SHA256", "tauri-cli-macos", "tauri/cargo-tauri", b"the Tauri CLI", "cargo-tauri"),
+                ("APP_SHA256", "build-macos", "unsigned/harness-device", b"the app", "harness-device")):
+            changes = [dict(change=lambda folder: (folder / file).write_bytes(b"another")),
+                       dict(change=lambda folder: (folder / file).unlink()),
+                       # Each artifact holds its one file alone.
+                       dict(change=lambda folder: (folder / file).with_name("codesign").write_bytes(b""))]
+            changes += [{name: sum} for sum in self.refused(hashlib.sha256(data).hexdigest())]
+            for index, change in enumerate(changes):
+                with self.subTest(file=file, change=index):
+                    done, path, left, _ = self.take_for_macos(**change)
+                    self.assertEqual((done.returncode, path, left), (1, "", {}), done.stdout + done.stderr)
+                    self.assertIn(f"::error::The {what} is not the one {job} recorded; nothing was signed: Re-run all jobs\n",
+                                  done.stdout)
+            with self.subTest(file=file, missing=True):
+                done, path, left, _ = self.take_for_macos(**{name: ""})
+                self.assertEqual((done.returncode, path, left), (1, "", {}), done.stdout + done.stderr)
+                self.assertIn(f"::error::{job} handed on no sha256 of the {what}; nothing was signed: Re-run all jobs\n",
+                              done.stdout)
+
+    def test_the_macos_jobs_record_what_they_hand_on(self):
+        built = "device-app/src-tauri/target/universal-apple-darwin/release/harness-device"
+        for job, folder_name, name, data in (("build-macos", "unsigned", "harness-device", b"the app"),
+                                             ("tauri-cli-macos", "tauri", "cargo-tauri", b"the Tauri CLI")):
+            with self.subTest(job=job), tempfile.TemporaryDirectory() as folder:
+                source = Path(folder, built if job == "build-macos" else "shims/cargo-tauri")
+                source.parent.mkdir(parents=True)
+                source.write_bytes(data)
+                source.chmod(0o755)
+                done = self.run_step(job, "id: take\n", folder)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual([path.name for path in Path(folder, folder_name).iterdir()], [name])
+                self.assertEqual(Path(folder, folder_name, name).read_bytes(), data)
+                self.assertEqual(Path(folder, "GITHUB_OUTPUT").read_text(),
+                                 f"sha256={dotted(hashlib.sha256(data).hexdigest())}\n")
+                self.assertIn("    outputs:\n      sha256: ${{ steps.take.outputs.sha256 }}\n", header(self.job(job)))
+                upload = steps(self.job(job))[self.step(self.job(job), "actions/upload-artifact@")]
+                self.assertIn(f"path: {folder_name}\n", upload)
+                self.assertIn("retention-days: 1", upload)
+        sign = self.job("sign-macos")
+        take = steps(sign)[self.step(sign, "TAURI_CLI_SHA256:")]
+        self.assertIn("TAURI_CLI_SHA256: ${{ needs.tauri-cli-macos.outputs.sha256 }}\n", take)
+        self.assertIn("APP_SHA256: ${{ needs.build-macos.outputs.sha256 }}\n", take)
+
+    def test_the_macos_signing_job_compiles_and_installs_nothing_and_signs_in_order(self):
+        job = self.job("sign-macos")
+        self.assertRegex(job, r"(?m)^    needs: \[version, tauri-cli-macos, build-macos\]$")
+        for text in ("cargo install", "cargo build", "npm", "release-setup.sh", "compile", "setup-node", "brew",
+                     "rust-toolchain", "id-token"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, job)
+        order = [self.step(job, text) for text in (
+            "TAURI_CLI_SHA256:", "uses: ./.github/actions/macos-signing", "release-build.sh bundle", "notarytool submit",
+            "device-manifest.py sums", "actions/upload-artifact@", "security delete-keychain")]
+        self.assertEqual(order, sorted(order))
+        # No step before the files are checked holds a secret.
+        self.assertNotIn("secrets.", header(job))
+        self.assertEqual([index for index, step in enumerate(steps(job)) if "secrets." in step], order[1:3])
+        self.assertIn("if: always()", steps(job)[order[-1]])
+        bundle = steps(job)[order[2]]
+        self.assertLessEqual(UPDATER_KEY, set(re.findall(r"secrets\.(\w+)", bundle)))
+        self.assertNotIn("TAURI_SIGNING", steps(job)[order[1]])
+
+    def test_check_macos_only_gates(self):
+        # It checks sign-macos's artifact, the one publish takes, and hands nothing on.
+        job = self.job("check-macos")
+        self.assertRegex(job, r"(?m)^    needs: \[version, sign-macos\]$")
+        self.assertIn("name: harness-device-${{ needs.version.outputs.version }}\n", job)
+        self.assertRegex(job, r'release-check\.sh out "\$VERSION" "\$PUBKEY" --notarized\n')
+        self.assertIn("release-setup.sh minisign", job)
+        for text in ("upload-artifact", "device-manifest.py", "secrets.", "setup-node", "id-token"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, job)
 
     def test_publish_checks_each_part_then_passes_the_platforms(self):
         job = self.job("publish")
-        self.assertRegex(job, r"(?m)^    needs: \[version, build, sign-windows, check-windows, build-linux\]$")
+        self.assertRegex(job, r"(?m)^    needs: \[version, sign-macos, check-macos, sign-windows, check-windows, sign-linux\]$")
         condition = re.search(r"(?ms)^    if: (.+?)\n    \S", job).group(1)
-        for text in ("!cancelled()", "inputs.publish", "needs.build.result == 'success'", "inputs.platforms == 'macos'",
-                     "needs.check-windows.result == 'success'", "needs.build-linux.result == 'success'"):
-            with self.subTest(text=text):
-                self.assertIn(text, condition)
+        self.assertEqual(" ".join(condition.split()),
+                         ">- ${{ !cancelled() && inputs.publish && needs.check-macos.result == 'success' && "
+                         "(inputs.platforms == 'macos' || (needs.check-windows.result == 'success' && "
+                         "needs.sign-linux.result == 'success')) }}")
         self.assertIn("PLATFORMS: ${{ inputs.platforms }}", header(job))
-        # Each build hashes its own part, under the artifact name publish looks for.
+        # Each signing job hashes its own part, under the artifact name publish looks for.
         version = "${{ needs.version.outputs.version }}"
-        for name, artifact, sums in (("build", f"harness-device-{version}\n", '--out "$RUNNER_TEMP/out/sums.json"'),
+        for name, artifact, sums in (("sign-macos", f"harness-device-{version}\n", '--out "$RUNNER_TEMP/out/sums.json"'),
                                      ("sign-windows", f"harness-device-{version}-windows\n",
                                       "--part windows --out out/sums.json"),
-                                     ("build-linux", f"harness-device-{version}-linux-${{{{ matrix.arch }}}}\n",
-                                      '--part "linux-$ARCH" --out')):
+                                     ("sign-linux", f"harness-device-{version}-linux-x64\n",
+                                      '--dir "out/$arch" --part "linux-$arch" --out "out/$arch/sums.json"'),
+                                     ("sign-linux", f"harness-device-{version}-linux-arm64\n", "id: sums\n")):
             with self.subTest(job=name):
                 self.assertIn(f"name: {artifact}", self.job(name))
                 self.assertIn(sums, self.job(name))

@@ -35,7 +35,7 @@ BUILT = {
 }
 # Loads on a branch only some jobs take, which a reading of the text cannot tell: (script, what it loads) -> those jobs.
 BRANCHES = {
-    # Only its full setup on Linux; sign-linux and check-windows run `minisign`, tauri-cli-windows `tauri-cli`.
+    # Only its full setup on Linux; the sign-linux and check jobs run `minisign`, the tauri-cli ones `tauri-cli`.
     ("device-app/scripts/release-setup.sh", "scripts/apt-install.sh"): {"release-device.yml:build-linux"},
     # Only `publish` uploads the installer; the build jobs run `ref` and `sums`.
     ("device-app/scripts/device-manifest.py", "website/scripts/device-install.sh"): {"release-device.yml:publish"},

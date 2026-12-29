@@ -6,6 +6,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -83,11 +84,19 @@ elif args[:3] == ["tauri", "signer", "sign"]:
     Path(args[-1] + ".sig").write_text("signed " + value("--app-version"))
 ''' % (SECRETS,)
 
-# Exits 0 when the key, the signature and the file it is given all exist: the signature's bytes are not checked here.
+# -V exits 0 when the key, the signature and the file it is given all exist: the signature's bytes are not checked here.
+# -S writes a signature that says what it was given: the key file and its mode, the password, the file, the trusted
+# comment, and whether the environment still held the key or the password.
 MINISIGN = r'''#!/usr/bin/env python3
-import os, sys
+import json, os, sys
 
 args = sys.argv[1:]
+if args[0] == "-S":
+    key, file, signature, comment = [args[args.index(flag) + 1] for flag in ("-s", "-m", "-x", "-t")]
+    given = {"key": open(key).read(), "mode": oct(os.stat(key).st_mode & 0o777), "password": sys.stdin.readline(),
+             "file": file, "comment": comment, "environment": [name for name in os.environ if "TAURI_SIGNING" in name]}
+    open(signature, "w").write(json.dumps(given))
+    sys.exit(0)
 paths = [args[args.index(flag) + 1] for flag in ("-p", "-x", "-m")]
 sys.exit(0 if args[0] == "-V" and all(os.path.isfile(path) for path in paths) else 1)
 '''
@@ -209,22 +218,52 @@ class ReleaseBuildTests(Fakes):
                 self.assertIn("DEVICE_TARGET", result.stderr)
                 self.assertEqual(self.tauri_calls(step), [])
 
-    def test_sign_update_binds_the_version(self):
-        for os_, names in ((WINDOWS, [f"Harness-Device-windows-{arch}-setup.exe" for arch in ("arm64", "x64")]),
-                           (LINUX_X64, ["Harness-Device-linux-x64.AppImage"])):
-            with self.subTest(os=os_[0]):
-                self.log.unlink(missing_ok=True)
+    def test_sign_update_binds_the_version_on_windows(self):
+        self.out.mkdir()
+        files = [self.out / f"Harness-Device-windows-{arch}-setup.exe" for arch in ("arm64", "x64")]
+        for path in files:
+            path.write_text("the bytes that ship")
+        result = self.build(WINDOWS, "sign-update", "0.1.3", str(self.out), TAURI_SIGNING_PRIVATE_KEY="key")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(self.tauri_calls("signer")),
+                         [["tauri", "signer", "sign", "--app-version", "0.1.3", str(path)] for path in files])
+        self.assertEqual(self.out_files(), sorted(name for path in files for name in (path.name, path.name + ".sig")))
+
+    def test_sign_update_signs_with_minisign_alone_on_linux(self):
+        # Either arch's AppImage, on any host, as Tauri signs: its trusted comment's fields, and the signature's text in
+        # base64 on one line. An empty password is one too: an end-to-end run's throwaway key has it.
+        key = base64.b64encode(b"the secret key file").decode()
+        for arch, password in (("x64", "a password"), ("arm64", "")):
+            with self.subTest(arch=arch):
                 shutil.rmtree(self.out, ignore_errors=True)
                 self.out.mkdir()
-                files = [self.out / name for name in names]
-                for path in files:
-                    path.write_text("the bytes that ship")
-                result = self.build(os_, "sign-update", "0.1.3", str(self.out), TAURI_SIGNING_PRIVATE_KEY="key")
+                name = f"Harness-Device-linux-{arch}.AppImage"
+                (self.out / name).write_text("the bytes that ship")
+                result = self.build(LINUX_X64, "sign-update", "0.1.3", str(self.out), TAURI_SIGNING_PRIVATE_KEY=key,
+                                    TAURI_SIGNING_PRIVATE_KEY_PASSWORD=password)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(sorted(self.tauri_calls("signer")),
-                                 [["tauri", "signer", "sign", "--app-version", "0.1.3", str(path)] for path in files])
-                self.assertEqual(self.out_files(),
-                                 sorted(name for path in files for name in (path.name, path.name + ".sig")))
+                self.assertEqual(self.cargo_calls(), [])
+                self.assertEqual(self.out_files(), [name, f"{name}.sig"])
+                signed = (self.out / f"{name}.sig").read_text()
+                self.assertNotIn("\n", signed)
+                given = json.loads(base64.b64decode(signed))
+                self.assertRegex(given.pop("comment"), rf"\Atimestamp:\d+\tfile:{re.escape(name)}\tversion:0\.1\.3\Z")
+                self.assertEqual(given, {"key": "the secret key file", "mode": "0o600", "password": f"{password}\n",
+                                         "file": str(self.out / name), "environment": []})
+                # Neither is shown.
+                for secret in (key, "the secret key file", password or key):
+                    self.assertNotIn(secret, result.stdout + result.stderr)
+
+    def test_sign_update_needs_its_key_and_password_on_linux(self):
+        self.out.mkdir()
+        (self.out / "Harness-Device-linux-x64.AppImage").write_text("the bytes that ship")
+        for env in ({}, {"TAURI_SIGNING_PRIVATE_KEY": "a2V5"}, {"TAURI_SIGNING_PRIVATE_KEY_PASSWORD": "x"},
+                    {"TAURI_SIGNING_PRIVATE_KEY": "", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": "x"}):
+            with self.subTest(given=sorted(env)):
+                result = self.build(LINUX_X64, "sign-update", "0.1.3", str(self.out), **env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("release-build: sign-update needs the updater key and its password", result.stderr)
+                self.assertEqual(self.out_files(), ["Harness-Device-linux-x64.AppImage"])
 
     def test_sign_update_stops_with_nothing_to_sign_and_on_macos(self):
         self.out.mkdir()
@@ -340,19 +379,32 @@ class ReleaseCheckTests(Fakes):
         (self.out / name).write_text("MZ")
         (self.out / f"{name}.sig").write_text(signature(name, version))
 
-    def test_linux_checks_its_archs_appimage_and_the_signed_version(self):
-        for os_, arch, machine in ((LINUX_X64, "x64", 62), (LINUX_ARM64, "arm64", 183)):
-            with self.subTest(arch=arch):
+    def test_linux_checks_each_appimage_for_the_arch_it_names_on_any_host(self):
+        def ok(arch, machine):
+            name = f"Harness-Device-linux-{arch}.AppImage"
+            return [f"ok: {name} and its update signature", f"ok: {name} is {machine}",
+                    f"ok: {name}'s runtime is static: it needs no libfuse2", f"ok: {name}'s update signature",
+                    f"ok: {name}'s update signature is for 0.1.3"]
+
+        for os_, given, lines in ((LINUX_X64, [("arm64", 183)], ok("arm64", "aarch64")),
+                                  (LINUX_ARM64, [("arm64", 183), ("x64", 62)],
+                                   ok("arm64", "aarch64") + ok("x64", "x86_64"))):
+            with self.subTest(host=os_[1]):
                 shutil.rmtree(self.out, ignore_errors=True)
-                self.appimage(arch, machine)
+                for arch, machine in given:
+                    self.appimage(arch, machine)
                 result = self.check(os_)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(result.stdout.splitlines(), [
-                    "ok: the AppImage and its update signature",
-                    f"ok: the AppImage is {os_[1]}",
-                    "ok: the AppImage's runtime is static: it needs no libfuse2",
-                    "ok: the AppImage's update signature",
-                    "ok: the update signature is for 0.1.3"])
+                self.assertEqual(result.stdout.splitlines(), ["ok: an AppImage", *lines])
+
+    def test_linux_fails_with_no_appimage_or_one_of_no_known_arch(self):
+        self.out.mkdir()
+        result = self.check(LINUX_X64)
+        self.assertEqual((result.returncode, result.stdout.splitlines()), (1, ["FAILED: an AppImage"]))
+        self.appimage("riscv64", 243)
+        result = self.check(LINUX_X64)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines()[-1], "FAILED: Harness-Device-linux-riscv64.AppImage names an arch we build")
 
     def test_linux_fails_a_runtime_that_needs_libfuse2(self):
         # Tauri's bundler takes the runtime from upstream unpinned: one linked dynamically would not start on an
@@ -360,19 +412,21 @@ class ReleaseCheckTests(Fakes):
         self.appimage("x64", 62, interp=True)
         result = self.check(LINUX_X64)
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout.splitlines()[-1], "FAILED: the AppImage's runtime is static: it needs no libfuse2")
+        self.assertEqual(result.stdout.splitlines()[-1],
+                         "FAILED: Harness-Device-linux-x64.AppImage's runtime is static: it needs no libfuse2")
 
     def test_linux_fails_another_archs_appimage(self):
         self.appimage("arm64", 62)
         result = self.check(LINUX_ARM64)
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout.splitlines()[-1], "FAILED: the AppImage is aarch64")
+        self.assertEqual(result.stdout.splitlines()[-1], "FAILED: Harness-Device-linux-arm64.AppImage is aarch64")
 
     def test_linux_fails_a_signature_for_another_version(self):
         self.appimage("x64", 62, version="0.1.2")
         result = self.check(LINUX_X64)
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout.splitlines()[-1], "FAILED: the update signature is for 0.1.3")
+        self.assertEqual(result.stdout.splitlines()[-1],
+                         "FAILED: Harness-Device-linux-x64.AppImage's update signature is for 0.1.3")
 
     def test_windows_checks_each_installers_signed_version(self):
         self.installer("arm64")
