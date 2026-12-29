@@ -737,6 +737,12 @@ asks for that computer's password. The words live in one place, `linkWords` in
   `Couldn’t remove <computer>. Try again.`, once: the question closes and the page
   says it (in Machines above the list), with **Remove** still there. What failed
   goes to the log, as a code or a status alone.
+- On a key's own page (Device history), a key other than the one trusted for its
+  computer here goes alone (`removeKeyQuestion`): `Remove this key?` · `Only this
+  key goes. If <computer> still uses it, <computer> is signed out.` · **Cancel**,
+  **Remove**. With another key listed by the time **Remove** is pressed there,
+  nothing goes: `<computer> has another key now. Nothing was removed.` The page of
+  a key that is gone has no **Remove** while its computer has another; Machines has.
 
 ## Phone
 
