@@ -465,6 +465,25 @@ describe('RfbShaper', () => {
       expect(r.out).toEqual([])
     })
 
+    // Every key and pointer message passes here: none is copied but what a text holds back past this push.
+    it('passes a message on as a view of the viewer\'s bytes; only one held behind a text is copied', async () => {
+      const shaper = new RfbShaper(relay, () => 0, () => {})
+      const out: Uint8Array[] = []
+      shaper.onOutput((bytes) => { out.push(bytes) })
+      let answer!: (outcome: TextOutcome) => void
+      shaper.onText(() => new Promise((done) => { answer = done }))
+      shaper.push(Uint8Array.from(handshake))
+      const chunk = Uint8Array.from([...press(500, 400), ...key])
+      shaper.push(chunk)
+      expect(out.slice(1).map(bytes => bytes.buffer === chunk.buffer)).toEqual([true, true])
+      const held = Uint8Array.from([...textMessage('你'), ...key])
+      shaper.push(held)
+      held.fill(0)
+      answer('typed')
+      await settled()
+      expect(out.slice(3).map(bytes => [...bytes])).toEqual([key])
+    })
+
     it('with no one to hand it to, the text goes as keys', async () => {
       const out: number[][] = []
       const shaper = new RfbShaper(relay, () => 0, () => {})
