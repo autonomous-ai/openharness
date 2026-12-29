@@ -37,9 +37,17 @@ export function createKeyTarget(win, sendKey) {
     + 'opacity:0;resize:none;overflow:hidden;white-space:pre;pointer-events:none';
   doc.body.appendChild(area);
 
+  // Between the webview's compositionstart and compositionend.
   let composing = false;
-  // The remote went away during this composition: its text goes nowhere.
-  let dropComposition = false;
+  // A composition whose text has not been sent. Its first non-empty commit
+  // closes it; an empty one (a press elsewhere commits "" before the text)
+  // leaves it open. A commit with none open is dropped: WebKitGTK commits a
+  // word cut short by leaving the pane, then the input method commits it
+  // again with no compositionstart. The remote going away closes it unsent.
+  let open = false;
+  // The textarea already holds the text of the compositionend to come: an
+  // insertFromComposition put it there.
+  let inserted = false;
   // After a compositionend, until the textarea holds the text just sent: WebKit
   // fires input events on its way there (the composition removed, then its
   // text), which send nothing. Text past it (a space the input method left to
@@ -58,6 +66,11 @@ export function createKeyTarget(win, sendKey) {
   }
   function type(text) {
     for (const character of text) press(keysymOf(character.codePointAt(0)));
+  }
+  function commit(text) {
+    if (!open || !text) return;
+    open = false;
+    type(text);
   }
   function empty() {
     area.value = '';
@@ -83,7 +96,8 @@ export function createKeyTarget(win, sendKey) {
 
   area.addEventListener('compositionstart', () => {
     composing = true;
-    dropComposition = false;
+    open = true;
+    inserted = false;
     settling = false;
   });
   // Whatever the webview commits goes once, also when Esc, a press or a lost
@@ -91,8 +105,11 @@ export function createKeyTarget(win, sendKey) {
   area.addEventListener('compositionend', (e) => {
     composing = false;
     const text = e.data || '';
-    if (dropComposition) dropComposition = false;
-    else type(text);
+    commit(text);
+    if (inserted) {
+      inserted = false;
+      return;
+    }
     last += text;
     settling = true;
   });
@@ -100,6 +117,14 @@ export function createKeyTarget(win, sendKey) {
   // them (ibus-unikey's surrounding-text mode): the difference goes, BackSpaces
   // then the new text. Unproven until ibus-unikey has been tried on Linux.
   area.addEventListener('input', (e) => {
+    // A commit, never a difference: what it put in the textarea is accounted for.
+    if (e.inputType === 'insertFromComposition') {
+      commit(e.data || '');
+      inserted = true;
+      settling = false;
+      last = area.value;
+      return;
+    }
     // Chromium's input for a composition comes before its compositionend.
     if (composing || e.isComposing) return;
     if (settling) {
@@ -142,8 +167,8 @@ export function createKeyTarget(win, sendKey) {
     // it is a difference to send.
     remoteGone() {
       claimed.clear();
-      if (composing) dropComposition = true;
-      else empty();
+      open = false;
+      if (!composing) empty();
     },
   };
 }
