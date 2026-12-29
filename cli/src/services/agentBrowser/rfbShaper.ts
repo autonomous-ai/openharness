@@ -68,12 +68,14 @@ const TAB_SWITCHES = new Set(['ctrl+tab', 'ctrl+shift+tab', 'ctrl+page_up', 'ctr
 /** Keys named in LEAVES_PAGE other than letters, digits and F-keys; Shift+Tab is ISO_Left_Tab. */
 const KEY_NAMES = new Map([
   [0xff09, 'tab'], [0xfe20, 'tab'], [0xff1b, 'escape'], [0xff55, 'page_up'], [0xff56, 'page_down'], [0xffff, 'delete'],
-  [0xff61, 'print'], [0x1008ff1b, 'search'], [0x1008ff56, 'close'], [0x1008ff68, 'new'],
+  [0xff61, 'print'], [0x1008ff1b, 'search'],
 ])
 /**
  * Chrome's keys (Linux, chrome/browser/ui/accelerator_table.cc) that take the focus out of the page: into its
  * address bar, find box, menus, a bubble, a dialog or DevTools, or into another tab or window, whose own focus may be
  * on Chrome's bar. After one, a text goes as keys into whatever has the focus, until the person presses in the page.
+ * Its Close and New keys (VKEY_CLOSE, VKEY_NEW) are not here: on X11 Chrome maps XF86Close and XF86New to no key
+ * (ui/events/keycodes/keyboard_code_conversion_x.cc), which is why keymap.mjs may put letters on them.
  */
 const LEAVES_PAGE = new Set([
   'ctrl+l', 'alt+d', 'f6', 'shift+f6', 'ctrl+k', 'ctrl+e', 'ctrl+f', 'f3', 'shift+f3', 'ctrl+g', 'ctrl+shift+g',
@@ -81,7 +83,7 @@ const LEAVES_PAGE = new Set([
   'ctrl+d', 'ctrl+p', 'ctrl+s', 'ctrl+o', 'ctrl+h', 'ctrl+j', 'ctrl+shift+a', 'ctrl+shift+b', 'ctrl+shift+o',
   'ctrl+shift+delete', 'ctrl+t', 'ctrl+n', 'ctrl+shift+n', 'ctrl+shift+t', 'ctrl+w', 'ctrl+shift+w', 'ctrl+tab',
   'ctrl+shift+tab', 'ctrl+page_up', 'ctrl+page_down', ...'123456789'.split('').flatMap(n => [`ctrl+${n}`, `alt+${n}`]),
-  'ctrl+u', 'ctrl+f4', 'alt+f4', 'f7', 'ctrl+f7', 'print', 'search', 'close', 'new', 'ctrl+shift+d', 'ctrl+shift+p',
+  'ctrl+u', 'ctrl+f4', 'alt+f4', 'f7', 'ctrl+f7', 'print', 'search', 'ctrl+shift+d', 'ctrl+shift+p',
   'ctrl+shift+m', 'alt+shift+a', 'alt+shift+b', 'alt+shift+d', 'alt+shift+i', 'alt+shift+n', 'alt+shift+r',
   'alt+shift+c', 'alt+shift+p', 'alt+shift+x', 'alt+shift+z', 'alt+shift+w',
 ])
