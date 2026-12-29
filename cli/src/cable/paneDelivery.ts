@@ -60,8 +60,9 @@ interface Press {
   answer(end: End, reason?: string): void
   /** Answered already (sendTold): held is not an end, so it takes no grace and waits for what the core makes of it. */
   told: boolean
-  /** Reached only once its engine took it (deliver), where typed into the pane is enough for a dial's own press. */
-  taken: boolean
+  /** Of a delivery reached only once its engine took it (deliver), where typed into the pane is enough for a dial's own
+   *  press: whether that agent is in a turn, which alone holds it. */
+  isBusy?: () => Promise<boolean>
   /** Its wait's timer, then its grace's once it is heard queued: each one's cancel. */
   timers: Array<() => void>
 }
@@ -142,11 +143,12 @@ export class PaneDelivery {
   }
 
   /** For Chief, which says "Sent" by it: reached once the engine took the words, never as they are typed, which an engine
-   *  that hangs has too. With the core's own reason: Chief's sentences are its own. */
-  deliver(agentId: string, text: string): Promise<{ end: End; reason?: string }> {
+   *  that hangs has too; and held only where [isBusy], as Chief says "it gets them when it finishes" by it. With the core's
+   *  own reason: Chief's sentences are its own. */
+  deliver(agentId: string, text: string, isBusy: () => Promise<boolean>): Promise<{ end: End; reason?: string }> {
     return new Promise((resolve, reject) => {
       try {
-        this.press(agentId, text, { taken: true }, (end, reason) => resolve({ end, reason }))
+        this.press(agentId, text, { isBusy }, (end, reason) => resolve({ end, reason }))
       } catch (error) {
         reject(error)
       }
@@ -167,10 +169,10 @@ export class PaneDelivery {
   }
 
   /** One delivery of [text] under a new id, [answer] told once what became of it. A deliver that throws is the caller's. */
-  private press(agentId: string, text: string, { told = false, taken = false }: Partial<Pick<Press, 'told' | 'taken'>>, answer: Press['answer']): void {
+  private press(agentId: string, text: string, { told = false, isBusy }: Partial<Pick<Press, 'told' | 'isBusy'>>, answer: Press['answer']): void {
     // `dial:`, never `team:` or `program:`: the core treats those as Agent Messages' and acknowledged input's.
     const id = `dial:${this.deps.uuid()}`
-    const press: Press = { answer, told, taken, timers: [] }
+    const press: Press = { answer, told, isBusy, timers: [] }
     press.timers = [this.deps.after(told ? PANE_TOLD_MS : PANE_WAIT_MS, () => this.end(id, press, 'unknown'))]
     // Known before it is delivered: a core in this process may say what became of it before `deliver` returns.
     this.presses.set(id, press)
@@ -214,8 +216,8 @@ export class PaneDelivery {
     const press = this.presses.get(event.deliveryId)
     if (!press) return
     if (event.state === 'queued') {
-      if (!press.told && press.timers.length === 1) press.timers.push(this.deps.after(PANE_QUEUED_MS, () => this.end(event.deliveryId, press, 'queued')))
-    } else if (event.state === 'delivered' && press.taken) {
+      if (!press.told && press.timers.length === 1) this.held(event.deliveryId, press)
+    } else if (event.state === 'delivered' && press.isBusy) {
       // Typed, so held no more: what is left is whether its engine takes it.
       for (const cancel of press.timers) cancel()
       press.timers = [this.deps.after(PANE_TAKEN_MS, () => this.end(event.deliveryId, press, 'unknown'))]
@@ -223,6 +225,20 @@ export class PaneDelivery {
       || (event.state === 'unknown' && event.reason === TYPED_MID_TURN)) this.end(event.deliveryId, press, 'reached')
     else if (event.state === 'rejected') this.end(event.deliveryId, press, 'refused', event.reason)
     else this.end(event.deliveryId, press, 'unknown')
+  }
+
+  /** Heard queued: held, when nothing more is heard for a moment. An agent at rest holds nothing: a loaded computer takes
+   *  longer than that to type into it, so for one that has to be busy it is waited on. */
+  private held(id: string, press: Press): void {
+    press.timers.push(this.deps.after(PANE_QUEUED_MS, () => {
+      if (!press.isBusy) return this.end(id, press, 'queued')
+      void press.isBusy().catch(() => false).then((busy) => {
+        // Heard of meanwhile.
+        if (this.presses.get(id) !== press || press.timers.length === 1) return
+        if (busy) this.end(id, press, 'queued')
+        else this.held(id, press)
+      })
+    }))
   }
 
   /** Answers [press] once: its id is forgotten, so a late event for it changes nothing. Fixed words in the log alone. */

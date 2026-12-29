@@ -727,9 +727,9 @@ describe('paneAgent', () => {
 
 // Chief says "Sent" and lights the Pro green by it: an engine that hung had words typed into it, and never took them.
 describe('deliver, for Chief', () => {
-  const began = () => {
+  const began = (isBusy: () => Promise<boolean> = async () => true) => {
     const r = rig()
-    const became = r.pane.deliver('h', 'Ship it.')
+    const became = r.pane.deliver('h', 'Ship it.', isBusy)
     return { r, became, id: r.id(1) }
   }
 
@@ -759,6 +759,38 @@ describe('deliver, for Chief', () => {
     expect(r.timers.size).toBe(0)
   })
 
+  // On a loaded Mac the paste took 3.2 s, and Chief said of an agent at rest that it was busy.
+  it('waits, and is not held, while an agent at rest is typed into for longer than that takes', async () => {
+    let busy = false
+    const isBusy = vi.fn(async () => busy)
+    const { r, became, id } = began(isBusy)
+    r.queue(id)
+    for (const at of [1, 2]) {
+      r.to(at * PANE_QUEUED_MS)
+      expect(await answered(became)).toBe(PENDING)
+    }
+    r.tell(id, 'delivered')
+    r.tell(id, 'started')
+    expect(await answered(became)).toMatchObject({ end: 'reached' })
+    expect(isBusy).toHaveBeenCalledTimes(2)
+    // One that begins to work meanwhile holds them.
+    const later = began(isBusy)
+    later.r.queue(later.id)
+    later.r.to(PANE_QUEUED_MS)
+    expect(await answered(later.became)).toBe(PENDING)
+    busy = true
+    later.r.to(2 * PANE_QUEUED_MS)
+    expect(await answered(later.became)).toMatchObject({ end: 'queued' })
+    // Whether it works could not be asked: that is no yes. And one answered while it was asked is answered once.
+    const failing = began(async () => { throw new Error('no link') })
+    failing.r.queue(failing.id)
+    failing.r.to(PANE_QUEUED_MS)
+    failing.r.tell(failing.id, 'rejected', 'draft_open')
+    expect(await answered(failing.became)).toMatchObject({ end: 'refused' })
+    expect(failing.r.logs).toHaveLength(1)
+    expect(failing.r.timers.size).toBe(0)
+  })
+
   it('typed into a running turn is that turn\'s follow-up, taken; held and refused are said so, with the core\'s reason', async () => {
     const taken = began()
     taken.r.tell(taken.id, 'unknown', TYPED_MID_TURN)
@@ -775,7 +807,7 @@ describe('deliver, for Chief', () => {
   it('a deliver that throws is the caller\'s', async () => {
     const r = rig()
     r.onDeliver = () => { throw new Error('no link') }
-    await expect(r.pane.deliver('h', 'Ship it.')).rejects.toThrow('no link')
+    await expect(r.pane.deliver('h', 'Ship it.', async () => true)).rejects.toThrow('no link')
     expect(r.timers.size).toBe(0)
   })
 })

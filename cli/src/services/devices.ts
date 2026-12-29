@@ -1893,7 +1893,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
     pane: (agentId, text) => {
       const own = paneAgent(core.agents, agentId)
-      return own && paneDelivery.deliver(agentId, text).then((became) => {
+      return own && paneDelivery.deliver(agentId, text, async () => (await core.agents.activity([agentId]))[agentId] === 'working').then((became) => {
         if (became.end === 'reached') part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return became
       })
