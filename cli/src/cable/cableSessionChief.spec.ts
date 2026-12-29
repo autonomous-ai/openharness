@@ -525,11 +525,18 @@ describe('a note to Chief whose words are still looked for', () => {
   })
 
   it('answers what they said after it, when they went on, with both told in their order', async () => {
-    const { desk, lines, port, second, notes } = await looked()
+    const { desk, lines, port, second, notes, streams } = await looked()
+    await vi.waitFor(() => expect(streams).toHaveLength(2))
     port.say({ t: 'chief.control', op: 'pause' })
     second('Hello?')
     await vi.waitFor(() => expect(notes()).toEqual(['Hello?']))
-    expect(desk.say({ id: 5, text: 'Here.', answers: noteOf(lines).id })).toBe(false)
+    // It may be the office that the Pro hears: what answers them waits until that is known.
+    expect(desk.say({ id: 5, text: 'Here.', answers: noteOf(lines).id })).toBe(true)
+    port.pcm(Buffer.concat(heardClip()))
+    port.say({ t: 'voice.end', uploadId: 'u2', heard: true })
+    streams[1]!.send(JSON.stringify({ type: 'done', text: 'Are you there?' }))
+    await vi.waitFor(() => expect(notes()).toEqual(['Hello?', 'Are you there?']))
+    expect(lines.filter((line) => 'said' in line)).toEqual([{ said: { id: 5, ok: false } }])
   })
 
   it('stays shut where nobody was heard: the stream\'s last word is all that is waited for', async () => {

@@ -2922,7 +2922,7 @@ export class CableSession {
         return
       case 'voice.end':
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
-        if (this.voice?.chief && typeof msg.heard === 'boolean') this.chief!.hasVoice = msg.heard
+        if (this.voice?.chief) this.chief!.recorded(typeof msg.heard === 'boolean' ? msg.heard : undefined)
         await this.finishVoice(msg.review === true)
         return
       case 'voice.confirm':
@@ -3682,7 +3682,7 @@ export class CableSession {
      *  it is over, and its microphone opens meanwhile, so that what they add is heard. */
     let opens: NodeJS.Timeout | undefined
     const openEarly = () => {
-      if (!note || !current() || chief?.isShut) return
+      if (!note || !current() || !chief?.mayOpen) return
       note.isLate = true
       void isOver()
       chief?.listensOn()

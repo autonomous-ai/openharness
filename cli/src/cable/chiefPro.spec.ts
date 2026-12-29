@@ -120,6 +120,7 @@ class FakePro {
   note(text: string): void {
     this.thinking = true
     this.asked = false
+    this.pro.recorded()
     this.pro.heard(text)
   }
   sentOf(t: string) { return this.frames.filter((frame) => frame.t === t) }
@@ -1352,6 +1353,7 @@ describe('a word made out while they speak', () => {
     const pro = plug()
     pro.control('talk')
     pro.pro.begun()
+    pro.pro.recorded()
     pro.pro.heard('', 300)
     expect(pro.sentOf('chief.end')).toEqual([{ t: 'chief.end' }])
     pro.control('over', { by: 'tap' })
@@ -1359,6 +1361,68 @@ describe('a word made out while they speak', () => {
     expect(lines.filter((line) => 'over' in line)).toEqual([{ over: 'tap' }])
     // And its cable is told that it is free, which holds what does not belong to a talk.
     expect(pro.overs).toBe(1)
+  })
+})
+
+// Somebody said one word, it was made out a second or two later, and by then an office was in the microphone again.
+describe('an answer to a word that was made out late', () => {
+  /** The microphone opened before "Hello?" was made out, and the next recording is under way. */
+  const late = () => {
+    const all = deskOf()
+    const pro = all.plug()
+    pro.control('talk')
+    pro.pro.begun()
+    pro.thinking = true
+    pro.pro.recorded(true)
+    pro.pro.listensOn()
+    pro.pro.begun()
+    pro.pro.heard('Hello?', 1_200, undefined, [], true)
+    const answers = all.lines.flatMap((line) => 'heard' in line ? [line.heard.id] : [])[0]
+    pro.frames.length = all.lines.length = 0
+    return { ...all, pro, answers }
+  }
+  /** That recording ends, and the light thinks about it. */
+  const ends = (pro: FakePro) => { pro.talks = undefined; pro.thinking = true; pro.pro.recorded(true) }
+  const offers = (pro: FakePro) => pro.sentOf('chief.say').map(({ answer }) => answer)
+  const said = (lines: ChiefLine[]) => lines.filter((line) => 'said' in line)
+
+  it('waits for the end of what the Pro hears meanwhile, while no word of it shows', async () => {
+    const { desk, lines, pro, answers } = late()
+    pro.talks = 'chief'
+    expect(desk.say(clip({ id: 5, answers }))).toBe(true)
+    await pass(2_000)
+    expect([offers(pro), said(lines)]).toEqual([[false], []])
+    ends(pro)
+    await pass(100)
+    expect([offers(pro), said(lines)]).toEqual([[false, true], [{ said: { id: 5, ok: true } }]])
+    // It was nothing, in the end: Chief goes on, and the light is not told to listen.
+    pro.pro.heard('', 900)
+    expect(pro.sentOf('chief.end')).toEqual([])
+  })
+
+  it('is said to the light that thinks about such a recording, and the microphone does not open over it', async () => {
+    const { desk, lines, pro, answers } = late()
+    ends(pro)
+    expect(pro.pro.mayOpen).toBe(true)
+    expect(desk.say(clip({ id: 5, answers }))).toBe(true)
+    expect(pro.pro.mayOpen).toBe(false)
+    await pass(100)
+    expect([offers(pro), said(lines)]).toEqual([[true], [{ said: { id: 5, ok: true } }]])
+  })
+
+  it.each([['they said more', 'Are you there?', false], ['what showed was no word', '', true]] as const)('where a word of it shows it waits for that: %s', async (_name, text, isSaid) => {
+    const { desk, lines, pro, answers } = late()
+    pro.talks = 'chief'
+    expect(desk.say(clip({ id: 5, answers }))).toBe(true)
+    await pass(500)
+    pro.words = { text: 'Are', behindMs: 100, isFinal: false, unsure: [] }
+    pro.pro.listened()
+    ends(pro)
+    await pass(100)
+    expect([offers(pro), said(lines)]).toEqual([[false], []])
+    pro.pro.heard(text, 300)
+    await pass(100)
+    expect(said(lines)).toEqual([{ said: { id: 5, ok: isSaid } }])
   })
 })
 
@@ -1377,6 +1441,7 @@ describe('a pause in what they say to Chief', () => {
   /** The note ends on the Pro, and its words are made out. */
   const ends = (pro: FakePro, text?: string) => {
     pro.thinking = true
+    pro.pro.recorded()
     const known = pro.pro.ended()
     if (text !== undefined) pro.pro.heard(text, 300, known)
     return known
