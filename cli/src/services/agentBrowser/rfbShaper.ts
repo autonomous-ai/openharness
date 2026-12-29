@@ -63,7 +63,8 @@ const MODIFIERS = new Map([
 ])
 /** The keys that open Chrome's find box, or keep it open, with the focus in it: Escape then closes it. Escape after a
  *  press may be the page's, which does not close it; a key to another tab takes it from view. Limit: after a find
- *  closed by hand, Chinese, Japanese, Korean and emoji in the top of a page wait for a tab key. */
+ *  closed by hand, Chinese, Japanese, Korean and emoji in the top of a page wait for a tab key. A menu or bubble of the
+ *  browser's own opened by a key, or reached in two clicks, does not count as leaving the page. */
 const FINDS = new Set(['ctrl+f', 'f3', 'shift+f3', 'ctrl+g', 'ctrl+shift+g'])
 const TAB_SWITCHES = new Set(['ctrl+tab', 'ctrl+shift+tab', 'ctrl+page_up', 'ctrl+page_down', ...'123456789'.split('').map(n => `ctrl+${n}`)])
 /** Keys named in LEAVES_PAGE other than letters, digits and F-keys; Shift+Tab is ISO_Left_Tab. */
@@ -325,6 +326,8 @@ export class RfbShaper {
       return
     }
     if (!down) return
+    // Enter and Escape end what a press in Chrome's bars opened (the address bar, a menu, a bubble).
+    if (sym === 0xff0d || sym === 0xff8d || sym === 0xff1b) this.pressed = undefined
     const name = chord(this.held, sym)
     if (FINDS.has(name)) {
       this.findOpen = true
