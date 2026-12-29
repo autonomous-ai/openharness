@@ -8,7 +8,7 @@ import { isOpen } from './check.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
-import { afterYes, against, agrees, answersIt, asksMore, asksOfChief, asksWhy, beforeDoubt, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within, type Put } from './heard.js'
+import { afterYes, against, agrees, answersIt, asksMore, asksOfChief, asksWhy, beforeDoubt, chooses, clauses, content, doubts, endsAsking, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, unasked, understood, wantsForMe, within } from './heard.js'
 import { asSaid } from './lead.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { isSame, readingSaid, type Reading } from './reads.js'
@@ -383,6 +383,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       if (!said.turn.isOffered && isShaky(said.turn.heard, said.turn.unsure)) {
         said.turn.onUnclear?.(d, picked ?? undefined)
         return no(`One of these words may have been heard wrong: "${said.turn.heard}". Nothing was sent. ${back}`)
+      }
+      // "Dark green?" and "Yes?" may be asked rather than said: where that is all they said, and it was not said back to them yet.
+      if (asked && !said.turn.isOffered && endsAsking(said.turn.heard) && plain(words) === plain(said.turn.heard) && (exact !== undefined || isYesOrNo(unasked(words)) || optionOf(d.options.map(bareOption), words) !== undefined) && (picked === null || said.turn.put?.option !== picked)) {
+        said.turn.onUnclear?.(d, picked ?? undefined)
+        return no(`"${said.turn.heard}" ends as a question does, so it may be no answer. Nothing was sent. ${back}`)
       }
       // By code it is none, and by the model neither: "tell me more" was a "Yes, tell them" to one of them too.
       if (!said.turn.isOffered && exact === undefined && wantsForMe(words, d.options) && (picked !== null || asksOfChief(words))) {

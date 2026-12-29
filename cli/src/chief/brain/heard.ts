@@ -152,6 +152,12 @@ const DOUBTS = whole(`${led(['sounds', 'joins', 'okays', 'yes'])}(?:` + [
 export const doubts = (words: string): boolean => DOUBTS.test(plain(words))
 /** Nothing but a yes or a no: it is about what was just put to them, and says nothing by itself. */
 export const isYesOrNo = (words: string): boolean => !isQuestion(words) && (isYes(words) || isNo(words))
+const MARK = /\?\s*$/, SAID_SO = /(?:^| )(?:why not|sao không)$|^\S+ \S+.* (?:ok|okay|alright|all right|please|nhé|nha)$/u
+/** "Dark green?", "Go ahead?" and "Yes?", as a recognizer writes a voice that goes up: what they want, or what they ask. "Why not?" is a yes all
+ *  the same, and "open it, okay?" an order. */
+export const endsAsking = (words: string): boolean => MARK.test(words) && !SAID_SO.test(plain(words))
+/** What they say there, without its mark. */
+export const unasked = (words: string): string => words.replace(MARK, '')
 /** When: an answer by itself. "Thứ hai" is Monday, and the second one after "cái". */
 const TIME = /(?:^| )(?:today|tonight|tomorrow|(?:next |this )?(?:morning|evening|noon|night|week|weekend|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|january|february|march|april|june|july|august|september|october|november|december|hôm nay|tối nay|sáng mai|ngày mai|mai|tuần sau|tháng sau|chủ nhật|(?<!cái |phương án |cái số |lựa chọn )thứ (?:hai|ba|tư|năm|sáu|bảy))(?= |$)/u
 /** Words about the talk itself: "your idea", "the other one". Who did not hear it cannot follow them. */

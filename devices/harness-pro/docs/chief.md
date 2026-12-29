@@ -491,7 +491,8 @@ Chief to devices:
   that one who heard nothing of the talk can carry out. With no model, an order goes to one agent alone: named as written, or
   by two words of its name that no other has. By one ordinary word, a sound, or a wish it is asked first: "Shall I tell Coral
   PM: stop?". Two or more are said back with how many. A doubt, a question, how something looks, and words nobody can follow are
-  never sent, whatever the model calls. One that does not run gets nothing, and neither does another in its place. What ends a
+  never sent, whatever the model calls. An answer that ends in a question mark ("Dark green?", "Go ahead?") may ask what that is: it is said
+  back once. One that does not run gets nothing, and neither does another in its place. What ends a
   whole project ("scrap the project", "delete everything") is said back first and goes with their yes, unless the question
   before them was just that (`brain/ending.ts`).
 - **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked

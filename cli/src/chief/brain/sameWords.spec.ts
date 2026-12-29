@@ -51,6 +51,15 @@ describe('to a question that waits', () => {
     await say('yes')
     expect(sends()).toEqual([option])
   })
+  // As a recognizer writes a voice that goes up: it may be what they want, and may be what they ask.
+  it.each([...YES.filter((words) => words !== 'dạ').map((words) => [words, 'Yes, open it']), ...NO.map((words) => [words, 'No, keep it closed']), ['Open it', 'Yes, open it'], ['Yes, open it', 'Yes, open it'], ['Keep it closed', 'No, keep it closed'], ['Move forward with it', 'Yes, open it']])('"%s?" is said back, and goes when they say it once more', async (words, option) => {
+    const back = option === 'Yes, open it' ? /^Open it, (?:yes|đúng không)\?$/ : /^Keep it closed, (?:yes|đúng không)\?$/
+    expect(await say(`${words}?`)).toMatch(back)
+    expect(sends()).toEqual([])
+    await say(/^(?:yes|no)/i.test(option!) && YES.includes(words!) ? `${words}?` : 'Yes?')
+    expect(sends()).toEqual([option])
+  })
+  it.each([['Why not?', 'Yes, open it'], ['Open it, okay?', 'Yes, open it'], ['Keep it closed, please?', 'No, keep it closed']])('but "%s" is said, and no question', async (words, option) => { await say(words); expect(sends()).toEqual([option]) })
   it.each(MOMENT)('"%s" is a moment: it is theirs to answer all the same, and comes again in two minutes', async (words) => {
     expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả)/)
     expect(sends()).toEqual([])
@@ -72,5 +81,27 @@ describe('to a question that waits', () => {
 describe('to "Shall I tell Van: …?"', () => {
   beforeEach(async () => { expect(await say('Van could wait with the pictures')).toBe('Shall I tell Van: wait with the pictures?') })
   it.each([...YES, 'perfect', 'great', 'right', "that's right", 'true'])('"%s" is a yes', async (words) => { await say(words); expect(sends()).toEqual(['wait with the pictures']) })
+  it.each(YES)('"%s?" has it asked once more', async (words) => { expect(await say(`${words}?`)).toBe('Shall I tell Van: wait with the pictures?'); expect(sends()).toEqual([]); await say('yes'); expect(sends()).toEqual(['wait with the pictures']) })
   it.each([...NO, 'not really', 'no need', "that's wrong", 'not that', 'later', 'not now', "I'm in a meeting", 'hold on'])('"%s" sends nothing', async (words) => { await say(words); expect(sends()).toEqual([]) })
+})
+
+describe('to "this, or that?"', () => {
+  beforeEach(async () => {
+    d = decisions.add({ kind: 'design', agent: van.id, message: reader.write(van, 'agent', 'Dark green or light green?').n, question: 'Which green for the box?', options: ['Dark green', 'Light green'], facts: [], spoken: 'Dark green or light green for the box?', pick: 0, why: 'It hides scratches.', topic: 'Green box' })
+    talk.line({ touch: 'next', decision: d.id })
+    await devices.until(() => devices.clips.length === 1)
+  })
+  // Who says one of them back may ask what that is: it was their choice, and sent, at the first word (2026-12-30).
+  it.each([['Dark green?', 0], ['Light green?', 1]])('"%s" is said back, and goes with their yes', async (words, option) => {
+    expect(await say(words)).toBe(`${['Dark green', 'Light green'][option]}, yes?`)
+    expect(sends()).toEqual([])
+    await say('yes')
+    expect(sends()).toEqual([['Dark green', 'Light green'][option]])
+  })
+  it('and the other one is said back too', async () => {
+    await say('Dark green?')
+    expect(await say('Light green?')).toBe('Light green, yes?')
+    expect(sends()).toEqual([])
+  })
+  it('without the mark it goes at once', async () => { await say('Light green.'); expect(sends()).toEqual(['Light green']) })
 })
