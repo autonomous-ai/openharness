@@ -67,33 +67,50 @@ void voice_gate_feed(voice_gate_t *gate, const int16_t *pcm, size_t samples, uns
 
 // The codec can emit a clipped pulse as the mic takes over from the speaker. Keep the PCM intact for
 // transcription and count clean speech immediately, including a short "yes" at mic open.
+// An office holds 190 to 380 units of mean amplitude by itself. A threshold of 275 whatever the room heard somebody speak in
+// that without end, and in a quiet one missed who speaks low. Twice the room passes no noise, not one that swells either; in a
+// loud one a step above it does, as its hiss is steady (2026-12-29: ten sentences over three kinds of noise, 60 to 473 rms).
+enum { ROOM_FIRST = 250, ROOM_MOST = 400, VOICE_LEAST = 130, VALLEY = 120 };
+
+void voice_activity_start(voice_activity_t *state, unsigned room)
+{
+    *state = (voice_activity_t){.room = room ? room : ROOM_FIRST * 16, .lowest = UINT32_MAX};
+}
+
 bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples)
 {
     if (!samples || samples > 160) return false;
-    // Centred mean absolute amplitude rejects a DC offset. Require 100 ms of activity, allowing
-    // brief gaps within a word. The release on this signal is at most 100 ms.
-    int sum = 0;
-    unsigned clipped = 0;
+    unsigned sum = 0, clipped = 0;
     for (size_t i = 0; i < samples; i++) {
-        sum += pcm[i];
         if (pcm[i] >= 32000 || pcm[i] <= -32000) clipped++;
+        state->y = pcm[i] - state->x + state->y * 61 / 64;   // under 120 Hz it is a hum or an offset, no voice
+        state->x = pcm[i];
+        sum += (unsigned)(state->y < 0 ? -state->y : state->y);
     }
+    const unsigned level = sum / (unsigned)samples;
     if (state->warm < 16 * 180) {
+        if (!state->warm) state->level = level;
         state->warm += (unsigned)samples;
-        if (clipped * 8 >= samples) {
+        if (clipped * 8 >= samples) {   // the finger's knock on the glass
             state->energy = 0;
             return false;
         }
     }
-    int mean = sum / (int)samples;
-    unsigned amplitude = 0;
-    for (size_t i = 0; i < samples; i++) {
-        int d = pcm[i] - mean;
-        amplitude += (unsigned)(d < 0 ? -d : d);
+    // The room, in sixteenths: down to what is quieter within a tenth of a second. Up to what has been the least for 1.2 s, as
+    // a voice always has its valleys in that time.
+    state->level = (state->level * 7 + level) / 8;
+    const unsigned now = state->level * 16;
+    if (now < state->lowest) state->lowest = now;
+    if (now < state->room) state->room -= (state->room - now) / 8;
+    if (++state->blocks == VALLEY) {
+        if (state->lowest > state->room) state->room = state->lowest;
+        state->lowest = UINT32_MAX;
+        state->blocks = 0;
     }
-    // The Pro's room floor can sustain 190 units. Leave margin for fan noise
-    // while retaining a close, quiet reply around 320.
-    if (amplitude >= 275 * samples) {
+    if (state->room > ROOM_MOST * 16) state->room = ROOM_MOST * 16;
+    const unsigned room = state->room / 16, least = room < 250 ? room * 2 : room + 250;
+    // Require 100 ms of activity, allowing brief gaps within a word. The release on this signal is at most 100 ms.
+    if (level >= (least > VOICE_LEAST ? least : VOICE_LEAST)) {
         state->energy += (unsigned)samples;
         if (state->energy > 16 * 200) state->energy = 16 * 200;
     } else state->energy = state->energy > samples ? state->energy - (unsigned)samples : 0;

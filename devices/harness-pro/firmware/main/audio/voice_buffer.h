@@ -27,6 +27,8 @@ void voice_gate_feed(voice_gate_t *gate, const int16_t *pcm, size_t samples, uns
 typedef struct { uint32_t envelope; } voice_level_t;
 unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t samples);
 
-// Chief's end-of-utterance signal, independent of the visual meter. One block is at most 10 ms at 16 kHz.
-typedef struct { unsigned warm, energy; } voice_activity_t;
-bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples);
+// Whether somebody speaks: Chief's end-of-utterance signal, independent of the visual meter. The threshold follows the room:
+// `room`, how loud it is with nobody speaking, is kept from one recording to the next.
+typedef struct { unsigned warm, energy, level, room, lowest, blocks; int x, y; } voice_activity_t;
+void voice_activity_start(voice_activity_t *state, unsigned room);   // the last recording's, 0 before the first
+bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples);   // at most 10 ms at 16 kHz
