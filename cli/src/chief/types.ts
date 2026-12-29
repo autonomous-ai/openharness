@@ -115,6 +115,8 @@ export interface Decision {
   machine: string
   /** The number of the agent's message that needs the person. */
   message: number
+  /** Other agents that wait on the same answer: the person is asked once, and it goes to each. */
+  also?: Array<{ agent: string; message: number }>
   question: string
   options: string[]
   facts: string[]

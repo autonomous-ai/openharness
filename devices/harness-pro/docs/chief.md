@@ -140,7 +140,8 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
 ```
 
-`how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. Kinds: `ship`, `design`, `scope`, `order`,
+`how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. `also` names the other agents that wait on the
+same answer, `[{"agent":"<id>","message":88}]`: the person is asked once, and the answer goes to each. Kinds: `ship`, `design`, `scope`, `order`,
 `access`, `spend`, `delete`, `fix`, `other`.
 
 ## Learning
