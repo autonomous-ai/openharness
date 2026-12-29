@@ -162,6 +162,9 @@ cc "${cc_flags[@]}" -I"$here/host_nvs" -I"$fw/main/sys" -o "$out/test_config_sto
 cc "${cc_flags[@]}" -I"$fw/main/sys" -Wframe-larger-than=1024 -c -o "$out/cable_link.o" "$cable/cable_link.c"
 cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_cable_link" "$here/test_cable_link.c" "$cable/cable_frame.c"
 "$out/test_cable_link"
+# usj_fifo.h: a send leaves a received packet that still waits whole (#5191).
+cc "${cc_flags[@]}" -I"$fw/components/esp_driver_usb_serial_jtag/src" -o "$out/test_usj_fifo" "$here/test_usj_fifo.c"
+"$out/test_usj_fifo"
 # The RAM line and its field measures: each saturates and the longest line fits the cable's log line bound (#5478).
 cc "${cc_flags[@]}" -o "$out/test_ram_line" "$here/test_ram_line.c"
 "$out/test_ram_line"
