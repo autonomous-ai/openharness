@@ -12,7 +12,7 @@ import { gunzip, gzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefLine } from '../types.js'
-import { Book, empty, KINDS, none, type Have, type Lines, type Page } from './book.js'
+import { Book, empty, holding, KINDS, none, type Forgot, type Have, type Lines, type Page } from './book.js'
 
 /** After a line, for those that come with it. */
 export const SOON_MS = 300
@@ -30,8 +30,12 @@ export const TAKE_MS = 700
 export const TAKEN_MS = 2 * 60_000
 const ASK_MS = 15_000
 const PRUNE_MS = 24 * 60 * 60_000
-/** Lines in one request, before they are packed: they pack to a tenth, and to a third at worst. */
+/** Chief's process has 5 s to close in (chief/host.ts), and is killed then. */
+const HOLD_MS = 15_000
+/** Lines in one request, before they are packed: they pack to a tenth, and are fewer where they pack badly. */
 export const PAGE_BYTES = 768 * 1024
+/** A pack as it is sent. The relay takes 256 KB from a computer, sealed, which adds a third. */
+export const PACK_BYTES = 160 * 1024
 /** What a pack may open to. */
 const OPEN_BYTES = 4 * 1024 * 1024
 /** More rounds than a hundred years of decisions take. */
@@ -54,7 +58,8 @@ interface Said {
   more?: true
   /** When this side's page was written. */
   page?: string
-  forgot?: string
+  /** The last time the person said forget, as far as this side knows. */
+  forgot?: Pick<Forgot, 'w' | 'have'>
   /** Chief is at work there, and when its Pro last came. */
   since?: string
   /** How far any Chief it knows of has thought. */
@@ -67,16 +72,19 @@ function haveOf(value: unknown): Have {
   return have
 }
 
+/** Whether the Pro of [a] came after that of [b]: one of the two thinks, also where both came in the same moment. */
+const isLater = (a: Pick<Said, 'since' | 'me'>, b: Pick<Said, 'since' | 'me'>): boolean => a.since! > b.since! || (a.since === b.since && a.me > b.me)
+
 /** Whether [a] has anything that [b] lacks. */
 const isAhead = (a: Have, b: Have): boolean => KINDS.some((kind) => Object.entries(a[kind]).some(([on, n]) => n > (b[kind][on] ?? 0)))
 
 /** Null for what no Chief says. */
 function saidIn(value: unknown): Said | null {
-  const { me, have, base, pack, more, page, forgot, since, to } = object(value)
+  const { me, have, base, pack, more, page, forgot, since, to } = object(value), { w, have: until } = object(forgot)
   if (!isLetters(me)) return null
   return {
     me, have: haveOf(have), base: haveOf(base), ...(typeof pack === 'string' && { pack }), ...(more === true && { more }),
-    ...(isTime(page) && { page }), ...(isTime(forgot) && { forgot }), ...(isTime(since) && { since }), ...(isTime(to) && { to }),
+    ...(isTime(page) && { page }), ...(isTime(w) && { forgot: { w, have: haveOf(until) } }), ...(isTime(since) && { since }), ...(isTime(to) && { to }),
   }
 }
 
@@ -98,12 +106,18 @@ interface Peer {
 export interface ShareDeps {
   /** Chief's own folder for the account signed in here; null with nobody signed in. */
   folder(): string | null
-  /** The account's other computers that are on, and pinned here. Null while the list is not known. */
-  peers(): string[] | null
+  /** This computer's id in the account. */
+  self(): string
+  /** The account's other computers that are pinned here. Null while the list is not known. */
+  computers(): Array<{ id: string; isOn: boolean }> | null
   /** One sealed request to one of them. Rejects with its error's code. */
   ask(machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
   /** A line for this computer's Chief. */
   tell(line: ChiefLine): unknown
+  /** Runs [body] with this computer's Chief ended, or ending, and starts it again after where it ran. */
+  without<T>(body: () => Promise<T>): Promise<T>
+  /** What `isWaiting` says may be another answer now. */
+  changed?(): void
   log(line: string): void
   now?: () => number
 }
@@ -141,6 +155,7 @@ export class Share {
   chiefCame(): void {
     this.since = this.proAt ?? new Date(this.now()).toISOString()
     this.thinks = undefined
+    this.deps.changed?.()
     this.begin()
     if (!this.isSettled && !this.timers.has('first')) this.timers.set('first', setTimeout(() => this.settle(), FIRST_MS))
     this.first()
@@ -148,10 +163,10 @@ export class Share {
   }
 
   /** The account's computers are known, for the first time or anew. */
-  listed(): void { if (this.since || this.proAt) this.first() }
+  listed(): void { if (this.proAt || this.isWaiting) this.first() }
 
   private first(): void {
-    const isKnown = this.deps.peers() !== null
+    const isKnown = this.deps.computers() !== null
     void Promise.all(this.exchangeAll((peer) => !peer.said || !this.isSettled)).then(() => { if (isKnown && this.since) this.settle() })
   }
 
@@ -164,6 +179,7 @@ export class Share {
   chiefWent(): void {
     this.since = undefined
     this.thinks = undefined
+    this.deps.changed?.()
     // The next one need not wait to find out.
     this.exchangeAll((peer) => peer.heardAt !== undefined)
   }
@@ -181,7 +197,7 @@ export class Share {
     peer.isOld = false
     peer.attempt++
     peer.exchanging = null
-    if (this.since || this.proAt) void this.exchange(peer)
+    if (this.proAt || this.isWaiting) void this.exchange(peer)
   }
 
   /** Out of reach: its Chief is over at once. */
@@ -190,6 +206,13 @@ export class Share {
     if (!peer?.heardAt) return
     peer.heardAt = undefined
     this.decide()
+  }
+
+  /** The devices process has started, with what an earlier one kept: a computer may still have to be told to forget. */
+  resume(): void {
+    if (!this.isWaiting) return
+    this.begin()
+    this.deps.changed?.()
   }
 
   stop(): void {
@@ -201,7 +224,10 @@ export class Share {
   private begin(): void {
     if (this.timers.has('here') || this.isStopped) return
     this.timers.set('here', setInterval(() => { this.exchangeAll((peer) => peer.heardAt !== undefined); this.decide() }, HERE_MS))
-    this.timers.set('again', setInterval(() => { this.exchangeAll() }, AGAIN_MS))
+    this.timers.set('again', setInterval(() => {
+      const owed = this.owed()
+      this.exchangeAll(({ id }) => this.proAt !== undefined || this.since !== undefined || owed.includes(id))
+    }, AGAIN_MS))
     this.timers.set('prune', setInterval(() => { void this.alone(() => this.book()?.prune()).catch(() => { /* tomorrow */ }) }, PRUNE_MS))
   }
 
@@ -217,7 +243,7 @@ export class Share {
   private book(): Book | null {
     const folder = this.deps.folder()
     if (!folder) return this.open = null
-    if (this.open?.folder !== folder || this.open.isOver) {
+    if (this.open?.folder !== folder) {
       this.open = new Book(folder, this.now, (kind, line, stamp) => { if (kind === 'decisions') this.became(line, stamp.on) })
       for (const peer of this.peers.values()) peer.said = undefined
       const kept = readState(join(folder, 'share.json'), 'cache', jsonObject)
@@ -244,7 +270,7 @@ export class Share {
   }
 
   private exchangeAll(which: (peer: Peer) => boolean = () => true): Promise<void>[] {
-    return (this.deps.peers() ?? []).map((id) => this.peer(id)).filter((peer) => !peer.isOld && which(peer)).map((peer) => this.exchange(peer))
+    return (this.deps.computers() ?? []).filter(({ isOn }) => isOn).map(({ id }) => this.peer(id)).filter((peer) => !peer.isOld && which(peer)).map((peer) => this.exchange(peer))
   }
 
   /** Until neither has more for the other. One at a time with each: what comes up meanwhile goes in one more. */
@@ -274,9 +300,14 @@ export class Share {
         peer.isSilent = false
       } catch (error) {
         if (attempt !== peer.attempt) return
-        const code = (error as Error).message
-        if (code === 'UNSUPPORTED' || code === 'BAD_REQUEST') peer.isOld = true
-        if (!peer.isSilent) this.deps.log(`[chief] share: a computer ${peer.isOld ? 'has no Chief to share with' : `did not answer (${/^[A-Z][A-Z0-9_]{1,39}$/.test(code) ? code : errorKind(error)})`}`)
+        // The lane's own error says what it was in its message, as a code.
+        const code = /^[A-Z][A-Z0-9_]{1,39}$/.exec((error as Error).message)?.[0], failed = code ? Object.assign(new Error(code), { code }) : error
+        if (code === 'UNSUPPORTED' || code === 'BAD_REQUEST') {
+          peer.isOld = true
+          // Nothing was ever kept there.
+          if (this.open) this.isTold(this.open, peer.id)
+        }
+        if (!peer.isSilent) this.deps.log(peer.isOld ? '[chief] share: a computer has no Chief to share with' : `[chief] share: a computer did not answer (${errorKind(failed)})`)
         peer.isSilent = true
       } finally {
         if (attempt === peer.attempt) peer.exchanging = null
@@ -297,19 +328,19 @@ export class Share {
       if (!book) return null
       await book.readOnSoon()
       const { said } = peer, page = book.page(), { forgot } = book
-      const given: { lines?: Lines; page?: Page } = {}
-      let more = false
-      if (said) {
-        const found = book.after(said.have, PAGE_BYTES)
+      const givenPage = said && page && (said.page === undefined || page.w > said.page) ? { page } : {}
+      let packed: string | undefined, more = false
+      for (let most = PAGE_BYTES; said; most /= 4) {
+        const found = book.after(said.have, most), count = KINDS.reduce((sum, kind) => sum + found.lines[kind].length, 0)
         more = found.more
-        if (KINDS.some((kind) => found.lines[kind].length)) given.lines = found.lines
-        if (page && (said.page === undefined || page.w > said.page)) given.page = page
+        if (!count && !givenPage.page) break
+        packed = (await pack(JSON.stringify({ ...(count && { lines: found.lines }), ...givenPage }))).toString('base64')
+        if (packed.length <= PACK_BYTES || count <= 1) break
       }
       const to = [this.to, this.farthest].filter((at) => at !== undefined).sort().at(-1)
       return {
-        me: book.me, have: book.have(), base: said?.have ?? none(),
-        ...((given.lines || given.page) && { pack: (await pack(JSON.stringify(given))).toString('base64') }), ...(more && { more: true as const }),
-        ...(page && { page: page.w }), ...(forgot !== undefined && { forgot }), ...(this.since && { since: this.since }), ...(to !== undefined && { to }),
+        me: book.me, have: book.have(), base: said?.have ?? none(), ...(packed !== undefined && { pack: packed }), ...(more && { more: true as const }),
+        ...(page && { page: page.w }), ...(forgot && { forgot: { w: forgot.w, have: forgot.have } }), ...(this.since && { since: this.since }), ...(to !== undefined && { to }),
       }
     })
   }
@@ -320,12 +351,12 @@ export class Share {
       let book = this.book()
       if (!book) return 0
       let isNew = false
-      if (said.forgot !== undefined && book.forget(said.forgot)) {
-        isNew = true
-        this.farthest = this.to = undefined
+      if (said.forgot && !(book.forgot && book.forgot.w >= said.forgot.w)) {
+        await this.forgetHere(book.folder, said.forgot)
         book = this.book()!
         this.deps.log('[chief] share: the person said forget on another computer, and it is forgotten here')
       }
+      if (book.forgot && said.forgot && said.forgot.w >= book.forgot.w) this.isTold(book, peer.id)
       let lines = empty(), page: Page | undefined
       if (said.pack) {
         const opened = object(JSON.parse((await unpack(Buffer.from(said.pack, 'base64'), { maxOutputLength: OPEN_BYTES })).toString('utf8')))
@@ -367,17 +398,76 @@ export class Share {
     }
   }
 
+  // ── Forgetting ────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The person said forget. Chief's process ends, all it kept here is deleted, and it starts over; then each of their other
+   * computers does the same, once they are [listed]. Gives the ids of those that could not be told yet: each is as soon as
+   * it is back. Rejects when it could not be done here.
+   */
+  async forget(listed?: Promise<unknown>): Promise<string[]> {
+    await this.alone(async () => {
+      const book = this.book()
+      if (!book) throw new Error('NOT_SIGNED_IN')
+      await this.forgetHere(book.folder)
+    })
+    this.deps.log('[chief] share: the person said forget, and it is forgotten here')
+    this.deps.changed?.()
+    await listed?.catch(() => { /* the list known from before */ })
+    await Promise.all(this.exchangeAll())
+    const owed = this.owed()
+    if (owed.length) this.begin()
+    return owed
+  }
+
+  private async forgetHere(folder: string, said?: Pick<Forgot, 'w' | 'have'>): Promise<void> {
+    try {
+      await this.deps.without(() => holding(folder, () => { new Book(folder, this.now).forget(said) }, HOLD_MS))
+    } finally {
+      this.open = null
+      this.to = this.farthest = undefined
+      this.taken.clear()
+    }
+  }
+
+  private isTold(book: Book, id: string): void {
+    if (!book.forgot?.told || book.forgot.told.includes(id)) return
+    book.told(id)
+    this.deps.changed?.()
+  }
+
+  /** The computers that do not know yet that the person said forget here. */
+  private owed(): string[] {
+    let told: string[] | undefined
+    try { told = this.book()?.forgot?.told } catch { /* a folder that cannot be read has been told nothing */ }
+    return told ? (this.deps.computers() ?? []).map(({ id }) => id).filter((id) => !told.includes(id)) : []
+  }
+
+  /** Whether this computer has to hear when another is back: Chief is at work here, or one there has not forgotten yet. */
+  get isWaiting(): boolean { return this.since !== undefined || this.owed().length > 0 }
+
   // ── Who thinks ────────────────────────────────────────────────────────────────────────────────────
+
+  /** The computer whose Chief thinks, by its id, asked of each where no Chief is at work here. Null: none is anywhere. */
+  async thinker(): Promise<string | null> {
+    if (this.since === undefined) await Promise.all(this.exchangeAll())
+    const last = this.others().sort((a, b) => (isLater(a.said!, b.said!) ? -1 : 1))[0]
+    if (this.since !== undefined && !(last && isLater(last.said!, { since: this.since, me: this.open?.me ?? '' }))) return this.deps.self()
+    return last?.id ?? null
+  }
+
+  /** The other computers whose Chief is at work. */
+  private others(): Peer[] {
+    return [...this.peers.values()].filter(({ said, heardAt }) => heardAt !== undefined && this.now() - heardAt < OVER_MS && said?.since !== undefined)
+  }
 
   /** The Chief whose Pro came last, of those at work. Told to this computer's when it changes. */
   private decide(): void {
     if (!this.since || !this.isSettled || this.isStopped) return
     // Opened, it knows how far another computer's Chief had thought, also with that computer off.
-    const { since } = this, me = this.book()?.me ?? ''
-    const isLater = [...this.peers.values()].some(({ said, heardAt }) => heardAt !== undefined && this.now() - heardAt < OVER_MS && said?.since !== undefined
-      && (said.since > since || (said.since === since && said.me > me)))
-    if (this.thinks === !isLater) return
-    this.thinks = !isLater
+    const mine = { since: this.since, me: this.book()?.me ?? '' }, thinks = !this.others().some(({ said }) => isLater(said!, mine))
+    if (this.thinks === thinks) return
+    this.thinks = thinks
     this.deps.tell({ thinks: this.thinks, ...(this.thinks && this.farthest !== undefined && { from: this.farthest }) })
   }
 
@@ -391,9 +481,8 @@ export class Share {
     if (held && held.by !== me && this.now() - held.at < TAKEN_MS) return false
     const mine = { by: me, w: new Date(this.now()).toISOString(), at: this.now(), isSure: false }
     this.taken.set(id, mine)
-    const others = [...this.peers.values()].filter(({ heardAt }) => heardAt !== undefined && this.now() - heardAt < OVER_MS)
     // One that does not answer in time stops nothing.
-    const answers = await Promise.all(others.map((peer) => this.deps.ask(peer.id, { chief: { me, take: { id, w: mine.w } } }, TAKE_MS).then(({ ok }) => ok !== false, () => true)))
+    const answers = await Promise.all(this.others().map((peer) => this.deps.ask(peer.id, { chief: { me, take: { id, w: mine.w } } }, TAKE_MS).then(({ ok }) => ok !== false, () => true)))
     if (this.taken.get(id) !== mine) return false
     if (answers.includes(false)) { this.taken.delete(id); return false }
     mine.isSure = true

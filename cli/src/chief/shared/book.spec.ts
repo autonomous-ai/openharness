@@ -1,9 +1,10 @@
 // Chief's files as every computer has them: two copies that join, whoever writes and whatever cuts in.
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Book, KINDS, none, TALK_DAYS, writtenAt, type Have } from './book.js'
+import { FileLockBusy } from '../../lib/fileLock.js'
+import { Book, holding, KINDS, none, TALK_DAYS, writtenAt, type Have } from './book.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-book-'))
 let folders = 0, clock: number
@@ -206,26 +207,98 @@ describe('the page', () => {
 })
 
 describe('forget', () => {
-  it('leaves nothing from before it, on each computer it comes to, and takes none of it back', () => {
-    const [a, b, c] = [book(), book(), book()]
-    a.write('decisions', decision('d1-aaa', { question: 'SECRET' })); a.write('talk', talk('SECRET')); a.writePage('SECRET')
-    give(a, b); give(a, c)
-    clock += 1_000
+  /** All that is in the folder, but the marks and the locks. */
+  const left = (at: string) => readdirSync(at, { recursive: true }).map(String).filter((name) => !/^book\.json$|\.lock$/.test(name)).sort()
+  const put = (at: string, name: string) => { mkdirSync(dirname(join(at, name)), { recursive: true }); writeFileSync(join(at, name), 'SECRET') }
+
+  it('leaves nothing that was there, whoever wrote it, and takes none of it back', () => {
+    const [a, b] = [book(), book()]
+    a.write('decisions', decision('d1-aaa', { question: 'SECRET' })); a.write('talk', talk('SECRET')); a.write('rules', { rule: 'SECRET' }); a.writePage('SECRET')
+    for (const name of ['events/m1/x.jsonl', 'claude/talk/projects/y.jsonl', 'steps/2026-12-29.jsonl', 'marks.jsonl', 'state.json', 'rules.md', '.decisions.jsonl.123.tmp']) put(a.folder, name)
+    appendFileSync(join(a.folder, 'decisions.jsonl'), '{"id":"d9","question":"SECRET","from":"before lines had marks"}\n')
+    give(a, b)
     expect(a.forget()).toBe(true)
-    expect(a.isOver).toBe(true)
-    const { forgot } = a
+    expect(left(a.folder)).toEqual([])
+    const again = new Book(a.folder, now)
+    expect(again.me).not.toBe(a.me)
+    give(b, again)
+    expect(again.takePage({ w: new Date(clock).toISOString(), text: 'SECRET' })).toBe(false)
+    expect(left(a.folder)).toEqual([])
     clock += 1_000
-    b.write('talk', talk('said since'))
-    expect(b.forget(forgot)).toBe(true)
-    expect(b.forget(forgot)).toBe(false)
-    expect(said(b)).toEqual(['said since'])
-    const [a2, b2] = [new Book(a.folder, now), new Book(b.folder, now)]
-    expect([a2.isOver, b2.isOver, a2.forgot]).toEqual([false, false, forgot])
-    // One that has not heard of it yet gives what it has: none of it is taken.
-    give(c, a2); give(b2, a2)
-    expect(a2.takePage({ w: new Date(clock - 5_000).toISOString(), text: 'SECRET' })).toBe(false)
-    expect(said(a2)).toEqual(['said since'])
-    for (const one of [a2, b2]) for (const kind of KINDS) expect(existsSync(join(one.folder, `${kind}.jsonl`)) ? file(one, kind) : '').not.toContain('SECRET')
+    b.write('talk', talk('after it'))
+    give(b, again)
+    expect(said(again)).toEqual(['after it'])
+  })
+
+  it('counts what was there, so a computer whose clock is an hour ahead does not bring it back', () => {
+    const [a, ahead] = [book(), new Book(folder(), () => clock + 3_600_000)]
+    ahead.write('talk', talk('SECRET'))
+    give(ahead, a)
+    a.forget()
+    ahead.write('talk', talk('after it'))
+    const again = new Book(a.folder, now)
+    give(ahead, again)
+    expect(said(again)).toEqual(['after it'])
+    // Said again right after, it is still counted.
+    again.forget()
+    const third = new Book(a.folder, now)
+    give(ahead, third)
+    expect(left(a.folder)).toEqual([])
+  })
+
+  it('leaves what was written after it, on a computer that hears of it later, and is done there once', () => {
+    const [a, late] = [book(), book()]
+    late.write('talk', talk('SECRET')); put(late.folder, 'events/m1/x.jsonl')
+    clock += 1_000
+    a.forget()
+    clock += 1_000
+    late.write('talk', talk('said since'))
+    expect(late.forget(a.forgot)).toBe(true)
+    expect(left(late.folder)).toEqual(['talk.jsonl'])
+    const again = new Book(late.folder, now)
+    expect(again.forget(a.forgot)).toBe(false)
+    expect(said(again)).toEqual(['said since'])
+    expect(again.write('talk', talk('and this')).n).toBe(1)
+  })
+
+  it('that broke off is finished as the folder is next opened, and until it is nothing there is read', () => {
+    const a = book()
+    a.write('talk', talk('SECRET')); put(a.folder, 'events/m1/x.jsonl')
+    if (process.platform !== 'win32') {
+      chmodSync(join(a.folder, 'events', 'm1'), 0o500)
+      expect(() => a.forget()).toThrow()
+      expect(() => new Book(a.folder, now)).toThrow()
+      chmodSync(join(a.folder, 'events', 'm1'), 0o700)
+    } else writeFileSync(join(a.folder, 'book.json'), JSON.stringify({ me: a.me, forgot: { w: new Date(clock).toISOString(), have: none(), told: [] }, isHalf: true }))
+    const again = new Book(a.folder, now)
+    expect(left(a.folder)).toEqual([])
+    expect(again.news()).toEqual([])
+    again.write('talk', talk('new'))
+    expect(said(new Book(a.folder, now))).toEqual(['new'])
+  })
+
+  it('knows which computers have done the same, and only where it was said', () => {
+    const [a, b] = [book(), book()]
+    a.told('mini')
+    expect(a.forgot).toBeUndefined()
+    a.forget()
+    const again = new Book(a.folder, now)
+    again.told('mini'); again.told('mini'); again.told('laptop')
+    expect(new Book(a.folder, now).forgot?.told).toEqual(['mini', 'laptop'])
+    b.forget(again.forgot)
+    new Book(b.folder, now).told('mini')
+    expect(new Book(b.folder, now).forgot).toEqual({ w: again.forgot!.w, have: again.forgot!.have })
+  })
+
+  it('waits for whoever has the folder', async () => {
+    const at = folder(), did: string[] = []
+    let end = (): void => {}
+    const running = holding(at, () => new Promise<void>((done) => { end = () => { did.push('Chief ended'); done() } }), 0)
+    await expect(holding(at, () => {}, 0)).rejects.toBeInstanceOf(FileLockBusy)
+    const deleting = holding(at, () => { did.push('deleted') }, 5_000)
+    end()
+    await Promise.all([running, deleting])
+    expect(did).toEqual(['Chief ended', 'deleted'])
   })
 })
 

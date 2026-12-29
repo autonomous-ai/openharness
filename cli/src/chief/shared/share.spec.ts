@@ -1,6 +1,6 @@
 // The person's computers, each with its own folder, Chief or none, on a network that a test can cut: what one Chief
 // remembers is what each remembers, one of them thinks, and a decision is answered once.
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,12 +29,19 @@ class Computer {
   skew = 0
   /** Chief's own process: its Book, while it runs. */
   chief: Book | null = null
+  starts = 0
   share = this.start()
   constructor(readonly id: string) { net.push(this) }
 
   start(): Share {
     return new Share({
-      folder: () => this.folder, peers: () => (this.isKnown ? net.filter((other) => other !== this && other.isOn).map(({ id }) => id) : null),
+      folder: () => this.folder, self: () => this.id, computers: () => (this.isKnown ? net.filter((other) => other !== this).map(({ id, isOn }) => ({ id, isOn })) : null),
+      without: async (body) => {
+        const ran = this.chief !== null
+        this.chief = null
+        if (ran) this.share.chiefWent()
+        try { return await body() } finally { if (ran) this.run() }
+      },
       ask: (to, payload, timeoutMs) => ask(this, net.find(({ id }) => id === to)!, payload, timeoutMs),
       tell: (line) => { this.told.push(line) }, log: (line) => { this.lines.push(line) }, now: () => Date.now() + this.skew,
     })
@@ -47,7 +54,9 @@ class Computer {
     await quiet()
     return this
   }
-  run(): void { this.chief = new Book(this.folder, () => Date.now() + this.skew); this.chief.news(); this.share.chiefCame() }
+  run(): void { this.starts++; this.chief = new Book(this.folder, () => Date.now() + this.skew); this.chief.news(); this.share.chiefCame() }
+  /** Everything in its folder, as text. */
+  get all(): string { return existsSync(this.folder) ? readdirSync(this.folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8')).join('\n') : '' }
   write(heard: string): void { this.chief!.write('talk', { t: new Date(Date.now()).toISOString(), heard, said: '' }); this.share.wrote() }
   decide(id: string, more: object = {}): void { this.chief!.write('decisions', { id, t: '', agent: 'a', options: [], ...more }); this.share.wrote() }
   get talk(): string[] { return this.file('talk').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { heard: string }).heard).sort() }
@@ -167,9 +176,10 @@ describe('what is written on one computer', () => {
     expect(desk.talk).toEqual(laptop.talk)
     const bytes = desk.file('talk').length
     expect(sent.length).toBeGreaterThan(2)
-    expect(sent.length).toBeLessThan(bytes / PAGE_BYTES + 5)
-    // A frame between two computers may be half a megabyte.
-    expect(Math.max(...sent.map((one) => one.bytes))).toBeLessThan(512 * 1024)
+    // These words are drawn, and pack to a half: a quarter of a page goes at a time.
+    expect(sent.length).toBeLessThan(4 * bytes / PAGE_BYTES + 5)
+    // Sealed it is a third more, and the relay takes 256 KB from a computer.
+    expect(Math.max(...sent.map((one) => one.bytes)) * 4 / 3).toBeLessThan(250 * 1024)
   }, 60_000)
 
   it('is said in no log line', async () => {
@@ -371,25 +381,97 @@ describe('a decision', () => {
 })
 
 describe('forget', () => {
-  it('goes to every computer, to one that was off when it is back, and nothing comes again', async () => {
+  const three = async () => {
     const [desk, laptop, mini] = [new Computer('desk'), new Computer('laptop'), new Computer('mini')]
     await desk.plug()
-    desk.write('SECRET'); desk.chief!.writePage('SECRET')
+    desk.write('SECRET'); desk.decide('d1-aaa', { question: 'SECRET' }); desk.chief!.writePage('SECRET')
     await pass(1_000)
-    mini.isOn = false
+    for (const one of net) expect(one.all).toContain('SECRET')
+    return { desk, laptop, mini }
+  }
+
+  it('is done here, then on each other computer, each Chief that ran starts over, and one that is off is named and told later', async () => {
+    const { desk, laptop, mini } = await three()
     laptop.run()
     await quiet()
-    new Book(desk.folder, () => Date.now()).forget()
-    expect(desk.chief!.isOver).toBe(true)
-    desk.share.wrote()
-    await pass(SOON_MS)
-    expect(laptop.talk).toEqual([])
-    expect(laptop.chief!.isOver).toBe(true)
-    expect(laptop.told.at(-1)).toEqual({ shared: true })
+    mini.isOn = false
+    expect(await desk.share.forget()).toEqual(['mini'])
+    await quiet()
+    for (const one of [desk, laptop]) expect(one.all).not.toContain('SECRET')
+    expect([desk.starts, laptop.starts, mini.starts]).toEqual([2, 2, 0])
+    expect(mini.all).toContain('SECRET')
+    // It comes back with all of it, and asks first.
     mini.isOn = true
-    desk.share.back('mini')
+    await mini.plug()
     await quiet(); await pass(AGAIN_MS)
-    for (const one of net) expect(['talk', 'decisions'].map((kind) => one.file(kind)).join() + (new Book(one.folder).page()?.text ?? '')).not.toContain('SECRET')
+    for (const one of net) expect(one.all).not.toContain('SECRET')
+    expect([desk, laptop].map(({ talk }) => talk)).toEqual([[], []])
+    // Life goes on.
+    desk.write('new')
+    await pass(SOON_MS)
+    for (const one of net) expect(one.talk).toEqual(['new'])
+  })
+
+  it('said where no Chief is at work waits for the one that was off, also after the devices started again, and then waits no more', async () => {
+    const { desk, laptop, mini } = await three()
+    mini.isOn = desk.isOn = false
+    expect(laptop.share.isWaiting).toBe(false)
+    expect((await laptop.share.forget()).sort()).toEqual(['desk', 'mini'])
+    expect([laptop.share.isWaiting, laptop.starts]).toEqual([true, 0])
+    laptop.share.stop()
+    laptop.share = laptop.start()
+    laptop.share.resume()
+    expect(laptop.share.isWaiting).toBe(true)
+    for (const one of [mini, desk]) {
+      one.isOn = true
+      laptop.share.back(one.id)
+      await quiet()
+      expect(one.all).not.toContain('SECRET')
+    }
+    expect(desk.starts).toBe(2)
+    expect(laptop.share.isWaiting).toBe(false)
+  })
+
+  it('names no computer whose Harness is from before this: nothing was ever kept there', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    laptop.isOld = true
+    expect(await desk.share.forget()).toEqual([])
+    expect(desk.share.isWaiting).toBe(false)
+  })
+
+  it('is no more than a word to a computer that has done it', async () => {
+    const { desk, laptop } = await three()
+    laptop.run()
+    await quiet()
+    await desk.share.forget()
+    await quiet(); await pass(AGAIN_MS * 2)
+    expect([desk.starts, laptop.starts]).toEqual([2, 2])
+  })
+
+  it('is told to be tried again when a file cannot be deleted, and Chief reads nothing of it until it is', async () => {
+    if (process.platform === 'win32') return
+    const { desk } = await three(), held = join(desk.folder, 'events')
+    mkdirSync(held)
+    writeFileSync(join(held, 'x'), 'SECRET')
+    chmodSync(held, 0o500)
+    // Chief's own process cannot start on it either.
+    await expect(desk.share.forget()).rejects.toThrow()
+    expect(desk.chief).toBeNull()
+    chmodSync(held, 0o700)
+    await desk.share.forget()
+    expect(desk.all).not.toContain('SECRET')
+  })
+})
+
+describe('who thinks, for one who asks', () => {
+  it('is told by any computer, with Chief there or not, and is nobody where none runs', async () => {
+    const [desk, laptop, mini] = [new Computer('desk'), new Computer('laptop'), new Computer('mini')]
+    expect(await mini.share.thinker()).toBeNull()
+    await desk.plug()
+    expect([await desk.share.thinker(), await mini.share.thinker()]).toEqual(['desk', 'desk'])
+    await pass(1_000)
+    await laptop.plug()
+    expect([await desk.share.thinker(), await laptop.share.thinker(), await mini.share.thinker()]).toEqual(['laptop', 'laptop', 'laptop'])
   })
 })
 

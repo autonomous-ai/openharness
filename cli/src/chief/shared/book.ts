@@ -8,12 +8,15 @@
  * Two processes have a Book on the same files. Chief's writes this computer's own lines; the devices' writes those of the
  * other computers, whether Chief runs or not. Files only grow, and each reads on from where it was to find what the other
  * wrote. A file is written anew only for talk past its month and when the person says forget, so every write holds a lock.
+ *
+ * Whoever keeps anything in the folder holds `run.lock` for as long as it does (`holding`): Chief's process while it runs,
+ * and whoever deletes it all. So what is forgotten is in no memory, and nothing late is written after it.
  */
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, closeSync, fstatSync, openSync, readFileSync, readSync, rmSync, statSync, utimesSync } from 'node:fs'
+import { appendFileSync, closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { FileLockBusy, withFileLockSync } from '../../lib/fileLock.js'
+import { FileLockBusy, withFileLock, withFileLockSync } from '../../lib/fileLock.js'
 import { atomicWriteFile, jsonObject, readState, secureStateDirectory } from '../../lib/secureState.js'
 
 export const KINDS = ['decisions', 'talk', 'rules'] as const
@@ -31,9 +34,15 @@ const DAY_MS = 86_400_000
 const BLOCK = 1024 * 1024
 const NEW_LINE = 10
 const LOCK_MS = 5_000
+/** What stays of the folder when the person says forget. */
+const STAYS = /^(?:book\.json|(?:book|run)\.lock(?:\.reap)*)$/
 const STAMP = /^\{"on":"([a-z0-9]{8})","n":([1-9]\d{0,14}),"w":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)"[,}]/
-/** What there is of a folder once the person said forget. */
-const FORGOTTEN = ['events', 'claude', 'state.json', 'read.json', 'page.md', 'rules.md', 'rules.was', 'share.json']
+
+/** Everything until then is forgotten: the first [have] lines of each computer, which is exact where a clock is not, and
+ *  whatever else was written until [w]. [told]: where it was said, the other computers that have forgotten it too, by id. */
+export interface Forgot { w: string; have: Have; told?: string[] }
+/** `book.json`. [isHalf]: what is forgotten is not all deleted yet. */
+interface Identity { me: string; forgot?: Forgot; isHalf?: true }
 
 const letters = (): string => Array.from(randomBytes(8), (byte) => 'abcdefghijkmnpqrstuvwxyz23456789'[byte % 32]).join('')
 export const none = (): Have => ({ decisions: {}, talk: {}, rules: {} })
@@ -59,7 +68,7 @@ class Log {
   /** Where each megabyte starts, and how far everything was had before it. */
   private marks: Array<{ at: number; have: Record<string, number> }> = []
   private at = 0
-  private file = 0
+  private file = 0n
   /** It ends in a line that a crash cut. */
   isCut = false
   /** Lines that are none: left out, and counted for the log. */
@@ -73,11 +82,12 @@ class Log {
     let fd: number
     try { fd = openSync(this.path, 'r') } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      this.at = this.file = 0
+      this.at = 0
+      this.file = 0n
       return
     }
     try {
-      const { ino, size } = fstatSync(fd)
+      const { ino, size: bytes } = fstatSync(fd, { bigint: true }), size = Number(bytes)
       const before = this.file === ino && size >= this.at ? null : this.have
       if (before) { this.have = {}; this.marks = []; this.at = 0; this.file = ino }
       for (let length = BLOCK; this.at < size;) {
@@ -149,6 +159,14 @@ function isOne(kind: Kind, line: string): boolean {
 
 export interface Page { w: string; text: string }
 
+const isForgotten = (forgot: Forgot | undefined, kind: Kind, { on, n, w }: Stamp): boolean => forgot !== undefined && (n <= (forgot.have[kind][on] ?? 0) || w <= forgot.w)
+
+/** Runs [body] with [folder] to itself, waiting [waitMs] for the one that has it: rejects with FileLockBusy past that. */
+export function holding<T>(folder: string, body: () => Promise<T> | T, waitMs: number): Promise<T> {
+  secureStateDirectory(folder)
+  return withFileLock(join(folder, 'run.lock'), body, { waitMs })
+}
+
 export class Book {
   /** This folder's letters. */
   readonly me: string
@@ -160,29 +178,28 @@ export class Book {
   /** Makes the folder where there is none. [each]: told every line as it is read, in place of `news` keeping them. */
   constructor(readonly folder: string, private readonly now: () => number = Date.now, private readonly each?: (kind: Kind, line: string, stamp: Stamp) => void) {
     secureStateDirectory(folder)
-    this.me = this.identity().me
+    const { me, forgot, isHalf } = this.identity()
+    this.me = me
     this.logs = Object.fromEntries(KINDS.map((kind) => [kind, new Log(this.path(kind))])) as Record<Kind, Log>
+    if (isHalf && forgot) this.locked(() => this.clear(me, forgot))
   }
 
   private path(kind: Kind): string { return join(this.folder, `${kind}.jsonl`) }
 
-  /** `book.json`: this folder's letters, and until when everything is forgotten. The first process to need them makes them. */
-  private identity(): { me: string; forgot?: string } {
+  /** This folder's letters, and until when everything is forgotten. The first process to need them makes them. */
+  private identity(): Identity {
     const file = join(this.folder, 'book.json')
     for (;;) {
       const read = readState(file, 'cache', jsonObject)
       if (read.state === 'unreadable') throw new Error('book.json cannot be read')
-      if (read.state === 'ok' && typeof read.value.me === 'string') return read.value as { me: string; forgot?: string }
+      if (read.state === 'ok' && typeof read.value.me === 'string') return read.value as unknown as Identity
       if (read.state === 'ok') rmSync(file, { force: true })
       atomicWriteFile(file, JSON.stringify({ me: letters() }), 'cache', { exclusive: true })
     }
   }
+  private identify(is: Identity): void { atomicWriteFile(join(this.folder, 'book.json'), JSON.stringify(is), 'cache', { durable: true }) }
 
-  /** Everything was forgotten since this was opened, here or on another computer: what this process holds is over. */
-  get isOver(): boolean {
-    try { return this.identity().me !== this.me } catch { return true }
-  }
-  get forgot(): string | undefined { return this.identity().forgot }
+  get forgot(): Forgot | undefined { return this.identity().forgot }
 
   private locked<T>(body: () => T): T { return withFileLockSync(join(this.folder, 'book.lock'), body, { waitMs: LOCK_MS }) }
   /** A line of the person's is never lost to a lock that is not let go: then it is written beside it. */
@@ -273,8 +290,7 @@ export class Book {
         const log = this.logs[kind], had = { ...log.have }, kept: string[] = []
         for (const line of given[kind]) {
           const stamp = stampOf(line)
-          if (!stamp || (base[kind][stamp.on] ?? 0) > (log.have[stamp.on] ?? 0) || stamp.n <= (had[stamp.on] ?? 0) || !isOne(kind, line)) continue
-          if (forgot !== undefined && stamp.w <= forgot) continue
+          if (!stamp || (base[kind][stamp.on] ?? 0) > (log.have[stamp.on] ?? 0) || stamp.n <= (had[stamp.on] ?? 0) || isForgotten(forgot, kind, stamp) || !isOne(kind, line)) continue
           had[stamp.on] = stamp.n
           kept.push(line)
         }
@@ -348,7 +364,7 @@ export class Book {
   /** Another computer's page, where it is newer. */
   takePage({ w, text }: Page): boolean {
     const here = this.page(), { forgot } = this
-    if ((here && here.w >= w) || (forgot !== undefined && w <= forgot)) return false
+    if ((here && here.w >= w) || (forgot && w <= forgot.w)) return false
     this.writePage(text)
     const at = new Date(w)
     utimesSync(join(this.folder, 'page.md'), at, at)
@@ -358,22 +374,42 @@ export class Book {
   // ── Forgetting ────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Deletes everything written until [w], and takes none of it again. The folder gets new letters: both processes see by
-   * them that what they hold is over (`isOver`). False when that was forgotten already.
+   * Deletes everything there is in the folder, and takes none of it again; with another computer's word that it was said
+   * there, only lines written after that stay. Only while the folder is held (`holding`), and this Book is over with it:
+   * the folder has new letters. False when it was forgotten already.
    */
-  forget(w = new Date(this.now()).toISOString()): boolean {
+  forget(said?: Pick<Forgot, 'w' | 'have'>): boolean {
     return this.locked(() => {
-      const { forgot } = this
-      if (forgot !== undefined && forgot >= w) return false
-      // First, so a crash on the way leaves a Chief that starts over and not one that goes on with half of it.
-      atomicWriteFile(join(this.folder, 'book.json'), JSON.stringify({ me: letters(), forgot: w }), 'cache')
-      for (const kind of KINDS) {
-        const read = readState(this.path(kind), 'cache', (text) => text.split('\n').filter((line) => (stampOf(line)?.w ?? '') > w))
-        if (read.state === 'ok' && read.value.length) atomicWriteFile(this.path(kind), read.value.map((line) => `${line}\n`).join(''), 'cache')
-        else rmSync(this.path(kind), { force: true })
-      }
-      for (const name of FORGOTTEN) rmSync(join(this.folder, name), { recursive: true, force: true })
+      const { forgot: before } = this.identity()
+      if (said && before && before.w >= said.w) return false
+      this.readOn()
+      const have = none()
+      for (const known of [before?.have, said?.have ?? this.have()]) for (const kind of KINDS) for (const [on, n] of Object.entries(known?.[kind] ?? {})) have[kind][on] = Math.max(n, have[kind][on] ?? 0)
+      const forgot: Forgot = said ? { w: said.w, have } : { w: writtenAt(this.now(), before?.w), have, told: [] }, me = letters()
+      // Written down first: one that breaks off here is gone on with as the folder is next opened, before anything reads it.
+      this.identify({ me, forgot, isHalf: true })
+      this.clear(me, forgot)
       return true
     })
+  }
+
+  private clear(me: string, forgot: Forgot): void {
+    const written = new Map(KINDS.map((kind): [string, Kind] => [`${kind}.jsonl`, kind]))
+    for (const [name, kind] of written) {
+      const read = readState(join(this.folder, name), 'cache', (text) => text.split('\n').filter((line) => { const stamp = stampOf(line); return stamp && !isForgotten(forgot, kind, stamp) }))
+      if (read.state === 'ok' && read.value.length) atomicWriteFile(join(this.folder, name), read.value.map((line) => `${line}\n`).join(''), 'cache')
+      else written.delete(name)
+    }
+    for (const name of readdirSync(this.folder)) {
+      // A scanner on Windows holds a file for a moment.
+      if (!STAYS.test(name) && !written.has(name)) rmSync(join(this.folder, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+    }
+    this.identify({ me, forgot })
+  }
+
+  /** Another computer has forgotten it too. */
+  told(machineId: string): void {
+    const is = this.identity(), { forgot } = is
+    if (forgot?.told && !forgot.told.includes(machineId)) this.identify({ ...is, forgot: { ...forgot, told: [...forgot.told, machineId] } })
   }
 }
