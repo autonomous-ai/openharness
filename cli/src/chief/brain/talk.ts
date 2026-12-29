@@ -21,7 +21,7 @@ import { alike, isOpen } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Again, Delivery, Sent, Turn } from './deliver.js'
 import {
-  asksBackground, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksStatus, asksView, asksViewOf, content, doubts, chosenOf, forbidden, isAnswer, isForChief, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isRetry, isTold, isYes, isYesOrNo, meant, misheard, needsThought, optionOf, ordersIt, plain, readsAsAnswer, saidOf, saysBye, saysThanks, saysWhat, shares, shortOf, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
+  asksBackground, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksStatus, asksView, asksViewOf, asksWhy, content, doubts, chosenOf, forbidden, isAnswer, isForChief, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isRetry, isTold, isYes, isYesOrNo, meant, misheard, needsThought, optionOf, ordersIt, plain, readsAsAnswer, saidOf, saysBye, saysThanks, saysWhat, shares, shortOf, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
   type Choice, type Put, type Tongue,
 } from './heard.js'
 import { openFeelings } from './feeling.js'
@@ -31,7 +31,7 @@ import { BUSY_MS, isBusy, openingSaid, openOpening, wantsIt, type Begun } from '
 import { holdLooks } from './reason.js'
 import { openSecond, type Reason } from './second.js'
 import { SessionFailed, type Run, type Session } from './session.js'
-import { aloud, arrivedSaid, askSaid, asksEither, backSaid, bareOption, behindSaid, bothSaid, countSaid, crowdSaid, decidedSaid, doneSaid, few, glanceSaid, heardSaid, inTongue, nothingSaid, notPlain, offersLater, offersToAsk, optionsSaid, outcomeSaid, plainest, questionsIn, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, viewSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims, BYES, FEW, MOMENTS, MORE, MOST_LETTERS, SAID, type Behind } from './speech.js'
+import { aloud, arrivedSaid, askSaid, asksEither, backSaid, bareOption, behindSaid, bothSaid, countSaid, crowdSaid, decidedSaid, doneSaid, few, glanceSaid, heardSaid, inTongue, nothingSaid, notPlain, offersLater, offersToAsk, optionsSaid, outcomeSaid, plainest, questionsIn, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, viewSaid, whySaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims, BYES, FEW, MOMENTS, MORE, MOST_LETTERS, SAID, type Behind } from './speech.js'
 import { untraced } from './steps.js'
 import { openVoice, type Clip } from './voice.js'
 import { loudness, setLoudness, type Loudness } from './volume.js'
@@ -772,6 +772,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (own.elsewhere) return elsewhere()
       }
       return did('they named that one, and it may be what they want of it: they are asked whether its agent is told', () => finish(turn, tellSaid(nameOf(one.d.agent), one.words, tongue), { offer: { agent: one.d.agent, words: one.words, decision: one.d.id } }))
+    }
+    if (asked && asksWhy(heard)) {
+      const ofView = turn.put?.how === 'view', why = whySaid(asked, ofView, tongue)
+      if (why) return did(`they ask why: ${ofView ? 'why Chief would do that' : 'why it is theirs to decide'}, as it was written when it was opened`, () => finish(turn, why, { asks: asked.id, ...(ofView && { put: turn.put }) }))
     }
     if (asked && asksViewOf(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.topic ?? ''} ${nameOf(asked.agent)}`)) {
       const view = viewSaid(asked, tongue)

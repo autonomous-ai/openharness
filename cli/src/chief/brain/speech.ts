@@ -283,10 +283,22 @@ const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|c
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
 export function viewSaid(d: { options: string[]; pick: number; why: string }, tongue: Tongue): string | undefined {
-  const option = bareOption(d.options[d.pick]!), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
+  // An option may be in their own voice: "I'll add the key tonight".
+  const option = bareOption(d.options[d.pick]!).replace(/^(?:(?:I|we)(?:['’]ll| will|['’]d| would| can)|let me|let['’]s|(?:tôi|anh|em|chị|mình) sẽ|để (?:tôi|anh|em|chị|mình))\s+(?=\S)/iu, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase()), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
   if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || tongueOf(why) !== tongue) return undefined
   const said = option.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
   return tongue === 'vi' ? `[calm] Nên ${said}. ${why}` : `[calm] I'd ${VERB.test(option) ? '' : 'go with '}${said}. ${why}`
+}
+/** Why they are asked, by code, from what was written as it was opened: why it is theirs, or [ofView] why Chief would pick what it
+ *  just said, with a fact, and then the question again. Undefined when nothing of that is in their language. */
+export function whySaid(d: { because?: string; why: string; facts: string[]; spoken: string }, ofView: boolean, tongue: Tongue): string | undefined {
+  const fits = (one: string | undefined): string[] => (one && one.length <= 100 && tongueOf(one, tongue) === tongue ? [one.trim().replace(/([^.!?…])$/, '$1.')] : [])
+  const first = fits(ofView ? d.why : d.because)[0], fact = d.facts.flatMap(fits).find((one) => plain(one) !== plain(first ?? '') && !plain(d.spoken).includes(plain(one)))
+  if (!first && !fact) return undefined
+  const asks = ofView ? '' : questionsIn(d.spoken), said = [first, fact].filter((one) => one !== undefined)
+  // Two short sentences and the question: with a long one the fact is left out.
+  const all = said.length > 1 && said.join(' ').length > 120 ? said.slice(0, 1) : said
+  return `[calm] ${[...all, tongueOf(asks, tongue) === tongue ? asks : ''].filter(Boolean).join(' ')}`
 }
 const OFFERS = /\b(?:shall|should|can|could|want me to|like me to) (?:I )?(?:go (?:and )?)?ask\b|(?:^|[^\p{L}])hỏi (?=.*(?:nhé|nha|không|chứ)\?$)/iu
 const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|come back to (?:it|this)|another time)\b|(?:để sau|lát nữa|hoãn|để mai|khi khác)/iu

@@ -199,6 +199,18 @@ describe('what waits', () => {
     expect(asked).toEqual([])
   })
 
+  it('and why is told by code, from what was written as it was opened, and the question again', async () => {
+    const key = waits('Lamp key', { options: ["I'll add the key tonight", 'Leave the lamp for now'], pick: 0, spoken: 'The second lamp needs its key. Add it tonight?', because: 'Only you have its password', why: 'It takes two minutes', facts: ['The lamp is on your desk.'], yes: 0, no: 1 })
+    talk.line({ touch: 'next', decision: key.id })
+    await pass(50)
+    expect(await say('why?')).toBe('Only you have its password. The lamp is on your desk. Add it tonight?')
+    expect(await say('what would you do')).toBe("I'd add the key tonight. It takes two minutes.")
+    expect(await say('why')).toBe('It takes two minutes. The lamp is on your desk.')
+    expect(await say('okay do that')).toMatch(WENT)
+    expect(devices.sends[0].text).toMatch(/^I'll add the key tonight\n/)
+    expect(asked).toEqual([])
+  })
+
   it('and the rest is put off until tomorrow, once they said yes to how many', async () => {
     const all = await there('Camera prices', 'Lamp arms', 'Shop colours', 'Launch mails')
     talk.line({ touch: 'talk' })
