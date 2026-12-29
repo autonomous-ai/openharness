@@ -216,15 +216,110 @@ describe('what waits', () => {
     talk.line({ touch: 'talk' })
     await say("what's waiting?")
     await say('the camera prices')
-    expect(await say('the rest tomorrow')).toBe('The other three tomorrow?')
+    expect(await say('the rest tomorrow')).toBe('The other three tomorrow at 9?')
     expect(decisions.open()).toHaveLength(4)
-    expect(await say('yes')).toBe('Okay, tomorrow.')
+    expect(await say('yes')).toBe('Okay, tomorrow at 9.')
     expect(decisions.open().map((d) => d.id)).toEqual([all[0].id])
     expect(new Date(decisions.get(all[1].id)!.until!).getHours()).toBe(9)
     // What they were asked before is still what a yes is to.
     talk.line({ touch: 'next', decision: all[0].id })
     await pass(50)
     expect(await say('yes')).toMatch(WENT)
+  })
+})
+
+describe('which of what waits', () => {
+  const HAS = /^(?:Sent!|Done, they have it\.|They have it now\.)$/
+  const open = (): Array<string | undefined> => decisions.open().map((d) => d.topic)
+  beforeEach(() => { talk.line({ touch: 'talk' }) })
+
+  it('goes on by itself with what they picked, and with nothing else', async () => {
+    const [camera, lamp] = await there('Camera prices', 'Lamp arms')
+    talk.line({ touch: 'talk' })
+    expect(await say("what's waiting?")).toBe('Two: the camera prices and the lamp arms. Which one first?')
+    expect(await say('the lamp')).toBe(lamp.spoken)
+    expect(await say('yes')).toMatch(HAS)
+    await say("what's waiting?")
+    expect(last()).toBe(camera.spoken)
+  })
+
+  it('is the others where they say which not', async () => {
+    const [camera, , shop] = await there('Camera prices', 'Lamp arms', 'Shop colours', 'Launch mails')
+    talk.line({ touch: 'talk' })
+    await say("what's waiting?")
+    expect(await say('not the lamp')).toBe(camera.spoken)
+    expect(await say('yes')).toContain(shop.spoken)
+    // And once they come by themselves, one that is not wanted does not.
+    await there('Start pages')
+    talk.line({ touch: 'talk' })
+    await say("what's waiting?")
+    await say('all of them')
+    expect(await say('not the mails')).toBe('Okay.')
+    expect(open()).toContain('Launch mails')
+  })
+
+  it('is now for some and tomorrow for the rest, in one breath', async () => {
+    const [camera] = await there('Camera prices', 'Lamp arms', 'Shop colours', 'Launch mails')
+    talk.line({ touch: 'talk' })
+    await say("what's waiting?")
+    expect(await say('the camera now and the rest tomorrow')).toBe('The other three tomorrow at 9?')
+    expect(open()).toHaveLength(4)
+    expect(await say('yes, but not the mails')).toBe(`Okay, tomorrow at 9. ${camera.spoken}`)
+    expect(open()).toEqual(['Camera prices', 'Launch mails'])
+    expect(await say('yes')).toMatch(HAS)
+  })
+
+  it('is put off to another time than Chief said, or not at all', async () => {
+    const [, lamp] = await there('Camera prices', 'Lamp arms', 'Shop colours', 'Launch mails')
+    talk.line({ touch: 'talk' })
+    await say("what's waiting?")
+    await say('the camera')
+    await say('the rest tomorrow')
+    expect(await say('no, on Friday')).toBe('Okay, on Friday at 9.')
+    expect(new Date(decisions.get(lamp.id)!.until!).getDay()).toBe(5)
+    await there('Start pages', 'Backup plans', 'Old files', 'Test runs')
+    talk.line({ touch: 'talk' })
+    await say("what's waiting?")
+    await say('the rest tomorrow')
+    expect(await say('no')).toBe('Okay.')
+    expect(open()).toHaveLength(5)
+  })
+
+  it('is put off at once where each is named, and said back by name', async () => {
+    const [, lamp] = await there('Camera prices', 'Lamp arms', 'Shop colours', 'Launch mails')
+    talk.line({ touch: 'talk' })
+    expect(await say('the lamp tomorrow at ten')).toBe('Okay, the lamp arms tomorrow at 10.')
+    expect(new Date(decisions.get(lamp.id)!.until!).getHours()).toBe(10)
+    expect(open()).toEqual(['Camera prices', 'Shop colours', 'Launch mails'])
+    expect(asked).toEqual([])
+  })
+
+  it('is asked where their words fit two', async () => {
+    const all = await there('Lamp arms', 'Lamp voices', 'Camera prices')
+    talk.line({ touch: 'talk' })
+    await say("what's waiting?")
+    expect(await say('the lamp')).toBe('The lamp arms, or the lamp voices?')
+    expect(await say('the second one')).toBe(all[1].spoken)
+  })
+
+  it('is one they bring up in the middle, and then what they had picked', async () => {
+    const [camera, lamp, shop] = await there('Camera prices', 'Lamp arms', 'Shop colours', 'Launch mails')
+    talk.line({ touch: 'talk' })
+    await say("what's waiting?")
+    expect(await say('the camera and the lamp')).toBe(camera.spoken)
+    expect(await say("let's do the shop colours first")).toBe(shop.spoken)
+    expect(await say('yes')).toContain(lamp.spoken)
+  })
+
+  it('is none of it until tomorrow, when that is their answer to "got a minute?"', async () => {
+    talk.line({ over: 'end' })
+    await pass(61_000)
+    const camera = waits('Camera prices')
+    await pass(20_100)
+    expect(last()).toContain('the camera prices')
+    expect(await say('tomorrow at ten')).toBe('Okay, tomorrow at 10.')
+    expect(devices.clips.at(-1)).toHaveProperty('ends', true)
+    expect(new Date(decisions.get(camera.id)!.until!).getHours()).toBe(10)
   })
 })
 

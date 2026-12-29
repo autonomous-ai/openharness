@@ -268,11 +268,14 @@ describe('which decision an answer is to', () => {
   it('is the one they were asked, or the one they name', async () => {
     const one = beta()
     const two = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Keep the old video?').n, question: 'Keep the old video in the docs?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'The docs page is written. Keep the old video?', pick: 1, why: 'It is old.', yes: 0, no: 1 })
-    for (const words of ['yes', 'the second one', 'go ahead', 'sounds good to me']) {
+    for (const words of ['yes', 'go ahead', 'sounds good to me']) {
       tries = async () => { for (const d of [one, two]) await delivery.decide(talk.turn(), { decision: d.id, option: 0 as never, words, clear: true }) }
       await say(words)
       expect(devices.sends, words).toEqual([])
     }
+    // A place in the list brings that one, and is no answer to it.
+    expect(await say('the second one')).toBe(two.spoken)
+    expect(devices.sends).toEqual([])
     await tap()
     // They were asked the first: a yes is to that, whichever the model takes.
     tries = async () => { await delivery.decide(talk.turn(), { decision: two.id, option: 'Keep the old video', words: 'okay then, that is fine by me', clear: true }) }

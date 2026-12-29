@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BUSY_MS, isBusy, openingSaid, openOpening, wantsIt, type Around, type Begun, type Opening } from './opening.js'
-import type { Waits } from './waiting.js'
+import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Camera prices', b: 'Lamp arm', c: 'Mac 2' }
 let open: string[], around: Around, begun: { asked: Set<string>; at: number; busyUntil: number; times: number }

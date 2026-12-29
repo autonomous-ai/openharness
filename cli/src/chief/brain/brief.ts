@@ -70,7 +70,7 @@ export interface Stands {
   /** It named what waits, these first, and asked which. */
   picks?: string[]
   /** These are put off until then with their yes. */
-  rest?: { ids: string[]; until: number; isTomorrow?: true }
+  rest?: { ids: string[]; until: number }
   /** What they picked and has not come yet. */
   queue?: string[]
 }

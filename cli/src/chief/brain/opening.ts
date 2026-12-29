@@ -6,7 +6,7 @@
  */
 import { isNo, isYes, plain, type Tongue } from './heard.js'
 import { COUNTS } from './speech.js'
-import { inWords, type Waits } from './waiting.js'
+import { inWords, type Waits } from './picking.js'
 
 /** Others that open within this are told in the same opening. */
 export const GATHER_MS = 20_000
