@@ -166,6 +166,8 @@ interface Looked {
   stop: AbortController
   /** The looks, and what came of them. */
   done: Promise<void>
+  /** What covers it already, asked as soon as one of them would bring it: with what was open then. */
+  check?: { found: Promise<{ cover: Cover; step?: string; code: string[] }>; against: Set<string> }
   /** Enough of them would bring it: it is being opened, or was. */
   isTheirs: boolean
   /** Opened, held back, or overtaken by what came after. */
@@ -547,7 +549,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
           l.answers.push(isMadeUp ? { ...answer, bring: false } : answer)
           l.numbers.push(number)
           mute = undefined
-          // With two the check begins.
+          // The check begins with the first that would bring it, while the second still thinks: the light waits for both.
+          if (would(l).length && why !== 'again') check(l, signal)
           if (!l.isTheirs && isTheirs(l)) opening = theirs(l, signal)
           if (isSettled(l) && l.answers.length < LOOKS) enough.abort()
         },
@@ -644,13 +647,16 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     }
   }
 
+  /** The check of it, begun once. */
+  const check = (l: Looked, signal: AbortSignal): NonNullable<Looked['check']> => l.check ??= { against: new Set(decisions.all().filter(isOpen).map((d) => d.id)), found: checkIt(l, signal) }
+
   /** Enough looks would bring it. It opens once the check found nothing, or when that takes too long. */
   const theirs = async (l: Looked, signal: AbortSignal): Promise<void> => {
     l.isTheirs = true
     const { agent } = l
-    const against = new Set(decisions.all().filter(isOpen).map((d) => d.id))
+    const { against, found: asked } = check(l, signal)
     let found: Awaited<ReturnType<typeof checkIt>> | undefined
-    const checking = checkIt(l, signal).then((one) => { found = one })
+    const checking = asked.then((one) => { found = one })
     let late: NodeJS.Timeout | undefined
     await Promise.race([checking, new Promise<void>((done) => { late = setTimeout(done, checkWaitMs) })])
     clearTimeout(late)

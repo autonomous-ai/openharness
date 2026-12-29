@@ -2,11 +2,12 @@
  * The looks alone on the made-up moments, with no session of Think's: whether their prompt got better or worse, for few
  * enough calls to run beside a person who talks to Chief.
  *
- *   npx tsx src/chief/brain/lookScore.ts [--runs 1] [--all | --still] [--prompt <file>]
+ *   npx tsx src/chief/brain/lookScore.ts [--runs 1] [--all | --still] [--prompt <file>] [--thinking 1500]
  *
  * One look at each of the 12 agents in TELLING, those on which prompts and models have differed most: 12 calls. That tells a
  * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 46
  * moments, of which two must agree, with what code makes of them. --prompt: another file in place of prompts/think-look.md.
+ * --thinking: how many tokens a look may think, 2,500 unless said: on a slow server that is most of what it takes.
  *
  * --still: the other call, whether a question still waits after more was said, on its 14 moments (stillCases.ts).
  *
@@ -116,16 +117,17 @@ export function limited(ask: Asking, calls: number): Asking {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, runs: { type: 'string', default: '1' }, prompt: { type: 'string' }, still: { type: 'boolean', default: false } } })
+  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, runs: { type: 'string', default: '1' }, prompt: { type: 'string' }, thinking: { type: 'string' }, still: { type: 'boolean', default: false } } })
   const atOnce = Math.max(1, Number(process.env.CHIEF_SCORE_CALLS) || 4)
   const system = values.prompt === undefined ? undefined : readFileSync(values.prompt, 'utf8').trim()
+  const thinking = values.thinking === undefined ? undefined : Number(values.thinking)
   const model = await rehearsalModel()
   const access: LookAccess = model
   const print = (line: string) => console.log(line)
   if (values.still) return print(await stillScore(async (text) => (await asking(access).still(text, new AbortController().signal)).text, { runs: Number(values.runs), atOnce, print }))
-  if (!values.all) return print(await twelve(async (text) => (await lookOnce(text, access, { system })).answer, { runs: Number(values.runs), atOnce, print }))
+  if (!values.all) return print(await twelve(async (text) => (await lookOnce(text, access, { system, thinking })).answer, { runs: Number(values.runs), atOnce, print }))
   const base = asking(access)
-  const ask = limited({ ...base, look: (text, options) => base.look(text, { ...options, system }) }, atOnce)
+  const ask = limited({ ...base, look: (text, options) => base.look(text, { ...options, system, thinking }) }, atOnce)
   const run = (c: Case): Promise<Rehearsal> => rehearse({ kept: scene(c), start: startOf(c), times: timesOf(c), rules: c.rules, model, log: () => {}, session: silent, ask })
   for (let n = 0; n < Number(values.runs); n++) print(await score(ALL, atOnce, run, print))
 }

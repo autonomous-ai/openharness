@@ -81,10 +81,10 @@ export function readAnswer(text: string): Answer | undefined {
 }
 
 /** One look: one call, one answer, and all that the model made of it, also when that is no answer. */
-export async function lookOnce(text: string, access: LookAccess, { first, last, signal, system = prompt(LOOK_PROMPT), tries = 0, onWords }: Pick<LookOptions, 'first' | 'last' | 'signal' | 'system' | 'tries'> & { onWords?: (soFar: string) => void } = {}): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
+export async function lookOnce(text: string, access: LookAccess, { first, last, signal, system = prompt(LOOK_PROMPT), thinking = THINKING, tries = 0, onWords }: Pick<LookOptions, 'first' | 'last' | 'signal' | 'system' | 'thinking' | 'tries'> & { onWords?: (soFar: string) => void } = {}): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
   const from = Date.now()
   try {
-    const { text: out, ...run } = await reason({ system, text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: lookTime(tries), signal, first, last, onWords })
+    const { text: out, ...run } = await reason({ system, text, access, thinking, maxTokens: MAX_TOKENS - THINKING + thinking, timeoutMs: lookTime(tries), signal, first, last, onWords })
     const answer = readAnswer(out)
     return answer ? { answer, run: { ...run, out } } : { run: { ...run, out, failed: 'unreadable' }, failed: 'unreadable' }
   } catch (error) {
@@ -106,8 +106,9 @@ export interface LookOptions {
   only?: number[]
   /** How often they were asked before: each time they have longer. */
   tries?: number
-  /** Another standing prompt than its own, for a score. */
+  /** Another standing prompt than its own, or fewer tokens to think in, for a score. */
   system?: string
+  thinking?: number
   /** Told of each answer as it comes, with which of the three it is, from 1. */
   onAnswer?: (answer: Answer, number: number) => void
   /** For each that is asked, from 0: whom its words are told to as they come. */

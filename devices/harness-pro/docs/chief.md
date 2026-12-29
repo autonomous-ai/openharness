@@ -191,7 +191,8 @@ Chief to devices:
   since, what they made of it holds, and none is taken again: Chief knows in seconds what waits. Those of an earlier prompt
   count until new ones have landed.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and
-  opens within seconds of the agent's stop. The check begins at the second yes, and it opens once that is done, or after 10 s.
+  opens within seconds of the agent's stop. The check begins at the first yes, while the second look still thinks, and it opens once both are done, or 10 s after
+  the second.
   One opens at a time, held against all that is open by then. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
   message, unanswered; no number that is in no message; nothing that cannot be said aloud; the screen's own options where
   a question is open there. No session stands in the way.
