@@ -28,6 +28,8 @@ export interface Around {
   pro: boolean
   quiet: boolean
   locked: boolean
+  /** They are at one of their computers, as far as anyone can tell. */
+  there: boolean
   /** A talk is on, or they are speaking. */
   isTalking: boolean
   /** When the last talk ended, 0 for never. */
@@ -67,10 +69,12 @@ export function openOpening({ waits, isUrgent, around, begun, begin, held, now =
   let isBeginning = false, isClosed = false
 
   const hold = (ids: string[]): Hold | undefined => {
-    const { pro, quiet, locked, isTalking, endedAt } = around(), before = begun(), at = now()
+    const { pro, quiet, locked, there, isTalking, endedAt } = around(), before = begun(), at = now()
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
+    // Said to an empty room it would count as asked, and they would never hear of it.
+    if (!there) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (at < endedAt + AFTER_MS) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     if (at < before.busyUntil) return { why: 'they said later: nothing for an hour', until: before.busyUntil }

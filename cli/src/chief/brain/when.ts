@@ -7,6 +7,14 @@ import { plain, type Tongue } from './heard.js'
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const NUMBERS = new Map(['zero không', 'one a an một', 'two hai', 'three ba', 'four bốn', 'five năm', 'six sáu', 'seven bảy', 'eight tám', 'nine chín', 'ten mười', 'eleven', 'twelve'].flatMap((words, n) => words.split(' ').map((word): [string, number] => [word, n])))
 const number = (word: string): number | undefined => (/^\d+$/.test(word) ? Number(word) : NUMBERS.get(word))
+const TEENS = ['thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'], TENS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+const ONES = 'one two three four five six seven eight nine'.split(' '), ONES_VI = 'một hai ba bốn năm sáu bảy tám chín'.split(' ')
+const unit = (word: string): number => (word === 'mốt' ? 1 : word === 'tư' ? 4 : word === 'lăm' ? 5 : Math.max(ONES.indexOf(word), ONES_VI.indexOf(word)) + 1)
+/** Numbers past twelve as figures: a transcriber writes "twenty minutes" in words. */
+const counted = (said: string): string => said
+  .replace(new RegExp(`(?<=^| )(?:${TEENS.join('|')})(?= |$)`, 'g'), (word) => String(13 + TEENS.indexOf(word)))
+  .replace(new RegExp(`(?<=^| )(${TENS.join('|')})(?: (${ONES.join('|')}))?(?= |$)`, 'g'), (_, tens: string, one?: string) => String(20 + 10 * TENS.indexOf(tens) + (one ? unit(one) : 0)))
+  .replace(new RegExp(`(?<=^| )(?:(${ONES_VI.slice(1).join('|')}) mươi|mười)(?: (mốt|tư|lăm|${ONES_VI.join('|')}))?(?= |$)`, 'gu'), (_, tens?: string, one?: string) => String((tens ? unit(tens) * 10 : 10) + (one ? unit(one) : 0)))
 const N = '(\\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)'
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 const DAYS_VI = ['chủ nhật', 'thứ hai', 'thứ ba', 'thứ tư', 'thứ năm', 'thứ sáu', 'thứ bảy']
@@ -21,8 +29,18 @@ export function timeIn(text: string, now: number): number | undefined {
   const iso = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?/.exec(text)
   if (iso) { const time = new Date(iso[0].length === 10 ? `${iso[0]}T09:00` : iso[0].replace(' ', 'T')).getTime(); return Number.isNaN(time) ? undefined : time }
   // "9:30" and "9.30" keep their minutes when the marks go.
-  const said = plain(text.replace(/(\d{1,2})[:.h](\d{2})\b/g, '$1 giờ $2'))
+  const said = counted(plain(text.replace(/(\d{1,2})[:.h](\d{2})\b/g, '$1 giờ $2')))
 
+  if (says(said, 'in half a minute|nửa phút nữa')) return now + MINUTE / 2
+  const soon = says(said, 'in (?:about )?(\\d{1,3}) (?:seconds?|secs?)') ?? says(said, '(\\d{1,3}) giây nữa')
+  if (soon) return now + Number(soon[1]) * 1_000
+  const half = says(said, `in (?:about )?${N}(?: hours?)? and a half(?: hours?)?`) ?? says(said, `${N} (?:tiếng|giờ) rưỡi nữa`)
+  if (half) return now + ((number(half[1]) ?? 1) + 0.5) * HOUR
+  if (says(said, 'in (?:a|about a) quarter of an hour')) return now + 15 * MINUTE
+  if (says(said, 'in three quarters of an hour')) return now + 45 * MINUTE
+  if (says(said, 'in a couple of hours|vài tiếng nữa|một hai tiếng nữa')) return now + 2 * HOUR
+  if (says(said, 'in a few hours')) return now + 3 * HOUR
+  if (says(said, 'in a couple of (?:days)|vài (?:ngày|hôm) nữa')) return now + 48 * HOUR
   const span = says(said, `in (?:about )?${N} (minutes?|mins?|hours?|days?|weeks?)`) ?? says(said, `${N} (phút|tiếng|giờ|ngày|tuần) nữa`)
   if (span) return now + (number(span[1]) ?? 1) * (/^(?:min|phút)/.test(span[2]) ? MINUTE : /^(?:hour|tiếng|giờ)/.test(span[2]) ? HOUR : /^(?:day|ngày)/.test(span[2]) ? 24 * HOUR : 7 * 24 * HOUR)
   if (says(said, 'in half an hour|nửa tiếng nữa')) return now + 30 * MINUTE
@@ -38,10 +56,14 @@ export function timeIn(text: string, now: number): number | undefined {
     return { day: new Date(now), isToday: true, isNamed: says(said, 'today|tonight|this (?:morning|noon|afternoon|evening)|hôm nay|sáng nay|trưa nay|chiều nay|tối nay|đêm nay') !== null }
   }
   const { day, isToday, isNamed } = dayOf()
+  let said_ = said
   const part = says(said, 'morning|sáng') ? 9 : says(said, 'noon|midday|trưa') ? 12 : says(said, 'afternoon|chiều') ? 15 : says(said, 'evening|tonight|night|tối|đêm') ? 20 : undefined
-  const clock = says(said, `(?:at|around|about|by|lúc|khoảng) ${N}(?: (?:giờ|oclock|o clock))?(?: (thirty|fifteen|forty five|rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said, `${N} (?:giờ|h|oclock|o clock)(?: (rưỡi|\\d{2}))?(?: (am|pm))?`) ?? says(said, '(\\d{1,2})()(?: )?(am|pm)')
+  // "Half past five", "quarter to six".
+  const past = says(said, `(half|quarter) (past|to) ${N}`)
+  if (past) said_ = said.replace(past[0], ` at ${(number(past[3]) ?? 1) - (past[2] === 'to' ? 1 : 0)} ${past[1] === 'half' ? 30 : past[2] === 'to' ? 45 : 15}`)
+  const clock = says(said_, `(?:at|around|about|by|lúc|khoảng) ${N}(?: (?:giờ|oclock|o clock))?(?: (rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said_, `${N} (?:giờ|h|oclock|o clock)(?: (rưỡi|\\d{2}))?(?: (am|pm))?`) ?? says(said_, '(\\d{1,2})()(?: )?(am|pm)')
   if (clock) {
-    const hour = number(clock[1])!, minute = { thirty: 30, rưỡi: 30, fifteen: 15, 'forty five': 45 }[clock[2] ?? ''] ?? (clock[2] ? Number(clock[2]) : 0)
+    const hour = number(clock[1])!, minute = { rưỡi: 30 }[clock[2] ?? ''] ?? (clock[2] ? Number(clock[2]) : 0)
     if (hour > 23 || minute > 59) return undefined
     const half = clock[3]?.replace(' ', '')
     // "At nine" is in the morning, "at three" in the afternoon, and tonight's nine is in the evening.
@@ -74,7 +96,8 @@ export const putsOff = (text: string, now: number): boolean => PUTS_OFF.test(pla
 
 /** "Tomorrow at 9", "tonight at 8", "in an hour": as a person says when. */
 export function whenSaid(time: number, now: number, tongue: Tongue): string {
-  const then = new Date(time), minutes = Math.round((time - now) / MINUTE)
+  const then = new Date(time), minutes = Math.round((time - now) / MINUTE), seconds = Math.round((time - now) / 1_000)
+  if (seconds < 55) return tongue === 'vi' ? `${seconds} giây nữa` : `in ${seconds} seconds`
   if (minutes < 90) return tongue === 'vi' ? (minutes >= 45 ? 'một tiếng nữa' : `${Math.max(1, minutes)} phút nữa`) : minutes >= 45 ? 'in an hour' : `in ${Math.max(1, minutes)} minutes`
   const days = Math.round((at(then, 0) - at(new Date(now), 0)) / (24 * HOUR)), hour = then.getHours(), minute = then.getMinutes()
   if (tongue === 'vi') {

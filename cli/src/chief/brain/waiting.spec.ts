@@ -16,7 +16,7 @@ describe('what waits', () => {
   it('is said with how many, and by name: all of them up to three', () => {
     expect(whatWaits(all.slice(0, 2), 'en')).toBe('Two: the camera prices and the lamp arm. Which one first?')
     expect(whatWaits(all.slice(0, 3), 'en')).toBe('Three: the camera prices, the lamp arm and Mac 2. Which one first?')
-    expect(whatWaits([...all, ...all, ...all, ...all], 'en')).toBe('20. The camera prices, the lamp arm and Mac 2 matter most. Which ones?')
+    expect(whatWaits([...all, ...all, ...all, ...all], 'en')).toBe('Twenty. The camera prices, the lamp arm and Mac 2 matter most. Which ones?')
     expect(whatWaits(all, 'en')).toBe('Five. The camera prices, the lamp arm and Mac 2 matter most. Which ones?')
     expect(whatWaits(all, 'vi')).toBe('Có năm việc. Gấp nhất là Camera prices, Lamp arm và Mac 2. Cái nào trước?')
     expect(whatWaits(all, 'en').length).toBeLessThanOrEqual(110)

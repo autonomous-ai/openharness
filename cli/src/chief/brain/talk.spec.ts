@@ -58,6 +58,8 @@ const hear = (text: string): string => {
   talk.line({ heard: { id, text } })
   return id
 }
+/** Until the turn is over, whatever is said. */
+const answered = async (): Promise<void> => { while (talk.turn()) await new Promise((done) => setImmediate(done)) }
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
 const say = async (text: string): Promise<ChiefClip> => {
   hear(text)
@@ -592,38 +594,80 @@ it('gives its view when they leave it to Chief, and sends it only at their next 
   expect(asked.at(-1)).not.toContain('They ask what you would do')
 })
 
-describe('an answer is over within twelve seconds of their last word: ten are the model\'s', () => {
+describe('the clock of a turn: a few words by four seconds, and the answer in the same clip until twenty-five', () => {
   /** What the model did until it was stopped: it wrote nothing, and looked, or did not even that. */
-  const never = (tools: NonNullable<Step['runs']>[number]['tools']) => (_: string, { signal, timeoutMs }: AskOptions): Promise<string> => new Promise((_done, failed) => {
-    const run = { out: '', tools, ms: 1 }
+  const never = (looks: string[] = []) => (_: string, { signal, timeoutMs }: AskOptions): Promise<string> => new Promise((_done, failed) => {
+    talk.turn()!.looks = looks
+    const run = { out: '', tools: looks.map((one) => ({ name: 'search', in: one, out: 'No message has all of that.', ms: 3 })), ms: 1 }
     signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true, run)))
     setTimeout(() => failed(new SessionFailed('timeout', true, run)), timeoutMs)
   })
-  const searching = never([{ name: 'search', in: '{}', out: 'No message has all of: token limit.', ms: 3 }])
+  const searching = never(['search token limit'])
+  const after = (ms: number, doing: () => string | Promise<string>) => (_: string, { signal }: AskOptions): Promise<string> => new Promise((done, failed) => {
+    signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true)))
+    setTimeout(() => { void Promise.resolve(doing()).then(done) }, ms)
+  })
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  const last = () => devices.clips.at(-1)
   beforeEach(async () => { vi.useFakeTimers({ now: Date.now() }); await talk.close(); start() })
   afterEach(() => { vi.useRealTimers() })
 
-  it('at five with no word yet it is told to answer, and at ten code says that nothing was seen, and whom to ask (the owner\'s worst moment)', async () => {
+  it('a slow model is waited for, and never asked twice: what it says goes on in the clip of those few words', async () => {
+    mind = after(14_000, () => 'It went well: they want ten more.')
+    const voice = hear('how was the meeting with the bank')
+    await pass(3_900)
+    expect(devices.pieces).toEqual([])
+    await pass(200)
+    expect(devices.pieces).toMatchObject([{ text: 'Let me look.', more: true, answers: voice }])
+    await pass(10_000)
+    expect(asked).toHaveLength(1)
+    expect(devices.clips).toMatchObject([{ text: 'Let me look. It went well: they want ten more.', answers: voice }])
+    expect(new Set(devices.pieces.map(({ id }) => id)).size).toBe(1)
+    // The answer is what is remembered of it, and the next time it is said in other words.
+    talk.fresh()
+    hear('and the meeting with the printer')
+    await pass(20_000)
+    expect(asked[1]).toContain('You: "It went well: they want ten more."')
+    expect(last()!.text).toMatch(/^One moment\. /)
+  })
+
+  it('an order is never lost to it', async () => {
+    mind = after(14_000, async () => ((await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Wait until tomorrow.', words: 'tell Site to wait until tomorrow' })).ok ? '' : 'Which one?'))
+    hear('tell Site to wait until tomorrow')
+    await pass(15_000)
+    expect(asked).toHaveLength(1)
+    expect(devices.sends).toHaveLength(1)
+    expect(last()!.text).toMatch(/^One moment\. (?:Sent to Site!|Done, Site has it\.|It is with Site now\.)$/)
+    // Nothing came at all: only then they are asked for it again.
+    mind = never()
+    hear('tell Site to wait until tomorrow')
+    await pass(24_900)
+    expect(devices.clips).toHaveLength(1)
+    await pass(200)
+    expect(last()).toMatchObject({ text: 'Just a second. That is not sent yet. Say it once more?' })
+  })
+
+  it('no few words when it has begun to write, and it is given a moment more', async () => {
+    mind = (_, { onText }) => new Promise((done) => { setTimeout(() => onText?.('<say>The beta is', false), 3_900); setTimeout(() => done('The beta is ready.'), 5_000) })
+    hear('how is the beta')
+    await pass(5_100)
+    expect(devices.clips).toMatchObject([{ text: 'The beta is ready.' }])
+  })
+
+  it('at ten code says that nothing was seen, and whom to ask (the owner\'s worst moment)', async () => {
     reader.write(site, 'agent', 'I write the page about the limit of each plan.')
     mind = searching
     talk.line({ heard: { id: 'v', text: "How's the limit? Are we at risk?", ms: 400 } })
-    await pass(4_500)
-    expect(asked).toHaveLength(1)
-    await pass(200)
-    expect(asked).toHaveLength(2)
-    expect(asked[1]).toMatch(/^Answer now, in one short sentence, with what you have seen\. Call no tool\./)
-    expect(talk.turn()).toMatchObject({ isLate: true })
-    await pass(4_700)
+    await pass(9_500)
     expect(devices.clips).toEqual([])
     await pass(300)
-    expect(devices.clips).toMatchObject([{ text: 'I have not seen anything about that. Shall I ask Site?', answers: 'v' }])
+    expect(devices.clips).toMatchObject([{ text: 'Let me look. I have not seen anything about that. Shall I ask Site?', answers: 'v' }])
     // A yes to that asks it, in their own words, with no model.
     hear('yes please')
     await pass(10)
-    expect(devices.clips.at(-1)).toMatchObject({ text: expect.stringMatching(wentTo('Site')) })
+    expect(last()).toMatchObject({ text: expect.stringMatching(wentTo('Site')) })
     expect(devices.sends).toEqual([{ agentId: site.id, text: expect.stringMatching(/^How's the limit\? Are we at risk\?/) }])
-    expect(asked).toHaveLength(2)
+    expect(asked).toHaveLength(1)
   })
 
   it('names nobody when nobody is near it, and never says that it cannot think', async () => {
@@ -631,69 +675,87 @@ describe('an answer is over within twelve seconds of their last word: ten are th
     for (const [words, text] of [["what's the weather", 'I have not seen anything about that.'], ['how much did we spend this month', 'I have not seen anything about that.'], ['tháng này tốn bao nhiêu tiền', 'Chưa thấy gì về việc đó.']] as const) {
       hear(words)
       await pass(12_000)
-      expect(devices.clips.at(-1), words).toMatchObject({ text })
+      expect(last()!.text, words).toContain(text)
+      expect(last()!.text).not.toContain('?')
     }
   })
 
-  it('says that their word is on its way when an agent is slow to take it, and then what came of it (it was sent twice)', async () => {
+  it('nothing more is looked up after twelve', async () => {
+    mind = never()
+    hear('how is the beta')
+    await pass(11_900)
+    expect(talk.turn()!.isLate).toBeUndefined()
+    await pass(200)
+    expect(talk.turn()!.isLate).toBe(true)
+  })
+
+  it('says that their word is on its way when an agent is slow to take it, and what came of it (it was sent twice)', async () => {
     let landed = (_: { ok: boolean; reason?: string }): void => {}
     devices.taking = () => new Promise((done) => { landed = done })
     const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes', 'Keep it closed'] })
-    mind = async () => { await decide(beta.id, 'yes, but keep the old one too', 'Yes'); return '-' }
-    talk.line({ touch: 'next', decision: decisions.open()[0].id })
+    talk.line({ touch: 'next', decision: beta.id })
     await pass(10)
-    hear('yes, but keep the old one too')
-    await pass(5_100)
-    expect(devices.clips.at(-1)).toMatchObject({ text: 'It is on its way.' })
+    hear('yes')
+    await pass(4_100)
+    expect(devices.pieces.at(-1)).toMatchObject({ text: 'It is on its way.', more: true })
     // Said again meanwhile: once is enough.
     hear('yes')
     await pass(100)
-    expect(devices.clips.at(-1)).toMatchObject({ text: 'It is on its way.' })
+    expect(last()).toMatchObject({ text: 'It is on its way.' })
     expect(devices.sends).toHaveLength(1)
     landed({ ok: true })
     await pass(5_000)
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said' })
-    expect(asked).toEqual([])
     expect(devices.sends).toHaveLength(1)
 
-    const docsNext = open(docs, 'Publish the guide?', { options: ['Yes', 'No'] })
-    mind = async () => { await decide(docsNext.id, 'yes, but without the video', 'Yes'); return '-' }
-    talk.line({ touch: 'next', decision: decisions.open()[0].id })
+    const guide = open(docs, 'Publish the guide?', { options: ['Yes', 'No'] })
+    talk.line({ touch: 'next', decision: guide.id })
     await pass(10)
     hear('yes, but without the video')
-    await pass(5_100)
+    await pass(9_000)
     landed({ ok: false, reason: 'It has stopped.' })
-    await pass(5_000)
-    expect(devices.clips.slice(-2)).toMatchObject([{ text: 'It is on its way.' }, { text: 'That did not reach Docs. It has stopped. Send it again?' }])
-    expect(devices.clips.at(-1)).not.toHaveProperty('answers')
+    await pass(10)
+    expect(last()).toMatchObject({ text: 'It is on its way. That did not reach Docs. It has stopped. Send it again?', answers: expect.any(String) })
     // The very same words go again with their yes, and never by themselves.
     devices.taking = async () => ({ ok: true })
     hear('yes')
     await pass(100)
     expect(devices.sends.slice(-2).map(({ text }) => text)).toEqual(Array(2).fill(expect.stringMatching(/^yes, but without the video\n/)))
-    expect(decisions.get(docsNext.id)).toMatchObject({ how: 'said' })
+    expect(decisions.get(guide.id)).toMatchObject({ how: 'said' })
+    expect(asked).toEqual([])
     expect(devices.clips.map(({ text }) => text).join(' ')).not.toMatch(/say it once more/i)
   })
 
-  it('leaves it be when a word came in time, and takes what it says when it is told to', async () => {
-    mind = (_, { onText }) => new Promise((done) => { setTimeout(() => onText?.('The beta is', false), 4_000); setTimeout(() => done('The beta is ready.'), 8_000) })
-    hear('how is the beta')
-    await pass(8_000)
-    expect(devices.clips.at(-1)).toMatchObject({ text: 'The beta is ready.' })
-    expect(asked).toHaveLength(1)
-    mind = (text, options) => (text.startsWith('Answer now') ? 'Nobody has said how much.' : searching(text, options))
-    hear('how much did we spend this month')
-    await pass(6_010)
-    expect(devices.clips.at(-1)).toMatchObject({ text: 'Nobody has said how much.' })
+  it('and past the end of the clip it is told by itself, once it is known', async () => {
+    let landed = (_: { ok: boolean }): void => {}
+    devices.taking = () => new Promise((done) => { landed = done })
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    talk.line({ touch: 'next', decision: beta.id })
+    await pass(10)
+    hear('yes')
+    await pass(25_100)
+    expect(last()).toMatchObject({ text: 'It is on its way.' })
+    await pass(15_000)
+    landed({ ok: true })
+    await pass(10)
+    expect(last()).toMatchObject({ text: expect.stringMatching(WENT) })
+    expect(last()).not.toHaveProperty('answers')
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'said' })
   })
 
-  it('says that it cannot think only when it was asked twice with no sign of the model at all', async () => {
-    mind = never([])
+  it('says that it cannot think only at the very end, or when it failed twice', async () => {
+    mind = never()
     hear('how is the beta')
-    await pass(10_100)
-    expect(devices.clips.at(-1)).toMatchObject({ text: 'Give me a moment.' })
-    await pass(25_000)
-    expect(devices.clips.at(-1)).toMatchObject({ text: 'I cannot think right now. Try again in a minute.' })
+    await pass(24_900)
+    expect(devices.clips).toEqual([])
+    await pass(200)
+    expect(last()!.text).toMatch(/^(?:Let me look|One moment|Let me see|Just a second)\. I can't think right now\. Ask me again in a minute\.$/)
+    let calls = 0
+    mind = () => { calls++; throw new SessionFailed('model', true) }
+    hear('how is the beta')
+    await pass(100)
+    expect(calls).toBe(2)
+    expect(last()!.text).toMatch(/\. I can't think right now\./)
   })
 })
 
@@ -717,7 +779,7 @@ describe('it begins to speak with its first sentence', () => {
     expect(said()).toEqual([['Site is live since ten.', true], ['The first orders came in.', false]])
     expect(new Set(devices.pieces.map(({ id }) => id)).size).toBe(1)
     // One step for whoever watches, with all of it.
-    await untilFree()
+    await answered()
     expect([...steps.values()].filter((step) => step.kind === 'said').map((step) => step.in)).toEqual(['[cheerful] Site is live since ten. [cheerful] The first orders came in.'])
   })
 
@@ -802,7 +864,7 @@ describe('it begins to speak with its first sentence', () => {
     talk.line({ touch: 'stop' })
     talk.line({ said: { id: devices.pieces[0].id, ok: false } })
     goOn()
-    await untilFree()
+    await answered()
     await settle()
     expect(devices.pieces).toHaveLength(1)
     mind = () => 'Yes.'
@@ -829,7 +891,7 @@ describe('it begins to speak with its first sentence', () => {
     mind = () => 'Site is live since ten. The first orders came in.'
     hear('how is Site')
     await settle()
-    await untilFree()
+    await answered()
     expect(devices.pieces).toEqual([])
     // They heard nothing of it: a yes now is to nothing.
     devices.takes = () => true
@@ -843,7 +905,7 @@ describe('it is said with a feeling', () => {
     mind = () => `${RAW}<say>[playful] Site is live, and it sells. [concerned] Docs has failed twice.</say>`
     expect(await say('how is Site')).toMatchObject({ text: 'Site is live, and it sells. Docs has failed twice.' })
     expect(devices.felt.join(' ')).toBe('[playful] Site is live, and it sells. [concerned] Docs has failed twice.')
-    await untilFree()
+    await answered()
     expect(readFileSync(join(dir, 'talk.jsonl'), 'utf8')).not.toMatch(/playful|concerned/)
     // One that is not on the list is gone, and bad news is never cheerful.
     mind = () => `${RAW}<say>[laughs] [cheerful] The build failed again.</say>`
@@ -894,7 +956,7 @@ describe('only what is meant to be heard is spoken', () => {
   it('and what it thinks beside that goes to whoever watches (the owner heard twelve seconds of it)', async () => {
     mind = () => `${RAW}${thinking}\n<say>Site is live since ten.</say>\nThat should do.`
     expect((await say('how is Site')).text).toBe('Site is live since ten.')
-    await untilFree()
+    await answered()
     const step = [...steps.values()].find((one) => one.kind === 'talk')!
     expect(step.title).toBe('Answered: Site is live since ten.')
     expect(step.runs![0].thought).toBe(`${thinking}\n\nThat should do.`)
@@ -1103,6 +1165,7 @@ describe('a model that is late, or fails', () => {
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
   beforeEach(async () => { vi.useFakeTimers({ now: Date.now() }); await talk.close(); start() })
   afterEach(() => { vi.useRealTimers() })
+  const KNOWN = 'Mail is at work. It last said: Four of the six letters are done.'
 
   it('is no reason to say "say that once more": code says what it knows of whom they ask about', async () => {
     const mail = reader.add('Mail')
@@ -1111,40 +1174,17 @@ describe('a model that is late, or fails', () => {
       mind = late as typeof mind
       hear('what is Mail doing')
       await pass(10_100)
-      expect(devices.clips.at(-1)!.text).toBe('Mail is at work. It last said: Four of the six letters are done.')
+      expect(devices.clips.at(-1)!.text.endsWith(KNOWN), devices.clips.at(-1)!.text).toBe(true)
     }
-  })
-
-  it('and where code knows nothing they hear that it takes a moment, and then the answer, once', async () => {
-    let calls = 0
-    // Slow, and not lost: it goes on with what it has begun.
-    mind = (text, options) => (++calls === 1 ? never(text, options) : new Promise((done) => setTimeout(() => done('It went well: they want ten more.'), 7_000)))
-    hear('how was the meeting with the bank')
-    await pass(10_100)
-    expect(devices.clips.at(-1)).toMatchObject({ text: 'Give me a moment.' })
-    await pass(6_100)
-    expect(devices.clips.at(-1)).toMatchObject({ text: 'It went well: they want ten more.' })
-    expect(devices.clips.at(-1)).not.toHaveProperty('answers')
-    // Not twice: then it is said that it cannot.
-    mind = never
-    hear('how was the meeting with the bank')
-    await pass(40_000)
-    expect(devices.clips.slice(-2).map(({ text }) => text)).toEqual(['Give me a moment.', 'I cannot think right now. Try again in a minute.'])
   })
 
   it('after it read something never says that it has seen nothing', async () => {
     const mail = reader.add('Mail')
     reader.write(mail, 'agent', 'Four of the six letters are done.', { state: 'working' })
-    mind = (text, options) => {
-      if (text.startsWith('Answer now')) { expect(text).not.toContain('seen nothing'); return 'I have not seen anything about that.' }
-      const turn = talk.turn()!
-      turn.looks = ['read_agent mail']
-      turn.hasFound = true
-      return never(text, options)
-    }
+    mind = () => { Object.assign(talk.turn()!, { looks: ['read_agent mail'], hasFound: true }); return 'I have not seen anything about that.' }
     hear('what is Mail doing')
-    await pass(10_100)
-    expect(devices.clips.at(-1)!.text).toBe('Mail is at work. It last said: Four of the six letters are done.')
+    await pass(100)
+    expect(devices.clips.at(-1)!.text).toBe(KNOWN)
   })
 })
 
@@ -1316,22 +1356,21 @@ it('asks for a sentence again that is longer than a clip, and does not cut it', 
   expect(asked).toHaveLength(4)
 })
 
-describe('the model is theirs', () => {
-  it('from their first word until they are answered, and not for what code answers', async () => {
+describe('what thinks gives way', () => {
+  it('from their first word until the talk is over, and not between two turns', async () => {
     open(site, 'Open the beta to everyone tonight?')
     talk.line({ speaking: true })
     expect(untilFree()).toBeDefined()
-    mind = () => { expect(untilFree()).toBeDefined(); return 'All 31 checks pass.' }
+    mind = () => 'All 31 checks pass.'
     await say('how many checks did it pass')
-    await untilFree()
+    await answered()
+    expect(untilFree()).toBeDefined()
+    talk.line({ over: 'silence' })
     expect(untilFree()).toBeUndefined()
-    // With no word of the devices that they speak, from what was heard on.
-    await say('and how is Docs')
-    await untilFree()
     await tap()
-    hear('yes')
+    expect(untilFree()).toBeDefined()
+    talk.line({ over: 'tap' })
     expect(untilFree()).toBeUndefined()
-    await devices.says()
   })
 
   it('no longer than they speak, when nothing comes of it', async () => {
@@ -1340,7 +1379,6 @@ describe('the model is theirs', () => {
       talk.line({ speaking: true })
       expect(untilFree()).toBeDefined()
       over()
-      await untilFree()
       expect(untilFree()).toBeUndefined()
     }
     talk.line({ speaking: true })
@@ -1348,16 +1386,16 @@ describe('the model is theirs', () => {
     expect(untilFree()).toBeUndefined()
   })
 
-  it('also when they cut an answer off, or it fails', async () => {
-    mind = () => new Promise(() => {})
-    hear('how is Docs')
-    while (!asked.length) await new Promise((done) => setImmediate(done))
-    talk.line({ touch: 'stop' })
-    await untilFree()
-    mind = () => { throw new SessionFailed('model', true) }
-    await say('how is Docs')
-    await untilFree()
-    expect(untilFree()).toBeUndefined()
+  it('and no more than a minute after the last word, when nobody tells that the talk is over', async () => {
+    vi.useFakeTimers({ now: Date.now() })
+    try {
+      mind = () => 'All 31 checks pass.'
+      hear('how many checks did it pass')
+      await vi.advanceTimersByTimeAsync(59_000)
+      expect(untilFree()).toBeDefined()
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(untilFree()).toBeUndefined()
+    } finally { vi.useRealTimers() }
   })
 })
 

@@ -9,7 +9,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
-import { reason, untilFree } from './reason.js'
+import { reason } from './reason.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { openTools } from './tools.js'
@@ -30,7 +30,7 @@ beforeEach(async () => {
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 let v = 0
-const say = async (text: string) => { const n = devices.clips.length; talk.line({ heard: { id: `v${++v}`, text } }); await devices.until(() => devices.clips.length > n); await untilFree() }
+const say = async (text: string) => { const n = devices.clips.length; talk.line({ heard: { id: `v${++v}`, text } }); await devices.until(() => devices.clips.length > n); while (talk.turn()) await new Promise((done) => setImmediate(done)) }
 const tap = async () => { const n = devices.clips.length; talk.line({ touch: 'next', decision: decisions.open()[0].id }); await devices.until(() => devices.clips.length > n) }
 const ask = (agent: ChiefAgent, more: Partial<Decision> = {}) => decisions.add({ kind: 'fix', agent: agent.id, message: reader.write(agent, 'agent', 'Shall I run the cleanup?').n, question: 'Run the cleanup?', options: ['Yes, run it', 'No, leave it'], facts: [], spoken: 'Run the cleanup?', pick: 0, yes: 0, no: 1, why: 'w', ...more })
 
