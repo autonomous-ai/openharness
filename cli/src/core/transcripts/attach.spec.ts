@@ -62,12 +62,12 @@ const fakes = vi.hoisted(() => {
   const reader = (kind: string) => class {
     turnOpen = false
     opts: Record<string, any>
-    start = async () => {}
+    start = async () => { this.turnOpen = fakes.storeOpen.value }
     stop() {}
     closeTurn() { this.turnOpen = false }
     constructor(opts: Record<string, any>) { this.opts = opts; made.push({ kind, args: [opts], instance: this as Record<string, any> }) }
   }
-  return { made, normalizer, reader, copilotOpen: { value: true } }
+  return { made, normalizer, reader, copilotOpen: { value: true }, storeOpen: { value: false } }
 })
 vi.mock('../../engines/codex/normalizer.js', async (real) => ({ ...await real<object>(), CodexNormalizer: fakes.normalizer('codex') }))
 vi.mock('../../engines/cursor/normalizer.js', async (real) => ({ ...await real<object>(), CursorNormalizer: fakes.normalizer('cursor') }))
@@ -2374,16 +2374,26 @@ it('revokes captured Stop admission on Cancel, a new conversation and forget wit
   run.attach.forget(sibling.sessionId)
   expect(other()).toBe(false)
 })
-it('recovers a legacy reader without control cuts and holds one that cannot replay them', async () => {
-  const run = setup(), row = session('muse', transcript([]), { evidenceRevision: 2, interpretationHold: 'pending' })
+it.each([false, true])('recovers a legacy reader without control cuts, and with one closes the turn its Cancel ended at its byte (a turn begun after it: %s)', async after => {
+  const file = transcript([{ open: true, events: [started()] }])
+  const run = setup(), row = session('muse', file, { evidenceRevision: 2, interpretationHold: 'pending' })
   await run.attach.attachSession(row)
   expect(row.interpretationHold).toBeUndefined()
-  expect(!!inWorker(run, row.sessionId)?.normalizer).toBe(true)
+  expect(inWorker(run, row.sessionId)?.normalizer?.turnOpen).toBe(true)
   row.interpretationHold = 'pending'
   run.attach.beforeCancel(row); run.normalizers.closeTurns(row.sessionId)
+  if (after) appendFileSync(file, JSON.stringify({ open: true, events: [started('next')] }) + '\n')
   await run.attach.attachSession(row)
-  expect(row.interpretationHold).toContain('cannot yet replay ordered cancellation')
+  expect(row.interpretationHold).toBeUndefined()
+  expect(inWorker(run, row.sessionId)?.normalizer?.turnOpen).toBe(after)
   expect(run.deps.emit).not.toHaveBeenCalled()
+  run.attach.forget(row.sessionId)
+})
+it('lets an agy row with a kept Cancel go: its pane says whether its turn is over', async () => {
+  const run = setup(), row = session('agy', transcript([]), { evidenceRevision: 2, interpretationHold: 'pending' })
+  run.attach.beforeCancel(row); run.normalizers.closeTurns(row.sessionId)
+  await run.attach.attachSession(row)
+  expect(row.interpretationHold).toBeUndefined()
   run.attach.forget(row.sessionId)
 })
 it('abandons a legacy open turn at the relaunch boundary', async () => {
@@ -2451,9 +2461,26 @@ it.each(['opencode', 'kilo', 'hermes', 'devin'])('keeps %s Cancel eager after re
   expect(run.deps.watcher.removeSession).not.toHaveBeenCalled()
   row.evidenceRevision = 1; row.interpretationHold = 'pending'
   await run.attach.attachSession(row)
-  expect(row.interpretationHold).toContain('no file cancellation boundary')
+  expect(row.interpretationHold).toBeUndefined()
   expect(run.deps.emit).not.toHaveBeenCalled()
   run.attach.forget(row.sessionId)
+})
+
+// A known limit: a store's turn has no identity that outlives a reopen, so after a Cancel the core cannot tell the
+// cancelled turn read again from a new one not yet polled, and a reset closes whatever turn its store shows open.
+it.each(['opencode', 'devin'])('%s: a Cancel under a hold closes the turn its next reading leaves open, and the one a later reset reads first too', async engine => {
+  fakes.storeOpen.value = true
+  try {
+    const run = setup(), row = session(engine)
+    await run.attach.attachSession(row)
+    row.evidenceRevision = 1; row.interpretationHold = 'pending'
+    run.attach.beforeCancel(row); run.normalizers.closeTurns(row.sessionId)
+    await run.attach.attachSession(row)
+    expect([row.interpretationHold, run.normalizers.sessionTurnOpen(row.sessionId)]).toEqual([undefined, false])
+    await run.attach.attachSession(row, true)
+    expect([row.interpretationHold, run.normalizers.sessionTurnOpen(row.sessionId)]).toEqual([undefined, false])
+    run.attach.forget(row.sessionId)
+  } finally { fakes.storeOpen.value = false }
 })
 
 it.each(['missing', 'unavailable', 'rebound', 'failed-after-rebind'])('preserves the session when its store lookup is %s', async kind => {

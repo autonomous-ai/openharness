@@ -217,7 +217,7 @@ const WHY: Record<SwitchWhy, (its: Switch) => string> = {
   lab_refused: ({ to, engine }) => `${engine} can't continue this conversation on ${to ?? 'the other account'}`,
   unsure: () => 'it is not known how it ended, check the agent',
   stopped: () => 'it stopped on the way',
-  history_apart: ({ to }) => `${to ?? 'the other account'} keeps its history on another disk`,
+  history_apart: ({ to }) => `${to ?? 'the other account'} keeps its own history`,
   not_ready: () => "it couldn't be switched just now",
   home_unknown: () => "Harness can't tell which account it is on",
   paused: ({ to }) => `${to ?? 'the other account'} is paused`,

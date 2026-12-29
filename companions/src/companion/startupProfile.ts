@@ -18,7 +18,8 @@ export async function readStartupProfile(session: RegisteredSession, pane: strin
   profiles.ingestPane(probe, pane, true)
   if (session.engine === 'claude') {
     const change = [...pane.matchAll(/(?:^|\n)\s*(?:⎿\s*)?Set model to\s+([^\n]+)/gi)].at(-1)
-    if (change) profiles.ingest(probe, JSON.stringify({ type: 'system', content: change[0] }), true)
+    // In the record Claude Code writes for it: the words alone are no change.
+    if (change) profiles.ingest(probe, JSON.stringify({ type: 'system', subtype: 'local_command', content: `<local-command-stdout>Set model to ${change[1]}</local-command-stdout>` }), true)
   }
   return profiles.selectedModel(probe)
 }

@@ -33,6 +33,9 @@ const seen = (over: Partial<DiscoveredTerminalAgent> = {}): DiscoveredTerminalAg
   ...over,
 }) as unknown as DiscoveredTerminalAgent
 
+/** A removal is refused once the core is told to stop (#6415). */
+const STOPS = { current: expect.any(Function) as unknown as () => boolean }
+
 function setup(over: Partial<DiscoveryDeps> = {}) {
   const rows = new Map<string, RegisteredSession>()
   const published = <T extends ReturnType<typeof vi.fn>>(mock: T, select: (value: any) => RegisteredSession | null = value => value): T => new Proxy(mock, {
@@ -86,6 +89,7 @@ function setup(over: Partial<DiscoveryDeps> = {}) {
     publishStoppedAgent: vi.fn(async () => {}),
     restoreDegraded: (agentId) => restoreDegraded(agentId),
     terminals: { backendFor: vi.fn(() => paneBackend) },
+    stopping: () => false,
     ...over,
   }
   return { deps, rows, handlers: createDiscoveryHandlers(deps), degrade: (only?: string) => { restoreDegraded = (agentId) => only === undefined || agentId === only } }
@@ -1072,7 +1076,7 @@ describe('discovery', () => {
   it('removes a row whose pane is gone, unless restore never ran this boot', () => {
     const run = setup()
     run.handlers.onRemoved(row(), 'terminal runtime absent after 2 confirmed scans')
-    expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row() })
+    expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), authority: STOPS })
     run.degrade()
     run.handlers.onRemoved(row(), 'terminal runtime absent after 2 confirmed scans')
     expect(run.deps.forgetSession).toHaveBeenCalledTimes(1)
@@ -1087,7 +1091,7 @@ describe('discovery', () => {
     const saved = { ...row(), active: false }
     const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => saved), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) } })
     await run.handlers.onRemoved(row(), 'terminal server gone')
-    expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+    expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true, authority: STOPS })
     expect(run.deps.stoppedAgents.get).toHaveBeenCalledWith('a1')
     expect(run.deps.publishStoppedAgent).toHaveBeenCalledWith(saved)
     expect(run.deps.send).not.toHaveBeenCalled()
@@ -1102,9 +1106,56 @@ describe('discovery', () => {
     log.mockRestore()
   })
 
+  // What a look sees as the core stops is mostly the computer going down: its terminal server and its engines end too
+  // (#6415). The next core looks again.
+  describe('as the core stops', () => {
+    const over = () => {
+      let stopping = false
+      const run = setup({ stopping: () => stopping })
+      return { run, stop: () => { stopping = true } }
+    }
+    const untouched = (run: ReturnType<typeof setup>) => {
+      for (const call of [run.deps.forgetSession, run.deps.publishStoppedAgent, run.deps.send, run.deps.sendCommander, run.deps.registry.setActive]) {
+        expect(call).not.toHaveBeenCalled()
+      }
+    }
+
+    it.each([['claude', 'terminal server gone'], ['claude', 'terminal runtime absent after 2 confirmed scans'], ['terminal', 'terminal server gone']] as const)(
+      'neither saves nor removes one whose pane is gone: %s, %s', async (engine, reason) => {
+        const { run, stop } = over()
+        stop()
+        await run.handlers.onRemoved(row({ engine } as Partial<RegisteredSession>), reason)
+        untouched(run)
+      })
+
+    it('saves nobody when it is told to stop while the engine\'s process is looked for', async () => {
+      const { run, stop } = over()
+      let answer!: (state: { state: 'gone'; reason: string }) => void
+      vi.mocked(checkPidRuntime).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }) as never)
+      const look = run.handlers.onRemoved(row(), 'terminal server gone')
+      stop()
+      answer({ state: 'gone', reason: 'fixture' })
+      await look
+      untouched(run)
+    })
+
+    it.each(['terminal server gone', 'terminal runtime absent after 2 confirmed scans'] as const)(
+      'takes back a removal not yet written when it is told to stop: %s', async (reason) => {
+        const { run, stop } = over()
+        vi.mocked(run.deps.forgetSession).mockImplementationOnce(async (_id, options) => {
+          expect(options?.authority?.current?.()).toBe(true)
+          stop()
+          expect(options?.authority?.current?.()).toBe(false)
+          throw new Error('refused')
+        })
+        await expect(run.handlers.onRemoved(row(), reason)).rejects.toThrow('refused')
+        for (const call of [run.deps.publishStoppedAgent, run.deps.send, run.deps.sendCommander]) expect(call).not.toHaveBeenCalled()
+      })
+  })
+
   describe('a pane that ended with its terminal server', () => {
     const removedAsBefore = (run: ReturnType<typeof setup>, agent: RegisteredSession) => {
-      expect(run.deps.forgetSession).toHaveBeenCalledExactlyOnceWith(agent.agentId, { force: true, captured: agent })
+      expect(run.deps.forgetSession).toHaveBeenCalledExactlyOnceWith(agent.agentId, { force: true, captured: agent, authority: STOPS })
       expect(run.deps.publishStoppedAgent).not.toHaveBeenCalled()
     }
     beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}) })
@@ -1143,7 +1194,7 @@ describe('discovery', () => {
         keptAsItIs(run, agent)
         vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'gone', reason: 'fixture' })
         await run.handlers.onRemoved(agent, second)
-        expect(run.deps.forgetSession).toHaveBeenCalledExactlyOnceWith('a1', { force: true, captured: agent, keepViews: true })
+        expect(run.deps.forgetSession).toHaveBeenCalledExactlyOnceWith('a1', { force: true, captured: agent, keepViews: true, authority: STOPS })
         expect(run.deps.publishStoppedAgent).toHaveBeenCalledWith(saved)
         expect(run.deps.send).not.toHaveBeenCalled()
         expect(console.log).toHaveBeenCalledWith('[discovery] a1 saved at a second look · terminal server gone')
@@ -1199,7 +1250,7 @@ describe('discovery', () => {
         publishStoppedAgent: vi.fn(async () => { throw new Error('fixture') }) })
       await expect(run.handlers.onRemoved(row(), 'terminal server gone')).resolves.toBeUndefined()
       await settle()
-      expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+      expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true, authority: STOPS })
       expect(run.deps.send).not.toHaveBeenCalled()
       expect(run.deps.sendCommander).not.toHaveBeenCalled()
       expect(warn).toHaveBeenCalledWith('[discovery] a1 saved, not announced · Error')
@@ -1210,7 +1261,7 @@ describe('discovery', () => {
       const get = vi.fn(() => { if (fault === 'unreadable') throw new Error('fixture'); return null })
       const run = setup({ stoppedAgents: { finishResume: vi.fn(), get, list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) } })
       await run.handlers.onRemoved(row(), 'terminal server gone')
-      expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+      expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true, authority: STOPS })
       expect(run.deps.publishStoppedAgent).not.toHaveBeenCalled()
       expect(run.deps.send).toHaveBeenCalledExactlyOnceWith({ type: 'agent_deleted', payload: { agentId: 'a1', retained: true } })
       expect(run.deps.sendCommander).toHaveBeenCalledExactlyOnceWith({ type: 'agent_deleted', payload: { agentId: 'a1' } })
@@ -1224,7 +1275,7 @@ describe('discovery', () => {
     const run = setup()
     run.degrade('a2')
     run.handlers.onRemoved(row(), 'terminal runtime absent after 2 confirmed scans')
-    expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row() })
+    expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), authority: STOPS })
     run.handlers.onRemoved({ ...row(), agentId: 'a2' }, 'terminal runtime absent after 2 confirmed scans')
     expect(run.deps.forgetSession).toHaveBeenCalledTimes(1)
     expect(run.deps.registry.setActive).toHaveBeenCalledWith('a2', false)

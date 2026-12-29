@@ -524,7 +524,21 @@ describe('the session input controller\'s dependencies', () => {
     const bound = { ...starting, launch: undefined, sessionId: 's9', boundAt: 2, transcriptPath: '/t/s9.jsonl', processIdentity: engineProcess(7) } as RegisteredSession
     const known = { ...starting, processIdentity: engineProcess(7) } as RegisteredSession
     const resumed = { ...bound, launch: { state: 'ready' }, resumeOnly: true } as RegisteredSession
+    // A restart started an engine in the pane and has not seen it yet (#6417): the row names no process, in the same conversation.
+    const awaiting = { ...resumed, processIdentity: null, awaitsEngine: '4242:1766000000' } as RegisteredSession
+    const { awaitsEngine: _waits, ...unawaited } = awaiting
+    const ticking = (second: string) => ({ ...bound, processIdentity: { ...engineProcess(7), startMarker: `Tue Dec 29 04:58${second} 2026`, startTicks: 1 } }) as RegisteredSession
     const cases: Array<[string, RegisteredSession, RegisteredSession | undefined, string | null]> = [
+      ['a restarted engine seen since', awaiting, { ...resumed, processIdentity: engineProcess(8) }, null],
+      ['a restarted engine not seen yet', awaiting, { ...awaiting }, null],
+      ['a restored agent\'s engine seen since', { ...resumed, launch: { state: 'starting' }, processIdentity: null } as RegisteredSession, { ...resumed, processIdentity: engineProcess(8) }, null],
+      ['a restarted engine in another conversation', awaiting, { ...resumed, sessionId: 's10' }, 'screen_unreadable'],
+      ['a restarted engine whose conversation was bound again', awaiting, { ...resumed, boundAt: 3 }, 'screen_unreadable'],
+      ['a restarted engine in another pane', awaiting, { ...resumed, tmuxPane: '%10' }, 'screen_unreadable'],
+      // `ps` gives one process another second as the clock moves; its ticks never change (lib/terminalTypes.ts).
+      ['the same process, its start told a second later', ticking(':58'), ticking(':59'), null],
+      ['another process on its number', ticking(':58'), { ...ticking(':58'), processIdentity: { ...ticking(':58').processIdentity!, startTicks: 2 } }, 'screen_unreadable'],
+      ['an engine nobody awaited', unawaited as RegisteredSession, resumed, 'screen_unreadable'],
       ['its first bind', starting, bound, null],
       ['its first bind, the process it knew', known, bound, null],
       ['nothing changed', bound, bound, null],
@@ -564,7 +578,7 @@ describe('the session input controller\'s dependencies', () => {
         await written
       } finally { vi.useRealTimers() }
       expect(answers, name).toEqual([answer])
-      expect(looks, name).toBe(['another agent', 'the agent gone'].includes(name) ? 12 : 1)
+      expect(looks, name).toBe(after?.agentId !== typed.agentId || after.sessionId === typed.sessionId && answer ? 12 : 1)
     }
   })
 

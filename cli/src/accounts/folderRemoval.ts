@@ -26,7 +26,7 @@ import { ADDING } from '../lib/addingAccount.js'
 import { within } from '../lib/pathContainment.js'
 import { answered, answeredAt, close } from './answered.js'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
-import { onceFree } from './files.js'
+import { asideOf, onceFree } from './files.js'
 import { isOne, see } from './store.js'
 import type { AccountEngine } from './types.js'
 
@@ -73,7 +73,8 @@ const WAITING = /\.harness-(merge|replaced)(-\d+)?(\.offset)?$/
  *  processes of the folder's engines. */
 const HISTORY: Record<AccountEngine, readonly string[]> = {
   claude: HISTORY_FOLDERS,
-  codex: [launch.resumeRepair!.sessions.folder, sessionStore.sessions.archived!, KEPT],
+  // With those its move set aside: what a Codex wrote there meanwhile may not have moved.
+  codex: [...[launch.resumeRepair!.sessions.folder, sessionStore.sessions.archived!].flatMap((name) => [name, asideOf(name)]), KEPT],
 }
 
 /** A folder being walked: [id] is what it was when it was found, [entries] its entries while they are read. [holds]:

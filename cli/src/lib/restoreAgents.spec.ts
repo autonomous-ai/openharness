@@ -845,6 +845,23 @@ describe('restoreAgents — which agents get a pane back', () => {
     expect(fresh.rows.get('gridded')!.grid).toBeNull()
   })
 
+  it('writes on the row the home each launch puts the engine in, with its process, the fresh fallback\'s included (#6416)', async () => {
+    const at = (transcriptPath: string | null) => ({ home: null, transcriptPath, resumeOnly: false })
+    const h = harness([row({ codexHome: '/homes/mine' })]), fresh = harness([row({ codexHome: '/homes/mine' })])
+    h.probes.set('%0', [identity(7)])
+    fresh.states.set('%0', [{ dead: true }])
+    fresh.probes.set('%0', [null, identity(8)])
+    for (const each of [h, fresh]) {
+      const build = each.deps.buildLaunch
+      each.deps.buildLaunch = async (entry, options) =>
+        ({ ...await build(entry, options) as RestoreLaunch, home: at(options.resumeSessionId ? '/homes/default/conversation.jsonl' : null) })
+      await restoreAgents(each.deps)
+      await settled(each, 1, 1)
+    }
+    expect(h.rows.get('agent-a')).toMatchObject({ processIdentity: identity(7), home: at('/homes/default/conversation.jsonl') })
+    expect(fresh.rows.get('agent-a')).toMatchObject({ processIdentity: identity(8), home: at(null) })
+  })
+
   it('writes the grid an earlier daemon\'s launch left on the row once it finds that launch\'s engine', async () => {
     // That launch wrote its record on the row before it dispatched (`refreshGridWebSearch`); its engine was never seen.
     const entry = row({ agentId: 'gridded', grid: { baseUrl: 'https://grid.example/old/relay', model: null }, gridLaunch: { ...GRID, model: 'm' },

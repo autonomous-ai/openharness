@@ -106,7 +106,7 @@ jobs:
       - &checkout
         name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &checkout-of
@@ -133,11 +133,12 @@ jobs:
       - &checkout-again
         name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *checkout-of
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
       # Reuse dependency builds on later revisions of a PR. Release payloads keep their clean builds.
       # rust-cache also keys on rustc and Cargo inputs; each native target keeps its own cache.
@@ -149,7 +150,7 @@ jobs:
             serial
           key: ${{ matrix.target }}
           cache-bin: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The runtime pin, the root .node-version.
           node-version-file: .node-version
@@ -309,7 +310,7 @@ jobs:
             "${{ matrix.artifact }}/$file=$sha"
           }
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "${{ matrix.arch }}=$($recorded -join ' ')" -Encoding utf8NoBOM
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.artifact }}
           path: payload/
@@ -379,7 +380,7 @@ jobs:
       - *checkout
       - *checkout-cut
       - *checkout-again
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -542,7 +543,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "harness uninstall exited $LASTEXITCODE" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\cli\scripts\windows-ci\check-uninstall.ps1" -HookFiles ($hookFiles -join ',')
           if ($LASTEXITCODE -ne 0) { throw 'harness uninstall left something behind' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: install-logs-${{ matrix.arch }}

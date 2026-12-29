@@ -25,11 +25,12 @@ import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
 import { answered } from './answered.js'
 import { homeOf } from './choices.js'
-import { isShared } from './claudeHistory.js'
-import { isCodexShared } from './codexHistory.js'
+import { isShared, shareHistory } from './claudeHistory.js'
+import { isCodexShared, shareCodexHistory } from './codexHistory.js'
 import type { CoreDoor } from './coreDoor.js'
 import { isRemoving, ownFolder, removeFolder, removeLeftovers, type Leftovers, type Removal } from './folderRemoval.js'
 import { unlinkHarnessLinks } from './harnessLinks.js'
+import { straightenLinks } from './historyLinks.js'
 import type { ProfileLists } from './profileLists.js'
 import type { Stays } from './stoppedToDefault.js'
 import { prepareSetup } from './setup.js'
@@ -119,10 +120,11 @@ export interface Folders {
    *  [leave] moves the stopped agents on a folder to System default before anything of it goes, and never moves a
    *  running one: a folder an agent runs in, one with agents to move `later`, and one of the person's that any agent
    *  stays on are left as they are for the next start. Never rejects. */
-  finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string }, never>): Promise<void>
+  finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string; made: boolean }, never>): Promise<void>
   /** Once the core takes requests at a start, and again after each reconnection (services/accounts.ts, #6140): each
    *  account Harness made whose history is not linked yet gets the person's setup and history, as before a switch, so an
-   *  agent moved before that has its history again (#5832, #5900). Never rejects. */
+   *  agent moved before that has its history again (#5832, #5900); and one linked through another account's folder is linked
+   *  straight, while it has no agent (#6416). Never rejects. */
   setUpAll(): Promise<void>
 }
 
@@ -255,6 +257,10 @@ export function createFolders({
       if (!account.made || removing.has(account.id) || !find(account.id)) continue
       // The look is part of the step: a Remove that comes during it waits for the whole step.
       await setting(account, async () => {
+        const others = [...added(engine), ...madeRemoved(engine)].flatMap(({ id, home }) => id === account.id ? [] : [home, ...store.listedAs(id)])
+        await straightenLinks({ engine, home: account.home, others, source: sourceOf(engine),
+          // A stopped agent counts: right after its own start the core says that of one that runs, until it has found it again.
+          inUse: async () => (await rowsOn(account, await rows())).length > 0 })
         try { if (await (engine === 'claude' ? historyShared : isCodexShared)(account.home)) return } catch (error) {
           log(`[accounts] ${engine} setup not brought · ${errorKind(error)}`)
           return
@@ -262,6 +268,37 @@ export function createFolders({
         await prepare(account)
       })
     }
+  }
+
+  const sourceOf = (engine: AccountEngine) => async (): Promise<string> => defaultFolder(engine, await launchEnv())
+  /** The folders Harness made whose removal waits for a start. */
+  const madeRemoved = (engine: AccountEngine) => store.removedFolders().filter((each) => each.engine === engine && each.made)
+
+  /** Before [place]'s folder goes, or Harness's links in one of the person's: the other accounts' links through it are led past
+   *  it, or their history would lead nowhere from then on (#6416). Also while an agent runs there: it would lose every line, not
+   *  one at worst. A setup of theirs is not waited for: it can move thousands of files, and leaves a link that is there as it
+   *  is. A history kept in the folder itself, as an earlier release left it, first moves to System default's, as at a start: not
+   *  with an agent that [stays] there, whose files stay too. A link that leads nowhere counts as one of those until that is
+   *  done, as such a move may have been cut short. Throws where one leads there still: [place] stays then. */
+  async function leadPast(place: Place, stays: readonly Stays[]): Promise<void> {
+    const { engine, home } = place, source = sourceOf(engine)
+    const others = [home, await realOf(home), ...store.listedAs(place.id)], goes = place.made ? 'deleted' : 'unlinked'
+    const led = async (aside: boolean): Promise<boolean> => {
+      let all = true
+      for (const each of [...added(engine), ...madeRemoved(engine)]) {
+        if (!each.made || each.id === place.id) continue
+        if (!await straightenLinks({ engine, home: each.home, others, source, inUse: async () => false, goes, aside })) all = false
+      }
+      return all
+    }
+    const moves = place.made && !stays.length
+    if (await led(moves)) return
+    if (moves) {
+      if (engine === 'claude') await shareHistory({ home, source: await source(), number: find(place.id)?.number ?? null })
+      else await shareCodexHistory({ home, source: await source() }, { inUse: () => runsOn(place), homes: allHomes() })
+      if (await led(!await (engine === 'claude' ? isShared : isCodexShared)(home))) return
+    }
+    throw Object.assign(new Error('another account leads there'), { code: 'HISTORY_LEADS_THERE' })
   }
 
   /** The person's setup, as far as it can come: without it the account is one all the same, and it is brought again before
@@ -280,12 +317,14 @@ export function createFolders({
     try {
       const launch = await env()
       await prepareSetup(account, defaultFolder(account.engine, launch), {
-        dataDir, env: launch, leaving: isLeaving, homes: ENGINES.flatMap(added).map(({ home }) => home),
-        // An agent that runs there may write a conversation as it moves; one stopped writes nothing.
-        inUse: async () => account.home !== null && (await rowsOn(account as Added, (await rows()).filter(({ active }) => active))).length > 0,
+        dataDir, env: launch, leaving: isLeaving, homes: allHomes(), inUse: async () => account.home !== null && runsOn(account as Added),
       })
     } catch (error) { log(`[accounts] ${account.engine} setup failed · ${errorKind(error)}`) }
   }
+
+  const allHomes = (): string[] => ENGINES.flatMap(added).map(({ home }) => home)
+  /** An agent that runs there may write a conversation as it moves; one stopped writes nothing. */
+  const runsOn = async (place: Place): Promise<boolean> => (await rowsOn(place, (await rows()).filter(({ active }) => active))).length > 0
 
   /** What a session launches with, once the login shell has said its part: until then System default may be any folder. */
   async function launchEnv(): Promise<NodeJS.ProcessEnv> {
@@ -379,6 +418,7 @@ export function createFolders({
     if (atStart && staysAtStart(account, stays)) return { error: 'FOLDER_NOT_REMOVED' }
     const place = { ...account, byPerson: !atStart }
     try {
+      await leadPast(account, stays)
       await lastly(place, stays, async () => {
         if (atStart && !wasListed(account)) return
         await leaveLists(place)
@@ -413,6 +453,7 @@ export function createFolders({
       log(`[accounts] ${account.engine} sign-out failed · ${errorKind(error)}`)
       return { error: 'SIGN_OUT_FAILED' }
     }
+    try { if (at.real) await leadPast(account, stays) } catch (error) { return notRemoved(account, errorKind(error)) }
     if (at.real && !await signedOut(account.id, account.engine, at.real, false)) return { error: 'SIGN_OUT_FAILED' }
     try {
       await lastly(account, stays, async () => {
@@ -493,7 +534,7 @@ export function createFolders({
     await forgetSetup(place)
   }
 
-  async function finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string }, never>): Promise<void> {
+  async function finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string; made: boolean }, never>): Promise<void> {
     // Before the look: a folder back at its path is the account's again, as it was before its walk.
     const asides = { claude: await finishAside('claude', rows), codex: await finishAside('codex', rows) }
     try { await store.look() } catch (error) { return log(`[accounts] old removals not finished · ${errorKind(error)}`) }
@@ -558,6 +599,7 @@ export function createFolders({
     const off = await agentsOff(place, rows, leave)
     if (!('stays' in off)) throw Object.assign(new Error('in use'), { code: off.error })
     if (staysAtStart(place, off.stays)) return null
+    if (!place.made || (await whereMade(place)).real) await leadPast(place, off.stays)
     // Signed out as its Remove was asked, but an agent left on it for a start may have signed it in since: it is signed out
     // again, as Remove does, before anything of it goes. In a turn of its own: a link by hand that comes meanwhile has the
     // next one, and the folder is then left. Not while an agent is still to move.

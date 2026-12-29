@@ -27,9 +27,9 @@ import { isAgentSessionVariable } from './agentSessionEnv.js'
 export const START_ENV_NAMES: readonly string[] = [
   // System. What launchd and systemd give a user agent; the locale (childLocale.ts); git over SSH in panes; a daemon
   // started over SSH asks for no password dialog nobody sees (agentBrowser/setup.ts); tmux's socket folder; the
-  // person's zsh startup folder; WSL detection.
+  // person's zsh startup folder; WSL detection, the second of its two also how a pane runs Windows programs.
   'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TZ', 'LANG', 'LANGUAGE', 'SSH_AUTH_SOCK', 'SSH_CONNECTION',
-  '__CF_USER_TEXT_ENCODING', 'TMUX_TMPDIR', 'ZDOTDIR', 'WSL_DISTRO_NAME',
+  '__CF_USER_TEXT_ENCODING', 'TMUX_TMPDIR', 'ZDOTDIR', 'WSL_DISTRO_NAME', 'WSL_INTEROP',
   // Linux desktop. The clipboard (osClipboard.ts), X11's beside DISPLAY, and the guest helpers; sway's and Hyprland's
   // sockets, by which the dial's raise reaches the compositor of the session the daemon was started from.
   'DBUS_SESSION_BUS_ADDRESS', 'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'SWAYSOCK', 'HYPRLAND_INSTANCE_SIGNATURE',

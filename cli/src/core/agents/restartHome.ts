@@ -22,7 +22,7 @@ import { errorKind, sid } from '../../lib/log.js'
 import { lookupPaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { paneServers } from '../../lib/paneServers.js'
 import { within } from '../../lib/pathContainment.js'
-import { matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
+import { matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, settledAs, type HomeFacts, type PaneLaunch, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
 import { bypassPermissionFor, KILL_CONFIRMED, restartAgent, type RestartAgentReply } from '../../lib/restartAgent.js'
 import { guardHold } from '../../lib/restoreAgents.js'
 import type { SessionCheckpointStore } from '../../lib/sessionCheckpoint.js'
@@ -143,7 +143,7 @@ async function listedAs(typed: string, at: string | null): Promise<string | null
  * is not, and a restart began a new one there (#5751). So its conversation's path says which, by its text: the folder it
  * was started with is the one above `projects`. Never by the conversation's real path: an added account's `projects` is a
  * link to System default's (#5844), so that path is under System default's whichever account wrote it. 'unknown': a
- * folder that is neither System default nor on the person's list; 'not-answering': the computer one of them is on does not
+ * folder that is neither System default nor on the person's list, its conversation not System default's; 'not-answering': the computer one of them is on does not
  * answer. [what] names the operation in the log, which says the home's kind alone, never its path.
  */
 export async function inItsHome(session: RegisteredSession, what: 'restart' | 'resume' | 'restore'): Promise<RegisteredSession | 'unknown' | 'not-answering'> {
@@ -171,14 +171,22 @@ export async function inItsHome(session: RegisteredSession, what: 'restart' | 'r
     if (at !== null && at === real(standard)) return session
   }
   const home = typed === null ? null : await listedAs(typed, at)
+  // On no list, as one that was System default until Harness started without its variable: no home to launch (#6416). Its
+  // conversation opens on System default where that reaches the very same file.
+  const same = home === null && typed !== null ? transcriptIn(transcriptPath, typed, standard) : null
+  if (same !== null && !await answers(dirname(same))) return 'not-answering'
+  if (same !== null && real(same) !== null && real(same) === real(transcriptPath)) {
+    console.log(`[${what}] ${sid(session.agentId)} · home · not listed · System default`)
+    return rowWith(session, { home: null, transcriptPath: same })
+  }
   console.log(`[${what}] ${sid(session.agentId)} · home · ${home === null ? 'unknown' : 'added'}`)
   return home === null ? 'unknown' : rowWith(session, { home, transcriptPath })
 }
 
 /** [session], whose row names [named], there when this machine lists it or it is System default's; else on System default, in the same conversation
  *  by System default's path (#5895): an account no longer listed is no home to launch. Claude Code's is the one file through
- *  the account's links (#5838); Codex's is there only where it was copied. Where System default has no such conversation it
- *  is as it is: a stopped conversation is never started afresh. */
+ *  the account's links (#5838); Codex's is there only where it was copied. Where System default has no such conversation, or
+ *  one that went another way since, it is as it is: a stopped conversation is never started afresh, nor from before its end. */
 async function listedOrDefault(session: RegisteredSession & { engine: SessionStoreEngine }, named: string, what: string):
 Promise<RegisteredSession | 'not-answering'> {
   if (!await answers(named)) return 'not-answering'
@@ -196,12 +204,20 @@ Promise<RegisteredSession | 'not-answering'> {
       : { ...session, [session.engine === 'codex' ? 'codexHome' : 'claudeHome']: standard }
   }
   const path = transcriptPath ? transcriptIn(transcriptPath, named, standard) : null
-  if (transcriptPath && (path === null || real(path) === null)) {
+  if (transcriptPath && path !== null && (await Promise.all([path, transcriptPath].map((each) => answers(dirname(each))))).includes(false)) return 'not-answering'
+  if (transcriptPath && (path === null || !isWhole(path, transcriptPath))) {
     console.log(`[${what}] ${sid(session.agentId)} · home · not listed · conversation not on System default`)
     return session
   }
   console.log(`[${what}] ${sid(session.agentId)} · home · not listed · System default`)
   return path === null ? { ...session, [session.engine === 'codex' ? 'codexHome' : 'claudeHome']: null } : rowWith(session, { home: null, transcriptPath: path })
+}
+
+/** Whether the conversation at [there] is the one at [own]: the same file, or a copy of all of it. Its own gone, that is all
+ *  there is. */
+function isWhole(there: string, own: string): boolean {
+  const at = real(there), its = real(own)
+  return at !== null && (its === null || at === its || transcriptSize(at) === transcriptSize(its))
 }
 
 /** [engine]'s System default home, as a launch now reads it; null while that can't be read. */
@@ -229,6 +245,13 @@ export function homeRefusal(home: 'unknown' | 'not-answering', verb: 'restart' |
 /** [session] as [facts] make it. */
 function rowWith(session: RegisteredSession, { home, transcriptPath }: HomeFacts): RegisteredSession {
   return { ...session, ...(session.engine === 'codex' ? { codexHome: home } : { claudeHome: home }), transcriptPath }
+}
+
+/** What the row of [session] says of its home once it runs as [source], where [inItsHome] placed it: its conversation there,
+ *  or none for a [fresh] start. Nothing where it stays as it is. */
+export function homeFrom(session: RegisteredSession, source: RegisteredSession, fresh = false): Pick<PaneLaunch, 'home'> {
+  return source === session ? {} : { home: { home: (session.engine === 'codex' ? source.codexHome : source.claudeHome) ?? null,
+    transcriptPath: fresh ? null : source.transcriptPath ?? null, resumeOnly: session.resumeOnly === true } }
 }
 
 /** The home's variable where [overrides] set none. */
@@ -294,10 +317,12 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   if (!allAnswer) return notAnswering()
   const oldLaunch = old.launch
   const realFrom = real(from), realTo = real(to)
-  if (realFrom !== null && realFrom === realTo) return refuse('INVALID_HOME', 'This harness already runs in that home.')
+  // One that runs in a folder on no list has its way back on System default, and does not run there yet.
+  const written = own.transcriptPath!, strayed = written !== transcriptPath
+  if (!strayed && realFrom !== null && realFrom === realTo) return refuse('INVALID_HOME', 'This harness already runs in that home.')
   // Codex names its rollouts by its home's real path, Claude Code its transcripts by the text it was given.
   const inside = engine === 'codex' ? realTo ?? to : to
-  const copy = carried(engine, transcriptPath, from, inside)
+  const copy = carried(engine, written, from, inside)
   if (copy === null) return notInItsHome()
   if (transcriptSize(copy) !== ask.transcriptBytes) return refuse('CONVERSATION_NOT_COPIED', 'The conversation is not in that home as it was copied.')
   if (transcriptSize(transcriptPath) !== ask.transcriptBytes) return changed()
@@ -342,7 +367,7 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
     into: { row, facts, permission: intoPermission,
       overrides: { ...into.overrides, native: next.launch, clearPaneEnv: paneEnvToClear(engine, into.overrides) } },
     // The row as it is, by which the agent is told from another; what it learns is the home it is launched in.
-    back: { row: session, facts: { home: (engine === 'codex' ? own.codexHome : own.claudeHome) ?? null, transcriptPath }, permission: backPermission,
+    back: { row: session, facts: { home: (engine === 'codex' ? own.codexHome : own.claudeHome) ?? null, transcriptPath: written }, permission: backPermission,
       overrides: { ...back.overrides, clearPaneEnv: paneEnvToClear(engine, back.overrides) } } }
 }
 
@@ -438,7 +463,8 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       : transcriptSize(session.transcriptPath!) !== ask.transcriptBytes ? changed()
       : native.current() && backNative.current() ? null : heldLaunch(STALE_EVIDENCE))
 
-    /** The old engine is on its row again, as before the record. Only the record is asked: a cancelled restart takes its
+    /** The old engine is on its row again, as before the record: in the home it runs in, which is not the one it would be
+     *  launched back in where that one is on no list (#6416). Only the record is asked: a cancelled restart takes its
      *  own write back too, and the Stop that cancelled it finds the process to end. */
     const takeBack = async (): Promise<void> => {
       const there = () => {
@@ -446,7 +472,8 @@ export function createHomeRestart(deps: HomeRestartDeps): {
         return row?.launch?.state === 'starting' && row.launch.nativeToken === native.token && row.sessionId === session.sessionId
       }
       if (there()) await step('record', (live) => registry.confirmLaunch(agentId, { processIdentity: session.processIdentity!,
-        home: { ...back.facts, resumeOnly: session.resumeOnly === true } }, { current: () => live() && there() }))
+        home: { home: (engine === 'codex' ? session.codexHome : session.claudeHome) ?? null, transcriptPath: session.transcriptPath!,
+          resumeOnly: session.resumeOnly === true } }, { current: () => live() && there() }))
     }
 
     /** The old home's launch is written down as the new one's was: with no process, so that a late hook of the engine that

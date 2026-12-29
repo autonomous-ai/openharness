@@ -995,7 +995,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const claude = (record) => {
     const uuid = randomUUID()
     // Each reply says the effort its turn ran at, as 2.1.357 writes it (#6038): the session's, or its turn's own.
-    const ran = record.type === 'assistant' && record.message?.model !== '<synthetic>' ? { effort: turnEffort ?? claudeEffort } : {}
+    const ran = record.type === 'assistant' && record.message?.model !== '<synthetic>' ? { effort: turnEffort ?? turnBegan ?? claudeEffort } : {}
     // And the model its turn ran, which under a mode's setting is not the setting's name.
     const reply = ran.effort ? { message: { ...record.message, model: claudeReplyModel(record.message.model) } } : {}
     // `entrypoint`: who drives it, `cli` from a terminal (lib/sessionSearch/externals/claude.ts reads it to list a session).
@@ -1051,6 +1051,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
   let ultraNext = ultracode ? 'enter' : null
   /** The effort of this turn alone, where it is not the session's: an `ultrathink` prompt's, or a skill's. */
   let turnEffort = null
+  /** The session's as the open turn began, once another was chosen in it: its replies go on at that one. */
+  let turnBegan = null
+  /** What stands over the box: the answer to an `/effort` made in a turn, for 8 s, cut with `…` at the pane's edge. */
+  let notice = null
   /** `settings.json` in Claude Code's own home, changed by [change] and written whole, its other keys kept. */
   const saveClaudeSettings = (change) => {
     const file = join(ownHome, 'settings.json')
@@ -1103,6 +1107,15 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     return `Unknown option: ${value}. Options: low, medium, high, xhigh, max, auto, ultracode [on|off]`
   }
+  /** An `/effort` made in a turn, as 2.1.358 takes it (#6412, on the stubs): at once, said over the box, in no record. */
+  const effortInTurn = (value) => {
+    const began = claudeEffort, said = `  ${setEffort(value)}`, wide = columns() - 2
+    turnBegan ??= began
+    notice = said.length > wide ? `${said.slice(0, wide - 1)}…` : said.padStart(wide)
+    draw()
+    const its = notice
+    setTimeout(() => { if (notice === its) { notice = null; draw() } }, 8_000)
+  }
   /** `/model <name>`: the model, saved as the home's `model` as it was typed, and the session's effort kept. */
   const setModel = (value) => {
     claudeModel = claudeModelId(value)
@@ -1141,6 +1154,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     // A Claude app session's Claude Code names the app's title for it, and any session the name the person gave it.
     ...(sessionTitle ? { session_title: sessionTitle } : {}),
     ...(listsTasks(event) ? { background_tasks: [...inBackground.values()] } : {}),
+    // The turn's own level, else the session's, one chosen in the turn too (2.1.358, #6412).
+    ...(engine === 'claude' && event === 'Stop' ? { effort: { level: turnEffort ?? claudeEffort } } : {}),
     ...fields,
   })
   /**
@@ -1395,7 +1410,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // Its working row, a blank one over the box, gone under an open list, which the app's Stop reads before its key (#6216).
       const working = open && !popup && !bottom ? CLAUDE_AT_WORK : []
       if (hidden) return working
-      return [...working, rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
+      return [...working, ...(notice ? [`\x1b[38;5;248m${notice}\x1b[39m`] : []), rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
     }
     // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
     // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
@@ -2526,6 +2541,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     turn++
     open = `turn-${turn}`
     turnEffort = null
+    turnBegan = null
     // Each draws its working line as the turn starts: on screen by the time the test knows of the turn.
     draw()
     if (config.realStop) appendFileSync(join(config.root, 'read-prompts'), `${JSON.stringify(texts)}\n`)
@@ -3435,6 +3451,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
             if (rest && picker) { const left = pickerKeys(rest); if (left) takeKeys(left) }
           })
           return
+        }
+        if (engine === 'claude' && open && /^\/effort \S+$/.test(line.trim())) {
+          effortInTurn(line.trim().split(' ')[1])
+          continue
         }
         const sent = waiting.add(line)
         // Codex lists it under its working line, on screen by the time the test knows of the Enter.

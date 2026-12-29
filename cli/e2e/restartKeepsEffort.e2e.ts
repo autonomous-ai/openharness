@@ -577,7 +577,23 @@ describe('claude: a restart keeps what the agent runs (#6038)', () => {
     expect((await tapped(agent, b))[0]).toBe(`runs ${OPUS} · xhigh`)
   })
 
-  // With no effort record, the level most of the last 5 replies ran at. A's level is high by then, as another session on
+  // #6412: in no record, and the turn's reply after it still says the level before: only the agent's own row has it.
+  it('a level chosen in the last turn, with none after it', async () => {
+    const { a } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/effort high')
+    agent.send('!until chosen')
+    await until('the turn at work', async () => (await agent.screen()).includes('Vibing') || null, 20_000, 50)
+    agent.send('/effort max')
+    await until('the level on the agent\'s row', async () => String((await agent.row()).selectedModel).endsWith('@max') || null, 10_000, 50)
+    const answered = repliesIn(agent.transcript(a)!).length
+    writeFileSync(join(on!.d.root, 'chosen.release'), '')
+    await until('the turn\'s own reply', () => repliesIn(agent.transcript(a)!).length > answered || null, 20_000, 50)
+    expect(lastReply(agent.transcript(a)!)).toEqual({ model: OPUS, effort: 'high' })
+    expect(await agent.restarted()).toEqual([`runs ${OPUS} · max`])
+    expect(String((await agent.row()).selectedModel)).toMatch(/@max$/)
+  })
+
+  // With no effort record, the level the newest turn ran at. A's level is high by then, as another session on
   // it saved it.
   it('one ultrathink turn among the last replies doesn\'t count', async () => {
     const { a } = await twoAccounts()
@@ -590,7 +606,7 @@ describe('claude: a restart keeps what the agent runs (#6038)', () => {
     expect(await agent.restarted()).toEqual([`runs ${OPUS} · medium`])
   })
 
-  it('auto: the level most replies since it ran at', async () => {
+  it('auto: the level the newest turn since it ran at', async () => {
     const { a } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
     await typed(agent, '/effort auto')
     await agent.turn('at auto')

@@ -33,8 +33,8 @@ device tauri-cli-windows, build-windows (x64, arm64) ──> sign-windows (x64 o
   does not depend on the CPU, so the x64 job signs the arm64 files too.
 - **`.github/actions/windows-signing`** does the work:
   1. List every `.exe` and `.dll` without a signature.
-  2. Sign in to Azure with the job's GitHub OIDC token (`azure/login@v3`). There is no client secret.
-  3. Sign with `azure/artifact-signing-action@v2`, using SHA-256 and an RFC 3161 timestamp from
+  2. Sign in to Azure with the job's GitHub OIDC token (`azure/login`). There is no client secret.
+  3. Sign with `azure/artifact-signing-action`, using SHA-256 and an RFC 3161 timestamp from
      `timestamp.acs.microsoft.com`. Artifact Signing certificates last about three days, so the timestamp is what
      keeps a signature valid after that.
   4. Verify every `.exe` and `.dll` with `Get-AuthenticodeSignature`. Each needs status Valid and a timestamp, and

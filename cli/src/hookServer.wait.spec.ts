@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import type { HookServerHandlers } from './hookServer.js'
+import type { HookServerHandlers, TableRefusal } from './hookServer.js'
 import type { SessionHookWaitBounds } from './core/engines/sessionHookWait.js'
 
 // An evidence read's work budget is the host's clock: a loaded machine must not turn a read into a hold.
@@ -148,7 +148,7 @@ async function bind(handlers: Handlers) {
 
 const ROUTES = [
   ['turn-stop', { status: 'completed' }, 'onTurnStop',
-    (at: number) => [{ sessionId: NEW, status: 'completed', transcriptPath: undefined, firedAt: at }]],
+    (at: number) => [{ sessionId: NEW, status: 'completed', transcriptPath: undefined, firedAt: at, arrivedAt: expect.any(Number) }]],
   ['wait', { hookEvent: 'PermissionRequest' }, 'onPersonWait', (at: number) => [{ sessionId: NEW, firedAt: at }]],
   ['subagent', { hookEvent: 'SubagentStart' }, 'onSubagent', (at: number) => [{ sessionId: NEW, started: true, firedAt: at }]],
   ['tool-start', { toolUseId: 'tool-1', toolName: 'Read', input: { file: '<file>' } }, 'onToolStart',
@@ -189,7 +189,7 @@ describe('a follow-up hook of a session being admitted', () => {
     expect(handlers.onTurnStop).not.toHaveBeenCalled()
     recorded()
     await until(() => handlers.onTurnStop.mock.calls.length > 0)
-    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_000 })
+    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_000, arrivedAt: expect.any(Number) })
     expect(handlers.onTurnStop.mock.invocationCallOrder[0]).toBeGreaterThan(handlers.onRegistered.mock.invocationCallOrder[0]!)
   })
 
@@ -205,7 +205,7 @@ describe('a follow-up hook of a session being admitted', () => {
     await until(() => lines.includes(`[hooks] ${N} waiting hooks ran · 3`))
     expect(handlers.onPersonWait).toHaveBeenCalledWith({ sessionId: NEW, firedAt: 1_000 })
     expect(handlers.onSubagent).toHaveBeenCalledWith({ sessionId: NEW, started: false, firedAt: 1_001 })
-    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_002 })
+    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_002, arrivedAt: expect.any(Number) })
     const order = [handlers.onPersonWait, handlers.onSubagent, handlers.onTurnStop].map(handler => handler.mock.invocationCallOrder[0]!)
     expect(order).toEqual([...order].sort((a, b) => a - b))
   })
@@ -269,7 +269,7 @@ describe('a follow-up hook of a session being admitted', () => {
     await until(() => handlers.onPromptHook.mock.calls.length > 0 && handlers.onTurnStop.mock.calls.length > 0)
     expect(handlers.onPromptHook).toHaveBeenCalledWith(NEW, 1_001)
     // The turn layer orders the two by when their engine ran them (core/turns/turnHooks.ts).
-    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_000 })
+    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_000, arrivedAt: expect.any(Number) })
   })
 
   it('refuses the waiting hooks of a rejected admission with the once-a-minute line', async () => {
@@ -314,7 +314,7 @@ describe('a follow-up hook of a session being admitted', () => {
     expect(await post('session-start', { ...session(OLD, 'UserPromptSubmit'), prompt: 'go on' }, firedAt(900))).toEqual(held)
     expect(lines).toContain('[hooks] bbbbbbbb UserPromptSubmit held · STOP_SETTLING')
     expect(await post('turn-stop', { ...followUp(), sessionId: OLD }, firedAt(1_000))).toEqual({ status: 200, body: { ok: true } })
-    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: OLD, status: undefined, transcriptPath: undefined, firedAt: 1_000 })
+    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: OLD, status: undefined, transcriptPath: undefined, firedAt: 1_000, arrivedAt: expect.any(Number) })
     expect(lines.filter(line => line.includes('waits for'))).toEqual([])
   })
 
@@ -355,7 +355,7 @@ describe('a follow-up hook of a session being admitted', () => {
     expect(lines.filter(line => line.includes(`${N} SessionStart held`))).toHaveLength(1)
     await bind(handlers)
     await until(() => handlers.onTurnStop.mock.calls.length > 0)
-    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_000 })
+    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_000, arrivedAt: expect.any(Number) })
   })
 
   // Rejected `stale_hook`, as a replaced job ends, it still ends its delivery: unsettled, every later unbound hook of the
@@ -408,7 +408,7 @@ describe('a follow-up hook of a session being admitted', () => {
     expect(handlers.onTurnStop).not.toHaveBeenCalled()
     writes[1]!.open()
     await until(() => handlers.onTurnStop.mock.calls.length > 0)
-    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_000 })
+    expect(handlers.onTurnStop).toHaveBeenCalledWith({ sessionId: NEW, status: undefined, transcriptPath: undefined, firedAt: 1_000, arrivedAt: expect.any(Number) })
     expect(handlers.onRegistered).toHaveBeenCalledWith(expect.objectContaining({ sessionId: NEW }), expect.objectContaining({ rebound: OLD }))
     expect(handlers.onTurnStop.mock.invocationCallOrder[0]).toBeGreaterThan(handlers.onRegistered.mock.invocationCallOrder[0]!)
     expect(register.mock.calls.filter(([input]) => input.sessionId === NEW)).toHaveLength(2)
@@ -477,5 +477,181 @@ describe('a follow-up hook of a session being admitted', () => {
     await until(() => lines.includes(`[hooks] ${N} waiting hooks ran · 2`) && handlers.onPromptHook.mock.calls.length > 0)
     expect(handlers.onToolStart).toHaveBeenCalledOnce()
     expect(lines.join('\n')).not.toContain('sentinel')
+  })
+})
+
+// A process table that could not be read is "could not look", and a full wait for it is "too many look": each answered
+// by its own name, apart from "no agent of ours", so a finished agent's Stop is not taken for a stranger's (#6395).
+describe('a hook whose process table stays unread, or whose wait for it is full', () => {
+  /** Each hook resolves to the row on its pane until the test answers for the table. */
+  function resolver() {
+    const state: { answer: 'row' | TableRefusal | null; waits: boolean } = { answer: 'row', waits: false }
+    const resolveHookAgent: NonNullable<HookServerHandlers['resolveHookAgent']> = async ({ engine, tmuxPane, onTableWait }) => {
+      if (state.answer === 'row') return registry.byPaneEngine(tmuxPane!, engine) ?? null
+      if (state.waits) onTableWait?.()
+      return state.answer
+    }
+    return { state, resolveHookAgent }
+  }
+
+  it.each([
+    { refusal: 'unread', error: 'PROCESS_TABLE_UNREAD' },
+    { refusal: 'full', error: 'PROCESS_TABLE_WAIT_FULL' },
+  ] as const)('answers a follow-up, a linked Stop and a question 503 $error when its table is refused as $refusal, and 403 for none of ours', async ({ refusal, error }) => {
+    const { state, resolveHookAgent } = resolver()
+    const { handlers, post } = await start({ resolveHookAgent })
+    // A Cursor agent whose Stop registration settled: its linked delivery asks again who sent it.
+    const cursor = (await registry.openProcessAgent({ engine: 'cursor', tmuxPane: '%3', cwd: root,
+      processIdentity: { pid: 5103, startMarker: 'fixture-start', executable: '<cursor>' } }))!.entry
+    await registry.register({ engine: 'cursor', sessionId: CURSOR, tmuxPane: '%3', cwd: root, processIdentity: cursor.processIdentity! })
+    const delivery = { 'x-harness-hook-delivery-id': 'fixture-delivery-0004' }
+    const stop = { engine: 'cursor', sessionId: CURSOR, tmuxPane: '%3', cwd: root, status: 'completed' }
+    expect(await post('session-start', { ...stop, hookEvent: 'stop' }, { ...firedAt(700), ...delivery })).toEqual({ status: 200, body: { ok: true } })
+    const question = { engine: 'claude', sessionId: OLD, tmuxPane: '%1', questions: [{ question: 'Which one?', options: ['A', 'B'] }] }
+    const refused = { status: 503, body: { error } }
+    state.answer = refusal
+    expect(await post('turn-stop', { ...followUp(), sessionId: OLD }, firedAt(1_000))).toEqual(refused)
+    expect(await post('turn-stop', stop, { ...firedAt(700), ...delivery })).toEqual(refused)
+    expect(await post('question', question)).toEqual(refused)
+    state.answer = null
+    const none = { status: 403, body: { error: 'UNBOUND_HOOK' } }
+    expect(await post('turn-stop', { ...followUp(), sessionId: OLD }, firedAt(1_001))).toEqual(none)
+    expect(await post('question', question)).toEqual(none)
+    expect(handlers.onTurnStop).not.toHaveBeenCalled()
+  })
+
+  // A hook over the bound never waits, so it is never answered as waiting.
+  it.each([
+    { refusal: 'unread', reason: 'process_table_unread', waits: false },
+    { refusal: 'unread', reason: 'process_table_unread', waits: true },
+    { refusal: 'full', reason: 'process_table_wait_full', waits: false },
+  ] as const)('ignores a registration whose table is refused as $refusal as $reason (answered while it waited: $waits)', async ({ refusal, reason, waits }) => {
+    const { state, resolveHookAgent } = resolver()
+    const { handlers, post } = await start({ resolveHookAgent })
+    Object.assign(state, { answer: refusal, waits })
+    expect(await post('session-start', session(NEW), firedAt(500))).toEqual({ status: waits ? 202 : 200, body: waits
+      ? { pending: false, retry: true, detail: 'Waiting for the process table; admission is not queued yet.' }
+      : { ignored: true, reason } })
+    await until(() => lines.includes(`[hooks] ${N} SessionStart ignored · ${reason}`))
+    expect(handlers.onRegistered).not.toHaveBeenCalled()
+  })
+
+  // Before the server closes, which waits for a blocked hook's reply.
+  let openTable = () => {}
+  afterEach(() => { openTable(); openTable = () => {} })
+
+  /** OLD's tool start blocks in [wait] (the table wait or another) until the test opens it; every other hook resolves to
+   *  its pane's row at once. A second agent is bound to its own session on %2. */
+  async function blockFirst(wait: 'onTableWait' | 'onWait') {
+    const table = gate()
+    openTable = table.open
+    let block = false, entered = false
+    const resolveHookAgent: NonNullable<HookServerHandlers['resolveHookAgent']> = async query => {
+      if (block) {
+        block = false
+        query[wait]?.(); entered = true; wake()
+        await table.promise
+      }
+      return registry.byPaneEngine(query.tmuxPane!, query.engine) ?? null
+    }
+    const { handlers, post } = await start({ resolveHookAgent })
+    await registry.openProcessAgent({ engine: 'claude', tmuxPane: '%2', cwd: root,
+      processIdentity: { pid: 5102, startMarker: 'fixture-start', executable: '<claude>' } })
+    const other = 'dddddddd-4444-4444-8444-dddddddddddd'
+    writeFileSync(transcript(other), '{}\n')
+    expect(await post('session-start', session(other, 'SessionStart', '%2'), firedAt(600))).toEqual({ status: 200, body: { ok: true } })
+    block = true
+    const first = post('tool-start', followUp({ sessionId: OLD, toolUseId: 'tool-1', toolName: 'Bash' }), firedAt(1_000))
+    await until(() => entered)
+    return { handlers, post, first, open: table.open, other }
+  }
+
+  it('holds the later hooks of a session behind its hook in the table wait, in order, and runs another session\'s at once', async () => {
+    const { handlers, post, first, open, other } = await blockFirst('onTableWait')
+    expect(await post('wait', followUp({ sessionId: OLD }), firedAt(1_001))).toEqual(held)
+    expect(await post('turn-stop', followUp({ sessionId: OLD }), firedAt(1_002))).toEqual(held)
+    expect(await post('turn-stop', { engine: 'claude', sessionId: other, tmuxPane: '%2', cwd: root }, firedAt(1_003)))
+      .toEqual({ status: 200, body: { ok: true } })
+    expect(handlers.onTurnStop.mock.calls.map(([stop]) => stop.sessionId)).toEqual([other])
+    expect(handlers.onToolStart).not.toHaveBeenCalled()
+    open()
+    expect(await first).toEqual({ status: 200, body: { ok: true } })
+    await until(() => handlers.onTurnStop.mock.calls.length === 2)
+    expect(handlers.onTurnStop.mock.calls[1]![0].sessionId).toBe(OLD)
+    const [tool, wait, stop] = [handlers.onToolStart, handlers.onPersonWait, handlers.onTurnStop]
+      .map((handler, i) => handler.mock.invocationCallOrder[i === 2 ? 1 : 0]!)
+    expect(tool).toBeLessThan(wait!)
+    expect(wait).toBeLessThan(stop!)
+    expect(handlers.onToolStart).toHaveBeenCalledOnce()
+    expect(handlers.onPersonWait).toHaveBeenCalledOnce()
+  })
+
+  // Decision B is narrow: a hook waiting for anything but the table marks nothing.
+  it('runs a session\'s later hooks beside one that waits for anything but the table, as before', async () => {
+    const { handlers, post, first, open } = await blockFirst('onWait')
+    expect(await post('turn-stop', followUp({ sessionId: OLD }), firedAt(1_002))).toEqual({ status: 200, body: { ok: true } })
+    expect(handlers.onTurnStop).toHaveBeenCalledOnce()
+    open()
+    expect(await first).toEqual({ status: 200, body: { ok: true } })
+    expect(handlers.onToolStart).toHaveBeenCalledOnce()
+  })
+})
+
+// A Stop of a Stop-rule engine that waited is judged against the turn the core showed since it arrived
+// (core/turns/turnHooks.ts, #6395), both on the core's own clock: the stamp is when the request reached the daemon.
+// That judgement is checked at the turn hooks (turnHooks.spec.ts); here, only the stamp.
+describe('a Stop stamped with when it reached the daemon', () => {
+  // The daemon's wall clock is the test's: each step of a wait moves it on by hand.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }) })
+  let openTable = () => {}
+  afterEach(() => { openTable(); openTable = () => {} })
+
+  /** A resolver whose first hook once armed waits for the process table until the test opens it; the others read their
+   *  pane's row. */
+  function tableWait() {
+    const table = gate()
+    openTable = table.open
+    let block = false, entered = false
+    const resolveHookAgent: NonNullable<HookServerHandlers['resolveHookAgent']> = async query => {
+      if (block) {
+        block = false
+        query.onTableWait?.(); entered = true; wake()
+        await table.promise
+      }
+      return registry.byPaneEngine(query.tmuxPane!, query.engine) ?? null
+    }
+    return { resolveHookAgent, arm: () => { block = true }, entered: () => entered, open: table.open }
+  }
+
+  it('stamps a turn-stop with when it reached the daemon, and the turn then open, before it waited for the table', async () => {
+    const wait = tableWait()
+    let shown: string | undefined = 'turn-1'
+    const turnShown = vi.fn((_sessionId: string) => shown)
+    const { handlers, post } = await start({ resolveHookAgent: wait.resolveHookAgent, turnShown })
+    turnShown.mockClear()
+    wait.arm()
+    const arrived = Date.now()
+    const stop = post('turn-stop', followUp({ sessionId: OLD }), firedAt(1_000))
+    await until(wait.entered)
+    shown = 'turn-2'
+    vi.setSystemTime(arrived + 5_000)
+    wait.open()
+    expect(await stop).toEqual({ status: 200, body: { ok: true } })
+    expect(handlers.onTurnStop).toHaveBeenCalledExactlyOnceWith({ sessionId: OLD, status: undefined, transcriptPath: undefined,
+      firedAt: 1_000, arrivedAt: arrived, arrivedTurn: 'turn-1' })
+    // Asked of the session the hook claims, once.
+    expect(turnShown).toHaveBeenCalledExactlyOnceWith(OLD)
+  })
+
+  it('stamps a turn-stop held behind its session\'s admission with when it reached the daemon', async () => {
+    const { handlers, post } = await start()
+    await holdStart(post)
+    const arrived = Date.now()
+    expect(await post('turn-stop', followUp(), firedAt(1_000))).toEqual(held)
+    vi.setSystemTime(arrived + 5_000)
+    await bind(handlers)
+    await until(() => handlers.onTurnStop.mock.calls.length > 0)
+    expect(handlers.onTurnStop).toHaveBeenCalledExactlyOnceWith({ sessionId: NEW, status: undefined, transcriptPath: undefined,
+      firedAt: 1_000, arrivedAt: arrived })
   })
 })

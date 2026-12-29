@@ -82,7 +82,7 @@ export function workspacesCoreApi(
       sync: (session) => renamed(session.agentId),
       runtimeModels: async () => [],
       runtimeProfile: () => null,
-      setRuntime: () => {},
+      setRuntime: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       fork: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       ...AGENT_ACTIONS_OFF,
       activityText: UNASKED.activityText,

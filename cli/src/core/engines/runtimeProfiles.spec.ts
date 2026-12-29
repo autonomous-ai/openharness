@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RuntimeContext } from '../../engines/facets/runtime.js'
 import { blankRuntimeState, encodeRuntimeProfile } from '../../engines/kit/runtime.js'
+import { EngineReadError } from '../../engines/worker/protocol.js'
 import type { LiveFrame } from '../../engines/worker/liveProtocol.js'
 import type { RuntimeAnswer, RuntimeOperation } from '../../engines/worker/runtimeProtocol.js'
 import { RuntimeProfileManager } from '../../lib/runtimeProfile.js'
@@ -25,10 +26,12 @@ function setup(isolated = true) {
   })
   const profiles = createRuntimeProfiles({ local, handles: engine => isolated && engine === 'codex',
     resolve: value => [session.agentId, session.sessionId].includes(value) ? session : undefined,
-    transport: { read, connected: vi.fn(), disconnected: vi.fn() }, saveVersion: vi.fn() })
+    transport: { read, connected: vi.fn(), disconnected: vi.fn() }, saveProfile: vi.fn() })
   active.push(profiles)
   return { session, target: { ...target, id }, local, read, profiles }
 }
+/** Its conversation read once: a level is taken from then on. */
+const heard = async ({ profiles, session }: ReturnType<typeof setup>) => { expect((await profiles.prepareFrames(session, []))()).toBe(true) }
 afterEach(() => { active.splice(0).forEach(p => p.stop()); vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('runtime profile routing', () => {
@@ -59,9 +62,9 @@ describe('runtime profile routing', () => {
 
   it.each([true, false])('names the model beside its profile only where a worker reads it (worker: %s)', async isolated => {
     const t = setup(isolated)
-    expect(t.profiles.modelNames(t.session)).toEqual({})
+    expect(t.profiles.shownModel(t.session)).toEqual({ selectedModel: null })
     if (isolated) await t.profiles.ingestPane(t.session, 'vendor UI')
-    expect(t.profiles.modelNames(t.session)).toEqual(isolated ? { modelId: t.target.model } : {})
+    expect(t.profiles.shownModel(t.session)).toEqual(isolated ? { selectedModel: t.target.id, modelId: t.target.model } : { selectedModel: null })
   })
 
   it('keeps gateway sessions display-only without asking the worker for picker permissions', async () => {
@@ -69,6 +72,82 @@ describe('runtime profile routing', () => {
     expect(await t.profiles.modelsForSession(t.session)).toEqual([])
     expect(await t.profiles.supportsControl(t.session)).toBe(false)
     expect(t.read).not.toHaveBeenCalled()
+  })
+
+  // #6412: a window kept the blank, or the level before, that it had when the agent started again.
+  it('tells the clients once what a restarted agent\'s conversation says it runs', async () => {
+    vi.useFakeTimers()
+    const { profiles: p, session: s } = setup(), changed = vi.fn()
+    p.onChanged = changed
+    for (const _ of ['the first read', 'a second that says the same']) {
+      const staged = p.beginHydrate(s)
+      await staged.ingestFrames!([frame({ model: 'reported-model' })])
+      expect(staged.commitWith!(() => true)).toBe(true)
+      await vi.advanceTimersByTimeAsync(200)
+    }
+    expect(changed.mock.calls).toEqual([[s.sessionId]])
+    // The pane an attach reads "silently" as well: only the inline readers are silent.
+    p.forget(s.agentId)
+    delete s.shownModel
+    await p.capturePane(s, async () => 'vendor pane', 60, true)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
+
+  // #6412: a level no record says comes by the screen, read again each 1.5 s while its notice stands, or by the Stop hook.
+  it('asks the engine once for each level its screen says was chosen, and says one it does not know once in the log', async () => {
+    const t = setup()
+    await heard(t)
+    const { profiles: p, session: s, read } = t, warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const asked = () => read.mock.calls.map(([, , operation]) => operation).filter(o => o.kind === 'level').map(o => [o.effort, o.by])
+    for (const level of [undefined, 'high', 'high', undefined, 'high', 'low', null, null]) await p.chosen(s, level)
+    expect(asked()).toEqual([['high', 'screen'], ['high', 'screen'], ['low', 'screen']])
+    expect(warn.mock.calls.map(([line]) => line)).toEqual([expect.stringContaining('codex says a level was chosen, in words not known')])
+    await p.level(s, 'max', 'stop', 7)
+    expect(read.mock.calls.at(-1)![2]).toEqual({ kind: 'level', effort: 'max', at: 7, by: 'stop' })
+    // A hook's clock that runs ahead would put it over every later choice.
+    vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    await p.level(s, 'max', 'stop', 9_000)
+    expect(read.mock.calls.at(-1)![2]).toMatchObject({ at: 1_000 })
+  })
+
+  it('takes a Stop\'s level only once its turn\'s records are read', async () => {
+    const t = setup()
+    await heard(t)
+    const { profiles: p, session: s, read } = t
+    await p.stopped(s, 'high', 7, Promise.resolve(false))
+    await p.stopped(s, 'high', 7, Promise.reject(new Error('no such file')))
+    expect(read).not.toHaveBeenCalled()
+    await p.stopped(s, 'high', 7, Promise.resolve(true))
+    expect(read.mock.calls.map(([, , operation]) => operation)).toEqual([{ kind: 'level', effort: 'high', at: 7, by: 'stop' }])
+  })
+
+  it('asks again for a level its engine did not read, while its notice stands, and for none of an agent that is gone', async () => {
+    const t = setup()
+    await heard(t)
+    const { profiles: p, session: s, read } = t
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    read.mockRejectedValueOnce(new EngineReadError('ENGINE_UNAVAILABLE'))
+    for (const _ of ['refused', 'read', 'told already']) await p.chosen(s, 'high')
+    expect(read).toHaveBeenCalledTimes(2)
+    await p.chosen({ ...s, agentId: 'gone', sessionId: 'gone' }, 'high')
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks again when a record came in meanwhile, three times at most, and never of an engine read here', async () => {
+    const t = setup()
+    await heard(t)
+    const { profiles: p, session: s, read } = t, warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const stale = new EngineReadError('ENGINE_STALE_REPLY')
+    read.mockRejectedValueOnce(stale).mockRejectedValueOnce(stale)
+    await p.level(s, 'high', 'stop')
+    expect([read.mock.calls.length, warn.mock.calls.length]).toEqual([3, 0])
+    read.mockRejectedValue(stale)
+    await p.level(s, 'high', 'stop')
+    expect([read.mock.calls.length, warn.mock.calls.length]).toEqual([6, 1])
+    const inline = setup(false)
+    await inline.profiles.level(inline.session, 'high', 'stop')
+    expect(inline.read).not.toHaveBeenCalled()
   })
 
   it.each([false, true])('routes a profile capture with its authority intact (worker: %s)', async isolated => {

@@ -131,7 +131,7 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
       const publication = await publishEngine(identity, () => w.restore.probeProcess(runtime, recorded.engine, agentId), { gone: changed, changed },
         (process, refresh, expires) => {
           if (process !== identity) w.log(`[move] publication · engine renamed · ${sid(id)}`)
-          return w.registry.confirmLaunch(id, { processIdentity: process, runtimes: [runtime], grid: launch?.grid }, {
+          return w.registry.confirmLaunch(id, { processIdentity: process, runtimes: [runtime], grid: launch?.grid, ...(launch?.home ? { home: launch.home } : {}) }, {
             current: () => owns() && !!backend && w.terminals.backendFor(runtime) === backend,
             refresh,
             expires,
@@ -161,7 +161,7 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
     },
     relaunchOld: async (row) => {
       const deferred = launch?.deferred
-      const grid = launch?.grid
+      const { grid, home } = launch ?? {}
       const place = placeOf(recorded)
       if (!deferred || !place || !recorded.sessionId) return false
       // A restart in the old pane, as `agent_restart` runs it, with the overrides and permission the move's launch was
@@ -184,7 +184,7 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
       // The row learns it as a restart's does (`commitRelaunchedEngine`, core/agents/restart.ts): shared, not copied.
       const committed = await commitRelaunchedEngine(
         { registry: w.registry, announceSession: w.announce, refreshGridAssignment: (refreshed) => w.refreshGridAssignment?.(refreshed) },
-        row.agentId, outcome.processIdentity, grid, place, owns, {}, current)
+        row.agentId, outcome.processIdentity, grid, place, owns, home ? { home } : {}, current)
       // Cancelled once the row had the engine: it runs in the old pane all the same, which is what a fallback is.
       return typeof committed !== 'string' || committed === 'changed after commit'
     },

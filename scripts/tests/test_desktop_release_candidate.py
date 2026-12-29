@@ -124,7 +124,7 @@ def archive_receipt(receipt):
 def make_jobs():
     return [dict(name=name, id=index, run_id=123, run_attempt=1, head_sha=SHA, status='completed', conclusion='success',
                  steps=[dict(conclusion='success')]) for index, name in enumerate(
-                     ['version', 'preflight', 'build-macos', 'build-linux (ubuntu-22.04, x64)',
+                     ['version', 'preflight', 'build-macos', 'sign-macos', 'upload-macos', 'build-linux (ubuntu-22.04, x64)',
                       'build-linux (ubuntu-22.04-arm, arm64)', 'sign-linux', 'upload-linux',
                       'build-windows (windows-latest, x64)',
                       'build-windows (windows-11-arm, arm64)', 'upload-windows', 'candidate', 'cleanup',
@@ -314,11 +314,11 @@ class CandidateIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             candidate.check_jobs(make_run(), jobs, windows_signing=True)
 
-    # sign-linux signs the AppImages and upload-linux publishes them: a candidate without either has no signed Linux build.
-    def test_unsigned_linux_candidate_cannot_reuse(self):
+    # A candidate without the job that signs or uploads a platform's files has no signed build of it.
+    def test_unsigned_macos_or_linux_candidate_cannot_reuse(self):
         jobs = make_jobs()
         candidate.check_jobs(make_run(), jobs)
-        for name in ['sign-linux', 'upload-linux']:
+        for name in ['sign-macos', 'upload-macos', 'sign-linux', 'upload-linux']:
             for change in ['missing', 'skipped']:
                 with self.subTest(job=name, change=change), self.assertRaises(ValueError):
                     if change == 'missing':
@@ -614,8 +614,8 @@ class BuildInputTests(unittest.TestCase):
     # name that GitHub never gives makes check_jobs refuse every candidate, so this reads the names from the workflow.
     def test_required_matrix_jobs_are_named_as_github_names_them(self):
         workflow = (ROOT / '.github/workflows/release-desktop.yml').read_text()
-        names = ['version', 'preflight', 'build-macos', 'sign-linux', 'upload-linux', 'upload-windows', 'candidate', 'cleanup',
-                 'windows-installer']
+        names = ['version', 'preflight', 'build-macos', 'sign-macos', 'upload-macos', 'sign-linux', 'upload-linux',
+                 'upload-windows', 'candidate', 'cleanup', 'windows-installer']
         for job in ['build-linux', 'build-windows']:
             body = re.search(rf'^  {job}:\n(.*?)(?=^  [\w-]+:|\Z)', workflow, re.M | re.S)[1]
             template = re.search(r'^    name: (.+)$', body, re.M)
@@ -631,8 +631,9 @@ class BuildInputTests(unittest.TestCase):
         candidate.check_jobs(make_run(), jobs)
 
     def test_native_checkout_inputs_are_all_covered_by_the_reuse_contract(self):
-        for filename, jobs in [('release-desktop.yml', ['build-macos', 'build-linux', 'build-windows', 'sign-linux',
-                                                        'upload-linux', 'windows-installer']),
+        for filename, jobs in [('release-desktop.yml', ['build-macos', 'sign-macos', 'upload-macos', 'build-linux',
+                                                        'build-windows', 'sign-linux', 'upload-linux',
+                                                        'windows-installer']),
                                ('desktop-internal-build.yml', ['build-macos'])]:
             workflow = (ROOT / '.github/workflows' / filename).read_text()
             for job in jobs:
@@ -784,7 +785,7 @@ class CandidatePromotionTests(unittest.TestCase):
                         candidate.seal(VERSION, BUCKET, PREFIX, path, line, identity)
                 gcloud.assert_not_called()
                 (path / 'linux-arm64.json').unlink()
-                with self.assertRaisesRegex(ValueError, 'expected 6 platform manifests'):
+                with self.assertRaisesRegex(ValueError, 'expected 6 platform manifests.*start a new run'):
                     candidate.seal(VERSION, BUCKET, PREFIX, path, sums, identity)
 
     def test_the_seal_command_takes_the_recorded_sums_from_its_environment(self):

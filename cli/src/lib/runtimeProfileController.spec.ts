@@ -569,9 +569,9 @@ describe('RuntimeProfileController', () => {
       sendText: async (_pane, command) => {
         commands.push(command)
         if (command.startsWith('/model ')) {
-          manager.ingest(value, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Set model to Opus 4.8' }] } }))
+          manager.ingest(value, JSON.stringify({ type: 'user', message: { content: '<local-command-stdout>Set model to Opus 4.8</local-command-stdout>' } }))
         } else {
-          manager.ingest(value, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Set effort level to high' }] } }))
+          manager.ingest(value, JSON.stringify({ type: 'user', message: { content: '<local-command-stdout>Set effort level to high</local-command-stdout>' } }))
         }
         return true
       },

@@ -135,7 +135,7 @@ class DeviceAppE2ETests(unittest.TestCase):
         }
         for name, artifact in downloads.items():
             with self.subTest(job=name):
-                self.assertRegex(self.jobs[name], r"uses: actions/download-artifact@v4\n\s+with:\n\s+name: "
+                self.assertRegex(self.jobs[name], r"uses: actions/download-artifact@.+\n\s+with:\n\s+name: "
                                  + re.escape(artifact) + "\n")
         self.assertEqual(self.text.count("cargo tauri build"), 1)
         self.assertNotIn("cargo install tauri-cli", self.text)
@@ -145,14 +145,14 @@ class DeviceAppE2ETests(unittest.TestCase):
         action = DEVICE_SETUP.read_text()
         for text in ("using: composite",
                      "cache-dependency-path: device-app/ui/package-lock.json",
-                     "uses: actions/cache@v4",
+                     "uses: actions/cache@",
                      "~/.cargo/bin/cargo-tauri\n",
                      "~/.cargo/bin/cargo-tauri.exe\n",
                      "key: tauri-cli-${{ runner.os }}-${{ runner.arch }}-"
                      "${{ hashFiles('device-app/scripts/release-setup.sh') }}\n",
                      "run: bash device-app/scripts/release-setup.sh\n"):
             self.assertIn(text, action)
-        self.assertLess(action.index("uses: actions/cache@v4"), action.index("release-setup.sh\n"))
+        self.assertLess(action.index("uses: actions/cache@"), action.index("release-setup.sh\n"))
         for step in re.split(r"(?m)^    - ", action)[1:]:
             if "run:" in step:
                 self.assertIn("shell: bash", step)
@@ -240,7 +240,7 @@ class LinuxE2ETests(unittest.TestCase):
         self.assertIsNotNone(logs, "linux-e2e uploads no daemon logs")
         for block, condition, name in ((results, "${{ !cancelled() }}", "linux-e2e-shard-${{ matrix.shard }}"),
                                        (logs, "${{ failure() }}", "linux-e2e-daemon-logs-${{ matrix.shard }}")):
-            for text in (f"        if: {condition}\n", "uses: actions/upload-artifact@v4\n", f"name: {name}\n",
+            for text in (f"        if: {condition}\n", "uses: actions/upload-artifact@", f"name: {name}\n",
                          "retention-days: 7\n"):
                 self.assertIn(text, block)
 

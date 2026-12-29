@@ -127,7 +127,7 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
         const profile = (session as ShownAgent).selectedModel
         return typeof profile === 'string' ? profile : null
       },
-      setRuntime: () => {},
+      setRuntime: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       fork: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       create: async (request) => {
         if (!ask) return { ok: false, error: 'SERVICE_UNAVAILABLE' }

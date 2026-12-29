@@ -30,6 +30,7 @@ function harness(over: Partial<RetainExitedSessionDeps> = {}) {
     },
     send: frame => { calls.push(`send:${frame.type}`); frames.push(frame) },
     publishStoppedAgent: async (saved, stoppedIn) => { calls.push(`publish:${saved.agentId}:${stoppedIn ?? ''}`) },
+    stopping: () => false,
     turnOpen: sessionId => { calls.push(`turn:${sessionId}`); return true },
     turnHeld: sessionId => { calls.push(`held:${sessionId}`); return false },
     endTurn: sessionId => { calls.push(`end:${sessionId}`) },
@@ -60,6 +61,27 @@ describe('retainExitedSession', () => {
     expect(h.calls).toContain('release:agent-a:true')
     expect(h.calls).not.toContain('remove:agent-a')
     expect(h.calls).toContain('announce:agent-shell')
+  })
+
+  // A computer that goes down ends its engines and the core together (#6415): the row stays, and the next core opens it.
+  it('retains nobody as the core stops', async () => {
+    const h = harness({ stopping: () => true })
+    await expect(h.retain(row(), true)).resolves.toEqual({ state: 'not-published' })
+    expect([h.calls, h.frames, h.archive.size]).toEqual([[], [], 0])
+  })
+
+  it.each([undefined, () => true, () => false])('lets the core\'s stop end an exit being published: %s', async (asked) => {
+    let stopping = false
+    const seen: boolean[] = []
+    const h = harness({ stopping: () => stopping, registry: { confirmEngineExit: async (_agentId, _disposition, authority) => {
+      seen.push(authority!.current!())
+      stopping = true
+      seen.push(authority!.current!())
+      return { state: 'not-published' }
+    } } })
+    await expect(h.retain(row(), true, asked ? { current: asked } : {})).resolves.toEqual({ state: 'not-published' })
+    expect(seen).toEqual([asked?.() ?? true, false])
+    expect(h.frames).toEqual([])
   })
 
   // Every exit that leaves its pane a shell hands its tiles to that shell, a failed start or one after

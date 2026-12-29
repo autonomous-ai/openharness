@@ -11,7 +11,7 @@ plain TypeScript in `ui/`.
 ## Toolchain
 
 - Rust stable, 1.95 or newer (`rust-version` in `src-tauri/Cargo.toml`): `rustup update stable`. The repo pins no
-  toolchain; CI uses `dtolnay/rust-toolchain@stable`.
+  toolchain; CI uses `dtolnay/rust-toolchain` with `stable`.
 - The Tauri CLI 2.12.4, to build and run the app: `cargo install tauri-cli --version 2.12.4 --locked`. The release
   pins that version (`scripts/release-setup.sh`); PR CI's end-to-end builds restore it from a cache keyed on that file.
 - It runs on macOS 13 or later (`SMAppService`), Windows 10 or 11 (x64 and arm64, an NSIS installer per user) and Linux
@@ -38,8 +38,9 @@ plain TypeScript in `ui/`.
   `CARGO_TARGET_DIR` on a volume. Most Linux rules compile under `cfg(all(test, unix))`, so a Mac runs them too.
 - End to end, against the fake CLI (`src-tauri/tests/fake-harness`), each printing `ok:` per check:
   `scripts/e2e/macos.sh`, `scripts/e2e/windows.ps1 -Installer <debug installer>` and
-  `scripts/e2e/linux.sh <AppImage>` (a fake tray host, X11, sway and a scripted Hyprland). `scripts/e2e/update-pair.sh`
-  builds 0.0.1 and 0.0.2 for each driver's update check (`macos.sh --update`, and the same in the other two).
+  `scripts/e2e/linux.sh <AppImage>` (a fake tray host and screen saver, X11, sway and a scripted Hyprland).
+  `scripts/e2e/update-pair.sh` builds 0.0.1 and 0.0.2 for each driver's update check (`macos.sh --update`, and the same
+  in the other two).
   `scripts/e2e/appimage-starts.sh <AppImage> <name>`: does an AppImage start from its FUSE mount with no `libfuse2`.
   `scripts/e2e/linux-install.sh <AppImage>`: the one-line install on Ubuntu 24.04 with no `libfuse2`, against a fake
   CDN; GitHub-hosted runners only, as it changes `/etc/hosts` and the trust store. PR CI runs all but `macos.sh` and
@@ -95,6 +96,12 @@ plain TypeScript in `ui/`.
 - **The app in front is private.** It is written to the watch's stdin and nowhere else (`front.rs`), and never logged.
   Its sources: AppKit on macOS, a WinEvent hook on Windows, and on Linux X11, sway or Hyprland, whichever the session
   is; GNOME and KDE on Wayland give it to no other program, so there it is not followed.
+- **The lock is private, and never guessed.** Whether the computer is locked goes to the watch's stdin as one of two fixed
+  lines and nowhere else (`lock.rs`): first, then at each lock and unlock, and again to each new watch. A state that
+  cannot be read is not told, never as unlocked: that would keep a round dial lit all night. Its sources tell each
+  change, none polls: loginwindow's notifications on macOS, the session's on Windows, and on Linux the desktop's screen
+  saver on the session bus. KDE tells exactly the lock; GNOME, Cinnamon, MATE and Xfce that the screen saver is up,
+  which with locking turned off is no lock. sway's and Hyprland's lockers tell nothing, nor does any other desktop.
 - **Fixed scripts.** Every AppleScript is fixed text in `tabs_macos.rs`, for an app from its own list of three. A tty
   and a text pass the checks and reach a script only as handler parameters, never in its text.
 - **Spoken text and terminal writes.** A text reaches a terminal only through Ghostty's fixed `write_text` and

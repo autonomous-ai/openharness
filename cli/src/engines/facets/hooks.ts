@@ -17,6 +17,11 @@ export interface HookStop {
   /** A StopFailure's kind, as its engine's hook names it: Claude Code's `error`. */
   reason?: string
   firedAt?: number
+  /** When the Stop reached the daemon, on its own clock (`Date.now()`). */
+  arrivedAt?: number
+  /** The identity of its session's turn open in its engine's stream as it reached the daemon; absent with none open, or
+   *  none known. */
+  arrivedTurn?: string
   /** The subagents and workflows that run as it stops; absent from a version that does not say. */
   running?: RunningList
 }

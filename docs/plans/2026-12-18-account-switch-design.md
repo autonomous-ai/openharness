@@ -246,8 +246,8 @@ One at a time on a machine. For an agent:
 4. **Bring the session's files** to the new folder. The old process only reads by then, so nothing is closed yet.
    - Claude Code: nothing is copied. Every account's history is System default's ([below](#history)), so the
      conversation is one file under both. Before it looks, the switch links both accounts' history again, which does
-     nothing to one linked already. An account whose history stays its own, on another disk, is refused before anything
-     closes, with `<B> keeps its history on another disk`. One that could not be linked this time, as a Windows folder
+     nothing to one linked already. An account whose history stays its own, on another disk or in a folder the person
+     linked, is offered to nobody, and refused before anything closes when asked for, with `<B> keeps its own history`. One that could not be linked this time, as a Windows folder
      with a file open in it, is refused the same way with `Couldn't switch just now. Try again.`, and the next try links it.
    - Codex: the rollout at the same dated path, its parents', and its subagents', each written beside its place and
      renamed into it: Codex looks an earlier subagent up there, and so do the agent's cards.
@@ -670,7 +670,7 @@ Each is a test that fails first, in the part that owns it.
 | The choice tapped twice, or on two devices | One switch |
 | The resume fails | Back on the old account, same conversation, reason shown |
 | The destination has another copy (Codex) | Refused before anything closes |
-| A Claude Code account whose history is its own, on another disk | Refused before anything closes, `history_apart`, said on the row |
+| An account whose history is its own, on another disk or in a folder the person linked | Offered to nobody; asked for, refused before anything closes, `history_apart`, said on the row |
 | A Claude Code account whose history could not be linked this time (Windows, a file open) | Linked again at the switch; if it still can't be, refused before anything closes, `not_ready`, and the next try links it |
 | A switch back to the first account (Codex) | Its older copy is replaced, nothing lost |
 | A forked Codex thread | Its parents are carried |

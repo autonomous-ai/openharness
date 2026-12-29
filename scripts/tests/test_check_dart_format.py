@@ -292,7 +292,7 @@ class WorkflowTests(unittest.TestCase):
     def assert_check(self, job, app, after):
         steps = self.steps(job)
         check = self.index(job, f"run: python3 -I scripts/check-dart-format.py {app}\n")
-        download = self.index(job, "uses: actions/download-artifact@v4\n")
+        download = self.index(job, "uses: actions/download-artifact@")
         self.assertIn("          name: ci-plan\n          path: ${{ runner.temp }}/ci-plan\n", steps[download])
         self.assertIn("          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json\n", steps[check])
         for step in after:

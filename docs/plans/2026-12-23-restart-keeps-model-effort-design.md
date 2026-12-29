@@ -20,7 +20,7 @@ with no word. Running the real CLIs on local stubs (made-up tokens, no account) 
 2. The newest choice wins. A `/effort`, `/model` or Harness picker choice made after the last reply is what the restart
    passes, not the last reply's values. The person's later choice wins at the next restart too.
 3. No account's settings change: other agents and new ones there keep theirs.
-4. No row line (leader, 7990968898): what the row and the Desktop show until the first reply stays as today.
+4. No row line (leader, 7990968898): what the row and the Desktop show until the first reply stays as today. Since #6412 it is the kept model and effort (`shownModel`), never blank.
 5. `ultracode` is restored where the session's own Claude Code is at Harness's ultracode version; else `xhigh`, said in
    the PR. A level it refuses never stops the agent from starting.
 
@@ -36,12 +36,13 @@ Always explicit, on both engines, so Codex's provider flag no longer decides the
 
 | Found in the agent's own file (newest first) | Passed |
 |---|---|
-| `/effort <level>` output record (`Set effort level to <level> …`) | `--effort <level>` |
-| `/effort ultracode` (`Ultracode on …`), not ended since (no `ultra_effort_exit`, no later `/effort`) | `--effort ultracode` where the session's Claude Code is at Harness's ultracode version or later; else `--effort xhigh` (the PR says so) |
-| `/effort auto` (`Effort level set to auto`) | the level most replies since it ran at; with no reply since, nothing (a limit) |
+| a level chosen in a turn, from the agent's own row (note 9), with no such record since and no turn of its own since at another level | `--effort <level>`, `ultracode` as below; `auto`: nothing |
+| `/effort <level>` output record (`Set effort level to <level> …`), with no turn of its own begun since at another level (note 9) | `--effort <level>` |
+| `/effort ultracode` (`Ultracode on …`), or the turn mark `ultra_effort_enter`, not ended since (no `ultra_effort_exit`, no later `/effort`) | `--effort ultracode` where the session's Claude Code is at Harness's ultracode version or later; else `--effort xhigh` (the PR says so) |
+| `/effort auto` (`Effort level set to auto`) | the level the newest turn since it ran at; with no reply since, nothing (a limit) |
 | `/model` record naming an effort (`… with \`high\` effort`) | `--effort high` |
 | `/model` record newer than the last own reply; on a launch on a mode (note 7), the newest, older too | `--model <alias>` from its args, or from the picker's model name only on an exact match with a known model, either only Claude Code's own (note 8); else none |
-| no effort record | the level most of the last 5 own replies ran at (a one-turn ultrathink or skill doesn't count; a tie goes to the newer); with no reply yet, nothing |
+| no effort record | the level the newest own turn ran at (a one-turn ultrathink or skill doesn't count); with no reply yet, nothing |
 | the model, otherwise | none: Claude Code keeps the last reply's model. An older saved picker choice is dropped, but a launch's `opusplan`, `opusplan[1m]` or `haiku` (note 7), and any launch's `--model` when the last reply's model is not Claude Code's own (note 8). |
 
 **Codex**
@@ -87,6 +88,15 @@ Always explicit, on both engines, so Codex's provider flag no longer decides the
    first-party id in 2.1.357's binary fits the shape (48, the spec's fixture); its 32 Bedrock and Vertex forms do not.
    A shape, not a list, so a new model works with no change; a proxy that names its models in Claude Code's own shape is
    taken at its word.
+9. #6412, on Claude Code 2.1.358: an `/effort` made while a turn runs writes no record, that turn's replies go on at the
+   level before, and the next turn runs at the new one. So a whole turn begun after the newest record says more than the
+   record, and the newest turn more than the four before it. Until that turn, only the notice over the box and the Stop hook
+   say the level: Harness keeps it on the agent's row (`shownModel.chosen`), and the ask carries it (`kept`). It stands
+   until a later record or a later turn's reply names another: a turn with no reply, an ultrathink's or a skill's says
+   nothing of it, and a compact's summary begins no turn. One later than now (a clock set back) is not kept. A level chosen
+   over ultracode is what the header, the row and a restart say, though Claude Code goes on drawing ultracode's rule.
+   Ultracode itself is marked once as it begins and once as it ends, and Harness, started again, reads a conversation from
+   its last prompt on: the row keeps whether it is on (`shownModel.ultra`), and a box with a bare rule ends it.
 
 **Known limits**
 - The grid feature is unmaintained. The move from a grid back to the agent's own login asks nothing, as every swap onto
@@ -102,7 +112,7 @@ Always explicit, on both engines, so Codex's provider flag no longer decides the
 (`engines/<engine>/`), and answers through the existing worker transport, with finished launch arguments where that
 keeps a core file out (leader). Codex's flags are for restarts only: no new create behaviour. The core's part is small: ask with a
 deadline, check the answer's shape, put it in the restart's argv (`core/agents/launch.ts`, `restartHome.ts`,
-`lib/launchOverrides.ts`). No new state in the core. These are core files: Builder07 reviews the core lines with the
+`lib/launchOverrides.ts`). No new state in the core but the row's kept level (#6412). These are core files: Builder07 reviews the core lines with the
 hash.
 
 ## Proof, red first
@@ -116,7 +126,8 @@ hash.
   - a plain restart at `max`;
   - a choice made with no turn since: the newest wins;
   - a subagent at another effort, which is never the agent's;
-  - one ultrathink turn among the last replies, which doesn't count;
+  - an ultrathink turn as the newest, which doesn't count;
+  - a level chosen in the last turn, with none after it (#6412);
   - `auto` with replies since it;
   - `ultracode` on a version that takes it and on one that doesn't;
   - a `/model` with no turn after;

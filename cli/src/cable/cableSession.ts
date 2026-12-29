@@ -56,6 +56,7 @@ import { partitionTexts } from '../lib/questionController.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { shownLine } from './deviceLine.js'
 import { toastText, type ToastLine } from './toastLine.js'
+import type { RuntimeChange } from '../core/api.js'
 
 /** Bumped when the VOCABULARY changes. Separate from the frame version, which is the envelope. */
 export const CABLE_PROTO_VERSION = 3   // 3: + question.close (a question answered on another client)
@@ -703,7 +704,8 @@ export interface CableHost {
   knows?(agentId: string): boolean
   /** A finger moving on the dial's glass, on its way to whatever window is open on this computer. */
   scrolled(phase: 'down' | 'move' | 'up', dy: number, velocity: number): void
-  updateAgent(agentId: string, model?: string, effort?: string): void
+  /** The dial changed an agent's model and effort: how it ended, so a refusal is said on it. */
+  updateAgent(agentId: string, model?: string, effort?: string): Promise<RuntimeChange>
   /** PCM is 16-bit mono at `sampleRate`; the daemon owns the credential this needs. `signal` aborts the upload of a
    *  recording that ended without its words being wanted; a host may ignore it. `options.fallback` asks the backend for
    *  its fallback transcriber, and the answer says whether one exists for this language (#5574). */
@@ -2667,9 +2669,22 @@ export class CableSession {
         }
         return
       }
-      case 'agent.update':
-        if (str('agentId')) this.host.updateAgent(str('agentId')!, str('model'), str('effort'))
+      case 'agent.update': {
+        const id = str('agentId')
+        if (!id) return
+        // Not awaited: the engine is asked in its own pane, which takes seconds.
+        void this.host.updateAgent(id, str('model'), str('effort')).then((result): ToastLine | undefined => {
+          if (result.ok) return undefined
+          this.log(`cable: model change refused code=${codeOrLength(result.error)}`)
+          const name = result.error === 'BUSY' ? this.host.describe(id)?.name : undefined
+          return name ? { kind: 'model_busy', name } : { kind: 'model_failed' }
+        }, (err): ToastLine => {
+          this.log(`cable: model change failed kind=${errorKind(err)}`)
+          return { kind: 'model_failed' }
+        }).then((line) => line && this.toast(line))
+          .catch((error) => this.log(`cable: toast → failed · ${errorKind(error)}`))
         return
+      }
       case 'clarify':
         await this.clarify(str('id') ?? '', str('requestId') ?? '')
         return

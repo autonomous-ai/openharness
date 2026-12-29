@@ -281,7 +281,7 @@ String stayedWhy(
   ].join('. '),
   SwitchWhy.stopped => 'Stopped',
   SwitchWhy.noRoom => '$to hit its limit',
-  SwitchWhy.historyApart => 'History on another disk',
+  SwitchWhy.historyApart => 'Own history',
   SwitchWhy.notReady => 'Not ready just now',
   SwitchWhy.paused => '$to is paused',
   SwitchWhy.homeUnknown => "Can't tell its account",
@@ -579,7 +579,7 @@ String? switchWhyLine(
     SwitchWhy.noRoom =>
       '${_atLimit(_hitLimit(first), reset)} · Still on ${from ?? 'this account'}',
     SwitchWhy.historyApart =>
-      '$first keeps its history on another disk. Still on ${from ?? 'this account'}.',
+      '$first keeps its own history. Still on ${from ?? 'this account'}.',
     // Something couldn't be read just now, or its history is linked at the next try.
     SwitchWhy.notReady => "Couldn't switch just now. Try again.",
     SwitchWhy.paused => '$first is paused',

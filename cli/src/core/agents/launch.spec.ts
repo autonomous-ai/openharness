@@ -350,6 +350,14 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     vi.mocked(deps.readRunning).mockResolvedValueOnce(max)
     await helpers.askRunning(running(), { extraArgs: ['--model', 'opusplan'] } as unknown as LaunchOverrides)
     expect(deps.readRunning).toHaveBeenLastCalledWith('claude', expect.objectContaining({ launchMode: true }))
+    // A level chosen in a turn that no record says: the row's goes along, and only while it is chosen (#6412).
+    const shownModel = { selectedModel: 'runtime-v1:a1:claude:opus@high' }
+    for (const [row, kept] of [[{ ...shownModel, chosen: { at: 5, over: 'low' } }, { kept: { effort: 'high', at: 5 } }],
+      [{ ...shownModel, chosen: { at: Date.now() + 60_000, over: 'low' } }, {}], [shownModel, {}]] as const) {
+      vi.mocked(deps.readRunning).mockResolvedValueOnce(max)
+      await helpers.askRunning(running({ shownModel: row }))
+      expect(vi.mocked(deps.readRunning).mock.lastCall![1]).toEqual({ sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false, ...kept })
+    }
     // No version on the row: the worker gates ultracode as for an unknown one.
     vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6', '-c', 'model_reasoning_effort="xhigh"'], rule: 'thread' })
     await helpers.askRunning(running({ engine: 'codex', cliVersion: null }))
@@ -371,6 +379,9 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     expect(await helpers.askRunning(running())).toBeNull()
     // The rule and the effort word, never the model, the path or the session.
     expect(lines(log)).toEqual([
+      '[restart] a1 keeps command · max · N ms',
+      '[restart] a1 keeps command · max · N ms',
+      '[restart] a1 keeps command · max · N ms',
       '[restart] a1 keeps command · max · N ms',
       '[restart] a1 keeps command · max · N ms',
       '[restart] a1 keeps thread · xhigh · N ms',
