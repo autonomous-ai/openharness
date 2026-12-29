@@ -3,22 +3,26 @@
  * all day (devices/harness-pro/docs/chief.md). It comes quiet, a few syllables far over the rest, and with a low part that
  * the speaker does not play but that takes the room of what it does. It is made loud as it comes, 85 ms behind.
  *
- * Measured on Chief's own voice, two clips in English and two in Vietnamese, all at one peak, by BS.1770 behind a filter that
- * falls off under 300 Hz as such a speaker does (2026-12-29): as it comes -19.5 LUFS, only raised and its peaks held -15.2,
- * so -12.4. The low part taken out gives most of it; the phase turned, 0.4; loud syllables ridden down, 0.5, and with it
- * the peaks are held by 6 dB at most where they were by 9, which one hears.
+ * Measured on Chief's own voice, clips in English and in Vietnamese, all at one peak, by BS.1770 behind a filter that falls
+ * off under 300 Hz as such a speaker does (2026-12-29): as it comes -19.5 LUFS, only raised and its peaks held -15.2, so
+ * -12. The low part taken out gives most of it; the phase turned, 0.4; loud syllables ridden down, 0.5, and with it the
+ * peaks are held by 6 dB at most where they were by 9, which one hears. A voice with moods (Jessica, tagged) is 5 dB softer
+ * sorry than excited: soft syllables ridden up leave 3 of them, and what is sorry is still heard.
  */
 
 const RATE = 16_000
-/** How loud this voice speaks by itself once it is filtered, of a full 1: -21.6 to -24 dB in those clips. */
+/** How loud this voice speaks by itself once it is filtered, of a full 1, its moods taken together: -22.5 dB. */
 const LEVEL = 0.075
-/** What raises it to -9.6 dB: 13 to 15.6 dB in those clips. One gain, whatever is said: a new voice has its own. */
+/** What raises it to -9.6 dB. One gain, whatever is said and however: a new voice has its own. */
 const GAIN = 5
 const PEAK = 0.98
 /** 10 ms. */
 const BLOCK = 160
-/** A syllable's loudness is that of the 60 ms on each side of a place. One over the voice's own is brought half way back. */
+/** A syllable's loudness is that of the 60 ms on each side of a place. */
 const SYLLABLE_BLOCKS = 6
+/** A soft one is raised by 3 dB at most, and by less the nearer it is to a pause: at -38 dB it is one, and stays as quiet. */
+const RAISED_MAX = 1.41
+const PAUSE = 0.012
 /** The gain gives way this many samples before a peak that would not fit, and as slowly after it: 5 ms, so nothing clicks. */
 const AHEAD = 80
 const AROUND = 2 * AHEAD + 1
@@ -89,7 +93,7 @@ function pass(voice: Float32Array, [b0, b1, b2, a1, a2]: Filter, past: [number, 
   past[1] = two
 }
 
-/** Brings each syllable that is louder than the voice half way back to it, as slowly as syllables change. */
+/** Brings each syllable half way to the voice's own loudness, down or up, as slowly as syllables change. */
 class Ride {
   /** Not yet given on, from the start of a block. */
   private waiting = new Float32Array(0)
@@ -138,7 +142,8 @@ class Ride {
       sum += weight * (this.energies[k + by] ?? 0)
       weights += weight
     }
-    const gain = Math.min(1, (LEVEL ** 2 * weights / sum) ** 0.25)
+    const loudness = Math.sqrt(sum / weights), half = Math.sqrt(LEVEL / loudness)
+    const gain = half <= 1 ? half : 1 + (Math.min(RAISED_MAX, half) - 1) * Math.min(1, Math.max(0, Math.log2(loudness / PAUSE)))
     this.gains = [...this.gains.slice(-2), { k, gain }]
     return gain
   }

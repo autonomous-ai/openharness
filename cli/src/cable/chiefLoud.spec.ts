@@ -74,8 +74,16 @@ describe('Chief\'s voice, as a Pro says it', () => {
     // The fourth syllable against the third.
     const over = (pcm: Buffer) => dB(strength(pcm, 800, 0.75, 0.93) / strength(pcm, 800, 0.5, 0.68))
     expect(over(uneven)).toBeCloseTo(10, 0)
-    expect(over(loud(uneven))).toBeGreaterThan(6)
+    expect(over(loud(uneven))).toBeGreaterThan(4)
     expect(over(loud(uneven))).toBeLessThan(9)
+  })
+
+  it('has its soft syllables brought nearer too, so that what is said softly is heard; a pause is no louder for it', () => {
+    const raised = (level: number) => dB(strength(loud(sound(1, tone(1_000, level))), 1_000, 0.3, 0.7) / level)
+    const [own, soft, softer, pause] = [0.106, 0.05, 0.035, 0.012].map(raised) as [number, number, number, number]
+    expect(soft - own).toBeCloseTo(3, 0)
+    expect(softer - own).toBeCloseTo(3, 0)
+    expect(pause - own).toBeCloseTo(0, 0)
   })
 
   it('gives way to a peak and comes back, with no step that clicks', () => {
