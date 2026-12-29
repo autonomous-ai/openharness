@@ -317,8 +317,10 @@ describe('what two of three looks would bring', () => {
     ]
     for (const count of [2, 3]) {
       for (const [agent, message, held] of cases) {
-        const { turn, made } = open(kept({ long, lead }), { looks: (text) => three(text.includes('=== long') ? count : 0), check: () => slow(settled(agent, message)) })
+        const { turn, made, asked } = open(kept({ long, lead }), { looks: (text) => three(text.includes('=== long') ? count : 0), check: () => slow(settled(agent, message)) })
         await turn(0)
+        // The session, which keeps the page, is told why it was not.
+        if (held && count === 2) expect(asked.join('\n')).toContain('It has a choice for the person, which was not opened. Held back for long: it is settled already')
         expect([agent, message, made.filter((d) => d.how === undefined).length]).toEqual([agent, message, held ? 0 : 1])
         if (held && count === 3) expect(made[0]).toMatchObject({ how: 'moved_on', outcome: expect.stringContaining('The person settled it already') })
         await think!.close()
