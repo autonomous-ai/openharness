@@ -140,7 +140,7 @@ class Day:
         ids = [r["id"] for r in s["rows"]]
         self.rule(len(ids) == len(set(ids)) and len(ids) <= 57, "a row is there twice")
         self.rule(all(-49 * 126 <= r["y"] <= 57 * 126 for r in s["rows"]), "a row stands nowhere")
-        if s["light"] != "thinks":
+        if s["light"] != "thinks" or s["note"]:   # his answer waits behind a note, however long that is
             self.thinks_since = None
         elif self.thinks_since is None:
             self.thinks_since = self.t
