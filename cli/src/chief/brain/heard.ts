@@ -4,7 +4,7 @@
  */
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
-import { holdsBack, led, OF_AN_END, proposes, saysEnough } from './words.js'
+import { GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
 
 export type Tongue = 'en' | 'vi'
 
@@ -93,7 +93,7 @@ export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true
   const said = meant(text).join(' ')
   // Of all their words: "thì" and "ok" are among those that mean nothing by themselves.
-  if ([said, plain(text)].some((one) => ASKS_NOTHING.test(one) || SAYS_SO.test(one))) return false
+  if (SAID_NO.test(plain(text)) || [said, plain(text)].some((one) => ASKS_NOTHING.test(one) || SAYS_SO.test(one))) return false
   return ASKS.test(said) || YET.test(said) || ASKS_SHORT.test(said) || (said.split(' ').length >= 3 && ENDS_ASKING.test(` ${said}`))
 }
 /** "Have Docs run yet": a question that a transcriber wrote without its mark. */
@@ -101,8 +101,11 @@ const YET = /^(?:has|have|did|is|are|was|were|do|does|had) .* (?:yet|already)$/u
 
 const YES = HUM_YES + '|yes|yeah|yep|yup|sure|sure thing|ok|okay|oke|absolutely|definitely|please do|do it|do that|go|go ahead|go for it|approve|approved|approve it|agreed|sounds good|let s do it|let s go|có|có chứ|vâng|được|được rồi|đồng ý|duyệt|duyệt đi|chốt|làm đi|làm luôn(?: đi)?|ok đi'
 const NO = 'no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|dạ không|đừng|đừng làm|chưa|chưa được|hold off|not yet'
-const SAID_YES = new RegExp(`^(?:(?:${YES}) ?)+$`, 'u')
-const SAID_NO = whole(NO)
+const SAID_YES = new RegExp(`^(?:(?:${HUM_YES}|${YES_WORDS})(?: |$))+$`, 'u')
+const SAID_NO = whole(NO_WORDS)
+const IS_GLAD = new RegExp(`^${led(['sounds', 'okays', 'yes'])}(?:(?:that s |that is |sounds )?(?:${GLAD_WORDS})(?: |$))+(?:then|thanks|chief|nhé)?$`, 'u'), IS_MAYBE = [MAYBE_YES, MAYBE_NO].map((ways) => new RegExp(`^${led(['sounds', 'joins', 'okays', 'yes', 'no'])}(?:${ways})$`, 'u'))
+/** "Great.": to an offer of Chief's that is a yes. Right after a question it may be to what was said before that. */
+export const isGladYes = (words: string): boolean => IS_GLAD.test(plain(words))
 const HAS_YES = has(YES)
 const HAS_NO = has(`${NO}|not|never`)
 const NOT_NO = /(?:^| )(?:no (?:problem|worries|doubt|issue|objection)|không (?:sao|vấn đề|có vấn đề))(?= |$)/u
@@ -220,10 +223,17 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
   }
-  if (isQuestion(words) || doubts(words) || wantsForMe(words, options) || saysHowItStands(words, options) || (!put && forms(words).some((form) => TO_WHAT.test(form)))) return undefined
   const offered = offers(d.spoken)
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
   const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
+  // "Great.", "I think so.", "not really": said back.
+  const [mayBe, mayNot] = IS_MAYBE.map((one) => one.test(plain(words)))
+  if (!isYesOrNo(words) && (mayBe || mayNot || isGladYes(words))) {
+    if (put?.option !== undefined) return mayNot ? 'neither' : { option: put.option, sure: true }
+    const takes = !offered.one || isBack ? undefined : mayNot ? d.no ?? no ?? other(yes) : d.yes ?? yes ?? other(no)
+    if (takes !== undefined) return { option: takes, sure: false }
+  }
+  if (isQuestion(words) || doubts(words) || wantsForMe(words, options) || saysHowItStands(words, options) || (!put && forms(words).some((form) => TO_WHAT.test(form)))) return undefined
   // What a yes to that is to, only who said it can tell.
   if (put && put.option === undefined && isYesOrNo(words)) return undefined
   if (isYes(words)) {

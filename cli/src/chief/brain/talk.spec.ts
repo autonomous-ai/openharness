@@ -394,9 +394,9 @@ describe('what the person says', () => {
     let late: unknown
     mind = (text, { signal }) => new Promise(() => {
       const turn = talk.turn()
-      signal!.addEventListener('abort', () => { void delivery.decide(turn, { decision: beta.id, option: 'Yes', words: 'well I think so' }).then((answer) => { late = answer }) })
+      signal!.addEventListener('abort', () => { void delivery.decide(turn, { decision: beta.id, option: 'Yes', words: 'well, they all passed I believe' }).then((answer) => { late = answer }) })
     })
-    hear('well I think so')
+    hear('well, they all passed I believe')
     while (!asked.length) await new Promise((done) => setImmediate(done))
     mind = () => 'Which checks do you mean?'
     expect((await say('wait, are the checks done')).text).toBe('Which checks do you mean?')

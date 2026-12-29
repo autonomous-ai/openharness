@@ -1630,13 +1630,13 @@ describe('what Chief asked last is what they turn down, and the question before 
   it.each(['Okay.', 'Good.', 'Sure.', 'Thanks.'])('and "%s" to that is only what it is', async (words) => {
     const d = await asks()
     mind = () => '<say>[calm] That is all right.</say>'
-    await say("I'm eating."); await say(words)
+    await say('My boss has to say.'); await say(words)
     expect([devices.sends.length, decisions.get(d.id)!.how, AGAIN.test(last())]).toEqual([0, undefined, false])
   })
   it.each(['take the doors', 'No, leave it.', 'only for the US'])('while "%s", which names it, or says more than a yes, is an answer still', async (words) => {
     const d = await asks()
     mind = () => '<say>[calm] That is all right.</say>'
-    await say("I'm eating."); await say(words)
+    await say('My boss has to say.'); await say(words)
     if (last().endsWith('?')) await say('Yes.')
     expect(decisions.get(d.id)!.how).toBe('said')
   })
