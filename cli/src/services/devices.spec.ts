@@ -127,6 +127,7 @@ import {
 import { toastText } from '../cable/toastLine.js'
 import { PANE_TOLD_MS, PANE_WAIT_MS, SETTLE_WITHIN_MS } from '../cable/paneDelivery.js'
 import { startChiefProcess } from '../chief/host.js'
+import { voiceAccess } from '../chief/model.js'
 import { STANDBY } from '../chief/standby.js'
 
 /** A failed open's toast as the device reads it: its typed line's words (#5364). */
@@ -173,6 +174,8 @@ vi.mock('../cable/dialSetup.js', async (real) => ({ ...await real<object>() }))
 // Copies too, so a spec can watch which turn starts the dial's usage and ring counts are told.
 vi.mock('../cable/dialUsage.js', async (real) => ({ ...await real<object>() }))
 vi.mock('../cable/ringCounts.js', async (real) => ({ ...await real<object>() }))
+// This computer's own way to Chief's voice, which said late, on a busy computer, that there is none: in the log of a later spec.
+vi.mock('../chief/model.js', async (real) => ({ ...await real<object>(), voiceAccess: vi.fn(async () => null) }))
 // A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
 // adoption stays in the module for as long as it is loaded.
 vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
@@ -1638,10 +1641,17 @@ describe('Chief at the devices', () => {
   })
 
   it('a process that cannot start is said by its kind, and the devices go on', async () => {
-    const { desk, port } = begin({ faults: ['chief.process'] })
+    const { port } = begin({ faults: ['chief.process'] })
     await eventually(() => expect(logs).toContain('[chief] not started · Error'))
-    // With no stand-in it is this computer's own voice, which has a way in or has said why not.
-    await desk.deps.voice()
+    await port.stop()
+  })
+
+  it('has its voice by the sign-in the core keeps', async () => {
+    const { core, port } = begin({ faults: [] })
+    await eventually(async () => {
+      await vi.mocked(voiceAccess).mock.lastCall![1]({ force: true })
+      expect(core.account.accessToken).toHaveBeenCalledWith({ force: true })
+    })
     await port.stop()
   })
 
