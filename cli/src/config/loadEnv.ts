@@ -25,10 +25,12 @@ export function loadEnvFile(env: NodeJS.ProcessEnv = process.env, platform: Node
 }
 
 /** Each engine with accounts: the variable that moves its home, and Harness's folder of the accounts it made. */
-const ACCOUNT_FOLDERS = [
+export const ACCOUNT_FOLDERS = [
   { engine: 'claude', variable: 'CLAUDE_CONFIG_DIR', profiles: 'claude-profiles' },
   { engine: 'codex', variable: 'CODEX_HOME', profiles: 'codex-profiles' },
 ] as const
+
+export type AccountProfiles = (typeof ACCOUNT_FOLDERS)[number]['profiles']
 
 /** Whether [path] is in [folder], by where both really are; by their text for one that is not there. */
 function isIn(folder: string, path: string): boolean {
@@ -37,6 +39,11 @@ function isIn(folder: string, path: string): boolean {
   const rest = at !== null && under !== null ? relative(under, at) : relative(resolve(folder), at ?? resolve(path))
   return rest !== '' && rest.split(sep)[0] !== '..' && !isAbsolute(rest)
 }
+
+/** Where Harness keeps the accounts' folders of [profiles]: Linux's from before its move too, as a pane from then still
+ *  names it. */
+export const accountFoldersOf = (profiles: AccountProfiles, home: string = accountHome(), env: NodeJS.ProcessEnv = process.env): string[] =>
+  [...new Set([harnessPath(profiles, home, process.platform, thisComputer(env)), legacyHarnessPath(profiles, home)])]
 
 /**
  * Takes out of [env] each variable that names one of Harness's own account folders, and says of which engines. An agent
@@ -47,9 +54,8 @@ function isIn(folder: string, path: string): boolean {
 export function leaveOutAccountFolders(env: NodeJS.ProcessEnv, home: string = accountHome()): string[] {
   return ACCOUNT_FOLDERS.filter(({ variable, profiles }) => {
     const path = env[variable]
-    // Linux's from before its move too: a pane from then still names it.
-    const folders = [harnessPath(profiles, home, process.platform, thisComputer(env)), legacyHarnessPath(profiles, home)]
-    if (!path || !folders.some((folder) => isIn(folder, path))) return false
+    // A pane's is whole. One that is not is the person's, and has no place without a folder to start from, which may be gone.
+    if (!path || !isAbsolute(path) || !accountFoldersOf(profiles, home, env).some((folder) => isIn(folder, path))) return false
     delete env[variable]
     return true
   }).map(({ engine }) => engine)

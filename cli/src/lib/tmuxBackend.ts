@@ -57,6 +57,7 @@ import {
 import { lookupPaneEngineProcess } from './paneEngineProcess.js'
 import { LSTART_MARKER_RE } from './processTable.js'
 import { env } from '../config/env.js'
+import { ACCOUNT_FOLDERS, accountFoldersOf, type AccountProfiles } from '../config/loadEnv.js'
 import { HARNESS_OWNER_OPTION, harnessPaneOwner, ownerCommand } from './harnessSessionLabel.js'
 import {
   TMUX_FEATURE_MIN,
@@ -171,6 +172,24 @@ export function tmuxScript(args: readonly string[]): string {
   return `${args.map((word) => word === ';' ? ';' : tmuxWord(word)).join(' ')}\n`
 }
 
+/** [text] as it is, in a pattern of tmux's `#{m:…}`. */
+const inPattern = (text: string): string => text.replace(/[\\*?[\]]/g, '\\$&').replace(/[#,}]/g, '#$&')
+
+/**
+ * The argv that has the tmux server take Harness's own account folders out of its global environment, and print the engine
+ * of each it took. The server compares, so nothing of its environment is read here (cli/AGENTS.md, Protect the core, rule
+ * 4). `$NAME` is the server's own value alone, kept in an option to compare it: `#{NAME}` is a session's, where it has one.
+ */
+export function leaveOutServerFoldersArgs(foldersOf: (profiles: AccountProfiles) => readonly string[] = accountFoldersOf): string[] {
+  const option = '@harness_account_folder'
+  const commands = ACCOUNT_FOLDERS.flatMap(({ engine, variable, profiles }) => [
+    `set-option -g ${option} "$${variable}"`,
+    ...foldersOf(profiles).map((folder) => `if-shell -F ${tmuxWord(`#{m:${inPattern(folder)}/*,#{${option}}}`)} `
+      + tmuxWord(`set-environment -g -u ${variable} ; display-message -p ${engine}`)),
+  ])
+  return ['if-shell', '-F', '1', [...commands, `set-option -g -u ${option}`].join(' ; ')]
+}
+
 /**
  * The target that names the session called [label] exactly, and its active pane (its only one when it has just
  * been made), or null when there is no such target: a session with no name, or one whose name tmux would read
@@ -275,6 +294,9 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     // started from an agent's shell that agent's session (lib/agentSessionEnv.ts).
     const unset = await this.unsetServerEnvironment(serverVariablesToUnset())
     if (unset) console.log(`[terminal] tmux: unset ${unset} harnessd and agent session names in the environment new panes start with`)
+    // And one a daemon with an added account's folder started gives that to every new pane, a Terminal's too (#6416).
+    const left = await this.leaveOutServerFolders()
+    if (left.length) console.log(`[terminal] tmux: ${left.join(', ')} · an added account's folder is out of the environment new panes start with`)
     // A first inventory that cannot be read is said, not fatal: tmux is there, and the next scan asks again.
     const startup = await this.inventory()
     console.log(startup.state === 'available'
@@ -614,6 +636,15 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
       unset += batch.length
     }
     return unset
+  }
+
+  /** The engines whose account folder the tmux server gave new panes until now (`leaveOutServerFoldersArgs`). A failure
+   *  costs only this, as above. */
+  async leaveOutServerFolders(foldersOf?: (profiles: AccountProfiles) => readonly string[]): Promise<string[]> {
+    return new Promise((resolve) => {
+      run('tmux', leaveOutServerFoldersArgs(foldersOf), { timeout: 5_000 }, (error, stdout) =>
+        resolve(error ? [] : stdout.split('\n').filter(Boolean)))
+    })
   }
 
   async inventory(): Promise<TerminalInventoryResult> {
