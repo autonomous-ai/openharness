@@ -10,6 +10,7 @@
 import type { AgentView, CoreApi, TurnDelivery } from '../core/api.js'
 import { isMessageHold, type MessageHold } from '../lib/messageHolds.js'
 import type { SendOutcome } from './cableSession.js'
+import type { Seen } from './chiefHeld.js'
 import type { DeviceTell } from './outsideHolds.js'
 import type { ToastLine } from './toastLine.js'
 
@@ -54,7 +55,8 @@ export function paneAgent(agents: Pick<CoreApi['agents'], 'byAgent'>, agentId: s
 /** What a press became, as its log line says it. */
 type End = 'reached' | 'queued' | 'refused' | 'unknown'
 export type PaneEnd = End
-type Activity = Awaited<ReturnType<CoreApi['agents']['activity']>>[string]
+/** What that agent does now, as its own screen shows it. Undefined while it cannot be read. */
+type StateOf = () => Promise<Seen['state'] | undefined>
 
 interface Press {
   /** What it became, once. */
@@ -62,8 +64,8 @@ interface Press {
   /** Answered already (sendTold): held is not an end, so it takes no grace and waits for what the core makes of it. */
   told: boolean
   /** Of a delivery reached only once its engine took it (deliver), where typed into the pane is enough for a dial's own
-   *  press: what that agent does now. Known to rest, it holds nothing. */
-  activity?: () => Promise<Activity | undefined>
+   *  press. Known to rest, it holds nothing. */
+  state?: StateOf
   /** Its wait's timer, then its grace's once it is heard queued: each one's cancel. */
   timers: Array<() => void>
 }
@@ -144,12 +146,12 @@ export class PaneDelivery {
   }
 
   /** For Chief, which says "Sent" by it: reached once the engine took the words, never as they are typed, which an engine
-   *  that hangs has too; and held unless its [activity] is at rest, as Chief says "it gets them when it finishes" by it. With the core's
-   *  own reason: Chief's sentences are its own. */
-  deliver(agentId: string, text: string, activity: () => Promise<Activity | undefined>): Promise<{ end: End; reason?: string }> {
+   *  that hangs has too; and held unless by its [state] it rests, as Chief says "it gets them when it finishes" by it. With
+   *  the core's own reason: Chief's sentences are its own. */
+  deliver(agentId: string, text: string, state: StateOf): Promise<{ end: End; reason?: string }> {
     return new Promise((resolve, reject) => {
       try {
-        this.press(agentId, text, { activity }, (end, reason) => resolve({ end, reason }))
+        this.press(agentId, text, { state }, (end, reason) => resolve({ end, reason }))
       } catch (error) {
         reject(error)
       }
@@ -170,10 +172,10 @@ export class PaneDelivery {
   }
 
   /** One delivery of [text] under a new id, [answer] told once what became of it. A deliver that throws is the caller's. */
-  private press(agentId: string, text: string, { told = false, activity }: Partial<Pick<Press, 'told' | 'activity'>>, answer: Press['answer']): void {
+  private press(agentId: string, text: string, { told = false, state }: Partial<Pick<Press, 'told' | 'state'>>, answer: Press['answer']): void {
     // `dial:`, never `team:` or `program:`: the core treats those as Agent Messages' and acknowledged input's.
     const id = `dial:${this.deps.uuid()}`
-    const press: Press = { answer, told, activity, timers: [] }
+    const press: Press = { answer, told, state, timers: [] }
     press.timers = [this.deps.after(told ? PANE_TOLD_MS : PANE_WAIT_MS, () => this.end(id, press, 'unknown'))]
     // Known before it is delivered: a core in this process may say what became of it before `deliver` returns.
     this.presses.set(id, press)
@@ -218,7 +220,7 @@ export class PaneDelivery {
     if (!press) return
     if (event.state === 'queued') {
       if (!press.told && press.timers.length === 1) this.held(event.deliveryId, press)
-    } else if (event.state === 'delivered' && press.activity) {
+    } else if (event.state === 'delivered' && press.state) {
       // Typed, so held no more: what is left is whether its engine takes it.
       for (const cancel of press.timers) cancel()
       press.timers = [this.deps.after(PANE_TAKEN_MS, () => this.end(event.deliveryId, press, 'unknown'))]
@@ -229,14 +231,15 @@ export class PaneDelivery {
   }
 
   /** Heard queued: held, when nothing more is heard for a moment. An agent at rest holds nothing: a loaded computer takes
-   *  longer than that to type into it, so for one that has to be busy it is waited on. */
-  private held(id: string, press: Press): void {
+   *  longer than that to type into it, so for one that has to be busy it is waited on. So are words in its box that did
+   *  not stand there [before]: they may be these, half typed, and ones that stay are a person's, which hold these. */
+  private held(id: string, press: Press, before?: Seen['state']): void {
     press.timers.push(this.deps.after(PANE_QUEUED_MS, () => {
-      if (!press.activity) return this.end(id, press, 'queued')
-      void press.activity().catch(() => undefined).then((activity) => {
+      if (!press.state) return this.end(id, press, 'queued')
+      void press.state().catch(() => undefined).then((state) => {
         // Heard of meanwhile.
         if (this.presses.get(id) !== press || press.timers.length === 1) return
-        if (activity === 'idle') this.held(id, press)
+        if (state === 'rests' || (state === 'draft' && before !== 'draft')) this.held(id, press, state)
         else this.end(id, press, 'queued')
       })
     }))
