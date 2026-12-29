@@ -391,15 +391,35 @@ describe('runtime pane parsing', () => {
     // while somebody is mid-sentence.
     expect(inspectRuntimePane('pi', piGridIdle.replace('\n\n', '\n/model something\n')))
       .toMatchObject({ idle: false, draft: true })
-    // A picker over that same footer is scrollback, not a dialog: pi draws an open picker with the
-    // composer box GONE, so text above a box that is on screen belongs to an earlier one. Read as a
-    // dialog it held the pane not-idle for good. See the next test for the captured open picker.
+    // Picker words above that box are not an open picker: the next tests.
+  })
+
+  it('reads Pi 1.12 as captured: an open picker sits between the rules, and old picker words above them do not count', () => {
+    const rule = '─'.repeat(60)
+    const footer = ['~/work', '0.0%/128k (auto)                            think-a • medium']
+    // `!echo Type to search`, answered, over an empty composer.
+    const idle = [rule, ' $ echo Type to search', '', ' Type to search', rule, '', rule, '', rule, ...footer]
+    expect(inspectRuntimePane('pi', idle.join('\n'))).toMatchObject({ idle: true, dialog: false, draft: false })
+    // `/model`, open (two status lines left out).
+    expect(inspectRuntimePane('pi', [
+      rule,
+      '',
+      'Only showing models from configured providers. Use /login to add providers.',
+      '',
+      '>',
+      '',
+      '→ ✓ think-a [local]',
+      '    plain-b [local]',
+      '',
+      '  Enter to select · Ctrl+S to set as default · Escape/Ctrl+C to cancel',
+      rule,
+      ...footer,
+    ].join('\n'))).toMatchObject({ idle: false, dialog: true })
   })
 
   it('reads an open Pi picker off the captured pane, and not off scrollback above the composer', () => {
-    // Pi's picker REPLACES the composer box: this is the pane as captured (pi/runtimeProfile.spec.ts,
-    // `other-screens.golden.json`), with neither rule nor footer on screen. That shape is the one the
-    // picker text has to be found in.
+    // An older capture (pi/runtimeProfile.spec.ts, `other-screens.golden.json`): neither rule nor footer
+    // on screen, so the picker's words are looked for in all of it.
     expect(inspectRuntimePane('pi', [
       'Thinking Level',
       'Select reasoning depth for thinking-capable models',
