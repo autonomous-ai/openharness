@@ -342,7 +342,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (!await taken) return undefined
       talkBegins('chief', again ? 'words of theirs never reached their agent' : told.length ? `${told.length === 1 ? 'an order' : `${told.length} orders`} of theirs ${told.length === 1 ? 'has' : 'have'} ended${asks.length ? ', and something needs them' : ''}` : back ? 'they came back, and something waits for them' : `${ids.length === 1 ? 'a decision' : `${ids.length} decisions`} ${isAgain(ids) ? 'still waited' : 'opened'}`, from)
       talk.write({ id: clip.step, talk: talk.talking!.step })
-      const its: Stands = again?.stands ?? (asks.length ? { opens: asks } : { tells: true })
+      const its: Stands = again?.stands ?? (told.length && !asks.length ? { tells: true } : { opens: asks })
       if (its.asks) talk.table = { id: its.asks, at: talk.now() }
       for (const id of gone) talk.lost.delete(id)
       talk.before = { ...its, text: clip.text, at: talk.now(), step: clip.step }

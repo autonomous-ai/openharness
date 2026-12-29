@@ -368,6 +368,30 @@ describe('Chief reports back', () => {
     expect(devices.clips).toHaveLength(heard + 1)
   })
 
+  it('what they typed themselves is an answer as they come back, in the agent\'s own words: that it is done, nobody has said', async () => {
+    const back = async (): Promise<void> => {
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 25 * 60_000).toISOString() })
+      await pass(5_000)
+    }
+    const [site, docs] = [reader.add('Site'), reader.add('Docs')]
+    reader.write(site, 'person', 'Use the photo from the launch.', { state: 'working' })
+    await pass(60_000)
+    ends(site, 'I did not touch the launch photo.')
+    await pass(20 * 60_000)
+    await back()
+    expect(last()).toBe('Welcome back. You have one answer. Want to hear?')
+    expect(await say('yes')).toBe('Site says: I did not touch the launch photo.')
+    talk.line({ over: 'silence' })
+    // Nothing in it that can be said aloud: then what it is about.
+    reader.write(docs, 'person', 'Fix the title of the first page.', { state: 'working' })
+    await pass(60_000)
+    ends(docs, 'See `src/hero.ts`.')
+    await pass(20 * 60_000)
+    await back()
+    expect(await say('yes')).toMatch(/^Docs has answered this: Fix the title of the first page\./)
+  })
+
   it('and "tell it to publish it" is then for the agent it told of', async () => {
     const site = await orders('Site', 'use the photo from the launch')
     await pass(5 * 60_000)

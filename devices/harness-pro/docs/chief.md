@@ -97,8 +97,9 @@ terminal to see.
   logo needs you. Got a minute?" It asks for nothing, so it is told once, and once more as they come back where nobody had
   said a word; after a day it is no news. Several are one: "Two are done. Shelf: … Porch: …". "Good" is met with silence.
 - The sentence is the model's, held to the agent's own words by code: its numbers and names stand there, it hides nothing
-  that was left undone, and it holds no file, id or builders' word. With none in 20 s it is the agent's own first sentence
-  about the order, or the order itself.
+  that was left undone, and it holds no file, id or builders' word. Only the model says that something is done: code knows
+  that a turn is over. With no sentence in 20 s it is the agent's own about the order, "Shelf says: The new photo is up.",
+  and where none of those can be said either, nothing, and the model is asked again in a minute, three times at most.
 - Nothing new is stored: it follows from the talk's lines and the agents, and that it was told is on the line that told it
   (`began`), as for a decision.
 

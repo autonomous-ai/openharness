@@ -127,7 +127,7 @@ export function readReport(written: string, { order, words, tongue }: { order: s
 }
 
 /** The first of the agent's words that is about what they asked for and that a person can listen to. */
-function ownReport({ order, words, tongue }: { order: string; words: string; tongue: Tongue }): News | undefined {
+export function ownReport({ order, words, tongue }: { order: string; words: string; tongue: Tongue }): News | undefined {
   if (HEARD.test(words.trim()) && words.length <= HEARD_LETTERS) return undefined
   const all = words.split(/\n+/).filter((line) => !/^\s*(?:#|\||```|[-*•]\s|\*\*[^*]+\*\*:?\s*$)/.test(line)).flatMap((line) => sentences(sayable(line.replace(/ ?\([^()]*\)/g, ''), WORDS_LETTERS)))
   const first = all.find((one) => one.length <= OWN_LETTERS && content(one).length > 1 && shares(one, order) && !wrongTongue(one, tongue) && !unsaid(one, order) && !one.endsWith('…'))

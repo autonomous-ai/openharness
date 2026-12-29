@@ -189,9 +189,10 @@ const BACK: Ways = {
   en: [(topic, n) => n === '1' ? `Welcome back. ${upper(topic)} came up. Got a minute?` : `Welcome back. ${upper(n)} things came up. Got a minute?`, (topic, n) => n === '1' ? `There you are. It's about ${topic}. Got a minute?` : `There you are. ${upper(n)} things came up, ${topic} first. Got a minute?`],
   vi: [(topic, n) => n === '1' ? `Về rồi à! Có chuyện ${topic}. Nghe chút nhé?` : `Về rồi à! Có ${n} việc mới. Nghe chút nhé?`, (topic, n) => n === '1' ? `Mừng về lại. ${upper(topic)} có việc. Rảnh không?` : `Mừng về lại. Có ${n} việc, ${topic} trước. Rảnh không?`],
 }
-const DONE: Ways = {
-  en: [(_, n) => `Welcome back. ${n === '1' ? 'One thing you asked for is' : `${upper(n)} things you asked for are`} done. Want to hear?`],
-  vi: [(_, n) => `Về rồi à! ${upper(n === '1' ? 'một' : n)} việc đã nhờ xong rồi. Nghe không?`],
+/** That a turn is over is all that is known of these: whether it is done, only the agent's words tell. */
+const ANSWERS: Ways = {
+  en: [(_, n) => `Welcome back. You have ${n === '1' ? 'one answer' : `${n} answers`}. Want to hear?`],
+  vi: [(_, n) => `Về rồi à! Có ${n === '1' ? 'một' : n} câu trả lời mới. Nghe không?`],
 }
 /** With what they know of, and that still waits. */
 const STILL: Ways = {
@@ -200,7 +201,7 @@ const STILL: Ways = {
 }
 /** The words it begins with. [times]: how often it has begun before, so that it is never the same twice in a row. */
 export function openingSaid(all: Waits[], { finished, isBack, isAgain, times, tongue }: { finished?: number; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue }): string {
-  const n = all.length, ways = n ? isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY : DONE, total = n || finished || 0
+  const n = all.length, ways = n ? isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY : ANSWERS, total = n || finished || 0
   return ways[tongue][times % ways[tongue].length](n ? inWords(all[0].topic, tongue) : '', total === 1 ? '1' : count(total, tongue))
 }
 

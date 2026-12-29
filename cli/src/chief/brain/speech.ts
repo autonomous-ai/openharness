@@ -358,10 +358,10 @@ export const MOMENTS: Record<Tongue, { asked: string[]; told: string[] }> = {
 }
 /** The ways to say goodbye: another each time. */
 export const BYES: Record<Tongue, string[]> = { en: ['[cheerful] Bye!', '[happy] Talk soon.', '[cheerful] Okay, bye!'], vi: ['[cheerful] Chào nhé!', '[happy] Hẹn gặp sau.', '[cheerful] Ừ, chào nhé!'] }
-/** What was finished while they were away, of what they had asked for themselves. */
-export function doneSaid(all: Array<{ who: string; asked: string }>, tongue: Tongue): string {
-  const some = all.slice(0, 2).map(({ who, asked }) => tongue === 'vi' ? `${who} xong việc: ${asked}.` : `${who} is done with this: ${asked}.`)
-  return some.join(' ')
+/** What was answered while they were away to what they had asked for themselves: [says], in the agent's own words, or what it is about. */
+export function answersSaid(all: Array<{ who: string; asked: string; says?: string }>, tongue: Tongue): string {
+  const isVi = tongue === 'vi'
+  return all.slice(0, 2).map(({ who, asked, says }) => says ? `${who} ${isVi ? 'báo' : 'says'}: ${says}.` : `${who} ${isVi ? 'đã trả lời việc này' : 'has answered this'}: ${asked}.`).join(' ')
 }
 /** What is said when there is no answer to give. */
 export const SAID = {
