@@ -78,6 +78,9 @@ export function createKeyTarget(win, sendKey, sendText) {
   // their keyup is not its. A repeat it takes of a key noVNC sent down (Windows
   // repeats a held Shift) leaves the keyup to noVNC, or the key stays down.
   const claimed = new Set();
+  // The code of a key noVNC has down: a line break the webview inserts for it
+  // is that key's, which noVNC sent already.
+  let keyed = null;
 
   function press(keysym) {
     if (keysym === null) return;
@@ -118,13 +121,16 @@ export function createKeyTarget(win, sendKey, sendText) {
       // Not prevented: the webview hands it to the input method.
       e.stopImmediatePropagation();
       if (!e.repeat) claimed.add(e.code);
+      keyed = null;
       return;
     }
     claimed.delete(e.code);
+    keyed = e.code;
     closed = null;
     empty();
   }, true);
   area.addEventListener('keyup', (e) => {
+    if (e.code === keyed) keyed = null;
     if (claimed.delete(e.code)) e.stopImmediatePropagation();
   }, true);
 
@@ -162,6 +168,15 @@ export function createKeyTarget(win, sendKey, sendText) {
         commit(inserted, e.timeStamp);
       }
       settling = false;
+      last = area.value;
+      return;
+    }
+    // WebKitGTK gives a line break inside a committed text (Fcitx5's clipboard
+    // list) as an input of its own between the commits of its parts, also
+    // within their composition. Its Return closes the word before it, so the
+    // same line again is no repeat.
+    if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
+      if (keyed === null) type('\n');
       last = area.value;
       return;
     }
