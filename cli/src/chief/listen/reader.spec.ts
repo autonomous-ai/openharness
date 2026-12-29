@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChiefChange, ChiefLine, Presence, Reader } from '../types.js'
+import type { ChiefAgent, ChiefChange, ChiefLine, Presence, Reader } from '../types.js'
 import { PACE, type Pace } from './computer.js'
 import { FakeComputer, type FakeAgent } from './testing/fakeHarness.js'
 import { Kept } from './kept.js'
@@ -800,23 +800,49 @@ describe('who wrote it', () => {
     expect(reader!.agent(shop.id)!.person).toBe(file('here', shop.id).at(-2)!.n)
   })
 
-  it('puts right at a start what a Chief of before kept as theirs, with nothing read anew', async () => {
-    const agent = here.agent('shop'), stateFile = join(folder, 'state.json')
-    here.turn(agent, 'Keep the shop running.', 'I do.')
-    await open()
-    const theirs = structuredClone(reader!.agent(agent.id)!)
-    await reader!.close()
-    const time = (i: number): string => new Date(here.now + (i + 1) * 20 * 60_000).toISOString()
-    const lines = new Kept(folder).append('here', agent.id, [0, 1, 2].flatMap((i) => [{ at: time(i), from: 'person' as const, text: watch(i) }, { at: time(i), from: 'agent' as const, text: `Round ${i}.` }]))
-    const state = JSON.parse(readFileSync(stateFile, 'utf8')), last = lines.at(-2)!, seenAt = Date.parse(last.at)
-    Object.assign(state.agents[0], { last: last.n + 1, person: last.n, answered: last.n, personAt: last.at })
-    writeFileSync(stateFile, JSON.stringify({ ...state, person: { there: true, since: seenAt, seenAt, wentAt: Date.parse(theirs.personAt) } }))
-    here.now = seenAt + 60_000
-    here.isOn = false
-    await open()
-    expect(reader!.agent(agent.id)).toMatchObject({ last: last.n + 1, person: theirs.person, answered: theirs.answered, personAt: theirs.personAt })
-    expect(file('here', agent.id).map(({ from }) => from)).toEqual(['person', 'agent', 'other', 'agent', 'other', 'agent', 'other', 'agent'])
-    expect(reader!.presence()).toEqual({ there: false, since: theirs.personAt, lastWord: theirs.personAt })
+  describe('at a start puts right what a Chief of before kept as theirs, with nothing read anew', () => {
+    /** Three of a script's prompts kept as theirs, the last [seconds] ago; at another computer they wrote [ago] seconds ago. */
+    const before = async (seconds: number, ago: number, was: Record<string, unknown>): Promise<{ shop: FakeAgent; theirs: ChiefAgent; lastWord: string }> => {
+      const shop = here.agent('shop'), desk = other.agent('desk'), stateFile = join(folder, 'state.json')
+      here.turn(shop, 'Keep the shop running.', 'I do.')
+      other.now = here.now += 60 * 60_000
+      other.turn(desk, 'And the menu too.', 'Yes.')
+      await open()
+      await until(() => expect(there(desk)).toHaveLength(2))
+      const theirs = structuredClone(reader!.agent(shop.id)!), lastWord = reader!.agent(desk.id)!.personAt
+      await reader!.close()
+      const now = Date.parse(lastWord) + ago * 1_000, time = (i: number): string => new Date(now - seconds * 1_000 - (2 - i) * 14 * 60_000).toISOString()
+      new Kept(folder).append('here', shop.id, [0, 1, 2].flatMap((i) => [{ at: time(i), from: 'person' as const, text: watch(i) }, { at: time(i), from: 'agent' as const, text: `Round ${i}.` }]))
+      const state = JSON.parse(readFileSync(stateFile, 'utf8')), { last } = theirs
+      Object.assign(state.agents.find(({ id }: { id: string }) => id === shop.id), { last: last + 6, person: last + 5, answered: last + 5, personAt: time(2) })
+      writeFileSync(stateFile, JSON.stringify({ ...state, person: { there: true, since: Date.parse(time(0)), seenAt: Date.parse(time(2)), ...was } }))
+      other.now = here.now = now
+      started = performance.now()
+      here.isOn = other.isOn = false
+      await open()
+      return { shop, theirs, lastWord }
+    }
+
+    it('in the file, in when they last wrote and in whether they are there', async () => {
+      const { shop, theirs, lastWord } = await before(60, 3 * 3_600, {})
+      expect(reader!.agent(shop.id)).toMatchObject({ last: theirs.last + 6, person: theirs.person, answered: theirs.answered, personAt: theirs.personAt })
+      expect(file('here', shop.id).map(({ from }) => from)).toEqual(['person', 'agent', 'other', 'agent', 'other', 'agent', 'other', 'agent'])
+      expect(reader!.presence()).toEqual({ there: false, since: lastWord, lastWord })
+    })
+
+    it('and starts all the same where a file cannot be written anew', async () => {
+      const refused = vi.spyOn(Kept.prototype, 'amend').mockImplementation(() => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }) })
+      try {
+        const { shop, theirs } = await before(60, 3 * 3_600, {})
+        expect(reader!.agent(shop.id)).toMatchObject({ last: theirs.last + 6, person: theirs.last + 5 })
+        expect(logs).toContain('[chief] listen: whose words were kept was not put right · ENOSPC')
+      } finally { refused.mockRestore() }
+    })
+
+    it('and who wrote at another computer a moment ago is there still, and has not come back', async () => {
+      const since = '2026-12-29T09:30:00.000Z', { lastWord } = await before(10, 30, { since: Date.parse(since) })
+      expect(reader!.presence()).toEqual({ there: true, since, lastWord })
+    })
   })
 
   it('takes a program\'s reply, and a program\'s own harness, for a program\'s', async () => {

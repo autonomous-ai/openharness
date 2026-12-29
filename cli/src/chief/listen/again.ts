@@ -11,7 +11,8 @@ const LONG = 80
 /** One as long as this may be a timer's too, but only when it comes by the clock: a person gives an order again. */
 const SHORT = 40
 const TIMES = 3
-const DAY_MS = 86_400_000
+/** A day and an hour: what comes twice a day at its hours comes three times in little more than a day. */
+const DAY_MS = 25 * 3_600_000
 /** By the clock: as far apart each time but for so much. A timer may write more than once at one moment. */
 const APART = 0.1
 const MOMENT_MS = 5_000

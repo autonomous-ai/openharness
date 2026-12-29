@@ -144,6 +144,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     known.set(agent.machine, [...known.get(agent.machine) ?? [], { agent, ...(saved.marks as Marks | undefined)?.[agent.id] }])
   }
   for (const { id, name } of (Array.isArray(saved.machines) ? saved.machines : []) as Array<{ id: string; name: string }>) if (isFileName(String(id))) add(id, String(name)).resume(known.get(id) ?? [])
+  for (const computer of computers.values()) computer.settleKept()
 
   const here = computers.get(deps.where.machineId) ?? add(deps.where.machineId, 'This computer')
   /** The account's computers as they are now: a new one is followed, one that is on again opened once [ready], one it no

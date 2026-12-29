@@ -265,7 +265,6 @@ export class Computer {
       if (isAhead) { agent.last = f.agent.last = last; f.mark = null; this.recount(f) }
       // What a turn went on to say while Chief was down is new, whatever its row says.
       f.readTo = agent.state === 'working' || agent.state === 'asking' || isAhead ? null : agent.at
-      this.settleKept(f)
     }
   }
 
@@ -956,16 +955,20 @@ export class Computer {
     this.deps.tookBack(was)
   }
 
-  /** What came by itself in the last days, and a Chief of before kept as the person's. */
-  private settleKept(f: Followed): void {
-    const since = iso(this.deps.now() - LOOKED_BACK_MS), again = new Map<string, KeptLine[]>()
-    if (f.agent.personAt < since) return
-    for (const line of this.deps.kept.findAll(this.id, f.agent.id, isPrompt, '', Infinity, since)) {
-      const beginning = beginningOf(line.text)
-      if (beginning) again.set(beginning, [...again.get(beginning) ?? [], line])
+  /** What came by itself in the last days, and a Chief of before kept as the person's. Once every computer's agents are known. */
+  settleKept(): void {
+    const since = iso(this.deps.now() - LOOKED_BACK_MS)
+    for (const f of this.agents.values()) {
+      if (f.agent.personAt < since) continue
+      const again = new Map<string, KeptLine[]>()
+      for (const line of this.deps.kept.findAll(this.id, f.agent.id, isPrompt, '', Infinity, since)) {
+        const beginning = beginningOf(line.text)
+        if (beginning) again.set(beginning, [...again.get(beginning) ?? [], line])
+      }
+      const known = new Set([...again].flatMap(([beginning, lines]) => (cameByThemselves(lines[0].text, lines) ? [beginning] : [])))
+      if (!known.size) continue
+      try { this.takeBack(f, (line) => known.has(beginningOf(line.text))) } catch (error) { this.deps.log(`[chief] listen: whose words were kept was not put right · ${errorKind(error)}`) }
     }
-    const known = new Set([...again].flatMap(([beginning, lines]) => (cameByThemselves(lines[0].text, lines) ? [beginning] : [])))
-    if (known.size) this.takeBack(f, (line) => known.has(beginningOf(line.text)))
   }
 
   /** The turns after [time] as the index has them: the one still written on ([isOpen]) waits until it is not. */

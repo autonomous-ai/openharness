@@ -43,6 +43,8 @@ describe('what comes by itself', () => {
     expect(comesByItself(LONG, [0, 13 * HOUR, 23 * HOUR])).toBe(true)
     expect(comesByItself(LONG, [23 * HOUR, 0, 14 * MINUTE])).toBe(true)
     expect(comesByItself(LONG, [5, 5, 5])).toBe(true)
+    // Twice a day at the same hours, and its agent was busy for a minute.
+    expect(comesByItself(LONG, [0, 6 * HOUR, 24 * HOUR + MINUTE])).toBe(true)
     // Three days on end are no day.
     expect(comesByItself(LONG, [0, 25 * HOUR, 55 * HOUR])).toBe(false)
   })
