@@ -315,8 +315,15 @@ static bool chief_awake(void)
     return s_pod.model.chief.ready && s_linked && !s_pod.ota && !pro_app_asleep() && !atomic_load(&s_locked);
 }
 
+// The microphone Chief's own words opened has heard nothing yet: Chief may add to them.
+static bool unheard(void)
+{
+    const struct pod_chief *c = &s_pod.model.chief;
+    return c->recording && c->invited && !c->direct[0] && !c->first_sound;
+}
+
 // The person is talking: to Chief, or to an agent on Live (a note on its way has left the microphone).
-static bool talking(void) { return s_pod.model.chief.recording && !s_pod.model.chief.sending; }
+static bool talking(void) { return s_pod.model.chief.recording && !s_pod.model.chief.sending && !unheard(); }
 
 // Nobody is to hear the clip any more. One still coming is refused from here on; a whole one ends as not played.
 static void clip_drop(void)
@@ -414,8 +421,8 @@ void pro_app_chief_say(uint32_t id, bool answer, bool listen)
     const int at = atomic_load(&s_clip_at);
     const bool speaking = at == CLIP_WHOLE || at == CLIP_PLAYING;
     // The words a thinking light waits for: the answer, or any after a touch. Else Chief speaks first, which never goes
-    // over the person: not while they talk or touch, nor in the moment before the microphone opens for them.
-    const bool wanted = c->thinking ? answer || c->asked : !answer && !c->quiet && !c->listen_at && !s_pod.down;
+    // over the person: not while they talk or touch.
+    const bool wanted = c->thinking ? answer || c->asked : !answer && !c->quiet && !s_pod.down;
     const bool take = wanted && !speaking && !talking() && chief_awake();
     if (id == s_clip.id && (at == CLIP_COMING || speaking)) {
         // Told twice: it is on its way already.
@@ -443,6 +450,7 @@ int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint
         offset > total || bytes > total - offset) return -1;
     pro_app_lock();
     int holds = -1;
+    if (talking() && atomic_load(&s_clip_at) == CLIP_COMING) atomic_store(&s_clip_at, CLIP_NONE);   // they began meanwhile
     const int at = atomic_load(&s_clip_at);
     if (id == s_clip.id && at != CLIP_NONE && (!s_clip.held || total == s_clip.total)) {
         // The next bytes are kept. For any others (sent twice, or after a lost frame) the answer says where to go on, as
@@ -479,6 +487,17 @@ uint32_t pro_app_chief_played(bool *ok)
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     uint32_t id = 0;
+    if (seen == CLIP_WHOLE && unheard()) {   // it comes before the person's words, and its own `listen` opens the microphone again
+        c->recording = false;
+        change();
+        pro_app_unlock();
+        voice_abort();
+        return 0;
+    }
+    if (atomic_load(&s_clip_at) == CLIP_WHOLE && !talking() && pro_rec_recording()) {   // that microphone is still closing
+        pro_app_unlock();
+        return 0;
+    }
     if (atomic_load(&s_clip_at) == CLIP_WHOLE) {
         if (!s_clip.cut && !talking() && audio_speak(s_clip_pcm, s_clip.total / 2)) {
             c->thinking = false;
