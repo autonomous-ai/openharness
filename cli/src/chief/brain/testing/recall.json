@@ -1,0 +1,1632 @@
+{
+ "zone": "Asia/Ho_Chi_Minh",
+ "decisions": [
+  {
+   "id": "d1",
+   "t": "2026-09-01T01:34:44.824138Z",
+   "kind": "ship",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 507,
+   "question": "Release Falcon now?",
+   "options": [
+    "Yes",
+    "Not yet"
+   ],
+   "facts": [
+    "Two people asked for it this week",
+    "66 of 66 checks pass",
+    "The notes for it are written, about 51 lines",
+    "The branch is 15 commits ahead of main",
+    "15 files changed"
+   ],
+   "spoken": "Delta has a question on Falcon. Two people asked for it this week. Release Falcon now?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "yes, please",
+   "how": "said",
+   "called": "2026-09-01T01:40:44.824138Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: yes"
+  },
+  {
+   "id": "d2",
+   "t": "2026-09-01T07:49:57.277477Z",
+   "kind": "spend",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 684,
+   "question": "Pay for a paid plan for the error tracker for Juniper?",
+   "options": [
+    "Pay for it",
+    "Do without"
+   ],
+   "facts": [
+    "$180 a month",
+    "The branch is 53 commits ahead of main",
+    "Another agent waits on this before it can go on, 15 minutes so far",
+    "The notes for it are written, about 45 lines",
+    "The same thing was done for another project 43 weeks ago"
+   ],
+   "spoken": "Sable has a question on Juniper. $180 a month. Pay for a paid plan for the error tracker for Juniper?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "do without, but just a month, then we look again",
+   "how": "said",
+   "called": "2026-09-01T08:00:57.277477Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: do without"
+  },
+  {
+   "id": "d3",
+   "t": "2026-09-02T05:03:40.853154Z",
+   "kind": "design",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 166,
+   "question": "Which way for the Willow home screen?",
+   "options": [
+    "A board with drag and drop",
+    "A plain list"
+   ],
+   "facts": [
+    "The branch is 2 commits ahead of main",
+    "The same thing was done for another project 15 weeks ago",
+    "Both are built",
+    "A board with drag and drop took 8 days"
+   ],
+   "spoken": "Comet has a question on Willow. The branch is 2 commits ahead of main. Which way for the Willow home screen?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "a plain list, please",
+   "how": "said",
+   "called": "2026-09-02T05:39:40.853154Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: a plain list"
+  },
+  {
+   "id": "d4",
+   "t": "2026-09-03T05:35:47.306237Z",
+   "kind": "design",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 305,
+   "question": "Which way for the Willow home screen?",
+   "options": [
+    "A board with drag and drop",
+    "A plain list"
+   ],
+   "facts": [
+    "A board with drag and drop took 2 days",
+    "Both are built",
+    "The change touches 46 files and was reviewed by a second agent"
+   ],
+   "spoken": "Comet has a question on Willow. A board with drag and drop took 2 days. Which way for the Willow home screen?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "a plain list, please",
+   "how": "said",
+   "called": "2026-09-03T05:40:47.306237Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: a plain list"
+  },
+  {
+   "id": "d5",
+   "t": "2026-09-04T01:23:53.555964Z",
+   "kind": "ship",
+   "agent": "Delta",
+   "machine": "m1",
+   "message": 433,
+   "question": "Put Willow live for everyone?",
+   "options": [
+    "Release it",
+    "Hold it"
+   ],
+   "facts": [
+    "51 of 51 checks pass",
+    "26 files changed",
+    "The work took 60 hours over two sessions",
+    "The last release was nine days ago"
+   ],
+   "spoken": "Sable has a question on Willow. 51 of 51 checks pass. Put Willow live for everyone?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "hold it, use the blue one",
+   "how": "said",
+   "called": "2026-09-04T01:59:53.555964Z",
+   "sent": [
+    {
+     "agent": "Delta",
+     "ok": true
+    }
+   ],
+   "outcome": "done: hold it"
+  },
+  {
+   "id": "d6",
+   "t": "2026-09-04T05:25:05.860925Z",
+   "kind": "ship",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 366,
+   "question": "Put Juniper live for everyone?",
+   "options": [
+    "Ship",
+    "Wait"
+   ],
+   "facts": [
+    "22 files changed",
+    "The last message from the team was 2 minutes ago",
+    "31 of 31 checks pass",
+    "The last release was nine days ago"
+   ],
+   "spoken": "Birch has a question on Juniper. 22 files changed. Put Juniper live for everyone?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "wait, please",
+   "how": "said",
+   "called": "2026-09-04T06:15:05.860925Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: wait"
+  },
+  {
+   "id": "d7",
+   "t": "2026-09-04T05:59:27.959612Z",
+   "kind": "ship",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 692,
+   "question": "Put Lantern live for everyone?",
+   "options": [
+    "Ship",
+    "Wait"
+   ],
+   "facts": [
+    "The log shows 41 warnings, all of them old",
+    "22 files changed",
+    "90 of 90 checks pass",
+    "The notes for it are written, about 30 lines"
+   ],
+   "spoken": "Birch has a question on Lantern. The log shows 41 warnings, all of them old. Put Lantern live for everyone?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "wait, please",
+   "how": "said",
+   "called": "2026-09-04T06:18:27.959612Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: wait"
+  },
+  {
+   "id": "d8",
+   "t": "2026-09-04T06:04:19.784135Z",
+   "kind": "access",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 163,
+   "question": "Mở bản thử cho mọi người tối nay?",
+   "options": [
+    "Mở",
+    "Để sau"
+   ],
+   "facts": [
+    "31 trên 31 kiểm tra đã qua"
+   ],
+   "spoken": "Birch has a question on Meadow. They asked this morning. The new contractor asks for access to Meadow. What do they get?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "chưa, đợi thứ hai 🙂",
+   "how": "said",
+   "called": "2026-09-04T06:42:19.784135Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: full access"
+  },
+  {
+   "id": "d9",
+   "t": "2026-09-04T07:09:41.799587Z",
+   "kind": "order",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 551,
+   "question": "What comes first on Harbor?",
+   "options": [
+    "Build the new search",
+    "Fix the sign-in bug"
+   ],
+   "facts": [
+    "22 people reported the sign-in bug",
+    "The new search is half done",
+    "The notes for it are written, about 55 lines",
+    "The branch is 52 commits ahead of main"
+   ],
+   "spoken": "Delta has a question on Harbor. 22 people reported the sign-in bug. What comes first on Harbor?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "fix the sign-in bug, please",
+   "how": "said",
+   "called": "2026-09-04T07:35:41.799587Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: fix the sign-in bug"
+  },
+  {
+   "id": "d10",
+   "t": "2026-09-04T10:06:46.012649Z",
+   "kind": "spend",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 94,
+   "question": "Pay for a second database for Meadow?",
+   "options": [
+    "Pay for it",
+    "Do without"
+   ],
+   "facts": [
+    "The first of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
+    "The second of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
+    "The third of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
+    "The fourth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
+    "The fifth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
+    "The sixth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. "
+   ],
+   "spoken": "Comet has a question on Meadow. The notes for it are written, about 41 lines. Pay for a second database for Meadow?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
+   "how": "said",
+   "called": "2026-09-04T10:37:46.012649Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: pay for it"
+  },
+  {
+   "id": "d11",
+   "t": "2026-09-05T05:40:42.886567Z",
+   "kind": "ship",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 749,
+   "question": "Release Willow now?",
+   "options": [
+    "Hold it",
+    "Release it"
+   ],
+   "facts": [
+    "The change touches 17 files and was reviewed by a second agent",
+    "Two people asked for it this week",
+    "The notes for it are written, about 35 lines",
+    "18 of 20 checks pass",
+    "17 files changed"
+   ],
+   "spoken": "Birch has a question on Willow. The change touches 17 files and was reviewed by a second agent. Release Willow now?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "hold it, please",
+   "how": "said",
+   "called": "2026-09-05T06:22:42.886567Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: hold it"
+  },
+  {
+   "id": "d12",
+   "t": "2026-09-05T08:13:59.002698Z",
+   "kind": "ship",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 528,
+   "question": "Ship the new Juniper build?",
+   "options": [
+    "Wait",
+    "Ship"
+   ],
+   "facts": [
+    "The same thing was done for another project 11 weeks ago",
+    "25 files changed",
+    "17 of 22 checks pass"
+   ],
+   "spoken": "Delta has a question on Juniper. The same thing was done for another project 11 weeks ago. Ship the new Juniper build?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": null,
+   "words": "wait, please",
+   "how": "later",
+   "called": "2026-09-05T08:48:59.002698Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: wait"
+  },
+  {
+   "id": "d13",
+   "t": "2026-09-06T05:53:18.539879Z",
+   "kind": "design",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 567,
+   "question": "Which way for the Falcon home screen?",
+   "options": [
+    "A settings page with switches",
+    "No setting"
+   ],
+   "facts": [
+    "The change touches 3 files and was reviewed by a second agent",
+    "The branch is 19 commits ahead of main",
+    "A settings page with switches took 4 days",
+    "Both are built"
+   ],
+   "spoken": "Sable has a question on Falcon. The change touches 3 files and was reviewed by a second agent. Which way for the Falcon home screen?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": null,
+   "words": "neither of them",
+   "how": "typed",
+   "called": "2026-09-06T06:24:18.539879Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: no setting"
+  },
+  {
+   "id": "d14",
+   "t": "2026-09-07T02:10:36.700550Z",
+   "kind": "access",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 804,
+   "question": "The analytics agent asks for access to Juniper. What do they get?",
+   "options": [
+    "Full access",
+    "Read only",
+    "None"
+   ],
+   "facts": [
+    "They asked this morning",
+    "The work took 8 hours over two sessions",
+    "Another agent waits on this before it can go on, 39 minutes so far",
+    "The same thing was done for another project 14 weeks ago",
+    "The notes for it are written, about 32 lines"
+   ],
+   "spoken": "Delta has a question on Juniper. They asked this morning. The analytics agent asks for access to Juniper. What do they get?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "read only, please",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: read only",
+   "imported": true
+  },
+  {
+   "id": "d15",
+   "t": "2026-09-07T05:03:39.598226Z",
+   "kind": "access",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 206,
+   "question": "The new contractor asks for access to Harbor. What do they get?",
+   "options": [
+    "Full access",
+    "Read only",
+    "None"
+   ],
+   "facts": [
+    "Another agent waits on this before it can go on, 40 minutes so far",
+    "They asked this morning",
+    "The work took 4 hours over two sessions",
+    "The same thing was done for another project 22 weeks ago"
+   ],
+   "spoken": "Sable has a question on Harbor. Another agent waits on this before it can go on, 40 minutes so far. The new contractor asks for access to Harbor. What do they get?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "read only, please",
+   "how": "said",
+   "called": "2026-09-07T05:25:39.598226Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: read only"
+  },
+  {
+   "id": "d16",
+   "t": "2026-09-07T05:43:57.810907Z",
+   "kind": "design",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 836,
+   "question": "Which way for the Juniper home screen?",
+   "options": [
+    "A settings page with switches",
+    "No setting"
+   ],
+   "facts": [
+    "The change touches 41 files and was reviewed by a second agent",
+    "A settings page with switches took 3 days",
+    "The log shows 19 warnings, all of them old",
+    "The work took 41 hours over two sessions",
+    "Both are built"
+   ],
+   "spoken": "Comet has a question on Juniper. The change touches 41 files and was reviewed by a second agent. Which way for the Juniper home screen?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "no setting, please",
+   "how": "said",
+   "called": "2026-09-07T06:08:57.810907Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: no setting"
+  },
+  {
+   "id": "d17",
+   "t": "2026-09-07T06:57:33.085032Z",
+   "kind": "delete",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 774,
+   "question": "Clear out the old logs of Falcon?",
+   "options": [
+    "Delete them",
+    "Archive them first",
+    "Leave them"
+   ],
+   "facts": [
+    "91 GB in all",
+    "Nothing has read them in six months",
+    "The change touches 34 files and was reviewed by a second agent",
+    "The log shows 50 warnings, all of them old"
+   ],
+   "spoken": "Delta has a question on Falcon. 91 GB in all. Clear out the old logs of Falcon?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 2,
+   "words": "leave them, use the blue one",
+   "how": "said",
+   "called": "2026-09-07T07:38:33.085032Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: leave them"
+  },
+  {
+   "id": "d18",
+   "t": "2026-09-08T02:41:59.796242Z",
+   "kind": "order",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 636,
+   "question": "What comes first on Falcon?",
+   "options": [
+    "Build the export",
+    "Fix the slow start"
+   ],
+   "facts": [
+    "8 people reported the slow start",
+    "The notes for it are written, about 7 lines",
+    "The export is half done",
+    "The log shows 3 warnings, all of them old"
+   ],
+   "spoken": "Sable has a question on Falcon. 8 people reported the slow start. What comes first on Falcon?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "fix the slow start, please",
+   "how": "said",
+   "called": "2026-09-08T03:26:59.796242Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: fix the slow start"
+  },
+  {
+   "id": "d19",
+   "t": "2026-09-08T08:39:12.525399Z",
+   "kind": "ship",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 736,
+   "question": "Release Copper now?",
+   "options": [
+    "Yes",
+    "Not yet"
+   ],
+   "facts": [
+    "The work took 35 hours over two sessions",
+    "The branch is 17 commits ahead of main",
+    "9 files changed",
+    "The change touches 55 files and was reviewed by a second agent",
+    "75 of 75 checks pass"
+   ],
+   "spoken": "Sable has a question on Copper. The work took 35 hours over two sessions. Release Copper now?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "yes, please",
+   "how": "said",
+   "called": "2026-09-08T09:28:12.525399Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: yes"
+  },
+  {
+   "id": "d20",
+   "t": "2026-09-08T10:58:08.894269Z",
+   "kind": "design",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 690,
+   "question": "Which way for the Juniper home screen?",
+   "options": [
+    "A single line of text",
+    "A card with a chart and three tabs"
+   ],
+   "facts": [
+    "Both are built",
+    "Another agent waits on this before it can go on, 42 minutes so far",
+    "A card with a chart and three tabs took 6 days"
+   ],
+   "spoken": "Comet has a question on Juniper. Both are built. Which way for the Juniper home screen?",
+   "pick": 1,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "a single line of text, please",
+   "how": "said",
+   "called": "2026-09-08T11:44:08.894269Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: a single line of text"
+  },
+  {
+   "id": "d21",
+   "t": "2026-09-09T04:01:44.102642Z",
+   "kind": "order",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 186,
+   "question": "What comes first on Willow?",
+   "options": [
+    "Build the new search",
+    "Fix the sign-in bug"
+   ],
+   "facts": [
+    "27 people reported the sign-in bug",
+    "The new search is half done",
+    "The same thing was done for another project 32 weeks ago"
+   ],
+   "spoken": "Birch has a question on Willow. 27 people reported the sign-in bug. What comes first on Willow?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "fix the sign-in bug, please",
+   "how": "said",
+   "called": "2026-09-09T04:24:44.102642Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: fix the sign-in bug"
+  },
+  {
+   "id": "d22",
+   "t": "2026-09-09T04:21:31.186371Z",
+   "kind": "ship",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 555,
+   "question": "Ship the new Atlas build?",
+   "options": [
+    "Release it",
+    "Hold it"
+   ],
+   "facts": [
+    "The branch is 24 commits ahead of main",
+    "36 of 36 checks pass",
+    "No one is waiting for it",
+    "24 files changed"
+   ],
+   "spoken": "Delta has a question on Atlas. The branch is 24 commits ahead of main. Ship the new Atlas build?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "release it, please",
+   "how": "said",
+   "called": "2026-09-09T04:24:31.186371Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: release it"
+  },
+  {
+   "id": "d23",
+   "t": "2026-09-09T06:49:01.790889Z",
+   "kind": "order",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 494,
+   "question": "What comes first on Falcon?",
+   "options": [
+    "Build the new search",
+    "Fix the sign-in bug"
+   ],
+   "facts": [
+    "The log shows 2 warnings, all of them old",
+    "The same thing was done for another project 46 weeks ago",
+    "14 people reported the sign-in bug",
+    "The last message from the team was 30 minutes ago",
+    "The new search is half done"
+   ],
+   "spoken": "Birch has a question on Falcon. The log shows 2 warnings, all of them old. What comes first on Falcon?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "fix the sign-in bug, please",
+   "how": "said",
+   "called": "2026-09-09T07:33:01.790889Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: fix the sign-in bug"
+  },
+  {
+   "id": "d24",
+   "t": "2026-09-10T02:19:57.477828Z",
+   "kind": "spend",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 175,
+   "question": "Pay for more storage for Juniper?",
+   "options": [
+    "Do without",
+    "Pay for it"
+   ],
+   "facts": [
+    "The same thing was done for another project 29 weeks ago",
+    "$950 a month",
+    "Another agent waits on this before it can go on, 26 minutes so far",
+    "The change touches 3 files and was reviewed by a second agent"
+   ],
+   "spoken": "Comet has a question on Juniper. The same thing was done for another project 29 weeks ago. Pay for more storage for Juniper?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "do without, try it for a month",
+   "how": "said",
+   "called": "2026-09-10T03:03:57.477828Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: do without"
+  },
+  {
+   "id": "d25",
+   "t": "2026-09-11T03:09:43.667359Z",
+   "kind": "access",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 552,
+   "question": "The analytics agent asks for access to Meadow. What do they get?",
+   "options": [
+    "Full access",
+    "Read only",
+    "None"
+   ],
+   "facts": [
+    "They asked this morning",
+    "The notes for it are written, about 38 lines",
+    "The work took 57 hours over two sessions",
+    "The change touches 25 files and was reviewed by a second agent"
+   ],
+   "spoken": "Comet has a question on Meadow. They asked this morning. The analytics agent asks for access to Meadow. What do they get?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "read only, but only for this week",
+   "how": "said",
+   "called": "2026-09-11T03:15:43.667359Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: read only"
+  },
+  {
+   "id": "d26",
+   "t": "2026-09-11T05:18:07.258979Z",
+   "kind": "design",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 355,
+   "question": "Which way for the Lantern home screen?",
+   "options": [
+    "A single line of text",
+    "A card with a chart and three tabs"
+   ],
+   "facts": [
+    "The last message from the team was 58 minutes ago",
+    "A card with a chart and three tabs took 4 days",
+    "Both are built",
+    "The change touches 32 files and was reviewed by a second agent"
+   ],
+   "spoken": "Comet has a question on Lantern. The last message from the team was 58 minutes ago. Which way for the Lantern home screen?",
+   "pick": 1,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "a single line of text, keep it short",
+   "how": "said",
+   "called": "2026-09-11T05:23:07.258979Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: a single line of text"
+  },
+  {
+   "id": "d27",
+   "t": "2026-09-11T05:49:27.867734Z",
+   "kind": "ship",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 684,
+   "question": "Release Harbor now?",
+   "options": [
+    "Hold it",
+    "Release it"
+   ],
+   "facts": [
+    "14 files changed",
+    "The work took 7 hours over two sessions",
+    "13 of 16 checks pass"
+   ],
+   "spoken": "Birch has a question on Harbor. 14 files changed. Release Harbor now?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "hold it, please",
+   "how": "said",
+   "called": "2026-09-11T06:30:27.867734Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: hold it"
+  },
+  {
+   "id": "d28",
+   "t": "2026-09-11T06:05:01.557886Z",
+   "kind": "ship",
+   "agent": "Delta",
+   "machine": "m1",
+   "message": 793,
+   "question": "Release Lantern now?",
+   "options": [
+    "Ship",
+    "Wait"
+   ],
+   "facts": [
+    "10 files changed",
+    "Another agent waits on this before it can go on, 19 minutes so far",
+    "Two people asked for it this week",
+    "20 of 20 checks pass",
+    "The log shows 10 warnings, all of them old"
+   ],
+   "spoken": "Comet has a question on Lantern. 10 files changed. Release Lantern now?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "ship, please",
+   "how": "said",
+   "called": "2026-09-11T06:43:01.557886Z",
+   "sent": [
+    {
+     "agent": "Delta",
+     "ok": true
+    }
+   ],
+   "outcome": "done: ship"
+  },
+  {
+   "id": "d29",
+   "t": "2026-09-11T07:27:54.010961Z",
+   "kind": "ship",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 547,
+   "question": "Put Juniper live for everyone?",
+   "options": [
+    "Release it",
+    "Hold it"
+   ],
+   "facts": [
+    "80 of 80 checks pass",
+    "The notes for it are written, about 38 lines",
+    "The change touches 37 files and was reviewed by a second agent",
+    "No one is waiting for it",
+    "31 files changed"
+   ],
+   "spoken": "Delta has a question on Juniper. 80 of 80 checks pass. Put Juniper live for everyone?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "hold it, please",
+   "how": "said",
+   "called": "2026-09-11T08:07:54.010961Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: hold it"
+  },
+  {
+   "id": "d30",
+   "t": "2026-09-11T09:32:49.132400Z",
+   "kind": "ship",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 229,
+   "question": "Put Meadow live for everyone?",
+   "options": [
+    "Wait",
+    "Ship"
+   ],
+   "facts": [
+    "The last message from the team was 30 minutes ago",
+    "8 files changed",
+    "30 of 33 checks pass"
+   ],
+   "spoken": "Birch has a question on Meadow. The last message from the team was 30 minutes ago. Put Meadow live for everyone?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "wait, please",
+   "how": "said",
+   "called": "2026-09-11T09:56:49.132400Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: wait"
+  },
+  {
+   "id": "d31",
+   "t": "2026-09-11T09:35:34.898816Z",
+   "kind": "order",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 572,
+   "question": "What comes first on Falcon?",
+   "options": [
+    "Build the new search",
+    "Fix the slow start"
+   ],
+   "facts": [
+    "The new search is half done",
+    "The last message from the team was 7 minutes ago",
+    "22 people reported the slow start",
+    "The same thing was done for another project 34 weeks ago"
+   ],
+   "spoken": "Birch has a question on Falcon. The new search is half done. What comes first on Falcon?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "fix the slow start, please",
+   "how": "said",
+   "called": "2026-09-11T09:59:34.898816Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: fix the slow start"
+  },
+  {
+   "id": "d32",
+   "t": "2026-09-12T08:19:20.651357Z",
+   "kind": "ship",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 130,
+   "question": "Ship the new Meadow build?",
+   "options": [
+    "Hold it",
+    "Release it"
+   ],
+   "facts": [
+    "24 files changed",
+    "The last release was nine days ago",
+    "The notes for it are written, about 37 lines",
+    "Another agent waits on this before it can go on, 29 minutes so far",
+    "27 of 28 checks pass"
+   ],
+   "spoken": "Birch has a question on Meadow. 24 files changed. Ship the new Meadow build?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "hold it, please",
+   "how": "said",
+   "called": "2026-09-12T08:49:20.651357Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: hold it"
+  },
+  {
+   "id": "d33",
+   "t": "2026-09-13T01:22:05.198216Z",
+   "kind": "spend",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 127,
+   "question": "Pay for a paid plan for the error tracker for Meadow?",
+   "options": [
+    "Pay for it",
+    "Do without"
+   ],
+   "facts": [
+    "The change touches 58 files and was reviewed by a second agent",
+    "The notes for it are written, about 53 lines",
+    "The same thing was done for another project 60 weeks ago",
+    "$240 a month",
+    "The branch is 23 commits ahead of main"
+   ],
+   "spoken": "Comet has a question on Meadow. The change touches 58 files and was reviewed by a second agent. Pay for a paid plan for the error tracker for Meadow?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "do without, cancel it after the first month",
+   "how": "said",
+   "called": "2026-09-13T01:57:05.198216Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: do without"
+  },
+  {
+   "id": "d34",
+   "t": "2026-09-13T10:49:34.849728Z",
+   "kind": "ship",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 145,
+   "question": "Put Atlas live for everyone?",
+   "options": [
+    "Yes",
+    "Not yet"
+   ],
+   "facts": [
+    "The same thing was done for another project 56 weeks ago",
+    "The notes for it are written, about 44 lines",
+    "16 files changed",
+    "73 of 73 checks pass"
+   ],
+   "spoken": "Comet has a question on Atlas. The same thing was done for another project 56 weeks ago. Put Atlas live for everyone?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "yes, please",
+   "how": "said",
+   "called": "2026-09-13T11:13:34.849728Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: yes"
+  },
+  {
+   "id": "d35",
+   "t": "2026-09-14T05:07:58.644293Z",
+   "kind": "ship",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 47,
+   "question": "Ship the new Willow build?",
+   "options": [
+    "Not yet",
+    "Yes"
+   ],
+   "facts": [
+    "The change touches 53 files and was reviewed by a second agent",
+    "29 of 29 checks pass",
+    "33 files changed",
+    "Another agent waits on this before it can go on, 44 minutes so far"
+   ],
+   "spoken": "Sable has a question on Willow. The change touches 53 files and was reviewed by a second agent. Ship the new Willow build?",
+   "pick": 1,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "yes, please",
+   "how": "said",
+   "called": "2026-09-14T05:22:58.644293Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: yes"
+  },
+  {
+   "id": "d36",
+   "t": "2026-09-14T06:43:40.831141Z",
+   "kind": "design",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 179,
+   "question": "Which way for the Juniper home screen?",
+   "options": [
+    "A settings page with switches",
+    "No setting"
+   ],
+   "facts": [
+    "The branch is 52 commits ahead of main",
+    "A settings page with switches took 7 days",
+    "The last message from the team was 5 minutes ago",
+    "Both are built"
+   ],
+   "spoken": "Birch has a question on Juniper. The branch is 52 commits ahead of main. Which way for the Juniper home screen?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "no setting, please",
+   "how": "said",
+   "called": "2026-09-14T06:44:40.831141Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: no setting"
+  },
+  {
+   "id": "d37",
+   "t": "2026-09-15T01:04:40.281745Z",
+   "kind": "access",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 271,
+   "question": "The new contractor asks for access to Atlas. What do they get?",
+   "options": [
+    "Full access",
+    "Read only",
+    "None"
+   ],
+   "facts": [
+    "They asked this morning",
+    "The log shows 22 warnings, all of them old"
+   ],
+   "spoken": "Sable has a question on Atlas. They asked this morning. The new contractor asks for access to Atlas. What do they get?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "read only, keep it short",
+   "how": "said",
+   "called": "2026-09-15T01:08:40.281745Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: read only"
+  },
+  {
+   "id": "d38",
+   "t": "2026-09-15T04:59:25.532912Z",
+   "kind": "access",
+   "agent": "Delta",
+   "machine": "m1",
+   "message": 721,
+   "question": "The support team asks for access to Beacon. What do they get?",
+   "options": [
+    "Full access",
+    "Read only",
+    "None"
+   ],
+   "facts": [
+    "The same thing was done for another project 6 weeks ago",
+    "They asked this morning"
+   ],
+   "spoken": "Delta has a question on Beacon. The same thing was done for another project 6 weeks ago. The support team asks for access to Beacon. What do they get?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "read only, but only for this week",
+   "how": "said",
+   "called": "2026-09-15T05:32:25.532912Z",
+   "sent": [
+    {
+     "agent": "Delta",
+     "ok": true
+    }
+   ],
+   "outcome": "done: read only"
+  },
+  {
+   "id": "d39",
+   "t": "2026-09-15T10:49:27.718725Z",
+   "kind": "design",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 585,
+   "question": "Which way for the Orchid home screen?",
+   "options": [
+    "A card with a chart and three tabs",
+    "A single line of text"
+   ],
+   "facts": [
+    "Both are built",
+    "The last message from the team was 42 minutes ago",
+    "A card with a chart and three tabs took 4 days"
+   ],
+   "spoken": "Sable has a question on Orchid. Both are built. Which way for the Orchid home screen?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "a single line of text, please",
+   "how": "said",
+   "called": "2026-09-15T11:07:27.718725Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: a single line of text"
+  },
+  {
+   "id": "d40",
+   "t": "2026-09-16T01:56:46.650205Z",
+   "kind": "ship",
+   "agent": "Delta",
+   "machine": "m1",
+   "message": 691,
+   "question": "Release Beacon now?",
+   "options": [
+    "Hold it",
+    "Release it"
+   ],
+   "facts": [
+    "Another agent waits on this before it can go on, 43 minutes so far",
+    "47 of 48 checks pass",
+    "The same thing was done for another project 10 weeks ago",
+    "12 files changed",
+    "The notes for it are written, about 13 lines"
+   ],
+   "spoken": "Sable has a question on Beacon. Another agent waits on this before it can go on, 43 minutes so far. Release Beacon now?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "hold it, please",
+   "how": "said",
+   "called": "2026-09-16T02:38:46.650205Z",
+   "sent": [
+    {
+     "agent": "Delta",
+     "ok": true
+    }
+   ],
+   "outcome": "done: hold it"
+  },
+  {
+   "id": "d41",
+   "t": "2026-09-16T06:30:03.788112Z",
+   "kind": "spend",
+   "agent": "Delta",
+   "machine": "m1",
+   "message": 616,
+   "question": "Pay for more storage for Beacon?",
+   "options": [
+    "Pay for it",
+    "Do without"
+   ],
+   "facts": [
+    "$49 a month",
+    "The same thing was done for another project 39 weeks ago",
+    "The work took 18 hours over two sessions"
+   ],
+   "spoken": "Comet has a question on Beacon. $49 a month. Pay for more storage for Beacon?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "pay for it, but just a month, then we look again",
+   "how": "said",
+   "called": "2026-09-16T07:16:03.788112Z",
+   "sent": [
+    {
+     "agent": "Delta",
+     "ok": true
+    }
+   ],
+   "outcome": "done: pay for it"
+  },
+  {
+   "id": "d42",
+   "t": "2026-09-17T09:28:21.686082Z",
+   "kind": "design",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 834,
+   "question": "Which way for the Tundra home screen?",
+   "options": [
+    "A card with a chart and three tabs",
+    "A single line of text"
+   ],
+   "facts": [
+    "A card with a chart and three tabs took 4 days",
+    "Another agent waits on this before it can go on, 48 minutes so far",
+    "Both are built"
+   ],
+   "spoken": "Comet has a question on Tundra. A card with a chart and three tabs took 4 days. Which way for the Tundra home screen?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "a single line of text, please",
+   "how": "said",
+   "called": "2026-09-17T10:06:21.686082Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: a single line of text"
+  },
+  {
+   "id": "d43",
+   "t": "2026-09-18T02:48:05.328399Z",
+   "kind": "spend",
+   "agent": "Delta",
+   "machine": "m1",
+   "message": 714,
+   "question": "Pay for a paid plan for the error tracker for Tundra?",
+   "options": [
+    "Pay for it",
+    "Do without"
+   ],
+   "facts": [
+    "$180 a month",
+    "The log shows 33 warnings, all of them old"
+   ],
+   "spoken": "Delta has a question on Tundra. $180 a month. Pay for a paid plan for the error tracker for Tundra?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "do without, please",
+   "how": "said",
+   "called": "2026-09-18T02:54:05.328399Z",
+   "sent": [
+    {
+     "agent": "Delta",
+     "ok": true
+    }
+   ],
+   "outcome": "done: do without"
+  },
+  {
+   "id": "d44",
+   "t": "2026-09-18T04:43:14.603219Z",
+   "kind": "ship",
+   "agent": "Birch",
+   "machine": "m1",
+   "message": 713,
+   "question": "Release Orchid now?",
+   "options": [
+    "Ship",
+    "Wait"
+   ],
+   "facts": [
+    "No one is waiting for it",
+    "90 of 90 checks pass",
+    "The log shows 4 warnings, all of them old",
+    "The work took 22 hours over two sessions",
+    "2 files changed"
+   ],
+   "spoken": "Sable has a question on Orchid. No one is waiting for it. Release Orchid now?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 1,
+   "words": "wait, please",
+   "how": "said",
+   "called": "2026-09-18T05:31:14.603219Z",
+   "sent": [
+    {
+     "agent": "Birch",
+     "ok": true
+    }
+   ],
+   "outcome": "done: wait"
+  },
+  {
+   "id": "d45",
+   "t": "2026-09-18T04:59:15.286416Z",
+   "kind": "design",
+   "agent": "Sable",
+   "machine": "m1",
+   "message": 398,
+   "question": "Which way for the Orchid home screen?",
+   "options": [
+    "A single line of text",
+    "A card with a chart and three tabs"
+   ],
+   "facts": [
+    "The log shows 50 warnings, all of them old",
+    "The same thing was done for another project 51 weeks ago",
+    "The last message from the team was 51 minutes ago",
+    "A card with a chart and three tabs took 2 days",
+    "Both are built"
+   ],
+   "spoken": "Birch has a question on Orchid. The log shows 50 warnings, all of them old. Which way for the Orchid home screen?",
+   "pick": 1,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "a single line of text, please",
+   "how": "said",
+   "called": "2026-09-18T05:08:15.286416Z",
+   "sent": [
+    {
+     "agent": "Sable",
+     "ok": true
+    }
+   ],
+   "outcome": "done: a single line of text"
+  },
+  {
+   "id": "d46",
+   "t": "2026-09-18T08:59:11.376167Z",
+   "kind": "spend",
+   "agent": "Comet",
+   "machine": "m1",
+   "message": 640,
+   "question": "Pay for a second database for Beacon?",
+   "options": [
+    "Pay for it",
+    "Do without"
+   ],
+   "facts": [
+    "The same thing was done for another project 52 weeks ago",
+    "The notes for it are written, about 51 lines",
+    "$20 a month",
+    "Another agent waits on this before it can go on, 8 minutes so far"
+   ],
+   "spoken": "Birch has a question on Beacon. The same thing was done for another project 52 weeks ago. Pay for a second database for Beacon?",
+   "pick": 0,
+   "why": "It is what most people would do.",
+   "by": "made-up",
+   "call": 0,
+   "words": "pay for it, for one month only",
+   "how": "said",
+   "called": "2026-09-18T09:49:11.376167Z",
+   "sent": [
+    {
+     "agent": "Comet",
+     "ok": true
+    }
+   ],
+   "outcome": "done: pay for it"
+  }
+ ],
+ "asked": [
+  {
+   "id": "d45",
+   "beside": 16,
+   "messages": [
+    {
+     "role": "system",
+     "content": "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a decision. Say which option they choose. Answer with its letter and nothing else."
+    },
+    {
+     "role": "user",
+     "content": "What they chose before:\n\n- spend, Friday 09:48: Pay for a paid plan for the error tracker for Tundra?\n  Facts: $180 a month; The log shows 33 warnings, all of them old\n  Options: Pay for it / Do without\n  They chose: Do without. Their words: \"do without, please\"\n- delete, Monday 13:57: Clear out the old logs of Falcon?\n  Facts: 91 GB in all; Nothing has read them in six months; The change touches 34 files and was reviewed by a second agent; The log shows 50 warnings, all of them old\n  Options: Delete them / Archive them first / Leave them\n  They chose: Leave them. Their words: \"leave them, use the blue one\"\n- ship, Friday 12:25: Put Juniper live for everyone?\n  Facts: 22 files changed; The last message from the team was 2 minutes ago; 31 of 31 checks pass; The last release was nine days ago\n  Options: Ship / Wait\n  They chose: Wait. Their words: \"wait, please\"\n- order, Tuesday 09:41: What comes first on Falcon?\n  Facts: 8 people reported the slow start; The notes for it are written, about 7 lines; The export is half done; The log shows 3 warnings, all of them old\n  Options: Build the export / Fix the slow start\n  They chose: Fix the slow start. Their words: \"fix the slow start, please\"\n- ship, Friday 12:59: Put Lantern live for everyone?\n  Facts: The log shows 41 warnings, all of them old; 22 files changed; 90 of 90 checks pass; The notes for it are written, about 30 lines\n  Options: Ship / Wait\n  They chose: Wait. Their words: \"wait, please\"\n- ship, Friday 13:05: Release Lantern now?\n  Facts: 10 files changed; Another agent waits on this before it can go on, 19 minutes so far; Two people asked for it this week; 20 of 20 checks pass; The log shows 10 warnings, all of them old\n  Options: Ship / Wait\n  They chose: Ship. Their words: \"ship, please\"\n- order, Friday 16:35: What comes first on Falcon?\n  Facts: The new search is half done; The last message from the team was 7 minutes ago; 22 people reported the slow start; The same thing was done for another project 34 weeks ago\n  Options: Build the new search / Fix the slow start\n  They chose: Fix the slow start. Their words: \"fix the slow start, please\"\n- order, Wednesday 13:49: What comes first on Falcon?\n  Facts: The log shows 2 warnings, all of them old; The same thing was done for another project 46 weeks ago; 14 people reported the sign-in bug; The last message from the team was 30 minutes ago; The new search is half done\n  Options: Build the new search / Fix the sign-in bug\n  They chose: Fix the sign-in bug. Their words: \"fix the sign-in bug, please\"\n- design, Thursday 12:35: Which way for the Willow home screen?\n  Facts: A board with drag and drop took 2 days; Both are built; The change touches 46 files and was reviewed by a second agent\n  Options: A board with drag and drop / A plain list\n  They chose: A plain list. Their words: \"a plain list, please\"\n- design, Wednesday 12:03: Which way for the Willow home screen?\n  Facts: The branch is 2 commits ahead of main; The same thing was done for another project 15 weeks ago; Both are built; A board with drag and drop took 8 days\n  Options: A board with drag and drop / A plain list\n  They chose: A plain list. Their words: \"a plain list, please\"\n- design, Monday 13:43: Which way for the Juniper home screen?\n  Facts: The branch is 52 commits ahead of main; A settings page with switches took 7 days; The last message from the team was 5 minutes ago; Both are built\n  Options: A settings page with switches / No setting\n  They chose: No setting. Their words: \"no setting, please\"\n- design, Monday 12:43: Which way for the Juniper home screen?\n  Facts: The change touches 41 files and was reviewed by a second agent; A settings page with switches took 3 days; The log shows 19 warnings, all of them old; The work took 41 hours over two sessions; Both are built\n  Options: A settings page with switches / No setting\n  They chose: No setting. Their words: \"no setting, please\"\n- design, Tuesday 17:58: Which way for the Juniper home screen?\n  Facts: Both are built; Another agent waits on this before it can go on, 42 minutes so far; A card with a chart and three tabs took 6 days\n  Options: A single line of text / A card with a chart and three tabs\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n- design, Thursday 16:28: Which way for the Tundra home screen?\n  Facts: A card with a chart and three tabs took 4 days; Another agent waits on this before it can go on, 48 minutes so far; Both are built\n  Options: A card with a chart and three tabs / A single line of text\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n- design, Friday 12:18: Which way for the Lantern home screen?\n  Facts: The last message from the team was 58 minutes ago; A card with a chart and three tabs took 4 days; Both are built; The change touches 32 files and was reviewed by a second agent\n  Options: A single line of text / A card with a chart and three tabs\n  They chose: A single line of text. Their words: \"a single line of text, keep it short\"\n- design, Tuesday 17:49: Which way for the Orchid home screen?\n  Facts: Both are built; The last message from the team was 42 minutes ago; A card with a chart and three tabs took 4 days\n  Options: A card with a chart and three tabs / A single line of text\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n\nWhat they are asked now:\n\nKind: design\nWhen: Friday 11:59\nQuestion: Which way for the Orchid home screen?\nFacts:\n- The log shows 50 warnings, all of them old\n- The same thing was done for another project 51 weeks ago\n- The last message from the team was 51 minutes ago\n- A card with a chart and three tabs took 2 days\n- Both are built\nChief says: Birch has a question on Orchid. The log shows 50 warnings, all of them old. Which way for the Orchid home screen?\nOptions:\nA. A single line of text\nB. A card with a chart and three tabs"
+    }
+   ]
+  },
+  {
+   "id": "d44",
+   "beside": 16,
+   "messages": [
+    {
+     "role": "system",
+     "content": "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a decision. Say which option they choose. Answer with its letter and nothing else."
+    },
+    {
+     "role": "user",
+     "content": "What they chose before:\n\n- design, Monday 12:43: Which way for the Juniper home screen?\n  Facts: The change touches 41 files and was reviewed by a second agent; A settings page with switches took 3 days; The log shows 19 warnings, all of them old; The work took 41 hours over two sessions; Both are built\n  Options: A settings page with switches / No setting\n  They chose: No setting. Their words: \"no setting, please\"\n- ship, Sunday 17:49: Put Atlas live for everyone?\n  Facts: The same thing was done for another project 56 weeks ago; The notes for it are written, about 44 lines; 16 files changed; 73 of 73 checks pass\n  Options: Yes / Not yet\n  They chose: Yes. Their words: \"yes, please\"\n- ship, Monday 12:07: Ship the new Willow build?\n  Facts: The change touches 53 files and was reviewed by a second agent; 29 of 29 checks pass; 33 files changed; Another agent waits on this before it can go on, 44 minutes so far\n  Options: Not yet / Yes\n  They chose: Yes. Their words: \"yes, please\"\n- ship, Saturday 15:19: Ship the new Meadow build?\n  Facts: 24 files changed; The last release was nine days ago; The notes for it are written, about 37 lines; Another agent waits on this before it can go on, 29 minutes so far; 27 of 28 checks pass\n  Options: Hold it / Release it\n  They chose: Hold it. Their words: \"hold it, please\"\n- ship, Wednesday 08:56: Release Beacon now?\n  Facts: Another agent waits on this before it can go on, 43 minutes so far; 47 of 48 checks pass; The same thing was done for another project 10 weeks ago; 12 files changed; The notes for it are written, about 13 lines\n  Options: Hold it / Release it\n  They chose: Hold it. Their words: \"hold it, please\"\n- ship, Tuesday 08:34: Release Falcon now?\n  Facts: Two people asked for it this week; 66 of 66 checks pass; The notes for it are written, about 51 lines; The branch is 15 commits ahead of main; 15 files changed\n  Options: Yes / Not yet\n  They chose: Yes. Their words: \"yes, please\"\n- ship, Saturday 12:40: Release Willow now?\n  Facts: The change touches 17 files and was reviewed by a second agent; Two people asked for it this week; The notes for it are written, about 35 lines; 18 of 20 checks pass; 17 files changed\n  Options: Hold it / Release it\n  They chose: Hold it. Their words: \"hold it, please\"\n- ship, Friday 16:32: Put Meadow live for everyone?\n  Facts: The last message from the team was 30 minutes ago; 8 files changed; 30 of 33 checks pass\n  Options: Wait / Ship\n  They chose: Wait. Their words: \"wait, please\"\n- ship, Friday 12:25: Put Juniper live for everyone?\n  Facts: 22 files changed; The last message from the team was 2 minutes ago; 31 of 31 checks pass; The last release was nine days ago\n  Options: Ship / Wait\n  They chose: Wait. Their words: \"wait, please\"\n- ship, Friday 14:27: Put Juniper live for everyone?\n  Facts: 80 of 80 checks pass; The notes for it are written, about 38 lines; The change touches 37 files and was reviewed by a second agent; No one is waiting for it; 31 files changed\n  Options: Release it / Hold it\n  They chose: Hold it. Their words: \"hold it, please\"\n- ship, Wednesday 11:21: Ship the new Atlas build?\n  Facts: The branch is 24 commits ahead of main; 36 of 36 checks pass; No one is waiting for it; 24 files changed\n  Options: Release it / Hold it\n  They chose: Release it. Their words: \"release it, please\"\n- ship, Friday 08:23: Put Willow live for everyone?\n  Facts: 51 of 51 checks pass; 26 files changed; The work took 60 hours over two sessions; The last release was nine days ago\n  Options: Release it / Hold it\n  They chose: Hold it. Their words: \"hold it, use the blue one\"\n- ship, Tuesday 15:39: Release Copper now?\n  Facts: The work took 35 hours over two sessions; The branch is 17 commits ahead of main; 9 files changed; The change touches 55 files and was reviewed by a second agent; 75 of 75 checks pass\n  Options: Yes / Not yet\n  They chose: Yes. Their words: \"yes, please\"\n- ship, Friday 12:49: Release Harbor now?\n  Facts: 14 files changed; The work took 7 hours over two sessions; 13 of 16 checks pass\n  Options: Hold it / Release it\n  They chose: Hold it. Their words: \"hold it, please\"\n- ship, Friday 12:59: Put Lantern live for everyone?\n  Facts: The log shows 41 warnings, all of them old; 22 files changed; 90 of 90 checks pass; The notes for it are written, about 30 lines\n  Options: Ship / Wait\n  They chose: Wait. Their words: \"wait, please\"\n- ship, Friday 13:05: Release Lantern now?\n  Facts: 10 files changed; Another agent waits on this before it can go on, 19 minutes so far; Two people asked for it this week; 20 of 20 checks pass; The log shows 10 warnings, all of them old\n  Options: Ship / Wait\n  They chose: Ship. Their words: \"ship, please\"\n\nWhat they are asked now:\n\nKind: ship\nWhen: Friday 11:43\nQuestion: Release Orchid now?\nFacts:\n- No one is waiting for it\n- 90 of 90 checks pass\n- The log shows 4 warnings, all of them old\n- The work took 22 hours over two sessions\n- 2 files changed\nChief says: Sable has a question on Orchid. No one is waiting for it. Release Orchid now?\nOptions:\nA. Ship\nB. Wait"
+    }
+   ]
+  },
+  {
+   "id": "d46",
+   "beside": 16,
+   "messages": [
+    {
+     "role": "system",
+     "content": "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a decision. Say which option they choose. Answer with its letter and nothing else."
+    },
+    {
+     "role": "user",
+     "content": "What they chose before:\n\n- design, Tuesday 17:58: Which way for the Juniper home screen?\n  Facts: Both are built; Another agent waits on this before it can go on, 42 minutes so far; A card with a chart and three tabs took 6 days\n  Options: A single line of text / A card with a chart and three tabs\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n- design, Thursday 16:28: Which way for the Tundra home screen?\n  Facts: A card with a chart and three tabs took 4 days; Another agent waits on this before it can go on, 48 minutes so far; Both are built\n  Options: A card with a chart and three tabs / A single line of text\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n- ship, Friday 13:05: Release Lantern now?\n  Facts: 10 files changed; Another agent waits on this before it can go on, 19 minutes so far; Two people asked for it this week; 20 of 20 checks pass; The log shows 10 warnings, all of them old\n  Options: Ship / Wait\n  They chose: Ship. Their words: \"ship, please\"\n- ship, Monday 12:07: Ship the new Willow build?\n  Facts: The change touches 53 files and was reviewed by a second agent; 29 of 29 checks pass; 33 files changed; Another agent waits on this before it can go on, 44 minutes so far\n  Options: Not yet / Yes\n  They chose: Yes. Their words: \"yes, please\"\n- access, Tuesday 11:59: The support team asks for access to Beacon. What do they get?\n  Facts: The same thing was done for another project 6 weeks ago; They asked this morning\n  Options: Full access / Read only / None\n  They chose: Read only. Their words: \"read only, but only for this week\"\n- ship, Sunday 17:49: Put Atlas live for everyone?\n  Facts: The same thing was done for another project 56 weeks ago; The notes for it are written, about 44 lines; 16 files changed; 73 of 73 checks pass\n  Options: Yes / Not yet\n  They chose: Yes. Their words: \"yes, please\"\n- ship, Saturday 15:19: Ship the new Meadow build?\n  Facts: 24 files changed; The last release was nine days ago; The notes for it are written, about 37 lines; Another agent waits on this before it can go on, 29 minutes so far; 27 of 28 checks pass\n  Options: Hold it / Release it\n  They chose: Hold it. Their words: \"hold it, please\"\n- access, Monday 12:03: The new contractor asks for access to Harbor. What do they get?\n  Facts: Another agent waits on this before it can go on, 40 minutes so far; They asked this morning; The work took 4 hours over two sessions; The same thing was done for another project 22 weeks ago\n  Options: Full access / Read only / None\n  They chose: Read only. Their words: \"read only, please\"\n- access, Monday 09:10: The analytics agent asks for access to Juniper. What do they get?\n  Facts: They asked this morning; The work took 8 hours over two sessions; Another agent waits on this before it can go on, 39 minutes so far; The same thing was done for another project 14 weeks ago; The notes for it are written, about 32 lines\n  Options: Full access / Read only / None\n  They chose: Read only. Their words: \"read only, please\"\n- ship, Wednesday 08:56: Release Beacon now?\n  Facts: Another agent waits on this before it can go on, 43 minutes so far; 47 of 48 checks pass; The same thing was done for another project 10 weeks ago; 12 files changed; The notes for it are written, about 13 lines\n  Options: Hold it / Release it\n  They chose: Hold it. Their words: \"hold it, please\"\n- spend, Friday 09:48: Pay for a paid plan for the error tracker for Tundra?\n  Facts: $180 a month; The log shows 33 warnings, all of them old\n  Options: Pay for it / Do without\n  They chose: Do without. Their words: \"do without, please\"\n- spend, Friday 17:06: Pay for a second database for Meadow?\n  Facts: The first of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…; The second of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. …; The third of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…; The fourth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. …; The fifth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…\n  Options: Pay for it / Do without\n  They chose: Pay for it. Their words: \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more …\"\n- spend, Wednesday 13:30: Pay for more storage for Beacon?\n  Facts: $49 a month; The same thing was done for another project 39 weeks ago; The work took 18 hours over two sessions\n  Options: Pay for it / Do without\n  They chose: Pay for it. Their words: \"pay for it, but just a month, then we look again\"\n- spend, Sunday 08:22: Pay for a paid plan for the error tracker for Meadow?\n  Facts: The change touches 58 files and was reviewed by a second agent; The notes for it are written, about 53 lines; The same thing was done for another project 60 weeks ago; $240 a month; The branch is 23 commits ahead of main\n  Options: Pay for it / Do without\n  They chose: Do without. Their words: \"do without, cancel it after the first month\"\n- spend, Thursday 09:19: Pay for more storage for Juniper?\n  Facts: The same thing was done for another project 29 weeks ago; $950 a month; Another agent waits on this before it can go on, 26 minutes so far; The change touches 3 files and was reviewed by a second agent\n  Options: Do without / Pay for it\n  They chose: Do without. Their words: \"do without, try it for a month\"\n- spend, Tuesday 14:49: Pay for a paid plan for the error tracker for Juniper?\n  Facts: $180 a month; The branch is 53 commits ahead of main; Another agent waits on this before it can go on, 15 minutes so far; The notes for it are written, about 45 lines; The same thing was done for another project 43 weeks ago\n  Options: Pay for it / Do without\n  They chose: Do without. Their words: \"do without, but just a month, then we look again\"\n\nWhat they are asked now:\n\nKind: spend\nWhen: Friday 15:59\nQuestion: Pay for a second database for Beacon?\nFacts:\n- The same thing was done for another project 52 weeks ago\n- The notes for it are written, about 51 lines\n- $20 a month\n- Another agent waits on this before it can go on, 8 minutes so far\nChief says: Birch has a question on Beacon. The same thing was done for another project 52 weeks ago. Pay for a second database for Beacon?\nOptions:\nA. Pay for it\nB. Do without"
+    }
+   ]
+  },
+  {
+   "id": "d46",
+   "like": "d10",
+   "letters": 4000,
+   "beside": 8,
+   "messages": [
+    {
+     "role": "system",
+     "content": "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a decision. Say which option they choose. Answer with its letter and nothing else."
+    },
+    {
+     "role": "user",
+     "content": "What they chose before:\n\n- delete, Monday 13:57: Clear out the old logs of Falcon?\n  Facts: 91 GB in all; Nothing has read them in six months; The change touches 34 files and was reviewed by a second agent; The log shows 50 warnings, all of them old\n  Options: Delete them / Archive them first / Leave them\n  They chose: Leave them. Their words: \"leave them, use the blue one\"\n- access, Friday 10:09: The analytics agent asks for access to Meadow. What do they get?\n  Facts: They asked this morning; The notes for it are written, about 38 lines; The work took 57 hours over two sessions; The change touches 25 files and was reviewed by a second agent\n  Options: Full access / Read only / None\n  They chose: Read only. Their words: \"read only, but only for this week\"\n- spend, Tuesday 14:49: Pay for a paid plan for the error tracker for Juniper?\n  Facts: $180 a month; The branch is 53 commits ahead of main; Another agent waits on this before it can go on, 15 minutes so far; The notes for it are written, about 45 lines; The same thing was done for another project 43 weeks ago\n  Options: Pay for it / Do without\n  They chose: Do without. Their words: \"do without, but just a month, then we look again\"\n- spend, Wednesday 13:30: Pay for more storage for Beacon?\n  Facts: $49 a month; The same thing was done for another project 39 weeks ago; The work took 18 hours over two sessions\n  Options: Pay for it / Do without\n  They chose: Pay for it. Their words: \"pay for it, but just a month, then we look again\"\n- spend, Friday 09:48: Pay for a paid plan for the error tracker for Tundra?\n  Facts: $180 a month; The log shows 33 warnings, all of them old\n  Options: Pay for it / Do without\n  They chose: Do without. Their words: \"do without, please\"\n- spend, Thursday 09:19: Pay for more storage for Juniper?\n  Facts: The same thing was done for another project 29 weeks ago; $950 a month; Another agent waits on this before it can go on, 26 minutes so far; The change touches 3 files and was reviewed by a second agent\n  Options: Do without / Pay for it\n  They chose: Do without. Their words: \"do without, try it for a month\"\n- spend, Sunday 08:22: Pay for a paid plan for the error tracker for Meadow?\n  Facts: The change touches 58 files and was reviewed by a second agent; The notes for it are written, about 53 lines; The same thing was done for another project 60 weeks ago; $240 a month; The branch is 23 commits ahead of main\n  Options: Pay for it / Do without\n  They chose: Do without. Their words: \"do without, cancel it after the first month\"\n- spend, Friday 17:06: Pay for a second database for Meadow?\n  Facts: The first of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…; The second of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. …; The third of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…; The fourth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. …; The fifth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…\n  Options: Pay for it / Do without\n  They chose: Pay for it. Their words: \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more …\"\n\nWhat they are asked now:\n\nKind: spend\nWhen: Friday 15:59\nQuestion: Pay for a second database for Meadow?\nFacts:\n- The first of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes …\n- The second of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes…\n- The third of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes …\n- The fourth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes…\n- The fifth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes …\n- The sixth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes …\nChief says: Birch has a question on Beacon. The same thing was done for another project 52 weeks ago. Pay for a second database for Beacon?\nOptions:\nA. Pay for it\nB. Do without"
+    }
+   ]
+  }
+ ]
+}

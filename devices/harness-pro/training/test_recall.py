@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import sys
 import tempfile
 import threading
 import unittest
@@ -92,6 +93,41 @@ class WhatIsShown(unittest.TestCase):
         self.assertEqual({len(chosen) for chosen in picks.values()}, {len(held)})
 
 
+# What both sides must say, word for word: made here, and read by cli/src/chief/brain/recall.spec.ts.
+#   python test_recall.py write
+SAME = Path(__file__).parents[3] / "cli/src/chief/brain/testing/recall.json"
+
+
+def as_the_cli_says_it():
+    lines = [record for record in made_up.decisions(46, seed=4) if "call" in record]
+    # What a real log has and the made-up one lacks: other letters, a long text, a call that is none, one from before Chief.
+    lines[7] |= {"question": "Mở bản thử cho mọi người tối nay?", "options": ["Mở", "Để sau"], "call": 1, "words": "chưa, đợi thứ hai 🙂", "facts": ["31 trên 31 kiểm tra đã qua"]}
+    lines[9] |= {"facts": [f"The {word} of it is long. " + "It goes on and on. " * 40 for word in ("first", "second", "third", "fourth", "fifth", "sixth")], "words": "yes  and\n more " * 60}
+    lines[11] |= {"how": "later", "call": None}
+    lines[12] |= {"how": "typed", "call": None, "words": "neither of them"}
+    lines[13] = {name: value for name, value in lines[13].items() if name not in ("how", "called")} | {"imported": True}
+    log = "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
+    questions, _ = understood(log)
+    asked = []
+    for question in questions[-3:]:
+        past = nearest(question, known(question, questions), ZONE)
+        asked.append({"id": question.id, "beside": len(past), "messages": messages(question.asked, ZONE, past=past)})
+    # One that is much like the long one, so that not all sixteen fit.
+    long = replace(questions[-1], asked={**questions[-1].asked, **{name: lines[9][name] for name in ("kind", "question", "options", "facts")}})
+    past = nearest(long, known(long, questions), ZONE, letters=4000)
+    asked.append({"id": long.id, "like": lines[9]["id"], "letters": 4000, "beside": len(past), "messages": messages(long.asked, ZONE, past=past)})
+    return json.dumps({"zone": ZONE, "decisions": lines, "asked": asked}, ensure_ascii=False, indent=1) + "\n"
+
+
+class TheSameInTheCli(unittest.TestCase):
+    def test_both_say_it_word_for_word(self):
+        if not SAME.parent.exists():
+            self.skipTest("the repository is not here")
+        self.assertEqual(SAME.read_text(encoding="utf-8"), as_the_cli_says_it(), "python test_recall.py write, and then run recall.spec.ts")
+        asked = json.loads(as_the_cli_says_it())["asked"]
+        self.assertEqual([one["beside"] == 16 for one in asked], [True, True, True, False])
+
+
 class TheRelay(unittest.TestCase):
     """A relay of the test's own, that answers as it is told."""
 
@@ -175,4 +211,7 @@ class TheRelay(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["write"]:
+        SAME.write_text(as_the_cli_says_it(), encoding="utf-8")
+    else:
+        unittest.main()
