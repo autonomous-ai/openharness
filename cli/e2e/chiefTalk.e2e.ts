@@ -425,6 +425,39 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(without).toEqual([])
   })
 
+  // Two questions in a row (chiefHurry.e2e.ts, seeds 1 and 2). The answer to the first came while the second was being made out, and then the
+  // answer to that was not taken any more. Or the first, a hum, was made out after it, and with that nothing was to be answered.
+  for (const [what, first, lateMs, soonMs, thinksMs] of [['is answered as well when the answer to the first comes in between', 'Are the pictures in?', 700, 700, 0], ['is answered when the hum before it is made out only then', 'Hmm.', 700, 20, 4_500]] as const) {
+    story(`the second of two things in a row ${what}`, async (it, mind) => {
+      const site = await it.agent('site')
+      await it.plug()
+      await it.says(site, PHONE.words)
+      await it.pro.light(1)
+      mind.hears.unshift({ when: /pictures/i, answer: ['Two of them are in.'] }, { when: /orders/i, answer: ['Four came in this morning.'] })
+      it.relay.mind = async (look) => {
+        if (look.session === 'talk' && /orders/i.test(said(look))) await sleep(thinksMs)
+        return mind.mind(look)
+      }
+      const without: string[] = []
+      for (const after of [0, 100, 200, 300]) {
+        it.backend.speechStream = { wordMs: 20, finalMs: lateMs }
+        await hears(it, () => it.pro.pick(it.pro.rows[0]!.id))
+        const from = it.pro.heard.length
+        it.tell(first)
+        // The stream of what they say next opens with the microphone.
+        it.backend.speechStream = { wordMs: 20, finalMs: soonMs }
+        await until('the microphone to be open again', () => it.pro.isListening || it.pro.isSpeaking || null, 10_000, 5)
+        await sleep(after)
+        it.tell('How many orders came in?')
+        const isAnswered = () => it.pro.heard.slice(from).some(({ text }) => text.includes('Four came in this morning.'))
+        await until('an answer', () => isAnswered() || null, 8_000, 20).catch(() => { without.push(`${after} ms after it opened: ${JSON.stringify(it.pro.heard.slice(from).map(({ text }) => text))}`) })
+        it.pro.hangUp()
+        await sleep(500)
+      }
+      expect(without).toEqual([])
+    })
+  }
+
   // "What are you talking about?" got the model's word after 2 to 9 s, and twice the sentence they had just not understood.
   story('what a question is about is said the moment they ask, with the question behind it; asked once more, in other words', async (it, mind) => {
     const shop = await it.agent('shop')

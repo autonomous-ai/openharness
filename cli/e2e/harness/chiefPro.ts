@@ -186,6 +186,8 @@ export class ChiefPro {
   /** How many times the light turned green. */
   get greens(): number { return this.dial.messages.filter((m) => m.t === 'chief.sent').length }
   get speaking(): boolean { return this.clip !== null }
+  /** They hear it by now: a word of theirs stops it. */
+  get isSpeaking(): boolean { return this.clip !== null && this.clip.began > 0 }
 
   async light(waiting: number, ms = 45_000): Promise<void> {
     try { await until(`${waiting} to wait`, () => this.waiting === waiting || null, ms, 50) } catch (error) {

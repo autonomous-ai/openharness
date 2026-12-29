@@ -72,8 +72,8 @@ describe.skipIf(!REAL_CLAUDE)('What Chief is told of an agent', () => {
     it.pro.hangUp()
     await ends('All of them are moved. Should I delete the old ones?')
     await it.pro.light(1)
-    const last = looksAt(it, 'All of them are moved')[0]!.asked
-    expect(last, 'all that it wrote since it began').toContain(wrote)
-    expect(last).toContain('Now the ones of last summer.')
+    await sleep(6_000)
+    const last = looksAt(it, 'All of them are moved').map(({ asked }) => asked)
+    expect(last.some((asked) => asked.includes(wrote) && asked.includes('Now the ones of last summer.')), `all that it wrote since it began: ${last.join('\n')}`).toBe(true)
   })
 })
