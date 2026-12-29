@@ -42,7 +42,9 @@ if (!process.stdin.isTTY) process.exit(0)
 const fs = require('node:fs')
 fs.writeFileSync(${JSON.stringify(this.pid)}, String(process.pid))
 process.stdin.setRawMode(true)
-let line = '', was = ''
+// What is pasted is one message, its line breaks in it.
+process.stdout.write('\\x1b[?2004h')
+let line = '', was = '', isPasted = false
 const draw = () => {
   const screen = fs.readFileSync(${JSON.stringify(this.screen)}, 'utf8')
   if (screen + line === was) return
@@ -50,8 +52,9 @@ const draw = () => {
   process.stdout.write('\\x1b[H' + ('Old answer\\r\\n› ' + line + '\\r\\n' + (screen === 'busy' ? 'esc to cancel' : '? for shortcuts')).replaceAll('\\r\\n', '\\x1b[K\\r\\n') + '\\x1b[K\\x1b[J')
 }
 process.stdin.on('data', (keys) => {
-  for (const ch of keys.toString('utf8').replace(/\\x1b\\[20[01]~/g, '')) {
-    if (ch !== '\\r') { line += ch === '\\n' ? ' ' : ch; continue }
+  for (const ch of keys.toString('utf8').split(/(\\x1b\\[20[01]~)/).flatMap((part) => part.startsWith('\\x1b[20') ? [part] : [...part])) {
+    if (ch.length > 5) { isPasted = ch.endsWith('200~'); continue }
+    if (ch !== '\\r' || isPasted) { line += /[\\r\\n]/.test(ch) ? ' ' : ch; continue }
     if (line.trim()) fs.appendFileSync(${JSON.stringify(this.sent)}, JSON.stringify(line) + '\\n')
     line = ''
   }

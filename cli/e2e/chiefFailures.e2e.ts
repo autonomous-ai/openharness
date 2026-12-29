@@ -140,27 +140,37 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     it.relay.voice.status = 503
     it.tell(YES)
     await rested(it, 70_000)
+    // Plain words are sent by code, with neither model nor voice; else it waits on.
+    const isSent = it.pro.greens > 0
     it.pro.tap()
     await rested(it, 30_000)
-    expect(it.pro.greens).toBe(0)
-    expect(it.pro.waiting).toBe(1)
+    expect(it.pro.waiting).toBe(isSent ? 0 : 1)
     it.relay.mind = mind.mind
     it.relay.voice.status = 200
-    await hear(it)
-    it.tell(YES)
+    if (!isSent) {
+      await hear(it)
+      it.tell(YES)
+    }
     await once(it, site)
   })
 
-  story('the key is refused: the light stops thinking, no key is in the log, and a good one is taken with no restart', async (it) => {
+  story('the key is refused: the light stops thinking, no key is in the log, and a good one is taken with no restart', async (it, mind) => {
     const site = await brought(it)
     it.relay.isKeyRefused = true
     it.tell(YES)
     await rested(it, 70_000)
-    expect(it.pro.greens).toBe(0)
+    const isSent = it.pro.greens > 0
     it.relay.isKeyRefused = false
-    await hear(it)
-    it.tell(YES)
+    if (!isSent) {
+      await hear(it)
+      it.tell(YES)
+    }
     await once(it, site)
+    // The good key is taken: something only the model can answer.
+    mind.hears.push({ when: /weather/i, answer: ['I only follow your agents.'] })
+    const since = it.pro.heard.length
+    it.tell('And the weather?')
+    expect((await it.pro.says(since)).text).toContain('I only follow your agents')
     expect(it.log).not.toContain('Lamp_')
   })
 
@@ -206,25 +216,30 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
 
   // Harness is replaced while the person's answer is on its way: each moment of that way once.
   for (const after of [0, 500, 1_500, 3_000]) {
-    story(`Harness starts again ${after} ms after they answered: the agent has it once, or it still waits`, async (it) => {
+    story(`Harness starts again ${after} ms after they answered: the agent has it once, or it still waits, or they hear that it never came`, async (it) => {
       const site = await brought(it)
       it.tell(YES)
       await new Promise((done) => setTimeout(done, after))
       await it.daemon.stop()
-      const since = it.pro.dial.messages.length
+      const since = it.pro.dial.messages.length, before = it.pro.heard.length
       await it.daemon.start()
       await it.reconnect()
       await it.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready', since)
       await it.pro.dial.next((m) => m.t === 'chief.light', 60_000, 'chief.light', since)
       // As long as it takes Chief to read what the agents were told meanwhile.
-      await new Promise((done) => setTimeout(done, 6_000))
+      await new Promise((done) => setTimeout(done, 4_000))
       const has = () => it.allGiven(site).filter((text) => text.includes(YES)).length
-      // Never neither: a light that is out, over an agent that was told nothing.
-      expect(`${has()} given, ${it.pro.waiting} waiting`).toMatch(/^(?:1 given, 0 waiting|0 given, 1 waiting)$/)
-      if (has()) return
-      await hear(it)
-      it.tell(YES)
-      await once(it, site)
+      const isTold = () => it.pro.heard.slice(before).some(({ text }) => /did not arrive|never got/i.test(text))
+      // Never none of them: a light that is out, over an agent that was told nothing. A word is given up after forty seconds.
+      const now = await until(`what became of it (${has()} given, ${it.pro.waiting} waiting)`, () => has() ? 'given' : it.pro.waiting ? 'waits' : isTold() ? 'told' : null, 80_000, 100)
+      if (now === 'waits') {
+        await hear(it)
+        it.tell(YES)
+      } else if (now === 'told') it.tell('Yes, send it again.')
+      await until('its agent to have it', () => has() || null, 45_000, 100)
+      await it.pro.light(0)
+      await new Promise((done) => setTimeout(done, 2_000))
+      expect(has(), 'times it was given').toBe(1)
     })
   }
 
