@@ -4,7 +4,7 @@
  * the least that anybody expects: an answer, soon, and nothing sent to an agent that they did not mean. The world of chief.e2e.ts.
  */
 import { appendFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
@@ -12,6 +12,9 @@ import { until } from './harness/daemon.js'
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const MINUTE = 60_000
 const POSTER = { words: 'The poster is ready. Should I print it?', open: { kind: 'ship' as const, topic: 'Poster', question: 'Print the poster?', options: ['Yes, print it', 'Not yet'], spoken: 'The poster is ready. Print it?' } }
+
+// Seven computers that start in one moment are slower than any person: what they said then had no answer for twelve seconds.
+vi.setConfig({ maxConcurrency: 3 })
 
 describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
   const story = (name: string, tell: (world: ChiefWorld, note: (line: string) => void, says: (words: string, ms?: number) => Promise<string>) => Promise<void>, options: WorldOptions = {}) => (ONE_BY_ONE ? it.skipIf(!isMine()) : it.concurrent)(name, async () => {
