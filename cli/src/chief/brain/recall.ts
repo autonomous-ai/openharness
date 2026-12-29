@@ -13,17 +13,19 @@
  */
 import type { Decision } from '../types.js'
 import { prompt } from './prompts.js'
-import { LookFailed, reason, type LookAccess } from './reason.js'
+import { chancesOf, LookFailed, reason, type LookAccess } from './reason.js'
 
 const NEAREST = 16
 /** About 2,500 tokens. */
 const LETTERS = 10_000
-/** As a look: what most of three thoughts say, with room to think. The third is asked for only when the first two differ. */
-const THOUGHTS = 3
-const THINKING = 2_500
+/** Three thoughts had said it before, in 20 to 60 seconds: of 678 calls of one person they had 521 right, and one word over every order of the options 523
+ *  (2026-12-30). So it is written down before more of their answers. */
+const PICK_MS = 15_000
+/** A letter that is not among the likeliest. */
+const LEAST = 1e-6
 const WHY_THINKING = 1_000
-/** The light is on already, and the person hears a pick only when they ask for it. */
-const PICK_MS = 60_000
+/** The light is on already, and the person hears a why only when they ask for it. */
+const WHY_MS = 60_000
 const WHY_CHARS = 400
 /** Its standing prompts, `prompts/think-pick.md` and `prompts/think-why.md`. */
 export const PICK_PROMPT = 'think-pick'
@@ -32,9 +34,10 @@ export const WHY_PROMPT = 'think-why'
 /** A pick that takes the place of the look's, while the decision is open and has no answer. */
 export interface Better {
   pick: number
-  why: string
   /** How many past calls were beside the question. */
   beside: number
+  /** Why it would take that, in a call of its own once this is asked for: the look's, where that picked the same. Empty when none comes. */
+  why(): Promise<string>
 }
 
 type Asked = Pick<Decision, 'kind' | 't' | 'question' | 'options' | 'facts' | 'spoken' | 'proposed'>
@@ -110,34 +113,37 @@ export function put(asked: Asked, past: readonly Decision[], zone = HERE, order:
   return past.length ? `What they chose before:\n\n${past.map((d) => told(d, zone)).join('\n')}\n\nWhat they are asked now:\n\n${question}` : question
 }
 
-/** The option an answer names. A letter alone, or at its end: an A within a sentence is a word. */
-export function optionIn(text: string, count: number): number | undefined {
-  const said = text.trim()
-  const letter = /^[^\p{L}\p{N}_]*([A-Z])[^\p{L}\p{N}_]*$/u.exec(said)?.[1] ?? /(?:answer|option)[^\p{L}\p{N}_]*([A-Z])[^\p{L}\p{N}_]*$/iu.exec(said)?.[1]
-  const option = letter ? letter.toUpperCase().charCodeAt(0) - 65 : count
-  return option < count ? option : undefined
+/** The ways the options are laid out: as they are, then turned until each has stood in each place once (training/dataset.py `orders`). */
+export const orders = (count: number): number[][] => Array.from({ length: count }, (_, turn) => Array.from({ length: count }, (_, place) => (place + turn) % count))
+/** The logs of [all] as shares of one. */
+const shared = (all: number[]): number[] => { const most = Math.max(...all), sum = all.reduce((total, one) => total + Math.exp(one - most), 0); return all.map((one) => one - most - Math.log(sum)) }
+/** The likeliest of so many options over every order of them, and its share: a letter may be likely for its place alone. [logsOf]: how likely the letter in
+ *  each place is, for one order. It rejects where one order has no answer. */
+export async function likeliest(count: number, logsOf: (order: number[]) => Promise<number[]>): Promise<{ pick: number; sure: number }> {
+  const all = await Promise.all(orders(count).map(async (order) => { const each = shared(await logsOf(order)); return order.map((_, option) => each[order.indexOf(option)]!) }))
+  const mean = shared(Array.from({ length: count }, (_, option) => all.reduce((sum, one) => sum + one[option]!, 0) / all.length)), best = Math.max(...mean)
+  return { pick: mean.indexOf(best), sure: Math.exp(best) }
 }
 
-/** Chief's pick for a decision that is open, with the person's past calls beside it. Undefined when there are none, or the
- *  model gave no answer or no reason: then the look's stands. */
+/** Chief's pick for a decision that is open, with the person's past calls beside it: the likeliest letter over every order of the options, a second in
+ *  all. Undefined when there are none, or the model gave no answer: then the look's stands. */
 export async function pickBeside(decision: Decision, all: readonly Decision[], access: LookAccess, { signal }: { signal?: AbortSignal } = {}): Promise<Better | undefined> {
-  const past = nearest(decision, known(decision, all))
-  if (!past.length) return undefined
-  const ask = async (name: string, text: string, thinking: number): Promise<string> => {
+  const past = nearest(decision, known(decision, all)), count = decision.options.length, until = signal ?? new AbortController().signal
+  if (!past.length || count < 2 || until.aborted) return undefined
+  const words = decision.options.map((_, i) => letterOf(i).toLowerCase())
+  const found = await likeliest(count, async (order) => (await chancesOf({ system: prompt(PICK_PROMPT), text: put(decision, past, HERE, order), access, words, timeoutMs: PICK_MS, signal: until })).map((one) => Math.log(Math.max(one, LEAST))))
+    .catch((error: unknown) => { if (error instanceof LookFailed) return undefined; throw error })
+  if (!found) return undefined
+  const { pick } = found
+  const why = async (): Promise<string> => {
+    if (pick === decision.pick) return decision.why
     try {
-      return (await reason({ system: prompt(name), text, access, thinking, maxTokens: thinking + 1_000, timeoutMs: PICK_MS, signal, last: true })).text
+      const { text } = await reason({ system: prompt(WHY_PROMPT), text: `${put(decision, [])}\n\nYou would take: ${letterOf(pick)}. ${clip(decision.options[pick], 200)}`, access, thinking: WHY_THINKING, maxTokens: WHY_THINKING + 1_000, timeoutMs: WHY_MS, signal, last: true })
+      return clip(text.trim().split('\n')[0], WHY_CHARS)
     } catch (error) {
       if (error instanceof LookFailed) return ''
       throw error
     }
   }
-  const text = put(decision, past)
-  const think = async (count: number) => (await Promise.all(Array.from({ length: count }, () => ask(PICK_PROMPT, text, THINKING)))).map((said) => optionIn(said, decision.options.length))
-  const thoughts = await think(THOUGHTS - 1)
-  if (thoughts[0] === undefined || thoughts[0] !== thoughts[1]) thoughts.push(...await think(1))
-  const times = (option: number | undefined): number => (option === undefined ? 0 : thoughts.filter((other) => other === option).length)
-  const pick = thoughts.reduce((best, option) => (times(option) > times(best) ? option : best), undefined)
-  if (pick === undefined) return undefined
-  const why = pick === decision.pick ? decision.why : clip((await ask(WHY_PROMPT, `${put(decision, [])}\n\nYou would take: ${letterOf(pick)}. ${clip(decision.options[pick], 200)}`, WHY_THINKING)).split('\n')[0], WHY_CHARS)
-  return why ? { pick, why, beside: past.length } : undefined
+  return { pick, beside: past.length, why }
 }

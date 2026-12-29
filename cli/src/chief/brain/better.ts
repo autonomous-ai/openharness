@@ -139,27 +139,33 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
       const asking = own?.(asked, until), theirs = await asking
       if (theirs && !signal.aborted) {
         // The why is that of whoever picks the same: a model of theirs gives none.
-        const whyOf = (found?: Better): string => found?.pick === theirs.pick ? reasonOf([found.why, ...(theirs.pick === ofLooks.pick ? [ofLooks.why] : [])], 'pick', tongue) : theirs.pick === ofLooks.pick ? ofLooks.why : ''
+        const ofLook_ = theirs.pick === ofLooks.pick ? ofLooks.why : ''
         const sure = Math.round(theirs.sure * 100) / 100
-        const lines = (found?: Better): string[] => [
+        const lines = (why: string, found?: Better): string[] => [
           ...first, `Their own model would take ${named(theirs.pick)}, ${Math.round(sure * 100)}% sure.`,
           ...(found ? [`With ${beside(found)} beside the question Chief's model would take ${found.pick === theirs.pick ? 'the same' : named(found.pick)}.`] : []), ofLook(theirs.pick),
-          `${whyOf(found) ? `Why: ${whyOf(found)}` : 'There is no why: a model of theirs gives none.'} They hear it only when they ask.`,
+          `${why ? `Why: ${why}` : 'There is no why: a model of theirs gives none.'} They hear it only when they ask.`,
         ]
         // At once: who answers within seconds is told by it too, which of the two was right.
-        if (!decisions.better(d.id, { pick: theirs.pick, by: OWN, sure, why: whyOf() })) return
-        show(theirs.pick, lines())
+        if (!decisions.better(d.id, { pick: theirs.pick, by: OWN, sure, why: ofLook_ })) return
+        show(theirs.pick, lines(ofLook_))
         const found = await recalling
-        if (found && !signal.aborted && decisions.better(d.id, { recalled: found.pick, why: whyOf(found) })) show(theirs.pick, lines(found))
+        if (!found || signal.aborted || !decisions.better(d.id, { recalled: found.pick })) return
+        const why = found.pick === theirs.pick && !ofLook_ ? reasonOf([await found.why()], 'pick', tongue) : ofLook_
+        if (!signal.aborted && (why === ofLook_ || decisions.better(d.id, { why }))) show(theirs.pick, lines(why, found))
         return
       }
       const found = await recalling
       if (!found || signal.aborted) return
-      const why = reasonOf([found.why, ...(found.pick === ofLooks.pick ? [ofLooks.why] : [])], 'pick', tongue), kept = decisions.better(d.id, { pick: found.pick, why, beside: found.beside })
-      show(found.pick, [
-        ...first, ...(asking ? ['Their own model gave none.'] : []), `It thought about it with ${beside(found)} beside the question. They hear it only when they ask.`,
-        ofLook(found.pick), kept ? `Why: ${why}` : 'They had answered it by then, so the look\'s pick stays on record.',
-      ])
+      const isSame = found.pick === ofLooks.pick, lines = (last: string): string[] => [
+        ...first, ...(asking ? ['Their own model gave none.'] : []), `It read ${beside(found)} beside the question. They hear it only when they ask.`, ofLook(found.pick), last,
+      ]
+      // The pick at once, and its why once that is there: they hear neither before they ask.
+      if (!decisions.better(d.id, { pick: found.pick, why: isSame ? ofLooks.why : '', beside: found.beside })) return show(found.pick, lines('They had answered it by then, so the look\'s pick stays on record.'))
+      const why = isSame ? ofLooks.why : reasonOf([await found.why()], 'pick', tongue)
+      if (signal.aborted) return
+      if (!isSame) decisions.better(d.id, { why })
+      show(found.pick, lines(`Why: ${why}`))
     } finally { unfollow() }
   }
 

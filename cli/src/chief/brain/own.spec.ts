@@ -2,9 +2,9 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
-import { orders, ownPick, type OwnAccess } from './own.js'
+import { ownPick, type OwnAccess } from './own.js'
 import { prompt } from './prompts.js'
-import { put } from './recall.js'
+import { orders, put } from './recall.js'
 
 const FENCE: Pick<Decision, 'kind' | 't' | 'question' | 'options' | 'facts' | 'spoken' | 'proposed'> = {
   kind: 'design', t: '2026-12-29T09:40:00.000Z', question: 'Paint the fence blue, white or green?', options: ['Blue', 'White', 'Green'], facts: ['Is there paint? For each of them.'], spoken: 'The fence is dry. Blue, white or green?', proposed: 1,

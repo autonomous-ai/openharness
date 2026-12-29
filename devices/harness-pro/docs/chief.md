@@ -919,6 +919,9 @@ times of 51, and the look's pick 24: 14 calls that only it had right, against 3 
 - What the agent itself proposes is its first fact, before all others: it says more than any other (who goes by it alone has
   513 of 678 calls of one person right, recalling 521). It is asked by itself (`brain/proposes.ts`): one word of the model, from the
   end of the agent's message, the question and the options, and one thought where that word is less than 60% sure.
+- It is asked for one letter, once for each order of the options and all at once; the mean of the logs is the pick, there within
+  a second or two. Three thoughts, which took 20 to 60 seconds, were right as often (521 and 523 of 678). Its why is a call of its
+  own after that.
 - It is a call of its own, once the decision is open: `pick` is the look's until it comes, and it is written only while there
   is no answer. `beside` says how many past calls it saw.
 - The looks, which say whether to bring something, never see a past call.

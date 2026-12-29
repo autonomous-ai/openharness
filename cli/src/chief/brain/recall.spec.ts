@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { prompt } from './prompts.js'
 import type { LookAccess } from './reason.js'
-import { known, nearest, optionIn, pickBeside, put } from './recall.js'
+import { known, nearest, pickBeside, put } from './recall.js'
 
 /** Made by devices/harness-pro/training/test_recall.py, which says how: what was measured there is what is asked here. */
 const same = JSON.parse(readFileSync(new URL('./testing/recall.json', import.meta.url), 'utf8')) as {
@@ -52,28 +52,29 @@ describe('the past calls beside a question', () => {
   })
 })
 
-it.each([['B', 1], [' **B**\n', 1], ['Answer: B', 1], ['They would choose option C.', 2], ['A person like this waits', undefined], ['D', undefined], ['', undefined], ['Yes', undefined]])('reads %j as an option, or as none', (text, option) => {
-  expect(optionIn(text, 3)).toBe(option)
-})
-
 describe('a pick with past calls beside it', () => {
   let server: Server
   let access: LookAccess
-  let asked: Array<{ system: string; text: string }>
-  /** What the model says next: a text, or a status that is no answer. */
-  let says: Array<string | number>
+  let asked: Array<{ path: string; system: string; text: string }>
+  /** What it finds likely, of the letters as they stand there: by the option each has. A status is no answer. */
+  let likes: (options: Record<string, string>) => Record<string, number> | number
+  /** And what it writes when it is asked why. */
+  let why: string | number
   const open = { ...waiting(all.at(-1)!), options: ['Release it', 'Hold it'], pick: 0, why: 'All checks pass.' }
 
   beforeEach(async () => {
     asked = []
-    says = []
+    likes = (options) => Object.fromEntries(Object.entries(options).map(([letter, option]) => [letter, option === 'Hold it' ? 0.7 : 0.3]))
+    why = 'It is late on a Friday.\nAnd more.'
     server = createServer((request, response) => {
       let body = ''
       request.on('data', (part) => { body += part }).on('end', () => {
-        const { system, messages } = JSON.parse(body) as { system: string; messages: Array<{ content: string }> }
-        asked.push({ system, text: messages[0].content })
-        const next = says.shift() ?? 500
-        response.writeHead(typeof next === 'number' ? next : 200, { 'content-type': 'application/json' }).end(JSON.stringify({ content: [{ type: 'text', text: next }] }))
+        const { system, messages } = JSON.parse(body) as { system?: string; messages: Array<{ content: string }> }, isWord = request.url!.endsWith('/chat/completions'), text = messages.at(-1)!.content
+        asked.push({ path: request.url!, system: system ?? messages[0]!.content, text })
+        const next = isWord ? likes(Object.fromEntries([...text.split('What they are asked now:')[1]!.split('Options:\n')[1]!.matchAll(/^([A-Z])\. (.*)$/gmu)].map(([, letter, option]) => [letter!, option!]))) : why
+        if (typeof next === 'number') return response.writeHead(next, { 'content-type': 'application/json' }).end('{}')
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(typeof next === 'string' ? { content: [{ type: 'text', text: next }] }
+          : { choices: [{ logprobs: { content: [{ top_logprobs: Object.entries(next).map(([token, chance]) => ({ token, logprob: Math.log(chance) })) }] } }] }))
       })
     })
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
@@ -83,56 +84,50 @@ describe('a pick with past calls beside it', () => {
     server.closeAllConnections()
     await new Promise((done) => server.close(done))
   })
+  const words = () => asked.filter(({ path }) => path.endsWith('/chat/completions'))
 
-  it('is what most of three thoughts say, and keeps the reason of the look when it is the same', async () => {
-    says = ['A', 'B', 'A']
-    expect(await pickBeside(open, all, access)).toEqual({ pick: 0, why: 'All checks pass.', beside: 16 })
-    expect(asked).toHaveLength(3)
-    expect(asked.every(({ text }) => text.includes('They chose: '))).toBe(true)
-  })
-
-  it('asks for no third thought when two agree', async () => {
-    says = ['A', 'A']
-    expect(await pickBeside(open, all, access)).toEqual({ pick: 0, why: 'All checks pass.', beside: 16 })
+  it('is the likeliest over every order of the options, one word each, and has the look\'s reason where it is the same', async () => {
+    likes = (options) => Object.fromEntries(Object.entries(options).map(([letter, option]) => [letter, option === 'Release it' ? 0.8 : 0.2]))
+    expect(await pickBeside(open, all, access)).toEqual({ pick: 0, beside: 16, why: expect.any(Function) })
     expect(asked).toHaveLength(2)
-    // One without an answer agrees with nobody, nor do two.
-    says = ['A', 'no idea', 'A']
-    expect((await pickBeside(open, all, access))?.pick).toBe(0)
-    says = ['no idea', 'no idea', 'A']
-    expect((await pickBeside(open, all, access))?.pick).toBe(0)
-    expect(asked).toHaveLength(8)
+    expect(new Set(asked.map(({ text }) => text.split('Options:\n').at(-1)))).toEqual(new Set(['A. Release it\nB. Hold it', 'A. Hold it\nB. Release it']))
+    for (const { system, text } of asked) { expect(system).toBe(prompt('think-pick')); expect(text).toContain('They chose: ') }
+    expect(await (await pickBeside(open, all, access))!.why()).toBe('All checks pass.')
   })
-
-  it('has a reason of its own when it is another, from a call that is shown no past call', async () => {
-    says = ['B', 'B', 'It is late on a Friday.\nAnd more.']
-    expect(await pickBeside(open, all, access)).toEqual({ pick: 1, why: 'It is late on a Friday.', beside: 16 })
-    const { system, text } = asked[2]
-    expect(system).toBe(prompt('think-why'))
+  it('is none that it likes for its place', async () => {
+    likes = (options) => Object.fromEntries(Object.entries(options).map(([letter, option]) => [letter, (letter === 'A' ? 0.6 : 0.2) + (option === 'Hold it' ? 0.05 : 0)]))
+    expect((await pickBeside(open, all, access))!.pick).toBe(1)
+  })
+  it('has a reason of its own when it is another, asked for once the pick is there, from a call that is shown no past call', async () => {
+    const found = (await pickBeside(open, all, access))!
+    expect([found.pick, asked.length]).toEqual([1, 2])
+    expect(await found.why()).toBe('It is late on a Friday.')
+    const { path, system, text } = asked[2]!
+    expect([path, system]).toEqual(['/v1/messages', prompt('think-why')])
     expect(text).toContain('You would take: B. Hold it')
     expect(text).not.toMatch(/They chose|Their words|chose before/)
     for (const d of all) if (d.words) expect(text).not.toContain(d.words)
   })
-
-  it('leaves the look\'s alone with no past call, no answer, no letter or no reason', async () => {
+  it('and none where that gives none: the pick stands all the same', async () => {
+    why = 500
+    const found = (await pickBeside(open, all, access))!
+    expect([found.pick, await found.why()]).toEqual([1, ''])
+  })
+  it('leaves the look\'s alone with no past call, and where an order has no answer or no letter', async () => {
     expect(await pickBeside(open, [], access)).toBeUndefined()
     expect(asked).toHaveLength(0)
-    says = [500, 500, 500]
+    likes = () => 500
     expect(await pickBeside(open, all, access)).toBeUndefined()
-    says = ['I cannot say', 'It depends', '']
+    likes = () => ({ The: 0.9 })
     expect(await pickBeside(open, all, access)).toBeUndefined()
-    says = ['B', 'B', 500]
+    let n = 0
+    likes = (options) => (n++ ? 500 : Object.fromEntries(Object.keys(options).map((letter) => [letter, 0.5])))
     expect(await pickBeside(open, all, access)).toBeUndefined()
   })
-
-  it('counts the thoughts that came when one did not', async () => {
-    says = [500, 'B', 'B', 'It is late.']
-    expect((await pickBeside(open, all, access))?.pick).toBe(1)
-  })
-
   it('stops when it is told to', async () => {
     const stop = new AbortController()
     stop.abort()
     expect(await pickBeside(open, all, access, { signal: stop.signal })).toBeUndefined()
-    expect(asked).toHaveLength(0)
+    expect(words()).toHaveLength(0)
   })
 })

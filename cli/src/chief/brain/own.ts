@@ -9,7 +9,7 @@
  */
 import type { Decision, OwnAccess } from '../types.js'
 import { prompt } from './prompts.js'
-import { PICK_PROMPT, put } from './recall.js'
+import { likeliest, PICK_PROMPT, put } from './recall.js'
 
 export type { OwnAccess }
 export interface OwnPick { pick: number; /** Its share of all the options, 0 to 1. */ sure: number }
@@ -17,12 +17,7 @@ export interface OwnPick { pick: number; /** Its share of all the options, 0 to 
 const OWN_MS = 5_000
 const LETTERS = 26
 
-/** The ways the options are laid out: as they are, then turned until each has stood in each place once (training/dataset.py `orders`). */
-export const orders = (count: number): number[][] => Array.from({ length: count }, (_, turn) => Array.from({ length: count }, (_, place) => (place + turn) % count))
-
 interface Said { choices?: Array<{ logprobs?: { content?: Array<{ top_logprobs?: Array<{ token: string; logprob: number }> }> } }> }
-/** The logs of [all] as shares of one. */
-const shared = (all: number[]): number[] => { const most = Math.max(...all), sum = all.reduce((total, one) => total + Math.exp(one - most), 0); return all.map((one) => one - most - Math.log(sum)) }
 
 export async function ownPick(d: Parameters<typeof put>[0], own: OwnAccess, { signal, timeoutMs = OWN_MS }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<OwnPick | undefined> {
   const count = d.options.length
@@ -38,11 +33,7 @@ export async function ownPick(d: Parameters<typeof put>[0], own: OwnAccess, { si
     const by = order.map((_, place) => top.find(({ token }) => token === String.fromCharCode(65 + place))?.logprob), known = by.filter((one) => one !== undefined)
     if (!known.length) throw new Error('no letter')
     // One that is not among the likeliest is at most as likely as the last of those.
-    const each = shared(by.map((one) => one ?? Math.min(...known)))
-    return order.map((_, option) => each[order.indexOf(option)]!)
+    return by.map((one) => one ?? Math.min(...known))
   }
-  try {
-    const all = await Promise.all(orders(count).map(ask)), mean = shared(d.options.map((_, option) => all.reduce((sum, one) => sum + one[option]!, 0) / all.length)), best = Math.max(...mean)
-    return { pick: mean.indexOf(best), sure: Math.exp(best) }
-  } catch { return undefined }
+  return await likeliest(count, ask).catch(() => undefined)
 }

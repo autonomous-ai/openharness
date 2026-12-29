@@ -619,15 +619,15 @@ describe('what two of three looks would bring', () => {
       return { d: it.made[1]!, step, looked: it.looked }
     }
     const told: Array<[string, number]> = []
-    const other = await picks(async (d, all) => { told.push([d.id, all.length]); return { pick: 0, why: 'Nothing speaks against tonight.', beside: 1 } })
+    const other = await picks(async (d, all) => { told.push([d.id, all.length]); return { pick: 0, beside: 1, why: async () => 'Nothing speaks against tonight.' } })
     expect(told).toEqual([['d2', 2]])
     expect(other.d).toMatchObject({ pick: 0, why: 'Nothing speaks against tonight.', beside: 1 })
-    expect(other.step).toMatchObject({ kind: 'decision', decision: 'd2', title: 'Chief would choose "Yes, tonight" for d2', code: ['It thought about it with one of their own past calls beside the question. They hear it only when they ask.', 'The look would have picked "No, after the sale".', 'Why: Nothing speaks against tonight.'] })
+    expect(other.step).toMatchObject({ kind: 'decision', decision: 'd2', title: 'Chief would choose "Yes, tonight" for d2', code: ['It read one of their own past calls beside the question. They hear it only when they ask.', 'The look would have picked "No, after the sale".', 'Why: Nothing speaks against tonight.'] })
     // No look is ever shown a past call.
     expect(other.looked.join('\n')).not.toMatch(/They chose|past call/)
     // None comes, or they answered first: the look's pick is the one on record.
     expect((await picks(async () => undefined)).d).toMatchObject({ pick: 1, why: 'The sale matters more.' })
-    const late = await picks(async () => ({ pick: 0, why: 'x', beside: 1 }), true)
+    const late = await picks(async () => ({ pick: 0, beside: 1, why: async () => 'x' }), true)
     expect(late.d).toMatchObject({ pick: 1, how: 'typed' })
     expect(late.step!.code).toContain('They had answered it by then, so the look\'s pick stays on record.')
   })

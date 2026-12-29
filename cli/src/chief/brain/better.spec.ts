@@ -37,7 +37,7 @@ const picks = async ({ proposed, own, recalled, answersAt }: { proposed?: number
   const step = [...steps.values()].findLast((one) => one.kind === 'decision')
   return { d: decisions.get(d.id)!, code: step?.code ?? [], title: step?.title, told }
 }
-const RECALLED = (pick: number): Better => ({ pick, why: pick ? 'The gate is white already.' : 'It hides the dust.', beside: 16 })
+const RECALLED = (pick: number, whyIn = 0): Better => ({ pick, beside: 16, why: () => later(whyIn, pick ? 'The gate is white already.' : 'It hides the dust.') })
 
 it('what the agent itself proposes is found first, kept, and told to both that pick', async () => {
   const { d, told, code } = await picks({ proposed: 1, own: { pick: 1, sure: 0.83 }, recalled: RECALLED(1) })
@@ -69,8 +69,12 @@ it('without one, or where it gives none, all is as it was', async () => {
     const { d, code } = await picks({ own, recalled: RECALLED(1) })
     expect(d).toMatchObject({ pick: 1, by: 'the-model', beside: 16, why: 'The gate is white already.' })
     for (const field of ['sure', 'recalled']) expect(d).not.toHaveProperty(field)
-    expect(code).toEqual([...(own === null ? ['Their own model gave none.'] : []), 'It thought about it with 16 of their own past calls beside the question. They hear it only when they ask.', 'The look would have picked "Blue".', 'Why: The gate is white already.'])
+    expect(code).toEqual([...(own === null ? ['Their own model gave none.'] : []), 'It read 16 of their own past calls beside the question. They hear it only when they ask.', 'The look would have picked "Blue".', 'Why: The gate is white already.'])
   }
+})
+it('what recalling picks is there before its why is', async () => {
+  const { d } = await picks({ recalled: RECALLED(1, 40), answersAt: 50 })
+  expect(d).toMatchObject({ pick: 1, by: 'the-model', beside: 16, why: '', call: 1 })
 })
 it('it is there before recalling is, for who answers at once, and nothing changes once they have', async () => {
   const quick = await picks({ own: { pick: 1, sure: 0.7 }, recalled: RECALLED(0), answersAt: 15 })
