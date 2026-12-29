@@ -168,10 +168,6 @@ export type ChiefLine =
   | { shared: true }
   /** This decision is being answered on another computer. */
   | { taken: string }
-  /** They touched a Pro, in any way: a swipe, a tile, the side button. Once in thirty seconds at most. */
-  | { seen: true }
-  /** This computer is locked, or is not: said as the stream opens and on each change. */
-  | { locked: boolean }
 
 export interface ChiefClip {
   id: number

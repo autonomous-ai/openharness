@@ -844,7 +844,7 @@ describe('whether the person is there', () => {
     expect(reader!.presence()).toMatchObject({ there: true, lastWord })
   })
 
-  it.each([{ touch: 'next', light: 0 }, { heard: { id: 'v', text: 'hi' } }, { speaking: true }, { seen: true }] as ChiefLine[])('is by %j', async (line) => {
+  it.each([{ touch: 'talk' }, { heard: { id: 'v', text: 'hi' } }, { speaking: true }, { seen: true }] as ChiefLine[])('is by %j', async (line) => {
     await open()
     reader!.line({ pro: true, quiet: false })
     reader!.line({ speaking: false })
