@@ -97,9 +97,14 @@ Chief to devices:
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
   side, each agent on its own, at most 24 calls at once. Each says what is left open, what happens if nobody answers, and
   whether to bring it to the person, with the words and the facts they would ask for next.
-- **Think.** A Claude Code session on Qwen4, which reasons too. It hears of a look at once when any of the three would bring
-  something, and of the rest at most every 30 s. With its tools it checks what a look cannot see, opens and closes
-  decisions, and keeps one page.
+- **Think.** When two of the three would bring it, it is the person's: code opens the decision in the best of the looks'
+  words, held to `brain/check.ts` (the agent's own message, unanswered; no number that is in no message; nothing that
+  cannot be said aloud). A Claude Code session on Qwen4, which reasons too, hears of it at once and may say only what no
+  look could see: that the same choice is open already, or that a message the looks were not shown settles it. Code checks
+  both, and without a word from the session it opens after 30 s. One of three goes to the session as news, marked so, and
+  the rest as news at most every 30 s: it keeps one page, closes what was settled, writes down what came of a decision, and
+  opens one itself only for what lies between two agents. An agent that nobody answered for half an hour is looked at once
+  more: then all three must agree. News of an agent starts its looks over.
 - **Talk.** A second Claude Code session on Qwen4, which does not reason: the person waits for it. It gets what the person said with the page, the open decisions and one
   line per agent, and answers in one or two sentences.
 - **Bringing a decision** needs no model: Think writes what Chief will say (`spoken`) as it opens one, so a tap is answered
@@ -133,7 +138,8 @@ All of it on the computer Chief runs on, in `<data folder>/chief/<account>/`, a 
 |---|---|---|---|
 | `events/<machine>/<agent>.jsonl`: each message, with its number and time | as an agent or the person writes | about 7 MB a day for 50 busy agents | 30 days, and the oldest first past 1 GB; an agent's file when the agent is purged |
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
-| `page.md`: what matters now | by Think | 8 KB | replaced |
+| `page.md`: what matters now, a time on every line | by Think | 8 KB | replaced; a line after three days |
+| `read.json`: the last message of each agent that Think was told | after each time | under 100 KB | replaced |
 | `rules.md`: how the person wants things done, in their words | when they say so | 8 KB | replaced; by the person |
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends | about 2 KB each | kept: Chief learns from it. `harness chief forget` |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
