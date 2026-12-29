@@ -25,6 +25,9 @@ export interface Decisions {
   past(): Decision[]
   /** Adds one of those. It is told to nobody. */
   bringIn(decision: Decision): void
+  /** One of those was no decision of theirs after all. A line of the file is never taken out, and every computer has it: a
+   *  newer one says that it is none, with no call on it, for whoever reads the file. */
+  takeBack(id: string): void
   get(id: string): Decision | undefined
   add(decision: NewDecision): Decision
   /** The person has answered it, and it is on its way: until `called` it stays as it is, whatever Listen sees. Then call what this returns. */
@@ -414,10 +417,17 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   return {
     open,
     all: () => [...decisions.values()].filter((d) => !d.imported),
-    past: () => [...decisions.values()].filter((d) => d.imported),
+    past: () => [...decisions.values()].filter((d) => d.imported && d.how !== 'moved_on'),
     bringIn(decision) {
       const kept = here(book.write('decisions', clean({ ...decision, imported: true })))
       decisions.set(kept.id, kept)
+    },
+    takeBack(id) {
+      const d = decisions.get(id)
+      if (!d?.imported) return
+      const { call: _, words: __, reason: ___, ...rest } = d
+      const kept = here(book.write('decisions', { ...rest, how: 'moved_on' as const }, d.w))
+      decisions.set(id, kept)
     },
     get: (id) => decisions.get(id),
     add: (decision) => add(decision),

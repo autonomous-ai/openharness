@@ -10,7 +10,7 @@ import { createReader } from '../listen/reader.js'
 import { Book } from '../shared/book.js'
 import type { Decision, Reader, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { AT_ONCE, leaves, openPast, pastId, type Past } from './past.js'
+import { AT_ONCE, leaves, openPast, PASS, pastId, type Past } from './past.js'
 import { prompt } from './prompts.js'
 import { holdLooks, type LookAccess } from './reason.js'
 import { known, nearest } from './recall.js'
@@ -45,7 +45,7 @@ const ASK = prompt('past-ask'), WHICH = prompt('past-which')
 const firsts = () => asked.filter(({ system }) => system === ASK).map(({ text }) => text)
 const seconds = () => asked.filter(({ system }) => system === WHICH).map(({ text }) => text)
 const until = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 8_000, interval: 3 })
-const isOver = () => until(() => { expect(JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8'))).toMatchObject({ isOver: true }) })
+const isOver = () => until(() => { expect(JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8'))).toMatchObject({ pass: PASS, isOver: true }) })
 
 /** The model reads as well as one can. Of "part 7" it asks which way; of the answer it says which that was. */
 const reads = (system: string, text: string): string => {
@@ -295,6 +295,40 @@ describe('Chief\'s first day', () => {
     expect(asked).toHaveLength(0)
     expect(decisions!.past()).toHaveLength(1)
     expect(steps).toEqual([])
+  })
+
+  it('takes back what a pass that went wrong brought in, on every computer, and is done anew', async () => {
+    const theirs = month()
+    // An older build looked back and took a schedule's words, and others', for theirs: here, and on a computer that shares its log.
+    const wrong = (on: string, n: number, agent: string, part: number) => {
+      const at = new Date(NOW - part * 3_600_000).toISOString()
+      return { on, n, w: new Date(NOW - DAY + n).toISOString(), id: pastId({ agent, at }, PASS - 1), t: at, kind: 'design', agent, machine: 'here', message: 0, question: `Which way for part ${part}?`, options: ['Way one', 'Way two'], facts: [], spoken: '', pick: -1, why: '', by: 'm', call: 1, words: 'what a schedule says', how: 'typed', called: at, imported: true }
+    }
+    const byHand = { ...wrong('aaaaaaaa', 3, 'x', 70), id: 'p001' }
+    writeFileSync(join(folder, 'decisions.jsonl'), [wrong('aaaaaaaa', 1, 'here-None', 93), wrong('aaaaaaaa', 2, 'here-Shop', 80), byHand, wrong('bbbbbbbb', 1, 'other-Docs', 81)].map((line) => `${JSON.stringify(line)}\n`).join(''))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS - 1, since: new Date(NOW - 30 * DAY).toISOString(), until: new Date(NOW).toISOString(), looked: 3, machines: { here: 'all', other: 'all' }, isOver: true }))
+    // What was put there by hand is no pass's, and stays.
+    decisions = await openDecisions({ book: new Book(folder), reader: { agents: () => [], agent: () => undefined, follow: () => () => {} } as unknown as Reader, model: 'm', log: () => {} })
+    expect(decisions.past()).toHaveLength(4)
+    decisions.stop()
+
+    await start()
+    await isOver()
+    expect(parts().filter((part) => part !== 70)).toEqual(theirs)
+    expect(parts()).toContain(70)
+    const asks = { kind: 'design' as const, t: new Date(NOW).toISOString(), question: 'Which way for part 93?', options: ['Way one', 'Way two'], facts: [], spoken: '' }
+    expect(known(asks, decisions!.past()).some(({ words }) => words === 'what a schedule says' )).toBe(true)
+    expect(known(asks, decisions!.past()).filter(({ words }) => words === 'what a schedule says').map(({ id }) => id)).toEqual(['p001'])
+    // The file says so to whoever else reads it, another computer's Chief and the training: the last line of each is no call.
+    const last = new Map(readFileSync(join(folder, 'decisions.jsonl'), 'utf8').trim().split('\n').map((line) => { const d = JSON.parse(line) as Decision; return [d.id, d] }))
+    for (const part of [93, 80, 81]) expect([...last.values()].find((d) => partOf(d) === part)).toMatchObject({ how: 'moved_on' })
+    for (const part of [93, 80, 81]) expect([...last.values()].find((d) => partOf(d) === part)).not.toHaveProperty('call')
+    // Once: the next start takes nothing back, and asks nothing.
+    const before = asked.length, lines = readFileSync(join(folder, 'decisions.jsonl'), 'utf8')
+    await stop()
+    await start()
+    await past!.close()
+    expect([asked.length, readFileSync(join(folder, 'decisions.jsonl'), 'utf8')]).toEqual([before, lines])
   })
 
   it('does not find again what they had Chief forget', async () => {

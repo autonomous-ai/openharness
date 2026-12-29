@@ -23,6 +23,12 @@ import { prompt } from './prompts.js'
 import { LookFailed, reason, type LookAccess } from './reason.js'
 import { asks } from './still.js'
 
+/**
+ * Which pass this is. Raise it when one went wrong, by taking what was not the person's or by reading it wrongly: at the next
+ * start of Chief all that an older pass brought in is taken back, on every computer of theirs, and it is done anew.
+ */
+export const PASS = 1
+
 const DAY_MS = 24 * 60 * 60_000
 export const BACK_MS = 30 * DAY_MS
 /** So many are kept at most, and so many looked at for them: most of what an agent ends with leaves nothing to settle. */
@@ -41,9 +47,9 @@ const OPTIONS = 4
 
 const ASK_PROMPT = 'past-ask', WHICH_PROMPT = 'past-which'
 
-/** `past.json`: from when to when it looks, how many it looked at, and for each computer how far back that is done: all since
+/** `past.json`: which pass it is, from when to when it looks, how many it looked at, and for each computer how far back that is done: all since
  *  then, or `all` of it. */
-interface Saved { since: string; until: string; looked: number; machines: Record<string, string>; isOver?: true }
+interface Saved { pass: number; since: string; until: string; looked: number; machines: Record<string, string>; isOver?: true }
 const ALL = 'all'
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
@@ -53,8 +59,10 @@ function jsonIn(written: string): Record<string, unknown> | undefined {
   try { return JSON.parse(written.slice(written.indexOf('{'), written.lastIndexOf('}') + 1)) as Record<string, unknown> } catch { return undefined }
 }
 
-/** The same answer has the same id on each computer that finds it, and when it is looked at again. */
-export const pastId = ({ agent, at }: Pick<PastAnswer, 'agent' | 'at'>): string => `p${createHash('sha256').update(`${agent} ${at}`).digest('hex').slice(0, 10)}`
+/** In one pass the same answer has the same id on each computer that finds it, and when it is looked at again. */
+export const pastId = ({ agent, at }: Pick<PastAnswer, 'agent' | 'at'>, pass = PASS): string => `p${createHash('sha256').update(`${pass} ${agent} ${at}`).digest('hex').slice(0, 10)}`
+/** One that an older pass brought in, by its id. What somebody put into the log by hand has none like it, and stays. */
+const isOlder = ({ id, agent, called }: Decision): boolean => /^p[0-9a-f]{10}$/.test(id) && id !== pastId({ agent, at: called ?? '' })
 
 /** What stood there before they answered, and nothing of the answer. */
 export const before = ({ began, said }: Pick<PastAnswer, 'began' | 'said'>): string => [
@@ -99,7 +107,7 @@ export interface Past { close(): Promise<void> }
 export function openPast({ book, reader, decisions, access, log, trace, now = Date.now, againMs = AGAIN_MS }: {
   book: Pick<Book, 'folder' | 'me' | 'forgot'>
   reader: Pick<Reader, 'machines' | 'past'>
-  decisions: Pick<Decisions, 'past' | 'bringIn'>
+  decisions: Pick<Decisions, 'past' | 'bringIn' | 'takeBack'>
   access: LookAccess
   log: Log
   trace: Trace
@@ -112,7 +120,7 @@ export function openPast({ book, reader, decisions, access, log, trace, now = Da
   const read = readState(file, 'cache', jsonObject), started = now(), month = new Date(started - BACK_MS).toISOString()
   // What they had Chief forget is not found again: this file is gone with the rest, and it begins anew from there.
   const since = book.forgot && book.forgot.w > month ? book.forgot.w : month
-  const is: Saved = read.state === 'ok' && typeof read.value.since === 'string' ? read.value as unknown as Saved : { since, until: new Date(started).toISOString(), looked: 0, machines: {} }
+  const is: Saved = read.state === 'ok' && read.value.pass === PASS ? read.value as unknown as Saved : { pass: PASS, since, until: new Date(started).toISOString(), looked: 0, machines: {} }
   const save = (): void => { atomicWriteFile(file, JSON.stringify(is), 'cache') }
 
   /** The model or a computer is out of reach, or it is to stop: what is left is looked at later. */
@@ -155,6 +163,9 @@ export function openPast({ book, reader, decisions, access, log, trace, now = Da
   }
 
   const lookBack = async (): Promise<void> => {
+    const older = decisions.past().filter(isOlder)
+    for (const { id } of older) decisions.takeBack(id)
+    if (older.length) log(`[chief] past: ${older.length} of an older pass are taken back`)
     if (is.isOver || !reader.past) return
     // Another computer's Chief looked back, and what it found is here.
     const isElsewhere = !Object.keys(is.machines).length && decisions.past().some(({ on }) => on !== undefined && on !== book.me)
