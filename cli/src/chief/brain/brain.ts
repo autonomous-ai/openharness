@@ -21,6 +21,7 @@ import { bareOption } from './speech.js'
 import { openSession, type Session } from './session.js'
 import { chained, decisionStep, untraced } from './steps.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
+import { toWhom } from './toWhom.js'
 import { openThink, THINKS, type Think } from './think.js'
 import { openTools } from './tools.js'
 
@@ -120,6 +121,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: model, timeoutMs: SENTENCE_MS, first: true }),
     isOut: reach.isOut,
     checkOut: reach.check,
+    whom: (asked, signal) => toWhom(asked, model, signal),
     tryNow: () => { void reach.tryNow() },
   })
   let shown: string | undefined

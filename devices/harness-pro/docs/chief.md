@@ -337,8 +337,11 @@ Chief to devices:
   on. Ready when you are."
 - **What a pause cut in the middle** ("tell Docs to") is not answered: the microphone opens with its 20 s anew, and what comes
   within 12 s is heard as one with it.
-- **For whom the words are** (`brain/room.ts`). What is plainly somebody else's in the room gets no model, no answer and no 20 s
-  anew; a question is the model's to tell. A hum may be anybody's: it is a yes to "Got a minute?" alone, and what else was asked
+- **For whom the words are** (`brain/room.ts`, `brain/toWhom.ts`). What is plainly somebody else's in the room gets no model, no
+  answer and no 20 s anew. What is plainly for Chief (the first words after a tap, an agent or what waits by its name, an answer to
+  what it had asked) is answered. For all else the model is asked first, for one word, "chief" or "room", and how sure it is of it:
+  0.3 s. Two things go with that: what code saw in the words, and how loud the voice was against how loud theirs mostly is (`loud` of
+  the exchanges code was sure of, a number and no sound). Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?" alone, and what else was asked
   is asked once more in a few words.
 - **A decision is put in its own words alone**, by code (`brain/near.ts`). Where the model's answer comes near one that waits and
   nothing is before them, that one is put whole; but a plain question of theirs is answered, and never met with one they did not

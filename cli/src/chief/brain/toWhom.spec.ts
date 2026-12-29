@@ -1,0 +1,168 @@
+/** Whom words were for: the question the model gets, how its answer is read, and what the talk does with it. Made-up words only. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import type { Session } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { nearer, toWhom, type Overheard } from './toWhom.js'
+
+describe('the question to the model', () => {
+  const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
+  let sent: Array<{ url: string; body: { messages: Array<{ content: string }>; max_tokens: number; logprobs: boolean } }>, says: Array<{ token: string; logprob: number }>, status: number
+  beforeEach(() => {
+    sent = []
+    says = []
+    status = 200
+    vi.stubGlobal('fetch', async (url: string, { body }: { body: string }) => { sent.push({ url, body: JSON.parse(body) }); return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ token: '', top_logprobs: says }] } }] }), { status }) })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+  const ask = (more: Partial<Overheard> = {}) => toWhom({ heard: 'the blue ones, over there', past: [], ...more }, model, new AbortController().signal)
+
+  it('tells what was said before, what Chief said last and whether it asked something, and asks for one word', async () => {
+    says = [{ token: 'room', logprob: -0.1 }]
+    await ask({ past: [{ heard: 'how is Site', said: 'Site is live.' }, { heard: 'and Docs', said: 'Docs is done. Open it tonight?' }], before: { text: 'Docs is done. Open it tonight?', ago: 6_400 } })
+    expect(sent[0]!.url).toMatch(/\/v1\/chat\/completions$/)
+    expect(sent[0]!.body).toMatchObject({ max_tokens: 1, logprobs: true })
+    expect(sent[0]!.body.messages[1]!.content).toBe('Before:\nThey: how is Site\nChief: Site is live.\nThey: and Docs\nChief spoke last, 6 seconds ago: "Docs is done. Open it tonight?"\nIt asked them that, and waits for an answer.\n\nHeard now: "the blue ones, over there"')
+    await ask({ before: { text: 'Site is live.', ago: 9_000 } })
+    expect(sent[1]!.body.messages[1]!.content).toBe('Chief spoke last, 9 seconds ago: "Site is live."\nIt asked them nothing.\n\nHeard now: "the blue ones, over there"')
+  })
+  it('gives how sure it is, over all the ways it may write the word', async () => {
+    says = [{ token: 'chief', logprob: Math.log(0.5) }, { token: ' Chief', logprob: Math.log(0.1) }, { token: 'room', logprob: Math.log(0.3) }, { token: 'The', logprob: Math.log(0.1) }]
+    expect(await ask()).toBeCloseTo(Math.log(0.6 / 0.3), 5)
+    says = [{ token: 'room', logprob: 0 }]
+    expect(await ask()).toBe(-6)
+  })
+  it('gives nothing where the model told nothing: another word, an error, no answer', async () => {
+    says = [{ token: 'Hello', logprob: 0 }]
+    expect(await ask()).toBeUndefined()
+    status = 500
+    expect(await ask()).toBeUndefined()
+    vi.stubGlobal('fetch', async () => { throw new TypeError('fetch failed') })
+    expect(await ask()).toBeUndefined()
+  })
+})
+
+it('a voice counts against how loud theirs mostly is, once that is known, and never for more than the words can', () => {
+  const theirs = [-20, -21, -19, -22, -20]
+  expect(nearer(-20, theirs)).toBeCloseTo(1.2)
+  expect(nearer(-32, theirs)).toBeCloseTo(-2.4)
+  expect([nearer(-60, theirs), nearer(0, theirs)]).toEqual([-3, 3])
+  expect([nearer(-32, theirs.slice(1)), nearer(undefined, theirs)]).toEqual([0, 0])
+})
+
+describe('in a talk', () => {
+  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, beta: Decision
+  /** What the model says of whom words were for, what it was asked of, and what the talk's own model was. */
+  let odds: number | undefined | (() => Promise<number | undefined>), overheard: Overheard[], asked: string[], voices: number
+  let mind: string
+  beforeEach(async () => {
+    const book = new Book(folder())
+    reader = new FakeReader()
+    devices = new FakeDevices()
+    ;[site] = ['Site', 'Shelf'].map((name) => reader.add(name))
+    decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+    overheard = []
+    asked = []
+    voices = 0
+    odds = -3
+    mind = '<say>[calm] I see.</say>'
+    const session: Session = { ask: async (text) => { asked.push(text); return { text: mind, tokens: 1 } }, close: async () => {} }
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds } })
+    talk.line({ touch: 'talk' })
+  })
+  afterEach(async () => { await talk.close(); decisions.stop() })
+  const say = async (text: string, loud?: number): Promise<string> => {
+    const from = devices.clips.length, ends = devices.ends
+    talk.line({ heard: { id: `v${++voices}`, text, ...(loud !== undefined && { loud }) } })
+    await devices.until(() => devices.clips.length > from || devices.ends > ends)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    return devices.clips.slice(from).map((clip) => clip.text).join(' ')
+  }
+  const puts = async (): Promise<void> => {
+    beta = decisions.add({
+      kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to everyone?', options: ['Yes, open it', 'No, wait'],
+      facts: [], spoken: 'The beta is ready. Open it to everyone tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
+    })
+    talk.line({ touch: 'next', decision: beta.id })
+    await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it to everyone')))
+  }
+
+  it('says nothing to the room, opens the microphone for no longer, and asks no other model', async () => {
+    await say('how is Site')
+    const clips = devices.clips.length, models = asked.length
+    for (const words of ['a ladder, no, the small one', 'somebody tried to call you', 'we sat there for an hour', 'is the lift still broken?']) expect(await say(words), words).toBe('')
+    expect([devices.clips.length, devices.missed, asked.length]).toEqual([clips, 4, models])
+    expect(overheard.map(({ heard }) => heard)).toHaveLength(4)
+    // What was theirs to hear is before them still.
+    expect(overheard.at(-1)!.past.map(({ heard }) => heard)).toEqual(['how is Site'])
+  })
+  it('answers what the model takes for its own', async () => {
+    await say('how is Site')
+    odds = 3
+    expect(await say('we sat there for an hour')).toBe('I see.')
+    // Too near to call: a colleague is not answered.
+    odds = 0.2
+    expect(await say('they sat there for a day')).toBe('')
+  })
+  it('asks nobody where the words make sure: the first after a tap, an agent, its name, an answer to what it asked', async () => {
+    expect(await say('we sat there for an hour')).toBe('I see.')
+    for (const words of ['how is Shelf doing', 'Chief, what do you think', 'what is going on']) expect(await say(words), words).not.toBe('')
+    await puts()
+    expect(await say('yes, open it')).toMatch(/^Sent/)
+    expect(overheard).toEqual([])
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('sends nothing and settles nothing for what the room said, whatever order it sounds like', async () => {
+    await say('how is Site')
+    await puts()
+    expect(await say('put it on the table over there')).toBe('')
+    expect(await say('the ones on the left')).toBe('')
+    expect([devices.sends, decisions.get(beta.id)?.how]).toEqual([[], undefined])
+    // And its question stands.
+    expect(await say('yes')).toMatch(/^Sent/)
+  })
+  it('knows a call beside the Pro though Chief has just asked something', async () => {
+    await say('how is Site')
+    await puts()
+    expect(await say('dạ đúng rồi anh, cái xe đó bên em giao chiều nay, anh cho em xin địa chỉ nhà với số điện thoại để em nhắn cho tài xế nha')).toBe('')
+    expect([asked.filter((text) => text.includes('tài xế')), devices.sends]).toEqual([[], []])
+  })
+  it('hears a long answer of theirs in another language than the talk had', async () => {
+    await say('how is Site')
+    await puts()
+    odds = 4
+    mind = '<say>[calm] Đợi đến thứ hai à?</say>'
+    expect(await say('khoan đã em ơi, chị thấy mấy cái hình trên đó chưa đẹp lắm, để thứ hai chị coi lại với mọi người rồi chị nói em biết nha')).toBe('Đợi đến thứ hai à?')
+    expect(devices.sends).toEqual([])
+  })
+  it('hears a voice from across the room as that, and theirs beside the Pro', async () => {
+    for (const words of ['how is Site', 'how is Shelf', 'what is going on', 'how is Site', 'how is Shelf']) await say(words, -20)
+    odds = 0.5
+    expect(await say('we sat there for an hour', -34)).toBe('')
+    odds = -0.4
+    expect(await say('they sat there for a day', -19)).toBe('I see.')
+  })
+  it('goes by code alone where the model tells nothing', async () => {
+    await say('how is Site')
+    odds = undefined
+    expect(await say('we sat there for an hour')).toBe('I see.')
+    expect(await say('is the lift still broken?')).toBe('I see.')
+  })
+  it('drops the question about words they went on from', async () => {
+    await say('how is Site')
+    let tell = (_: number): void => {}
+    odds = () => new Promise((done) => { tell = done })
+    talk.line({ heard: { id: 'half', text: 'we sat there for an hour' } })
+    await devices.until(() => overheard.length === 1)
+    odds = 3
+    const says = say('and how is Shelf')
+    tell(3)
+    await says
+    expect(asked.filter((text) => text.includes('for an hour'))).toHaveLength(0)
+  })
+})

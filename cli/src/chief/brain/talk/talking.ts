@@ -23,6 +23,7 @@ import type { ByModel } from './byModel.js'
 import type { Early } from './early.js'
 import type { Lost } from './lost.js'
 import type { Self } from './self.js'
+import type { Overheard } from '../toWhom.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
 export interface Limits {
@@ -80,6 +81,10 @@ export interface Answering extends Turn {
   refused?: Stands['offer']
   /** These words are for Chief, as far as code can tell: an answer, an order, or about what it follows. */
   isOurs: boolean
+  /** The words themselves make sure of that: they name Chief, an agent or what waits, or answer what was just asked. Else the model is asked. */
+  isSure?: boolean
+  /** How loud their voice was, in dB of full scale. */
+  loud?: number
   /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
   forRoom?: string
   /** That is a doubt alone: nothing says whom they are for. */
@@ -130,6 +135,8 @@ export interface TalkOptions {
   isOut?: () => boolean
   /** One call was refused: whether all are, known once a plain word was asked. */
   checkOut?: () => Promise<boolean>
+  /** The log of the odds that something heard was for Chief, and not somebody else's in the room (toWhom.ts). Left out, code alone tells. */
+  whom?: (asked: Overheard, signal: AbortSignal) => Promise<number | undefined>
   /** They touched: it is tried now. */
   tryNow?: () => void
   log: Log
@@ -208,7 +215,7 @@ export interface State {
   /** Their orders and answers of the last day that reached an agent, the newest last. */
   ordered(): Order[]
   /** What they had begun to say when a pause cut it. */
-  short?: { text: string; at: number; unsure?: string[] }
+  short?: { text: string; at: number; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
   finished: NewSince['finished']
   byes: number
@@ -245,7 +252,7 @@ export interface Turns {
   namesIn(words: string): string[]
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'>
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** Begins to answer [heard]. */

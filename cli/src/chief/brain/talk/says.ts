@@ -84,7 +84,7 @@ export function openSays(talk: Talking): Says {
     return told.length ? outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++) : ''
   }
   const exchange = (turn: Answering, said: string): Exchange => ({
-    t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.asked && { table: turn.asked.id }),
+    t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isSure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }),
     ...(turn.sent.length && { sent: turn.sent.map(({ agent, ok, held, id, text: words, decision }) => ({ agent, ok, ...(held && { held }), ...(id && { id, text: words, ...(decision && { decision }) }) })) }),
   })
 

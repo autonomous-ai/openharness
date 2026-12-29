@@ -42,6 +42,8 @@ export interface Exchange {
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. */
   sent?: Array<{ agent: string; ok: boolean; held?: boolean; id?: string; text?: string; decision?: string }>
   ms?: number
+  /** How loud their voice was, in dB of full scale, where it surely was theirs. */
+  loud?: number
   view?: true
   /** What their next words are to, on whichever computer they say them. */
   stands?: Stands

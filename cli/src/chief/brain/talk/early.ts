@@ -14,7 +14,7 @@ export interface Early {
   drop(): void
   guessAt(id: string, heard: string): void
   /** It was all they said: what was begun stands. */
-  stand(heard: string, ms?: number, unsure?: string[]): void
+  stand(heard: string, ms?: number, unsure?: string[], loud?: number): void
 }
 
 export function openEarly(talk: Talking): Early {
@@ -22,8 +22,8 @@ export function openEarly(talk: Talking): Early {
   const mayGuess = (heard: string): boolean => {
     const asked = talk.onTable(), names = talk.reader.agents(), named_ = mentioned(names, heard)
     if (talk.current || talk.isOut() || stopsShort(heard) || isHum(heard) || isNoise(heard) || !(isQuestion(heard) || isForChief(heard) || asksStatus(heard) || asksPicture(heard) || wantsMore(heard) || asksBackground(heard))) return false
-    const { acting, maybe, isOurs } = talk.looksLike(heard, asked, isQuestion(heard) ? undefined : talk.unfinished())
-    if (acting || maybe || !isOurs || shortOf(heard) || saysBye(heard) || saysThanks(heard) || asksDecided(heard) || asksElse(heard) || asksLimits(heard) || order(heard, names) || asksDone(heard, names, [])) return false
+    const { acting, maybe, isSure } = talk.looksLike(heard, asked, isQuestion(heard) ? undefined : talk.unfinished())
+    if (acting || maybe || !isSure || shortOf(heard) || saysBye(heard) || saysThanks(heard) || asksDecided(heard) || asksElse(heard) || asksLimits(heard) || order(heard, names) || asksDone(heard, names, [])) return false
     if (asksSent(heard, named_.map((one) => one.heard)) || loudness(heard, asked, named_.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false
     return !asked || !(asksWhy(heard) || asksOptions(heard) || asksView(heard))
   }
@@ -35,11 +35,11 @@ export function openEarly(talk: Talking): Early {
     talk.go(done)
   }
   /** It was all they said: what was begun stands. */
-  const stand = (heard: string, ms?: number, unsure?: string[]): void => {
+  const stand = (heard: string, ms?: number, unsure?: string[], loud?: number): void => {
     const { turn, then } = talk.guess!
     talk.guess = talk.short = undefined
     // What the end of the note doubts is doubted, whatever its pause said.
-    Object.assign(turn, { isGuess: undefined, heard, ...(unsure?.length && { unsure }) })
+    Object.assign(turn, { isGuess: undefined, heard, ...(unsure?.length && { unsure }), ...(loud !== undefined && { loud }) })
     talk.talkBegins('person', 'they spoke')
     if (talk.talking) talk.talking.isFresh = false
     talk.stayOn()

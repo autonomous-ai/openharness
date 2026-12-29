@@ -121,7 +121,7 @@ export function openByModel(talk: Talking): ByModel {
       && !(asked && shares(heard.replace(/\b(?:now|today|tonight|tomorrow)\b/giu, ' '), `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')} ${asked.topic ?? ''}`)) && OF_THE_DAY.test(plain(heard)) && !(asked && OF_IT.test(plain(heard)))
     /** Its own view, once it has said it: what a "do that" is to. */
     const itsView = (said: string): Put | undefined => (told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
-    /** It had nothing to say to words that nothing says were for it: "A lamb. No." It gave the room back to itself, and heard it for longer. */
+    /** It had nothing to say to words that nothing says were for it: "A ladder. No." It gave the room back to itself, and heard it for longer. */
     const isEcho = (one: string): boolean => !turn.isOurs && !did() && echoes(one, heard)
     /** [one] may be said before the rest is there: it passes all that the whole would have to. A question is said last. */
     const mayBegin = (one: string): boolean => !isEcho(one) && !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard))

@@ -176,44 +176,69 @@ async function run(call: Call): Promise<void> {
   }
 }
 
-async function once({ system, text, access, thinking, maxTokens, onWords }: Reasoned, signal: AbortSignal): Promise<Reasoning> {
-  const since = Date.now(), room = thinking && Math.max(thinking, LEAST_THINKING)
-  const ask = async (key: string) => fetch(`${access.baseUrl}/v1/messages`, {
+/** One request, with the key that is good now. Rejects with LookFailed where the model gives no answer; else with what fetch does. */
+async function send(access: LookAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
+  const ask = async (key: string) => fetch(`${access.baseUrl}${path}`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model: access.model, max_tokens: maxTokens - thinking + room, temperature: room ? 0.7 : 0.3, thinking: room ? { type: 'enabled', budget_tokens: room } : { type: 'disabled' },
-      system, messages: [{ role: 'user', content: text }], ...(onWords && { stream: true }),
-    }),
+    body: JSON.stringify({ model: access.model, ...body }),
   })
+  let key = await access.key()
+  let response = await ask(key)
+  if (response.status === 401) {
+    await response.body?.cancel()
+    response = await ask(key = await access.key(key))
+  }
+  // Busy for a moment: asked again until its time is up. A day that is used up stays so.
+  while ((response.status === 429 || response.status === 529) && response.headers.get('x-should-retry') !== 'false') {
+    await response.body?.cancel()
+    await sleep(Math.min(Math.max(Number(response.headers.get('retry-after')) || 1, 1), 10) * 1000, undefined, { signal })
+    response = await ask(key)
+  }
+  if (!response.ok) {
+    await response.body?.cancel()
+    if (response.status === 401 || response.status === 403) for (const told of asked) told(false)
+    throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model')
+  }
+  for (const told of asked) told(true)
+  return response
+}
+/** What became of a request that broke off. */
+const failed = (error: unknown, signal: AbortSignal): LookFailed => error instanceof LookFailed ? error
+  : new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
+
+/** How sure the model is that the one word it is asked for is [of], and not [against]: the log of the odds. For what the person waits for: it
+ *  takes no place in the line. Rejects with LookFailed. */
+export async function oddsOf({ system, text, access, of, against, timeoutMs, signal }: Pick<Reasoned, 'system' | 'text' | 'access' | 'timeoutMs'> & { of: string; against: string; signal: AbortSignal }): Promise<number> {
+  const until = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   try {
-    let key = await access.key()
-    let response = await ask(key)
-    if (response.status === 401) {
-      await response.body?.cancel()
-      response = await ask(key = await access.key(key))
-    }
-    // Busy for a moment: asked again until its time is up. A day that is used up stays so.
-    while ((response.status === 429 || response.status === 529) && response.headers.get('x-should-retry') !== 'false') {
-      await response.body?.cancel()
-      await sleep(Math.min(Math.max(Number(response.headers.get('retry-after')) || 1, 1), 10) * 1000, undefined, { signal })
-      response = await ask(key)
-    }
-    if (!response.ok) {
-      await response.body?.cancel()
-      if (response.status === 401 || response.status === 403) for (const told of asked) told(false)
-      throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model')
-    }
-    for (const told of asked) told(true)
+    const response = await send(access, '/v1/chat/completions', {
+      max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
+    }, until)
+    const { choices } = await response.json() as { choices?: Array<{ logprobs?: { content?: Array<{ top_logprobs?: Array<{ token: string; logprob: number }> }> } }> }
+    // A word may be written in pieces: its first is enough.
+    const first = choices?.[0]?.logprobs?.content?.[0]?.top_logprobs ?? [], is = (word: string) => first.filter(({ token }) => { const piece = token.trim().toLowerCase(); return piece.length > 1 && word.startsWith(piece) }).reduce((sum, { logprob }) => sum + Math.exp(logprob), 0)
+    const yes = is(of), no = is(against)
+    if (!yes && !no) throw new LookFailed('unreadable')
+    return Math.max(-ODDS_MAX, Math.min(ODDS_MAX, Math.log((yes || 1e-9) / (no || 1e-9))))
+  } catch (error) { throw failed(error, until) }
+}
+/** Nothing it is asked is surer than this. */
+const ODDS_MAX = 6
+
+async function once({ system, text, access, thinking, maxTokens, onWords }: Reasoned, signal: AbortSignal): Promise<Reasoning> {
+  const since = Date.now(), room = thinking && Math.max(thinking, LEAST_THINKING)
+  try {
+    const response = await send(access, '/v1/messages', {
+      max_tokens: maxTokens - thinking + room, temperature: room ? 0.7 : 0.3, thinking: room ? { type: 'enabled', budget_tokens: room } : { type: 'disabled' },
+      system, messages: [{ role: 'user', content: text }], ...(onWords && { stream: true }),
+    }, signal)
     const body: Body = onWords && response.body && /event-stream/.test(response.headers.get('content-type') ?? '') ? await inPieces(response.body, onWords) : await response.json() as Body
     const parts = body.content ?? []
     const thought = parts.filter((c) => c.type === 'thinking').map((c) => c.thinking ?? '').join('\n')
     const tokens = (body.usage?.input_tokens ?? 0) + (body.usage?.output_tokens ?? 0)
     return { text: parts.filter((c) => c.type === 'text').map((c) => c.text ?? '').join(''), ...(thought && { thought }), ms: Date.now() - since, ...(tokens && { tokens }) }
-  } catch (error) {
-    if (error instanceof LookFailed) throw error
-    throw new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
-  }
+  } catch (error) { throw failed(error, signal) }
 }
 
 interface Body { content?: Array<{ type: string; text?: string; thinking?: string }>; usage?: { input_tokens?: number; output_tokens?: number } }

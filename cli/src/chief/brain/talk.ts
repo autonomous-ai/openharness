@@ -20,7 +20,7 @@ import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, ordersIt, plain, readsAsAnswer, shares, shortOf, stopsShort, tongueOf, wantsMore, type Tongue, usualTongue } from './heard.js'
-import { handles, mentioned, named, namedIn } from './names.js'
+import { handles, mentioned, NAMED, named, namedIn } from './names.js'
 import { yesOrNoIn } from './other.js'
 import { isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt } from './opening.js'
 import { wantsTopic } from './picking.js'
@@ -31,6 +31,8 @@ import { SessionFailed } from './session.js'
 import { aloud, asksWhole, MOST_LETTERS, questionsIn, SAID } from './speech.js'
 import { untraced } from './steps.js'
 import { openVoice } from './voice.js'
+import { nearer } from './toWhom.js'
+import { asksLater } from './when.js'
 import { openStandsOn } from './talk/stands.js'
 import { openSays } from './talk/says.js'
 import { openAsksBack } from './talk/asksBack.js'
@@ -77,6 +79,10 @@ const ASKED_MS = 45_000
 const SPEAKING_MS = 60_000
 /** So long nothing of an agent's is quoted, once one of their messages was refused. */
 const BARE_MS = 10 * 60_000
+const WENT_ON = 'they went on, so this is not answered any more'
+/** Over this in all, words are taken for Chief's. Fitted to an afternoon in an office (toWhom.ts): the same of theirs are lost at 0, and twice as
+ *  many of the room's answered. */
+const FOR_US = 0.5
 /** The rest of a sentence comes within this. */
 /** What they ordered is Chief's to see to for a day. */
 const ORDERED_MS = 24 * 60 * 60_000
@@ -87,9 +93,9 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), tryNow = () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, tryNow = () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, tryNow,
+    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, tryNow,
     endedAt: 0,
     past: [],
     tongue: 'en',
@@ -184,7 +190,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'> => {
+  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'> => {
     const does = doesWhat(heard, asked, earlier)
     // "Got a minute?" is no question that the weather could be the answer to.
     const stood = { agents: talk.reader.agents(), waits: talk.waits(), asked, before: talk.before?.opens ? undefined : talk.before?.text, isNear: talk.brief.near(heard) !== undefined }
@@ -193,13 +199,17 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isOther = hasSpoken && tongueOf(heard, talk.tongue) !== talk.tongue, isLong = isOther && isCall(heard, { ...stood, isNear: talk.brief.near(heard, 3) !== undefined }), goesOn = talk.callAt !== undefined && talk.now() - talk.callAt < CALL_MS
     // The first long one right after a question of Chief's may as well be their answer: 26 words of theirs were met with silence.
     const mayBe = isLong && !goesOn && talk.before?.text.endsWith('?') === true && talk.now() - talk.before.at < ASKED_MS
-    if (mayBe) return { acting: false, maybe: false, isOurs: true, mayBeCall: true }
-    if (isLong || (isOther && goesOn && isYesOrNo(heard))) return { acting: false, maybe: false, isOurs: false, forRoom: 'a call beside the Pro, in another language than they talk to Chief in', isCall: true }
+    if (mayBe) return { acting: false, maybe: false, isOurs: true, isSure: false, mayBeCall: true }
+    if (isLong || (isOther && goesOn && isYesOrNo(heard))) return { acting: false, maybe: false, isOurs: false, isSure: false, forRoom: 'a call beside the Pro, in another language than they talk to Chief in', isCall: true }
     const whom = forWhom(heard, stood)
     // A question that nothing marks as the room's is for the one who has just answered: with a model that hung, "Did the bank call
     // back?" got twenty-four seconds of silence.
-    const isOurs = whom.to !== 'room' && (whom.to === 'chief' || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || isForChief(heard) || /(?:^| )chief(?= |$)/.test(plain(heard)) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || shortOf(heard) !== undefined
-      || mentioned(talk.reader.agents(), heard).length > 0 || wantsTopic(talk.waits(), heard) !== undefined || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
+    const names = mentioned(talk.reader.agents(), heard)
+    const isKnown = whom.to === 'chief' || (asked !== undefined && isAnswer(asked, heard)) || isForChief(heard) || /(?:^| )chief(?= |$)/.test(plain(heard)) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || shortOf(heard) !== undefined
+    const isNamed = names.some(({ score }) => score >= NAMED) || wantsTopic(talk.waits(), heard) !== undefined
+    // What people say in another language than the talk's has the same words in it, and is mostly theirs among each other.
+    const isSure = isNamed || (isKnown && !isOther)
+    const isOurs = whom.to !== 'room' && (isKnown || isNamed || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || names.length > 0 || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
     // A question is the model's to tell: "Will it rain?" is asked of Chief as well, and it says that it does not know.
     const isAsked = isQuestion(heard) && !asksAPerson(heard)
     // In a loud office nothing but the words tells who speaks. Another language than they talk to Chief in is somebody else's, where it
@@ -208,7 +218,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const answers = (talk.before?.text.endsWith('?') === true || talk.before?.opens !== undefined) && (yesOrNoIn(heard) !== undefined || doubts(heard) || readsAsAnswer(heard, '') === 'plain')
     const isDoubt = whom.to === 'unsure' && !whom.isTheirs && !isForChief(heard) && !answers && hasSpoken && tongueOf(heard, talk.tongue) !== talk.tongue
     const forRoom = does.acting || does.maybe ? undefined : whom.to === 'room' && !isAsked ? whom.why : isDoubt ? 'nothing in it says that it is for Chief' : undefined
-    return { ...does, isOurs, ...(forRoom && { forRoom, ...(whom.to !== 'room' && { isDoubt }) }) }
+    return { ...does, isOurs, isSure, ...(forRoom && { forRoom, ...(whom.to !== 'room' && { isDoubt }) }) }
   }
   /** Something in it says that it is somebody else's in the room. */
   const isRooms = (heard: string): boolean => { const looks = looksLike(heard, talk.onTable(), undefined); return looks.forRoom !== undefined && !looks.isDoubt }
@@ -249,7 +259,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!(error instanceof SessionFailed)) throw error
     // Cut off before it was read: what it would have told the session is told again.
     if (!error.given) talk.brief.fresh()
-    if (error.kind === 'cancelled' || error.kind === 'closed') return void turn.code.push('they went on, so this is not answered any more')
+    if (error.kind === 'cancelled' || error.kind === 'closed') return void turn.code.push(WENT_ON)
     // Said by code meanwhile, or told of once it is there.
     if (turn.spoken) return
     const isActing = turn.acting || turn.maybe, isMissing = error.kind === 'missing'
@@ -276,9 +286,22 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     await talk.finish(turn, said)
   }
 
-  const answer = (id: string, heard: string, ms?: number, unsure?: string[]): Promise<void> => open(id, heard, ms, unsure).done
+  /** Whether [turn] is for Chief, where code is not sure: the model is asked first, for one word (toWhom.ts). Nothing was said or done yet. */
+  const isForUs = async (turn: Answering): Promise<boolean> => {
+    if (turn.isSure || turn.isGuess || turn.isCall || talk.isOut()) return true
+    const { before } = talk, here = talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0))
+    const odds = await talk.whom({ heard: turn.heard, past: here, ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
+    if (odds === undefined || turn.signal.aborted) return true
+    // What code saw in it speaks for Chief, and more so where it is the first after Chief began, or comes right after it sent something.
+    const seen = (turn.isOurs ? 1 : 0) + (!here.some((one) => one.heard !== '') || here.at(-1)?.sent?.length ? 2 : 0), voice = nearer(turn.loud, talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud]))), sure = odds + seen + voice
+    const signed = (is: number): string => `${is < 0 ? '' : '+'}${is.toFixed(1)}`
+    turn.code.push(`for ${sure >= FOR_US ? 'Chief' : 'the room'}, the model says: its words ${signed(odds)}, what code saw in them ${signed(seen)}, the voice ${signed(voice)}`)
+    return sure >= FOR_US
+  }
+
+  const answer = (id: string, heard: string, ms?: number, unsure?: string[], loud?: number): Promise<void> => open(id, heard, ms, unsure, false, loud).done
   /** Begins to answer [heard]. */
-  const open = (id: string, heard: string, ms?: number, unsure?: string[], isGuess = false): { turn: Answering; done: Promise<void> } => {
+  const open = (id: string, heard: string, ms?: number, unsure?: string[], isGuess = false, loud?: number): { turn: Answering; done: Promise<void> } => {
     const abort = new AbortController()
     const last = talk.recent(), asked = talk.onTable()
     // A new order, or a question, leaves the one before it.
@@ -294,7 +317,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.tongue = tongueOf(heard, talk.tongue)
     if (talk.talking && !isGuess) talk.talking.isFresh = false
     const turn: Answering = {
-      id, heard, ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh, ...(isFresh && { isFresh }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), ...(asked && last?.put && { put: last.put }),
+      id, heard, ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh, isSure: looks.isSure || isFresh, ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), ...(asked && last?.put && { put: last.put }),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [isGuess ? undefined : spoke()].filter((one) => one !== undefined), ...(isGuess && { isGuess: talk.drop }),
       step: isGuess ? talk.listening?.step ?? '' : heardStep({ title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }, ms),
     }
@@ -306,7 +329,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { step: first, heard } = turn
     talk.watch(turn)
     try {
-      if (turn.isGuess || !await talk.byCode(turn)) await (talk.isOut() ? talk.toldOut(turn) : talk.byModel(turn))
+      if (!await isForUs(turn)) Object.assign(turn, { acting: false, maybe: false, isOurs: false, forRoom: 'somebody else in the room', isCall: true, mayBeCall: undefined })
+      if (turn.signal.aborted) turn.code.push(WENT_ON)
+      else if (turn.isGuess || !await talk.byCode(turn)) await (talk.isOut() ? talk.toldOut(turn) : talk.byModel(turn))
     } catch (error) {
       await failed(turn, error)
     } finally {
@@ -470,7 +495,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (heard) talk.guessAt(line.perhaps.id, heard)
       } else if ('heard' in line) {
         const heard = redact(line.heard.text.trim())
-        if (talk.guess && talk.guess.id === line.heard.id && heard) return talk.stand(heard, line.heard.ms, line.heard.unsure)
+        if (talk.guess && talk.guess.id === line.heard.id && heard) return talk.stand(heard, line.heard.ms, line.heard.unsure, line.heard.loud)
         talk.drop()
         // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
         if (!heard) { heardNothing(); return void spoke()?.() }
@@ -485,14 +510,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.short = undefined
         if (!isHum(heard) && !isNoise(heard) && stopsShort(whole, talk.before?.text.endsWith('?') ? [] : namesIn(whole)) && !isRooms(whole)) {
           // "But" adds nothing to what comes next, and with it that would be no answer in their very words.
-          if (!isBegun(whole)) talk.short = { text: whole, at: talk.now(), ...(line.heard.unsure && { unsure: line.heard.unsure }) }
+          if (!isBegun(whole)) talk.short = { text: whole, at: talk.now(), ...(line.heard.unsure && { unsure: line.heard.unsure }), ...(line.heard.loud !== undefined && { loud: line.heard.loud }) }
           spoke()?.()
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)
           return go(talk.devices.end(true))
         }
         if (isAnswering || !(isHum(heard) || isNoise(heard))) {
           // Put together from two recordings it is doubted as a whole: what would be sent of it is asked first.
-          return go(answer(line.heard.id, whole, line.heard.ms, cutOff ? whole.split(/\s+/) : line.heard.unsure))
+          return go(answer(line.heard.id, whole, line.heard.ms, cutOff ? whole.split(/\s+/) : line.heard.unsure, cutOff?.loud !== undefined && line.heard.loud !== undefined ? Math.max(cutOff.loud, line.heard.loud) : line.heard.loud ?? cutOff?.loud))
         }
         spoke()?.()
         if (isHum(heard)) {
