@@ -6,6 +6,7 @@
  * A model that is wrong is the model these stories fear most, so many of them have it do what it must not: decide on a
  * question, say it sent what it did not. What the real model makes of real words is not shown here.
  */
+import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { asked, lastWords, said, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
@@ -18,6 +19,13 @@ const failure = (world: ChiefWorld | undefined) => onTestFailed(() => {
   console.log(`---- the Pro\nheard ${JSON.stringify(world.pro.heard)}\nrefused ${JSON.stringify(world.pro.refused)}\nlights ${world.pro.dial.messages.filter((m) => m.t === "chief.light").map((m, i) => m.waiting).join(" ")}\nframes ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
   console.log(`---- asked of the model\n${world.relay.looks.slice(-6).map((look) => `[${look.session}] ${look.asked.slice(-900)}`).join('\n\n')}`)
   console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-60).join('\n')}`)
+})
+
+it('is the Chief that this checkout\'s firmware says it has: a Pro that says another one is left dim', () => {
+  const read = (path: string, version: RegExp) => version.exec(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8'))?.[1]
+  const firmware = read('devices/harness-pro/firmware/main/cable/pro_cable.c', /msg_string\(&root, "chief", "(v\d+)"\)/)
+  expect(firmware).toMatch(/^v\d+$/)
+  expect(firmware).toBe(read('cli/src/cable/cableSession.ts', /msg\.chief === '(v\d+)'/))
 })
 
 describe.skipIf(!REAL_CLAUDE)('Chief', () => {

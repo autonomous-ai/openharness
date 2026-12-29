@@ -227,7 +227,9 @@ export class ChiefWorld {
   files(desk = this.desk): Array<{ path: string; mode: number; text: string }> {
     const all: Array<{ path: string; mode: number; text: string }> = []
     const walk = (path: string) => {
-      const stat = statSync(path)
+      const stat = statSync(path, { throwIfNoEntry: false })
+      // A file on its way to its own name is there one moment and gone the next.
+      if (!stat || path.endsWith('.tmp')) return
       if (stat.isDirectory()) {
         all.push({ path, mode: stat.mode & 0o777, text: '' })
         for (const name of readdirSync(path)) walk(join(path, name))

@@ -1,7 +1,8 @@
 /**
  * A Harness Pro that has Chief, on a pseudo-terminal: the firmware's side of devices/harness-pro/docs/chief.md. It
  * keeps the light as the glass would show it, takes a clip byte by byte as the board does (each frame acknowledged with
- * what it now holds, one out of place refused), plays it, and says so. What it heard is words, not sound: the fake voice
+ * what it now holds, one out of place refused), begins to speak it with a quarter of a second in hand, whether or not its end
+ * is known by then, plays it, and says so. What it heard is words, not sound: the fake voice
  * (harness/chiefRelay.ts) writes the text it was asked to speak into the sound, so a test reads what reached the
  * speaker, never what a log says was sent.
  *
@@ -23,6 +24,9 @@ const PRO = {
 }
 /** The longest clip the board has room for: 16 s of 16 kHz mono PCM16. */
 const MAX_CLIP = 16 * 32_000
+/** Sound in hand from which the speaker begins, a quarter of a second, and how long it stands still for more before the clip is over. */
+const BEGINS = 8_000
+const DRY_MS = 3_000
 
 export interface Heard {
   id: number
@@ -31,8 +35,25 @@ export interface Heard {
   listen: boolean
   /** 32,000 a second. */
   bytes: number
-  /** When its first sound landed (ms since the epoch): a speaker could start there. */
+  /** When the speaker began with it (ms since the epoch). */
   began: number
+  /** How long it stood still on the way, as what comes next was not there yet. */
+  still: number
+}
+interface Clip {
+  id: number
+  /** 0 until its length is known, with its last frame at the latest. */
+  total: number
+  parts: Buffer[]
+  held: number
+  answer: boolean
+  listen: boolean
+  landed: boolean
+  began: number
+  /** When the sound in hand is said, and what ends the clip a while after that. */
+  lasts: number
+  still: number
+  dry?: NodeJS.Timeout
 }
 
 export class ChiefPro {
@@ -51,7 +72,13 @@ export class ChiefPro {
   missed = 0
   private quiet = false
   private recording = false
-  private clip: { id: number; total: number; parts: Buffer[]; held: number; answer: boolean; listen: boolean; landed: boolean; began: number } | null = null
+  private clip: Clip | null = null
+  /** Clips that are over: nothing more of one is taken. */
+  private readonly over = new Set<number>()
+  /** When the person's last words ended, until an answer to them begins. */
+  private asked = 0
+  /** For each answer, how long the person waited: from the end of their words to its first sound, in ms. */
+  readonly waits: number[] = []
   private uploads = 0
   private isNumbered = false
 
@@ -113,14 +140,21 @@ export class ChiefPro {
     const { clip } = this
     this.dial.send({ t: 'chief.control', op: 'stop', id: clip?.id ?? 0 })
     if (!clip) return
+    this.drop()
+    if (clip.began) this.dial.send({ t: 'chief.played', id: clip.id, ok: false })
+  }
+  /** The clip is over, however far it was. */
+  private drop(): void {
+    if (!this.clip) return
+    clearTimeout(this.clip.dry)
+    this.over.add(this.clip.id)
     this.clip = null
-    if (clip.landed) this.dial.send({ t: 'chief.played', id: clip.id, ok: false })
   }
   /** The held clip reaches its end. */
   finish(): void {
     const { clip } = this
     if (!clip?.landed) throw new Error('no clip to finish')
-    this.clip = null
+    this.drop()
     this.play(clip)
   }
 
@@ -141,6 +175,7 @@ export class ChiefPro {
   release(uploadId: string): void {
     this.recording = false
     this.thinking = 'voice'
+    this.asked = Date.now()
     this.dial.send({ t: 'voice.end', uploadId })
   }
 
@@ -156,11 +191,15 @@ export class ChiefPro {
     await this.dial.close()
   }
   private forget(): void {
-    this.clip = null
+    this.drop()
     this.recording = false
     this.thinking = null
+    this.asked = 0
   }
-  close(): Promise<void> { return this.dial.close() }
+  close(): Promise<void> {
+    this.drop()
+    return this.dial.close()
+  }
 
   private told(message: DialMessage): void {
     // The daemon numbers what it sends a Pro it has welcomed. One without a number is from a daemon that never did, so the
@@ -186,7 +225,7 @@ export class ChiefPro {
     // What it was asked or was saying is over with it.
     if (message.t === 'chief.gone') {
       this.thinking = null
-      this.clip = null
+      this.drop()
     }
     if (message.t === 'chief.end') {
       this.ends++
@@ -196,17 +235,25 @@ export class ChiefPro {
     if (message.t !== 'chief.say') return
     const { id, answer, listen } = message
     if (!Number.isSafeInteger(id) || (id as number) <= 0) { this.broken.push(`chief.say id ${JSON.stringify(id)}`); return }
+    // The same clip once more, before its last frame: only whether the microphone opens after it is new.
+    if (this.clip?.id === id) {
+      if (this.clip.landed) this.broken.push(`chief.say ${id as number} once more, after its last frame`)
+      this.clip.listen = listen === true
+      return
+    }
     const refuse = (why: string) => {
       this.refused.push({ id: id as number, why })
       this.dial.send({ t: 'chief.ack', id: id as number, offset: -1 })
     }
-    // One that is still landing gives way to the next; one that is being said does not (firmware/main/app/pro_app.c).
-    if (this.clip?.landed) return refuse('already speaking')
+    if (this.over.has(id as number)) return refuse('that clip is over')
+    // One of which nothing was said yet gives way to the next; one that is being said does not (firmware/main/app/pro_app.c).
+    if (this.clip?.began) return refuse('already speaking')
     if (this.recording) return refuse('the person is talking')
     if (answer && !this.thinking) return refuse('an answer to nothing')
     if (this.quiet && !answer && this.thinking !== 'touch') return refuse('quiet')
     this.thinking = null
-    this.clip = { id: id as number, total: 0, parts: [], held: 0, answer: answer === true, listen: listen === true, landed: false, began: 0 }
+    this.drop()
+    this.clip = { id: id as number, total: 0, parts: [], held: 0, answer: answer === true, listen: listen === true, landed: false, began: 0, lasts: 0, still: 0 }
   }
 
   private bytes(type: number, payload: Uint8Array): void {
@@ -245,32 +292,59 @@ export class ChiefPro {
   }
 
   private sound(frame: Buffer): void {
-    if (frame.length <= 12 || frame.length > 4_108) { this.broken.push(`speech frame of ${frame.length} bytes`); return }
+    const bytes = frame.length - 12
+    if (bytes < 0 || bytes > 4_096 || bytes % 2) { this.broken.push(`speech frame of ${frame.length} bytes`); return }
     const [id, offset, total] = [frame.readUInt32LE(0), frame.readUInt32LE(4), frame.readUInt32LE(8)]
     const ack = (at: number) => this.dial.send({ t: 'chief.ack', id, offset: at })
     const { clip } = this
     if (!clip || clip.id !== id || clip.landed) return ack(-1)
-    if (total > MAX_CLIP || total % 2 || offset > clip.held || (clip.total && clip.total !== total)) {
-      this.broken.push(`speech ${id} offset ${offset} total ${total} held ${clip.held}`)
-      this.clip = null
+    const end = offset + bytes
+    // Its length is 0 until the last frame, which has it, and alone may bring no sound. A v3 was told it with every frame.
+    const isWrong = this.greeting.chief === 'v3' ? !total || end > total || (clip.total && clip.total !== total) : total ? end !== total : !bytes
+    if (isWrong || Math.max(end, total) > MAX_CLIP || total % 2 || offset > clip.held) {
+      this.broken.push(`speech ${id} offset ${offset} bytes ${bytes} total ${total} held ${clip.held}`)
+      this.drop()
       return ack(-1)
     }
     clip.total = total
-    clip.began ||= Date.now()
     if (offset === clip.held) {
       clip.parts.push(frame.subarray(12))
-      clip.held += frame.length - 12
+      clip.held = end
     }
     ack(clip.held)
-    if (clip.held < total) return
+    this.speaks(clip, bytes)
+    if (clip.held !== total) return
     clip.landed = true
+    clearTimeout(clip.dry)
     if (this.hold) return
-    this.clip = null
+    this.drop()
     this.play(clip)
   }
 
-  private play(clip: NonNullable<ChiefPro['clip']>): void {
-    this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer: clip.answer, listen: clip.listen, bytes: clip.total, began: clip.began })
+  /** The speaker, with [more] bytes that just came: it begins, goes on, or stands still until more comes. A clip that has
+   *  landed is said in no time here: only what the person waits for is on the clock. */
+  private speaks(clip: Clip, more: number): void {
+    const now = Date.now()
+    if (!clip.began) {
+      if (clip.held < BEGINS && clip.held !== clip.total) return
+      clip.began = clip.lasts = now
+      more = clip.held
+      if (clip.answer && this.asked) this.waits.push(now - this.asked)
+      if (clip.answer) this.asked = 0
+    }
+    clip.still += Math.max(0, now - clip.lasts)
+    clip.lasts = Math.max(clip.lasts, now) + more / 32
+    clearTimeout(clip.dry)
+    clip.dry = setTimeout(() => {
+      if (this.clip !== clip) return
+      this.drop()
+      this.refused.push({ id: clip.id, why: 'nothing more of it came for three seconds' })
+      this.dial.send({ t: 'chief.played', id: clip.id, ok: false })
+    }, clip.lasts - now + DRY_MS)
+  }
+
+  private play(clip: Clip): void {
+    this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer: clip.answer, listen: clip.listen, bytes: clip.total, began: clip.began, still: Math.round(clip.still) })
     this.dial.send({ t: 'chief.played', id: clip.id, ok: true })
   }
 }

@@ -6,8 +6,11 @@
  * Every byte that left the computer is kept (`sent`), so a test can look for what must never be in it.
  *
  * The voice writes the words it was given into the sound (`wordsIn` reads them back), long enough to need many frames.
+ *
+ * Both answer at once, or at a `pace`, as real ones take their time.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 export interface ModelTool { name: string; input_schema?: Record<string, unknown> }
 export interface ModelRequest {
@@ -69,6 +72,8 @@ export class ChiefRelay {
   mind: Mind = () => undefined
   /** Every request is refused, as with a key that is good no more. */
   isKeyRefused = false
+  /** How long the model takes in a conversation: to its first word, and for each few letters from there on. */
+  pace = { firstMs: 0, lettersMs: 0 }
   /** The voice: how long it takes, and whether it works. */
   voice: { delayMs: number; status: number } = { delayMs: 0, status: 200 }
   private readonly open = new Set<ServerResponse>()
@@ -120,21 +125,28 @@ export class ChiefRelay {
     }))
   }
 
-  private stream(look: Look, blocks: Block[], res: ServerResponse): void {
+  private async stream(look: Look, blocks: Block[], res: ServerResponse): Promise<void> {
+    const { firstMs, lettersMs } = this.pace
     const event = (type: string, data: Record<string, unknown>) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
     event('message_start', { message: { id: `msg_${++this.ids}`, type: 'message', role: 'assistant', model: look.request.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } })
+    if (firstMs) await sleep(firstMs)
     let uses = false
-    blocks.forEach((block, index) => {
+    for (const [index, block] of blocks.entries()) {
       if (typeof block === 'string') {
         event('content_block_start', { index, content_block: { type: 'text', text: '' } })
-        for (const part of block.match(/[^]{1,24}/g) ?? []) event('content_block_delta', { index, delta: { type: 'text_delta', text: part } })
+        for (const part of block.match(/[^]{1,24}/g) ?? []) {
+          event('content_block_delta', { index, delta: { type: 'text_delta', text: part } })
+          if (lettersMs) await sleep(lettersMs)
+          // Whoever asked has gone.
+          if (res.destroyed) return
+        }
       } else {
         uses = true
         event('content_block_start', { index, content_block: { type: 'tool_use', id: `toolu_${++this.ids}`, name: look.tool(block.use) ?? block.use, input: {} } })
         event('content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } })
       }
       event('content_block_stop', { index })
-    })
+    }
     event('message_delta', { delta: { stop_reason: uses ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 20 } })
     event('message_stop', {})
     res.end()
@@ -153,13 +165,15 @@ export const KEY = `Lamp_${'z'.repeat(32)}`
 
 /** Samples to a bit: a millisecond. */
 const BIT = 16
+/** Begins each text in the sound, which may hold several, one after another. No text has these bytes in it: they are not UTF-8. */
+const MARK = Buffer.from([0xf0, 0x5a, 0x0f, 0xa5])
 
 /** The words as sound, a tone for each bit, 2 kHz for a one and 4 kHz for a nought: what makes a voice louder, or takes out
  *  what a speaker does not play, changes no word. About as long as they take to say, 15 characters a second. */
 function soundOf(text: string): Buffer {
   const words = Buffer.from(text, 'utf8'), size = Buffer.alloc(4)
   size.writeUInt32LE(words.length)
-  const said = Buffer.concat([size, words])
+  const said = Buffer.concat([MARK, size, words])
   const pcm = Buffer.alloc(2 * Math.max(1_600, said.length * 8 * BIT, Math.ceil(text.length / 15 * 16_000)))
   for (let at = 0; at < said.length * 8 * BIT; at++) {
     const bit = Math.floor(at / BIT), cycle = (said[bit >> 3] >> (bit & 7)) & 1 ? 8 : 4
@@ -167,26 +181,54 @@ function soundOf(text: string): Buffer {
   }
   return pcm
 }
-/** The words `soundOf` wrote into a clip. */
-export function wordsIn(pcm: Buffer): string {
-  const strength = (from: number, cycle: number): number => {
+
+/** A one's and a nought's wave, at each sample of a bit. */
+const [ONE, NOUGHT] = [8, 4].map((cycle) => Array.from({ length: BIT }, (_, i) => ({ cos: Math.cos(2 * Math.PI * i / cycle), sin: Math.sin(2 * Math.PI * i / cycle) })))
+/** How much more of a one than of a nought the millisecond from [from] on is, from 1 to -1. */
+function tone(pcm: Buffer, from: number): number {
+  const strength = (wave: typeof ONE): number => {
     let cos = 0, sin = 0
     for (let i = 0; i < BIT; i++) {
-      const sample = pcm.readInt16LE((from + i) * 2), turn = 2 * Math.PI * i / cycle
-      cos += sample * Math.cos(turn)
-      sin += sample * Math.sin(turn)
+      const sample = pcm.readInt16LE((from + i) * 2)
+      cos += sample * wave[i].cos
+      sin += sample * wave[i].sin
     }
     return cos * cos + sin * sin
   }
-  const byte = (at: number): number => {
-    let value = 0
-    for (let bit = 0; bit < 8; bit++) {
-      const from = (at * 8 + bit) * BIT
-      if (strength(from, 8) > strength(from, 4)) value |= 1 << bit
-    }
-    return value
+  const one = strength(ONE), nought = strength(NOUGHT)
+  return one + nought > 0 ? (one - nought) / (one + nought) : 0
+}
+const bytesIn = (pcm: Buffer, from: number, count: number): Buffer => Buffer.from(Array.from({ length: count }, (_, at) => {
+  let value = 0
+  for (let bit = 0; bit < 8; bit++) if (tone(pcm, from + (at * 8 + bit) * BIT) > 0) value |= 1 << bit
+  return value
+}))
+/** How surely a text begins at [at]: 0 where none does. */
+function begins(pcm: Buffer, at: number): number {
+  let sure = 0
+  for (let bit = 0; bit < MARK.length * 8; bit++) {
+    const is = tone(pcm, at + bit * BIT) * ((MARK[bit >> 3] >> (bit & 7)) & 1 ? 1 : -1)
+    if (is <= 0) return 0
+    sure += is
   }
-  const room = Math.floor(pcm.length / 2 / 8 / BIT), bytes = (from: number, count: number) => Buffer.from(Array.from({ length: count }, (_, i) => byte(from + i)))
-  const length = room >= 4 ? bytes(0, 4).readUInt32LE(0) : 0
-  return length > 0 && length <= room - 4 ? bytes(4, length).toString('utf8') : `<${pcm.length} bytes of sound that are no words>`
+  return sure
+}
+/** The words `soundOf` wrote into a clip: of one text, or of each in it. */
+export function wordsIn(pcm: Buffer): string {
+  const texts: string[] = [], head = (MARK.length + 4) * 8 * BIT, last = (pcm.length >> 1) - head
+  for (let at = 0; at <= last;) {
+    if (Math.abs(pcm.readInt16LE(at * 2)) < 50) { at++; continue }
+    // What it went through may have moved it by a few samples: where the mark is surest, it begins.
+    let start = 0, sure = 0
+    for (let near = Math.max(0, at - 4); near < at + BIT && near <= last; near++) {
+      const is = begins(pcm, near)
+      if (is > sure) [start, sure] = [near, is]
+    }
+    if (!sure) { at++; continue }
+    const length = bytesIn(pcm, start + MARK.length * 8 * BIT, 4).readUInt32LE(0), end = start + head + length * 8 * BIT
+    if (!length || end > pcm.length >> 1) break
+    texts.push(bytesIn(pcm, start + head, length).toString('utf8'))
+    at = end
+  }
+  return texts.length ? texts.join(' ') : `<${pcm.length} bytes of sound that are no words>`
 }
