@@ -1,0 +1,139 @@
+// The Browser pane's keyboard target. noVNC's Keyboard prevents every keydown
+// on its canvas, so no input method could run there: Vietnamese Telex, Chinese,
+// Japanese and Mac dead keys reached the remote as raw keys. Keys go to a
+// hidden textarea instead. noVNC's Keyboard listens on it for every key an
+// input method leaves alone; what an input method commits goes to the remote
+// as keysyms. One path for WKWebView, WebView2 and WebKitGTK.
+
+// noVNC sends a key with a scancode as a QEMU extended key event; with a code
+// it has no scancode for, as a plain KeyEvent by keysym, which Xvnc maps even
+// when its US layout lacks the character.
+const NO_SCANCODE = 'Unidentified';
+const XK_BackSpace = 0xff08;
+
+// noVNC's keysym table: Latin-1 is its own keysym, any other code point is
+// 0x01000000 plus the code point.
+function keysymOf(codePoint) {
+  if ((codePoint >= 0x20 && codePoint <= 0x7e) || (codePoint >= 0xa0 && codePoint <= 0xff)) return codePoint;
+  return 0x01000000 + codePoint;
+}
+
+// sendKey(keysym, code, down) reaches the remote, or nothing while none is connected.
+export function createKeyTarget(win, sendKey) {
+  const doc = win.document;
+  const area = doc.createElement('textarea');
+  // Nothing may change what is typed on its way: no spelling, corrections,
+  // capitals, completions or smart quotes.
+  for (const [name, value] of [
+    ['spellcheck', 'false'], ['autocorrect', 'off'], ['autocapitalize', 'off'], ['autocomplete', 'off'], ['tabindex', '-1'],
+  ]) area.setAttribute(name, value);
+  // A 1 px field the input method can still place its candidate list by.
+  area.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;margin:0;padding:0;border:0;outline:none;'
+    + 'opacity:0;resize:none;overflow:hidden;white-space:pre;pointer-events:none';
+  doc.body.appendChild(area);
+
+  let composing = false;
+  // The remote went away during this composition: its text goes nowhere.
+  let dropComposition = false;
+  // After a compositionend, until the next key: WebKit may fire input events
+  // for the text just sent, so they only catch up with the textarea.
+  let settling = false;
+  // The textarea's text as the remote has it, for the rewrite path's difference.
+  let last = '';
+  // Codes whose keydown the input method took: noVNC never saw it, so their keyup is not its.
+  const claimed = new Set();
+
+  function press(keysym) {
+    sendKey(keysym, NO_SCANCODE, true);
+    sendKey(keysym, NO_SCANCODE, false);
+  }
+  function type(text) {
+    for (const character of text) press(keysymOf(character.codePointAt(0)));
+  }
+  function empty() {
+    area.value = '';
+    last = '';
+  }
+
+  const claims = (e) => e.isComposing || e.keyCode === 229 || e.key === 'Process';
+  // Capture, so it runs before noVNC's Keyboard on the same textarea.
+  area.addEventListener('keydown', (e) => {
+    settling = false;
+    if (claims(e)) {
+      // Not prevented: the webview hands it to the input method.
+      e.stopImmediatePropagation();
+      claimed.add(e.code);
+      return;
+    }
+    claimed.delete(e.code);
+    empty();
+  }, true);
+  area.addEventListener('keyup', (e) => {
+    if (claimed.delete(e.code)) e.stopImmediatePropagation();
+  }, true);
+
+  area.addEventListener('compositionstart', () => {
+    composing = true;
+    dropComposition = false;
+    settling = false;
+  });
+  // Whatever the webview commits goes once, also when Esc, a press or a lost
+  // focus cuts the composition short; an empty commit sends nothing.
+  area.addEventListener('compositionend', (e) => {
+    composing = false;
+    const text = e.data || '';
+    if (dropComposition) dropComposition = false;
+    else type(text);
+    last += text;
+    settling = true;
+  });
+  // Input methods that rewrite letters through the field rather than compose
+  // them (ibus-unikey's surrounding-text mode): the difference goes, BackSpaces
+  // then the new text. Unproven until ibus-unikey has been tried on Linux.
+  area.addEventListener('input', (e) => {
+    // Chromium's input for a composition comes before its compositionend.
+    if (composing || e.isComposing) return;
+    if (settling) {
+      last = area.value;
+      return;
+    }
+    const before = Array.from(last);
+    const after = Array.from(area.value);
+    let same = 0;
+    while (same < before.length && same < after.length && before[same] === after[same]) same++;
+    for (let i = same; i < before.length; i++) press(XK_BackSpace);
+    type(after.slice(same).join(''));
+    last = area.value;
+  });
+
+  // A press ends a composition where it was typed (the webview commits or
+  // drops it as the field loses focus), and the candidate list of the next
+  // one opens where the person clicked. Capture: before noVNC sends the press.
+  doc.addEventListener('mousedown', (e) => {
+    if (composing) area.blur();
+    empty();
+    area.style.left = `${e.clientX}px`;
+    area.style.top = `${e.clientY}px`;
+    area.focus({ preventScroll: true });
+  }, true);
+
+  return {
+    focus() {
+      area.focus({ preventScroll: true });
+    },
+    // noVNC 1.7.0's Keyboard listens on its _target from the handshake on:
+    // package.json pins the version exactly, and build.mjs fails on one that
+    // renames either.
+    attach(rfb) {
+      rfb.focusOnClick = false;
+      rfb._keyboard._target = area;
+    },
+    // The remote is gone: nothing typed so far goes anywhere.
+    remoteGone() {
+      claimed.clear();
+      last = '';
+      if (composing) dropComposition = true;
+      else area.value = '';
+    },
+  };
+}

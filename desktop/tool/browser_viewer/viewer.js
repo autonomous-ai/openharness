@@ -8,6 +8,8 @@
 // Page to host: {t:'ready'} | {t:'data', b64} | {t:'consumed', bytes} |
 // {t:'copy', text} | {t:'state', connected}.
 
+import { createKeyTarget } from './composition.js';
+
 const XK_Control_L = 0xffe3;
 const XK_v = 0x76;
 
@@ -37,6 +39,9 @@ export function startViewer(RFB, win) {
   // Chrome's window on the screen, at 0,0, in screen pixels. Until the host
   // sends one, the page scales the whole screen.
   let chromeWindow = null;
+  const keys = createKeyTarget(win, (keysym, code, down) => {
+    if (connected && rfb) rfb.sendKey(keysym, code, down);
+  });
 
   // Bytes noVNC has read out of its receive queue, which the host acks. Fed
   // faster than it draws, noVNC holds the rest and disconnects at 40 MiB, so
@@ -121,6 +126,7 @@ export function startViewer(RFB, win) {
     reported = 0;
     channel = openChannel();
     const current = new RFB(screen, channel);
+    keys.attach(current);
     const updateScale = current._updateScale.bind(current);
     current._updateScale = () => {
       updateScale();
@@ -133,11 +139,12 @@ export function startViewer(RFB, win) {
     current.addEventListener('connect', () => {
       connected = true;
       post({ t: 'state', connected: true });
-      current.focus();
+      keys.focus();
     });
     current.addEventListener('disconnect', () => {
       connected = false;
       if (rfb === current) rfb = null;
+      keys.remoteGone();
       post({ t: 'state', connected: false });
     });
     current.addEventListener('clipboard', (e) => {
@@ -159,7 +166,7 @@ export function startViewer(RFB, win) {
     if (!connected || !text) return;
     rfb.clipboardPasteFrom(text);
     ctrlCombo(XK_v, 'KeyV');
-    rfb.focus();
+    keys.focus();
   }
 
   win.harnessBrowserReceive = (message) => {
@@ -194,7 +201,7 @@ export function startViewer(RFB, win) {
     }
   };
 
-  // Capture phase on the window runs before noVNC's listeners on its canvas.
+  // Capture phase on the window runs before noVNC's listeners on the key target.
   // A Mac sends no keyup for a letter while Cmd is held, so each combo is sent
   // whole and the later keyups are swallowed too (noVNC never saw their keydown).
   const swallowedUps = new Set();
