@@ -54,7 +54,7 @@ on:
         description: 'Version to publish (X.Y.Z)'
         required: true
       metadata_path:
-        description: 'Manifest to write. Leave as-is for a real release; metadata-test.json for a dry run.'
+        description: 'Manifest to write. Leave as-is for a real release; harness/cli/metadata-test.json for a dry run.'
         required: false
         default: harness/cli/metadata.json
       promote_pty:
@@ -119,6 +119,10 @@ jobs:
             exit 1
           fi
           meta="${INPUT_METADATA_PATH:-harness/cli/metadata.json}"
+          if [[ ! "$meta" =~ ^harness/cli/[A-Za-z0-9._-]+\.json$ ]]; then
+            echo '::error::metadata_path must be harness/cli/<name>.json'
+            exit 1
+          fi
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "metadata_path=$meta" >> "$GITHUB_OUTPUT"
           # Where the Windows bits go (sub-project B): a real release's staging, or a dry run's own. A dry run's
@@ -229,9 +233,8 @@ jobs:
           # THE runtime pin, the root .node-version: the managed Node the shipped CLI actually executes on.
           # test_node_pin.py holds each copy of it (ci.yml's CLI_NODE_VERSION and the rest) to it.
           node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: cli/package-lock.json
 
+      # Every package from the registry, checked against the lockfile: a release restores no cache.
       - run: npm ci
         working-directory: cli
 

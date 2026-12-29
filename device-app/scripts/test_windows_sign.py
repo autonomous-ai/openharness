@@ -67,6 +67,8 @@ class SettingsTests(unittest.TestCase):
 
     def test_the_signing_settings_are_the_actions(self):
         ours, action = script_settings(), action_settings()
+        # How the action fetches its module, which the script finds in place: no parameter of the signing.
+        self.assertIs(action.pop("CacheDependencies"), False)
         self.assertLessEqual({"FileDigest", "TimestampRfc3161", "TimestampDigest"}, set(action))
         for name, value in action.items():
             with self.subTest(name=name):

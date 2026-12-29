@@ -85,6 +85,8 @@ runs:
         exclude-workload-identity-credential: true
         exclude-managed-identity-credential: true
         exclude-azure-cli-credential: false
+        # What signs is downloaded anew each time, about a minute more.
+        cache-dependencies: false
 
     # The publisher, not the thumbprint: Artifact Signing issues a new certificate every few days.
     - name: Verify every signature
