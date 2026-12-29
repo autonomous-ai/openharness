@@ -43,6 +43,7 @@ class Day:
     def __init__(self, sim):
         self.sim, self.t, self.n, self.todo, self.read, self.log = sim, 0, 0, [], 0, []
         self.host = self.session = self.chief = self.quiet = self.locked = False
+        self.welcomed = False                          # the session is up: what the Pro says before that is of the one before
         self.upload = self.clip = self.think = None    # an open recording, a clip on its way or playing, a think Chief owes an answer
         self.talk = False     # a talk is on, as the computer has it from what it heard and said
         self.list, self.green = [], set()              # the decisions that wait, and those an agent took
@@ -92,9 +93,9 @@ class Day:
             m = self.sim.sent[self.read]
             self.read += 1
             self.log.append({"pro": m, "at": self.t})
-            if not self.session and m["t"] != "hello":   # a cable out for a third of a second: the Pro goes on, the computer starts anew
+            if not self.welcomed and m["t"] != "hello":   # a cable out for a third of a second: the Pro goes on, the computer starts anew
                 self.lost.add(m.get("uploadId"))
-            if m["t"] != "hello" and (not self.session or m.get("uploadId", m.get("id") if m["t"] == "chief.played" else "") in self.lost):
+            if m["t"] != "hello" and (not self.welcomed or m.get("uploadId", m.get("id") if m["t"] == "chief.played" else "") in self.lost):
                 continue
             getattr(self, "on_" + m["t"].replace(".", "_"), lambda m: None)(m)
         if len(self.sim.sent) > 5000:
@@ -164,6 +165,7 @@ class Day:
     def greet(self, again):
         if not (self.host and self.session):
             return
+        self.welcomed = True
         self.rx({"t": "welcome", "proto": 3, "app": "Harness", "machine": {"id": "m1", "name": "Mac"}, "selected": "m1", "voiceLang": "en",
                  "features": ["resync", "apps.switch", "question.tier", "needs", "needsText", "settings", "player.library"]})
         if again:   # with a word from Chief each time, whatever he or the person is in the middle of
@@ -193,7 +195,7 @@ class Day:
         self.lost |= {*self.late, self.upload and self.upload["id"], self.clip and self.clip["id"]}
         if self.clip:
             self.clip["over"] = True   # no more of it is sent
-        self.session = self.chief = False
+        self.session = self.welcomed = self.chief = False
         self.upload = self.clip = self.think = None
         self.late = {}
 
