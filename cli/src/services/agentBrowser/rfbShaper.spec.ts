@@ -284,15 +284,24 @@ describe('RfbShaper', () => {
         expect(r.out).toEqual(keysOf([0xe0, 0x20, 0x01001ef1, 0x20, 0x01001ebf]))
       })
 
-      it('a mark with no letter, or any other letter, sends the whole text, in NFC, the text\'s way', () => {
+      // NFC only decides the way: an insert takes the text as the viewer committed it, keys are the table's letters.
+      it('a mark with no letter, or any other letter, sends the whole text the text\'s way, as committed', async () => {
         for (const text of ['\u0301', '中', '😀', 'œ', 'ß', 'Привет', 'chào 你']) {
           const r = pressed()
           r.push(textMessage(text))
           expect(asked(r), text).toEqual([text])
         }
         const r = pressed()
-        r.push(textMessage('你e\u0301'))
-        expect(asked(r)).toEqual(['你é'])
+        r.push(textMessage('你e\u0301'), key)
+        expect(asked(r)).toEqual(['你e\u0301'])
+        // Refused, it goes as keys in NFC.
+        r.texts[0]!.answer('refused')
+        await settled()
+        expect(r.out).toEqual([...keysOf([0x01004f60, 0xe9]), key])
+        // With no press, as keys at once, in NFC.
+        const unpressed = opened()
+        unpressed.push(textMessage('你e\u0301'))
+        expect(unpressed.out).toEqual(keysOf([0x01004f60, 0xe9]))
       })
 
       it('wait their turn behind a text still asked for', async () => {
