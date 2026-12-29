@@ -25,11 +25,16 @@ typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_o
 typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_SPEAKS } pod_light_t;
 
 enum { POD_LISTEN_MS = 20000 };   // a talk ends after this much silence
+enum { POD_SAW_MS = 400 };        // from the eye to the finger on the glass
 
 typedef struct {
     pod_model_t model;
     pod_nav_t nav;
     pod_out_frame_t frame;       // the hits of the last rendered scene
+    // Live's tiles as they stood before the last frame, and before they last changed places by themselves (`seen`, at `ms`).
+    struct { pod_hit_t hits[32], seen[32]; int count, seen_count; uint32_t ms; } was;
+    int tiles;                   // the last frame was Live's grid, with so many hits
+    bool moved;                  // the person moved it since: a stroke, another screen, size, tab or app
     pod_out_t out[8];            // what the touches and the clock ask of the app (pod_ui_take_outs), in order
     uint8_t outs;
     bool cut;                    // Chief's clip is over: the app silences it, and refuses what is still to come of it
@@ -78,7 +83,7 @@ typedef struct {
     bool ota, ota_restarting;
     int ota_pct;
     char ota_from[24], ota_to[24];
-    bool voice_out;              // a voice is open, recording or waiting for its result (pod_ui_voice_out)
+    bool voice_out;              // a note to an agent is recorded, or waits for its result (pod_ui_voice_out)
 } pod_ui_t;
 
 // The Pro starts on the light. Only a swipe or the side button brings another screen.
@@ -173,8 +178,8 @@ void pod_ui_back(pod_ui_t *, uint32_t now_ms);
 // They touched the Pro in any way: the computer is told, once in 30 s.
 void pod_ui_touched(pod_ui_t *, uint32_t now_ms);
 
-// Whether a voice is open (pro_app, under the lock, at every entry's end): recording, or sent and waiting for its result.
-// One at a time. True when it changed.
+// Whether a note to an agent is out (pro_app, under the lock, at every entry's end): recording, or sent and waiting for its
+// result. One at a time. True when it changed.
 bool pod_ui_voice_out(pod_ui_t *, bool out);
 
 // ---- one talk (docs/chief.md) -------------------------------------------------------------------------------

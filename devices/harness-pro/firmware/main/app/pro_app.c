@@ -254,6 +254,14 @@ __attribute__((noinline)) static void send_reads(void)
     for (int i = 0; i < n; i++) (void)pro_cable_send_notif_read(reads[i].agent, reads[i].token);
 }
 
+// A note to an agent is recorded, or waits for its result: one at a time. What they said to Chief, still being made out,
+// holds no recording back.
+static bool note_out(void)
+{
+    if (begin_pending()) return strcmp(s_want.agent, CHIEF) != 0;
+    return pro_voice_open() && strcmp(s_voice_agent, CHIEF);
+}
+
 // Release the lock, then do what the feeds asked for. Every entry that took the lock ends here.
 static void leave(void)
 {
@@ -269,7 +277,7 @@ static void leave(void)
     s_beepq = s_wakeq = false;
     // Whether a voice is open (pod_ui_voice_out). Read at every entry's end, so the voice's own
     // begin, result, abort and link drop tell it at once, and a close pro_voice made alone (its 65 s wait) by the tick's.
-    if (pod_ui_voice_out(&s_pod, pro_voice_open() || begin_pending())) change();
+    if (pod_ui_voice_out(&s_pod, note_out())) change();
     pro_app_unlock();
     bool sent = true;
     for (int i = 0; i < n; i++) sent &= perform(&q[i]);
@@ -367,7 +375,7 @@ void pro_app_chief_gone(void)
         c->ready = false;
         c->waiting = 0;
         // Words on their way have nobody to hear them. A note to an agent goes on.
-        words = !strcmp(s_voice_agent, CHIEF) && pro_voice_waiting();
+        words = !strcmp(s_voice_agent, CHIEF) && pro_voice_waiting() && !begin_pending();
         settle();
         change();
     }
@@ -462,7 +470,7 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
         s_clip.cut = s_clip.ok = false;
         copy_cut(s_clip.about, sizeof s_clip.about, about);
         atomic_store(&s_clip_at, CLIP_COMING);
-        if (c->thinking) c->started = ms();   // its bytes have a minute of their own
+        if (c->thinking) c->thinks_from = ms();   // its bytes have a minute of their own
     } else if (c->thinking && answer) {   // no other answer comes
         pod_ui_turn_over(&s_pod, true, ms());
         settle();
@@ -1163,7 +1171,7 @@ void pro_app_voice_result(int kind, const char *text, const char *upload_id)
     struct pod_chief *c = &s_pod.model.chief;
     const bool chief = !strcmp(s_voice_agent, CHIEF);
     if (chief) {
-        if (kind == PRO_VOICE_OK && c->thinking) c->started = now;   // Chief has the words: its minute begins
+        if (kind == PRO_VOICE_OK && c->thinking) c->thinks_from = now;   // Chief has the words: its minute begins
         else if (kind != PRO_VOICE_OK && c->talk) pod_ui_turn_over(&s_pod, false, now);   // it has not: they may say it again
     } else {
         // A note the 600 s cap sent: its tile is closed already. Its agent shows Working until its turn speaks.
@@ -1493,18 +1501,18 @@ void pro_app_host_sleep(void)
 {
     pro_app_lock();
     atomic_store(&s_locked, true);
-    // Nobody is there to hear the rest of a talk, or to end a note.
-    if (to_agent()) {
+    // Nobody is there to hear the rest of a talk, or to end a note. One that was sent is on its way: its result still comes.
+    const bool sending = to_agent() && s_pod.model.chief.sending, note = to_agent() && !sending;
+    if (note) {
         s_pod.model.chief.recording = false;
         s_begin_upload[0] = 0;
+        s_want.on = false;
     }
-    const bool note = pro_voice_open() && strcmp(s_voice_agent, CHIEF);
-    const bool sending = note && pro_voice_waiting();   // it is on its way, and its result still comes
     const bool deferred = sending && !pro_app_asleep();
     if (deferred) s_deferred++;
     const bool dark = !sending && sleep_locked(PRO_SLEEP_LOCK);
     leave();
-    if (note && !sending) voice_abort();
+    if (note) voice_abort();
     if (dark) ESP_LOGI(TAG, "glass: lock sleep");
     if (deferred) ESP_LOGI(TAG, "glass: lock sleep deferred (voice)");
 }
@@ -1607,7 +1615,7 @@ void pro_app_tick(void)
             pod_live_arrange(&s_pod.model);
         change();
     }
-    if (chief->thinking && now - chief->started >= CHIEF_THINK_MS) pod_ui_talk_over(&s_pod, "silence");
+    if (chief->thinking && now - chief->thinks_from >= CHIEF_THINK_MS) pod_ui_talk_over(&s_pod, "silence");
     if (voice_open || atomic_load(&s_updating)) pro_app_bump_activity();
     // R11: a recording on the glass with none behind it (the start failed, the link dropped) or one the 600 s cap already
     // stopped and sent: it ends, and a later button press does not abort a message on its way. A note its second tap sent

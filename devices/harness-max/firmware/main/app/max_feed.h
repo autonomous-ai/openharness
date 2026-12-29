@@ -271,7 +271,7 @@ bool max_feed_apps_pick(max_feed_t *f, const char *id);
 int max_feed_apps_pages(const max_feed_t *f);      // ceil(cards / 6); 0 for none
 
 // Choose a tab (#5922): Tim's tabs from the swarms frame, Apps' style, six a page. A pick lists that tab's agents
-// (pod_model_tab_agents, as the Pro's POD_A_ENTER_TAB) on the device alone, followed by id while Tim is shown; a frame
+// (pod_model_tab_agents) on the device alone, followed by id while Tim is shown; a frame
 // without it drops it. Back (max_feed_back) goes to Apps; a link drop, an agent's page and the card close it as Apps.
 // Every swarms frame, as pro_app_swarms gives it: kept, and the model's tabs built from it.
 void max_feed_swarms(max_feed_t *f, const cable_swarm_t *items, int n, const cable_swarm_members_t *members,

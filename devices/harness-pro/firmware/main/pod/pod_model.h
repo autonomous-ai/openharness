@@ -147,7 +147,8 @@ typedef struct {
         bool recording;                  // the microphone is open, for Chief or for the agent in `direct`
         bool sending;                    // Live: the note is on its way to its agent
         char direct[ID_MAX];             // Live: whom the note goes to; "" for Chief
-        uint32_t started;                // when the recording or the think began
+        uint32_t started;                // when the recording began
+        uint32_t thinks_from;            // when the think did: a note may be recorded meanwhile
         uint32_t first_sound, last_sound;
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t paused_at;              // when a pause ended what they said

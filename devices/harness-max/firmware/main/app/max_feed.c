@@ -137,7 +137,7 @@ static int32_t since(uint32_t now_ms, uint32_t then_ms) { return (int32_t)(now_m
 
 // What pod_card.c says, applied as pod_glue.c's card_apply: a contact under way reaches nothing, and a redraw the
 // revision would not show moves it (max_app.c wakes the render task on the revision). A face is the agent whose page
-// the card closed over (pod_glue.c's pod_nav_follow); one the list does not hold, or under Talk, shows nothing new. A
+// the card closed over ; one the list does not hold, or under Talk, shows nothing new. A
 // card on the glass ends the toast: what it announced is there, and it must not come back when the card closes. It
 // closes Apps too, so the card closes onto the Overview.
 static void card_apply(max_feed_t *f, const pod_card_res_t *r)
@@ -919,7 +919,7 @@ void max_feed_talk_backed_out(max_feed_t *f, uint32_t now_ms)
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max)
 {
     // The order's ids resolved once; an id the model could not take (a full roster) is not listed. A picked tab lists
-    // its members the model holds, in the tab's order, as the Pro's POD_A_ENTER_TAB (#5922).
+    // its members the model holds, in the tab's order (#5922).
     const pod_agent_t *held_a[POD_AGENTS_MAX];
     max_state_t held_s[POD_AGENTS_MAX];
     int held_n = 0;
@@ -1309,7 +1309,7 @@ bool max_feed_tabs_turn(max_feed_t *f, int dir)
     return true;
 }
 
-// On the device alone, as the Pro's POD_A_ENTER_TAB: nothing goes to the computer, whose window keeps its own tab.
+// On the device alone: nothing goes to the computer, whose window keeps its own tab.
 bool max_feed_tabs_pick(max_feed_t *f, const char *id)
 {
     if (!f->tabs_open || !id || tab_index(f->model, id) < 0) return false;

@@ -80,17 +80,18 @@ class Day:
     def cmd(self, **c):
         c.setdefault("at", self.t)
         self.t = max(self.t, c["at"])
-        self.log.append(c if len(json.dumps(c)) < 200 else {k: (v if len(json.dumps(v)) < 80 else "...") for k, v in c.items()})
-        del self.log[:-400]
+        if set(c) - {"at", "pcm"}:
+            self.log.append(c if len(json.dumps(c)) < 200 else {k: (v if len(json.dumps(v)) < 80 else "...") for k, v in c.items()})
+        del self.log[:-900]
         a = self.sim.cmd(c)
         self.rule(a.get("fault") is None, f"a fault: {a.get('fault')}")
         while self.read < len(self.sim.sent):
             m = self.sim.sent[self.read]
             self.read += 1
-            self.log.append({"pro": m})
+            self.log.append({"pro": m, "at": self.t})
             if not self.session and m["t"] != "hello":   # a cable out for a third of a second: the Pro goes on, the computer starts anew
                 self.lost.add(m.get("uploadId"))
-            if m["t"] != "hello" and (not self.session or m.get("uploadId", "") in self.lost):
+            if m["t"] != "hello" and (not self.session or m.get("uploadId", m.get("id") if m["t"] == "chief.played" else "") in self.lost):
                 continue
             getattr(self, "on_" + m["t"].replace(".", "_"), lambda m: None)(m)
         if len(self.sim.sent) > 5000:
@@ -209,9 +210,9 @@ class Day:
     def chief_gone(self):
         if self.session and self.chief and not self.held:
             self.count("Chief ended")
+            self.rx({"t": "chief.gone"})   # first: with it comes what the Pro still said
             self.chief = self.talk = False
             self.think = None
-            self.rx({"t": "chief.gone"})
             self.at(R.randint(500, 20000), self.chief_ready)
 
     def on_resync(self, m):
@@ -398,8 +399,8 @@ class Day:
         if not self.held:
             self.count("locks")
             self.locked = True
-            self.talk = False
             self.rx({"t": "sleep"})
+            self.talk = False
             self.at(R.randint(3000, 150000), self.unlock)
         self.at(R.randint(200000, 900000), self.lock)
 
@@ -411,7 +412,7 @@ class Day:
         if not self.held:
             self.count("unplugged")
             self.cmd(host=False)   # first: with it comes what the Pro still said
-            self.lost |= {*self.late, self.upload and self.upload["id"]}
+            self.lost |= {*self.late, self.upload and self.upload["id"], self.clip and self.clip["id"]}
             self.host = self.session = self.chief = self.talk = False
             self.upload = self.clip = self.think = None
             self.late = {}
@@ -458,7 +459,7 @@ class Day:
             rows = [(r["id"], r["y"]) for r in self.screen()["rows"]]
             self.decide()
             self.cmd(at=at + points[-1][3] - 1)
-            if before["page"] == "decisions" and not self.sliding(before):
+            if before["page"] == "decisions" == self.screen()["page"] and not before["dark"] and not self.sliding(before):
                 self.rule([(r["id"], r["y"]) for r in self.screen()["rows"]] == rows, "a row moved under the finger")
         self.cmd(at=at + points[-1][3], touch=[[d, x, y, at + ms] for d, x, y, ms in points[1:]])
         after = self.screen()
@@ -539,7 +540,7 @@ class Day:
                 self.run(self.t + 2500)
                 self.chief_ready()
             s = self.screen()
-            if s["dark"]:   # they switched it off: the first touch only wakes it
+            if s["dark"] or s["note"]:   # they switched it off: the first touch only wakes it. Or a note is open: Chief waits
                 self.cmd(button="press")
             elif self.clip or self.late or not self.session or not self.chief or s["light"] == "thinks":
                 pass
@@ -645,7 +646,7 @@ with tempfile.TemporaryDirectory(prefix="pro-soak-") as out:
         day.rule(grown < 24, f"the simulator holds {grown} MB more than after a quarter of the time")
     except (Broken, SystemExit) as why:
         print(f"soak_pro_sim: FAIL at {day.t / 60000:.1f} min, seed {SEED}: {why}", file=sys.stderr)
-        for line in [x for x in day.log if "pcm" not in x][-30:]:
+        for line in day.log[-int(os.environ.get("SOAK_LINES", 30)):]:
             print("  ", json.dumps(line)[:220], file=sys.stderr)
         with open(sim.stderr, errors="replace") as err:
             print(err.read()[-6000:], file=sys.stderr)

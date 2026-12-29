@@ -45,12 +45,37 @@ int pod_ui_take_outs(pod_ui_t *u, pod_out_t out[], int max)
 static bool toast_due(pod_ui_t *u, uint32_t now_ms);
 static bool at_top(const pod_ui_t *u) { return !(u->nav.team_id[0] ? u->nav.members_y : u->nav.live_y); }
 
+// Live's tiles change places by themselves: a question comes first, an agent leaves. A finger that is on its way then still
+// means the tile it saw, so where they stood is kept for a moment. What the person moved they have seen move.
+static void draw(pod_ui_t *u, uint32_t now_ms)
+{
+    const bool live = u->nav.screen == POD_LIVE && !u->nav.agent[0];
+    if (live && !u->moved) {
+        memcpy(u->was.hits, u->frame.hits, u->tiles * sizeof u->frame.hits[0]);
+        u->was.count = u->tiles;
+    } else {
+        u->was.count = 0;
+        u->was.ms = 0;
+    }
+    u->moved = false;
+    ph_render(&u->frame, &u->nav, &u->model, now_ms);
+    u->tiles = live ? u->frame.hit_count : 0;
+    for (int i = 0; i < u->frame.hit_count && i < u->was.count; i++) {
+        const pod_hit_t *a = &u->was.hits[i], *b = &u->frame.hits[i];
+        if (a->action != POD_A_FOLLOW || (b->action == a->action && !strcmp(a->id, b->id))) continue;
+        memcpy(u->was.seen, u->was.hits, u->was.count * sizeof u->was.hits[0]);
+        u->was.seen_count = u->was.count;
+        u->was.ms = now_ms ? now_ms : 1;
+        break;
+    }
+}
+
 void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 {
     u->frame.scene = scene;
-    u->frame.hit_count = 0;
     pod_model_clock(&u->model, now_ms);
     if (u->ota) {   // the update owns the glass
+        u->frame.hit_count = 0;
         ph_view_ota(&u->frame, u->ota_from, u->ota_to, u->ota_pct, u->ota_restarting);
         u->seen_revision = u->model.revision;
         u->dirty = false;
@@ -58,6 +83,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     }
     if (u->notice_on && (int32_t)(now_ms - u->notice_until) >= 0) u->notice_on = false;
     if (u->waiting_for_host) {
+        u->frame.hit_count = 0;
         ph_chief_sleep(scene);
         u->seen_revision = u->model.revision;
         u->dirty = false;
@@ -71,7 +97,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
             a->live_question = pod_model_eff(&u->model, a) == POD_ASKING || pod_home_request(&u->model, a);
         }
     }
-    ph_render(&u->frame, &u->nav, &u->model, now_ms);
+    draw(u, now_ms);
     if (u->notice_on && u->model.linked && u->nav.screen == POD_LIVE) {   // the other two show no words but the topics
         // Two runs: the pill and its line. Present or absent is a different state, each constant.
         const ht_pro_font_t *font = &ht_pro_24;
@@ -91,7 +117,25 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 
 static void contact_drop(pod_ui_t *u);
 
-static void synced(pod_ui_t *u) { pod_nav_sync(&u->nav, &u->model); }
+static bool shown(const pod_ui_t *u, const char *id)   // it has a tile on Live, or its closer look is open
+{
+    static const pod_agent_t *list[POD_AGENTS_MAX];   // under the app's lock, as all of this
+    if (u->nav.agent[0]) return !strcmp(u->nav.agent, id);
+    const int n = pod_members(&u->nav, &u->model, list);
+    for (int i = 0; i < n; i++) if (!strcmp(list[i]->id, id)) return true;
+    return false;
+}
+
+static void synced(pod_ui_t *u)
+{
+    pod_nav_sync(&u->nav, &u->model);
+    // The agent of an open note is gone, and its tile with it: nothing would show the microphone, and nothing end it.
+    const struct pod_chief *c = &u->model.chief;
+    if (!c->recording || !c->direct[0] || c->sending || shown(u, c->direct)) return;
+    put(u, POD_FX_VOICE_ABORT, c->direct, "");
+    pod_ui_note_over(u, false, u->model.clock_ms);
+    pod_ui_notice(u, "That agent is gone", u->model.clock_ms);
+}
 
 void pod_ui_link(pod_ui_t *u, bool up)
 {
@@ -261,7 +305,7 @@ static void think(pod_ui_t *u, uint32_t now)
     c->recording = c->sending = c->speaking = false;
     c->thinking = true;
     c->listen_at = 0;
-    c->started = now;
+    c->thinks_from = now;
 }
 
 void pod_ui_talk_over(pod_ui_t *u, const char *by)
@@ -413,7 +457,7 @@ static void show(pod_ui_t *u, pod_screen_t screen)
 {
     if (u->nav.screen == screen) return;
     u->nav.screen = screen;
-    u->dirty = true;
+    u->dirty = u->moved = true;
     if (screen == POD_LIVE) {
         u->model.chief.sent_until = 0;
         pod_live_arrange(&u->model);
@@ -455,6 +499,7 @@ static bool drag(pod_ui_t *u, bool down, int x, int y, uint32_t now, bool *chang
     offset = offset < 0 ? 0 : offset > limit ? limit : offset;
     *changed = *current != offset;
     *current = offset;
+    u->moved = true;
     if (down) return true;
     u->down = false;
     if (step) {
@@ -474,13 +519,14 @@ static void tile_tap(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     struct pod_chief *c = &u->model.chief;
     if (a->state == POD_OFFLINE) { pod_ui_notice(u, "That machine is offline", now); return; }
     if (!(a->caps & POD_CAP_V)) { put(u, POD_FX_AGENT_OPEN, a->id, ""); return; }
-    if (c->recording ? c->direct[0] != 0 : u->voice_out && !c->thinking) return;   // one note at a time
+    if (c->recording ? c->direct[0] != 0 : u->voice_out) return;   // one note at a time
+    if (!shown(u, a->id)) return;
     pod_ui_shut(u);
     if (c->speaking) hush(u);
     c->listen_at = 0;
     set_id(c->direct, a->id);
     c->recording = true;
-    c->sending = false;
+    c->sending = c->hushed = false;
     c->sent_until = c->first_sound = c->last_sound = 0;
     c->started = now;
     put(u, POD_FX_VOICE_BEGIN, a->id, "");
@@ -547,6 +593,7 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         for (int i = 0; !app && i < u->model.tab_count; i++) there |= !strcmp(u->model.tabs[i].id, h->id);
         for (int i = 0; app && i < u->model.app_count; i++) there |= u->model.apps[i].count && !strcmp(u->model.apps[i].id, h->id);
         if (!there) break;
+        u->moved = true;
         u->nav.team_app = app;
         pod_copy_str(u->nav.team_id, sizeof u->nav.team_id, h->id);
         u->nav.members_y = 0;
@@ -556,6 +603,7 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         break;
     }
     case POD_A_LAYOUT:
+        u->moved = true;
         pod_nav_size(&u->nav);
         break;
     default:
@@ -592,10 +640,12 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         u->sw_last_x = x;
         u->sw_last_ms = now_ms;
         set_id(u->down_agent, u->nav.agent);
+        const bool then = u->was.ms && now_ms - u->was.ms < POD_SAW_MS;
+        const pod_hit_t *hits = then ? u->was.seen : u->frame.hits;
         // The later hit is drawn on top of the earlier ones: the last added wins.
-        for (int i = (int)u->frame.hit_count - 1; i >= 0 && !u->hit_valid; i--) {
-            if (!inside(&u->frame.hits[i], x, y)) continue;
-            u->hit = u->frame.hits[i];
+        for (int i = (then ? u->was.seen_count : u->frame.hit_count) - 1; i >= 0 && !u->hit_valid; i--) {
+            if (!inside(&hits[i], x, y)) continue;
+            u->hit = hits[i];
             u->hit_valid = true;
         }
         return;
