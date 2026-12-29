@@ -5,11 +5,11 @@
  * begins (opening.ts).
  */
 import type { Turn } from '../deliver.js'
-import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue } from '../heard.js'
+import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue, tongueOf } from '../heard.js'
 import { namedIn } from '../names.js'
-import { isNear, newsAndSaid } from '../opening.js'
+import { introSaid, isNear, newsAndSaid } from '../opening.js'
 import { inWords } from '../picking.js'
-import { aloud, backSaid_, SAID, saysUnseen, sayable, withoutClaims } from '../speech.js'
+import { aloud, backSaid_, isBehind, SAID, saysUnseen, sayable, withoutClaims } from '../speech.js'
 import type { Stands } from '../brief.js'
 import { heardFirst, type Answering, type Talking } from './talking.js'
 
@@ -21,6 +21,12 @@ const SEEN_MS = 60_000
 const NEWS_MS = 15 * 60_000
 /** The Pro is told that Chief is out once they heard the sentence, or after this. */
 const HEARD_MS = 8_000
+/** Who has never spoken with Chief is told of their agents once all of them are read, or after this. */
+const FIRST_MS = 3 * 60_000
+/** What Chief says of itself first of all (types of `own`). */
+const FIRST = 'first'
+/** So many of the agents they wrote to last tell which language they write in. */
+const WRITES_TO = 12
 
 /** One thing it has to say of itself. */
 export interface Own { id: string; text: string; stands: Stands; ids: string[]; /** Told once they have it. */ done?: () => void }
@@ -38,6 +44,14 @@ export interface Self {
   seenOut(): void
   /** All is there again, the voice too: out since [since]. */
   cameBack(since: string): void
+  /** Where nobody has spoken with Chief yet it says who it is, once, with the first that it has to say. */
+  meets(): void
+  /** The first words of all, [asks] by itself: undefined once they were said, or anything else was. */
+  intro(asks?: boolean): string | undefined
+  /** They were never spoken with, and their agents are not all read yet. */
+  isMeeting(): boolean
+  /** Until they have said a word, Chief speaks as they write to their agents. */
+  findTongue(): Promise<void>
   /** A version of its own runs for the first time, and can think. */
   isNew(version: string, done: () => void): void
   own(): Own | undefined
@@ -52,6 +66,11 @@ export function openSelf(talk: Talking): Self {
   let isOut = false, isTold = false, isSaying = false, noticed = false
   let asked: { heard: string; at: number; tongue: Tongue } | undefined, asking: AbortController | undefined, answering: Promise<void> | undefined
   let late: { heard: string; said: string; tongue: Tongue } | undefined
+  /** Since when somebody is here who has never spoken with Chief. */
+  let met: number | undefined
+  // Without a model no agent was looked at.
+  const isFirst = (): boolean => met !== undefined && !talk.past.length && !talk.isOut()
+  const intro = (asks?: boolean): string | undefined => isFirst() ? introSaid(talk.waits().map(({ topic }) => topic), { agents: talk.reader.agents().length, isReading: isBehind(talk.behind()), ...(asks && { asks }), tongue: talk.tongue }) : undefined
   let back: string | undefined, backAt = 0, version: { id: string; done: () => void } | undefined
 
   const tellPro = (): void => { if (isOut && !isTold && !isSaying && !talk.current) { isTold = true; talk.devices.model(true) } }
@@ -103,10 +122,25 @@ export function openSelf(talk: Talking): Self {
       if (!isSeen) return
       void (answering ?? Promise.resolve()).then(() => { back = `back:${since}`; backAt = talk.now(); talk.opening.changed() })
     },
+    meets() { if (!talk.past.length && !talk.decisions.all().some((d) => d.how === 'said')) { met = talk.now(); talk.opening.changed() } },
+    isMeeting: () => isFirst() && isBehind(talk.behind()) && talk.now() - met! < FIRST_MS,
+    intro,
+    async findTongue() {
+      if (!isFirst()) return
+      const lately = talk.reader.agents().filter(({ person }) => person > 0).toSorted((a, b) => (a.personAt < b.personAt ? 1 : -1)).slice(0, WRITES_TO)
+      const wrote = (await Promise.all(lately.map(async ({ id, person }) => (await talk.reader.read(id, { before: person + 1, limit: 1 })).at(-1)?.text))).filter((one) => one !== undefined)
+      if (wrote.filter((one) => tongueOf(one) === 'vi').length * 2 > wrote.length) talk.tongue = 'vi'
+    },
     isNew(name, done) { version = { id: `version:${name}`, done }; talk.opening.changed() },
     own() {
       if (back && talk.now() - backAt > (late ? OLD_MS : NEWS_MS)) back = late = undefined
-      const rows = back || version ? talk.waits() : [], ids = rows.map(({ id }) => id)
+      const rows = back || version || isFirst() ? talk.waits() : [], ids = rows.map(({ id }) => id)
+      if (isFirst()) {
+        // To somebody new no version is news.
+        version?.done()
+        version = undefined
+        return { id: FIRST, text: intro(true)!, stands: ids.length ? { opens: ids } : { tells: true }, ids }
+      }
       if (back) {
         const agent = late && namedIn(talk.reader.agents(), late.heard)[0], tongue = late?.tongue ?? talk.tongue
         return {

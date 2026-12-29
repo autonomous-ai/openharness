@@ -171,6 +171,8 @@ describe('whether the model answers us', () => {
     vi.stubGlobal('fetch', async () => { calls++; return new Response(status === 200 ? JSON.stringify({ content: [{ type: 'text', text: 'Yes' }] }) : '{}', { status, headers: { 'content-type': 'application/json' } }) })
   })
   afterEach(() => { vi.unstubAllGlobals() })
+  // They have spoken with Chief before: who has not hears first of all who it is (first.spec.ts).
+  beforeEach(() => { new Book(at).write('talk', { t: new Date(START - 60 * 60_000).toISOString(), heard: 'how is Site', said: 'Site is fine.' }) })
   const again = async (version: string): Promise<void> => {
     await brain.close()
     devices = new FakeDevices()
@@ -190,6 +192,18 @@ describe('whether the model answers us', () => {
     expect(says()).toEqual([])
     await again('0.1.6-dev.bbb')
     expect(says()).toEqual(['The new version is on. Ready when you are.'])
+  })
+
+  it('and to who has never spoken with Chief it says who it is, in place of that, once the model answers', async () => {
+    at = folder()
+    status = 401
+    await again('0.1.6-dev.aaa')
+    expect(says()).toEqual([])
+    status = 200
+    for (let i = 0; i < 200 && !devices.clips.length; i++) { await new Promise((done) => setImmediate(done)); await pass(1_000) }
+    expect(says()).toEqual([expect.stringMatching(/^Hi, I'm Chief\./)])
+    await again('0.1.6-dev.aaa')
+    expect(says()).toEqual([])
   })
 
   it('says it in the language they talk to Chief in, whatever the room said beside the Pro last, and feels it once', async () => {

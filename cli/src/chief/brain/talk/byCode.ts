@@ -10,13 +10,13 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
-import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beforeDoubt, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
+import { answersIt, asksAgain, asksBackground, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beforeDoubt, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { mentioned, NAMED, named, namedIn, type Mention } from '../names.js'
 import { nearTo } from '../near.js'
-import { greetSaid, isGreeting, quietSaid, whenIn } from '../opening.js'
+import { asksWhoIsIt, greetSaid, isForSaid, isGreeting, quietSaid, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, moreWaits, offSaid, wantsTopic } from '../picking.js'
@@ -315,6 +315,13 @@ export function openByCode(talk: Talking): ByCode {
     // "Chào" is both: a hello at the beginning, and a goodbye once they have talked.
     if (wantsQuiet(heard)) return did('they tell Chief to stop: the talk is over, and it begins none for ten minutes', () => talk.finish(turn, SAID.okay[talk.tongue], { ends: true, busy: talk.now() + TABLE_MS }))
     if (saysBye(heard) || (!turn.isFresh && turn.before && !turn.stands.opens && /^(?:(?:thôi|em|rồi|ừ) )*chào(?: (?:nhé|nha|em|chief|bạn))*$/u.test(plain(heard)))) return did('they end the talk', () => talk.finish(turn, BYES[talk.tongue][talk.byes++ % BYES[talk.tongue].length], { ends: true }))
+    if (asksWhoIsIt(heard) && !(asked && (asksBackground(heard) || asksWhatFor(heard)))) return did('they ask what Chief is, or can do', () => talk.finish(turn, isForSaid(talk.tongue), { asks: asked?.id }))
+    const intro = isGreeting(heard) && !turn.stands.opens ? talk.intro() : undefined
+    if (intro) {
+      const open = talk.decisions.open()
+      turn.spoken = true
+      return did('they greet, and have never spoken with Chief: it says who it is, and what waits', () => talk.bring(open, intro, { answers: turn.id, from: turn.step, ...(open.length && { first: intro }) }))
+    }
     if (isGreeting(heard) && !turn.stands.opens && (turn.isFresh || /(?:^| )chief(?= |$)/u.test(plain(heard)))) {
       const open = talk.decisions.open(), rows = talk.waits()
       if (asked) return did('they greet: what they were asked is said again', () => talk.finish(turn, `${greetSaid(1, '', talk.greeted++, talk.tongue)} ${questionsIn(asked.spoken) || asked.spoken}`, { asks: asked.id }))

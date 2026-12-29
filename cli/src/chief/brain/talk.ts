@@ -72,6 +72,8 @@ export interface Talk {
   model(isOut: boolean): void
   /** This version runs for the first time, and can think: Chief says so by itself. [done]: it was said. */
   isNew(version: string, done: () => void): void
+  /** All of what was said is read: where that is nothing, Chief says who it is. */
+  meets(): void
   close(): Promise<void>
 }
 /** Our server reads a conversation again whole at each turn, and the person waits for that: 1.0 to 1.4 s to the first word at
@@ -456,8 +458,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** They tapped, and said nothing: what waits first is brought. */
   const lead = async (): Promise<void> => {
-    if (!talk.decisions.open().length) return
-    await talk.bring(talk.decisions.open(), '', { from: talk.trace({ kind: 'touch', title: 'They began, and said nothing: the first that waits is brought' }) })
+    await talk.findTongue()
+    const open = talk.decisions.open(), intro = talk.intro()
+    if (!open.length && !intro) return
+    await talk.bring(open, intro ?? '', { from: talk.trace({ kind: 'touch', title: `They began, and said nothing: ${intro ? 'who has never spoken with Chief hears who it is' : 'the first that waits is brought'}` }), ...(open.length && intro && { first: intro }) })
   }
 
   const cut = (): void => {
@@ -496,10 +500,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.unheard = talk.past.slice(-EXCHANGES)
   talk.opening = openOpening({
     waits: () => [...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits()], now: talk.now, isNews: (id) => id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isUrgent: (id) => { if (id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
-    around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined, endedAt: talk.endedAt }),
+    around: () => ({ pro: talk.pro?.pro === true, quiet: talk.pro?.quiet === true, locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined, endedAt: talk.endedAt, isReading: talk.isMeeting() }),
     begun: () => talk.begun,
     async begin(all, back) {
       // What it has to say of itself comes first, by itself.
+      await talk.findTongue()
       const own = talk.own()
       if (own && all.includes(own.id)) {
         const { clip, taken } = talk.voice.say({ text: own.text, from: [] })
@@ -653,6 +658,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     changed() { talk.opening.changed() },
     model: talk.model,
     isNew: talk.isNew,
+    meets: talk.meets,
     tongues: () => [...new Set(talk.past.filter((one) => one.heard).map((one) => tongueOf(one.heard)))],
     shared() { talk.unheard = [...talk.unheard, ...talk.readOn()].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-EXCHANGES) },
     fresh() {

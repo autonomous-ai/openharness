@@ -126,6 +126,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     reads: (asked, signal) => readsAs(asked, model, signal),
     tryNow: () => { void reach.tryNow() },
   })
+  talk.meets()
   let shown: string | undefined
   /** DECISIONS on the Pro, sent again when a row came, went or moved; and with why each stands there, for whoever watches. */
   const show = (): void => {

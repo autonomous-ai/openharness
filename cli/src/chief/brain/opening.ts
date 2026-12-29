@@ -13,6 +13,7 @@ import { COUNTS } from './speech.js'
 import { timeIn } from './when.js'
 import { inWords, isMany, type Waits } from './picking.js'
 import type { Presence } from '../types.js'
+import { led } from './words.js'
 
 /** Others that open within this are told in the same opening. */
 export const GATHER_MS = 20_000
@@ -34,6 +35,8 @@ const BACK_MS = 2_000
 /** Who did something at one of their computers within this may hear Chief. After ten minutes they were "away", and whoever sat at
  *  their desk with other work was never called (2026-12-29). Said to an empty room it is lost for nothing: it comes again. */
 const NEAR_MS = 60 * 60_000
+/** The first reading is looked at again after this. */
+const READING_MS = 3_000
 
 /** What stands in the way of a talk now, for whoever watches, and when that is over where a time is known. */
 export interface Hold { why: string; until?: number }
@@ -48,6 +51,8 @@ export interface Around {
   isTalking: boolean
   /** When the last talk ended, 0 for never. */
   endedAt: number
+  /** Nobody has spoken with Chief yet, and it still reads their agents: what it would say of them now is wrong in a minute. */
+  isReading?: boolean
 }
 /** A decision that was put before them, by Chief's own beginning or in any talk. */
 export interface Raised {
@@ -123,12 +128,13 @@ export function openOpening({ waits, isUrgent, isNews = () => false, around, beg
     return was ? was.due : came.get(id)! + GATHER_MS
   }
   const hold = (ids: string[]): Hold | undefined => {
-    const { pro, quiet, locked, there, isTalking, endedAt } = around(), before = begun(), at = now()
+    const { pro, quiet, locked, there, isTalking, endedAt, isReading } = around(), before = begun(), at = now()
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
     if (!there) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
+    if (isReading) return { why: 'they have never spoken with Chief, and it has not read all of their agents yet', until: at + READING_MS }
     if (at < endedAt + AFTER_MS) return { why: 'a talk ended less than a minute ago', until: endedAt + AFTER_MS }
     if (at < before.until) return { why: 'they said not now', until: before.until }
     // Nobody took up the last one, and it waits still: they are at something else, and are not asked anew with each that comes. Every 90 s
@@ -218,6 +224,29 @@ export function newsAndSaid(news: string, all: Waits[], { isBack, tongue }: { is
   return `${isBack ? 'Welcome back. ' : ''}${news}${n ? n === 1 ? ` And ${topic} ${isMany(topic) ? 'need' : 'needs'} you. Got a minute?` : ` And ${count(n, tongue)} things need you, ${topic} first. Got a minute?` : ''}`
 }
 
+/** The first words somebody hears who has never spoken with Chief: who it is, that it has read their agents, and what needs them. [asks]: Chief
+ *  begins with it; else what waits comes right behind it, or they had begun. */
+export function introSaid(topics: string[], { agents, isReading, asks, tongue }: { agents: number; isReading: boolean; asks?: boolean; tongue: Tongue }): string {
+  const n = topics.length, topic = n ? inWords(topics[0], tongue) : ''
+  if (tongue === 'vi') {
+    const read = !agents ? ' Chưa thấy agent nào.' : isReading ? ` Đang đọc ${agents} agent.` : ` Đọc xong ${agents} agent rồi.`
+    const waits = !n ? isReading || !agents ? ' Cái nào cần quyết là báo ngay.' : ' Hiện không có gì cần quyết, có là báo ngay.' : n === 1 ? ` ${isReading ? 'Mới có' : 'Có'} một việc cần quyết${asks ? `: ${topic}` : ''}.` : ` ${isReading ? 'Mới có' : 'Có'} ${count(n, tongue)} việc cần quyết, ${topic} trước.`
+    return `[happy] Chào, Chief đây.${read}${waits}${asks && n ? ' Rảnh một phút không?' : ''}`
+  }
+  const yours = agents === 1 ? 'your agent' : `your ${agents} agents`, far = isReading ? ' so far' : ''
+  const read = !agents ? " I haven't seen any of your agents yet." : isReading ? ` I'm still reading ${yours}.` : ` I've read ${yours}${n ? '.' : ', and nothing needs you right now.'}`
+  const waits = !n ? isReading || !agents ? ' I speak up when one needs you.' : ' I speak up when something does.' : n === 1 ? ` One thing needs you${far}${asks ? `: ${topic}` : ''}.` : ` ${upper(count(n, tongue))} things need you${far}, ${topic} first.`
+  return `[happy] Hi, I'm Chief.${read}${waits}${asks && n ? ' Got a minute?' : ''}`
+}
+/** What it is for, to who asks. */
+export const isForSaid = (tongue: Tongue): string => (tongue === 'vi' ? '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' : "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.")
+const WHO_IS_IT = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:${[
+  '(?:who|what) (?:exactly )?(?:are|r) you(?: (?:anyway|again|exactly|then))?', '(?:who|what) (?:is|s) (?:chief|this(?: thing)? for)', 'what (?:can|could) (?:you|i|we) (?:do|ask|say|tell)(?: (?:you|for me|here|with (?:you|this|it)|all|to you|for us))*', 'what (?:do|are) you (?:do|doing here|for|good for|here for|there for)(?: (?:here|all day|exactly))?',
+  'how (?:do|does|can) (?:this|it|you|i|we) (?:thing )?(?:work|use (?:this|you|it)|talk to you)', 'how do you work', 'help(?: me)?(?: please)?', '(?:(?:em|chief|mày|bạn|đây) )?là (?:ai|gì|cái gì)(?: (?:vậy|thế|đấy|đó))*', '(?:(?:em|chief|bạn|cái này) )?(?:làm|giúp|biết làm)(?: được)? (?:được )?(?:những )?gì(?: (?:cho (?:anh|chị|tôi|mình)|vậy|thế|được))*', '(?:cái này |chief )?(?:dùng|xài|sử dụng) (?:sao|thế nào|như thế nào|làm sao)(?: (?:vậy|thế))*',
+].join('|')})$`, 'u')
+/** They ask what Chief is, or what it can do. */
+export const asksWhoIsIt = (words: string): boolean => WHO_IS_IT.test(plain(words))
+
 const HI: Record<Tongue, string[]> = { en: ['[happy] Hi!', '[cheerful] Hey!', '[happy] Hello!'], vi: ['[happy] Chào!', '[cheerful] Đây rồi!'] }
 /** Back to a greeting, when they began: what waits comes after it. [topic]: of the first. */
 export function greetSaid(n: number, topic: string, times: number, tongue: Tongue): string {
@@ -273,7 +302,7 @@ export function whenIn(words: string, at: number): number | undefined {
 }
 const PUTS_OFF = only(NOT_NOW), NOT_NOW_THEN = only(GREETS, YES_THEN, NOT_NOW, WAIT, MINUTES, 'nhé|nha|nè|ạ|đi|đã|em|vậy')
 
-const HELLO = new RegExp(`^${led(['sounds', 'joins', 'okays'])}(?:(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$`, 'u')
+const HELLO = new RegExp(`^${led(['sounds', 'joins', 'okays'])}(?:(?:is )?any(?:one|body) (?:there|here|home)|are you (?:there|on|awake|listening|alive)|(?:có )?ai (?:đó|ở đó) không|(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$`, 'u')
 /** Nothing but a greeting, or its name. */
 export const isGreeting = (words: string): boolean => HELLO.test(plain(words))
 /** To "Got a minute?": they want to hear it. That is the one question then, so a greeting, a hum or "what is it" is the yes: to
