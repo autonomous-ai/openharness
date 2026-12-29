@@ -180,8 +180,8 @@ it('T6 nor for two that say no while the third gives no answer', async () => {
   await readAnew((_, n) => (n === 3 ? is : no)); expect(isOpen()).toBe(true)
   is = yes; await pass(10); expect(isOpen()).toBe(true)
 })
-it.each([['curious', false], ['concerned', true]] as const)('T7 of one from before that was written down (%s): what a second look, or one at circles, may have brought stays', async (tone, stays) => {
+it('T7 one from before that was written down is read anew, in whatever tone it was brought', async () => {
   const id = await asks(), { brought: _, ...old } = decisions.get(id)!
-  decisions.close(id, 'moved_on'); decisions.add({ ...old, tone } as never); expect(decisions.open()[0]!.brought).toBeUndefined()
-  await readAnew(); expect(isOpen()).toBe(stays)
+  decisions.close(id, 'moved_on'); decisions.add({ ...old, tone: 'concerned' } as never); expect(decisions.open()[0]!.brought).toBeUndefined()
+  await readAnew(); expect(isOpen()).toBe(false)
 })

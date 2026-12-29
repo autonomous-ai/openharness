@@ -525,9 +525,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   /** Open, and brought by another text of the looks than this one: it is read anew, as what was mended in the text may be just what brought it.
    *  Not what no look at its one message sees: what Think opened itself, what two agents wait on, what a second look brought or one at circles,
-   *  where the first had said no as well. Nor what the person put off themselves, or has on the agent's own screen. Of one from before that was
-   *  written down, its tone tells. */
-  const isOthers = (d: Decision): boolean => d.how === undefined && d.brought !== ask.by && !NO_LOOKS.has(d.brought ?? (d.tone === 'concerned' ? 'again' : '')) && !d.also?.length && reader.agent(d.agent)?.state !== 'asking'
+   *  where the first had said no as well. Nor what the person put off themselves, or has on the agent's own screen. One from before that was
+   *  written down is read anew: where it still waits, a second look brings it again. */
+  const isOthers = (d: Decision): boolean => d.how === undefined && d.brought !== ask.by && !NO_LOOKS.has(d.brought ?? '') && !d.also?.length && reader.agent(d.agent)?.state !== 'asking'
   /** It was read anew. A single look that would still bring it is enough for it to stay. */
   const readAnew = (l: Looked): void => {
     const d = decisions.get(l.open!)
