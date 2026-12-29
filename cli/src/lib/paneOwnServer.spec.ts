@@ -624,10 +624,16 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane is reached only on its own
       paneServers.keep([])
       await reconciler.trigger()
       const before = await panes(), pid = row.processIdentity!.pid
+      const named = registry.list().flatMap((one) => one.processIdentity?.pid === pid ? [one.agentId === row.agentId ? 'the row' : 'another'] : [])
+      const signals = vi.spyOn(process, 'kill')
       await stop(row.agentId)
+      const sent = signals.mock.calls.filter(([, signal]) => signal !== 0)
       expect([registry.byAgent(row.agentId), registry.byAgent(other.agentId)?.agentId]).toEqual([undefined, other.agentId])
-      expect([runs(pid), await panes()]).toEqual([true, before])
+      // Its own signals first: a process that ended with none of them was ended by something else (#6307).
+      const said = `process ${pid}, named before the stop by ${named.join(' and ') || 'no row'} · ${left().join(' · ') || 'no [stop] line'}`
+      expect(sent, said).toEqual([])
       expect(kill).not.toHaveBeenCalled()
+      expect([runs(pid), await panes()], `${said} · no signal from this stop`).toEqual([true, before])
     }, 30_000)
   })
 
