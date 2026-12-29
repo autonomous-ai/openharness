@@ -5,7 +5,7 @@
  * `die` ends the process, `fail` is a model's error, `long` a conversation past its room, `holds N` counts N tokens,
  * `env NAME` and `args` show how it was started, `use X` thinks, uses a tool that answers X, and says so, `both X` says X in
  * the same breath as it calls a tool. `muse X` writes X, then a thousand tokens of its thoughts, seventy a second, until it is
- * interrupted: what it had written stands in the conversation then, as with 2.1.358.
+ * interrupted: what it had written stands in the conversation then, as with 2.1.358. `seek X` searches for X every half a second until then.
  */
 import { createInterface } from 'node:readline'
 
@@ -14,7 +14,7 @@ const event = (one) => out({ type: 'stream_event', event: one })
 const result = (more) => out({ type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', ...more })
 let open = false
 let asked = 0
-let musing
+let musing, seeking
 const THOUGHT = 'They said that somebody else decides this. That is an answer to what waits, so I should think about which tool to call. '
 
 const answer = (text, tokens = 10) => {
@@ -28,8 +28,10 @@ const answer = (text, tokens = 10) => {
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line)
   if (message.type === 'control_request') {
-    if (open !== 'slow' && !musing) return
+    if (open !== 'slow' && !musing && !seeking) return
     open = false
+    clearInterval(seeking)
+    seeking = undefined
     out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } })
     if (musing) {
       clearInterval(musing.timer)
@@ -82,6 +84,20 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       musing.wrote += part
       event({ type: 'content_block_delta', delta: { type: 'text_delta', text: part } })
     }, 14) }
+  } else if (word === 'seek') {
+    let n = 0
+    const search = () => {
+      const id = `s${++n}`
+      event({ type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } })
+      event({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id, name: 'mcp__chief__search', input: {} } })
+      setTimeout(() => {
+        if (!seeking) return
+        out({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'mcp__chief__search', input: { words: text } }] } })
+        out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'Answer now.' }] }] } })
+      }, 200)
+    }
+    seeking = setInterval(search, 500)
+    search()
   } else if (word === 'die') process.exitCode = 3, process.stdin.destroy()
   // As 2.1.358 tells it, 2.3 s after the ask: then two tries more, and its end after five seconds.
   else if (word === 'refused') out({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 2, retry_delay_ms: 1146, error_status: 401, error: 'authentication_failed' })

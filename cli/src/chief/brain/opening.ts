@@ -261,8 +261,9 @@ export function introSaid(topics: string[], { agents, isReading, asks, tongue }:
   return `[happy] Hi, I'm Chief.${read}${waits}${asks && n ? isMuch ? ' Got a minute for the first three?' : ' Got a minute?' : ''}`
 }
 
-/** What they ask of Chief itself. `there`: whether it hears them now. `off`: how to have it quiet. `hears`: when its microphone is open. */
-export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears'
+/** What they ask of Chief itself. `there`: whether it hears them now. `off`: how to have it quiet. `hears`: when its microphone is open.
+ *  `light`: to have its light otherwise. */
+export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light'
 const YOU = '(?:you|chief|this(?: thing)?)', EVER = '(?:always|ever|still|really|also)', ALL_THE_TIME = '(?:all (?:the time|day)|every ?thing|always|constantly|when i m not talking to you|to (?:me|us)|me|us|now|right now)'
 const THERE = '(?:is )?any(?:one|body) (?:there|here|home)|are you (?:still )?(?:there|on|awake|listening|alive)|(?:can|do) you hear (?:me|us)(?: now)?|(?:có )?ai (?:đó|ở đó) không|(?:em |chief )?(?:có )?nghe (?:(?:rõ|thấy) )?(?:gì )?(?:không|chưa)'
   + '|is (?:this|it)(?: thing)? (?:on|working|alive|awake)|does (?:this|it)(?: thing)? work|is (?:some(?:one|body)|any(?:one|body)) (?:there|here|home)|(?:hello )?is any(?:one|body) there'
@@ -277,6 +278,8 @@ const OF_ITSELF: Array<[OfItself, string[]]> = [
     '(?:em |chief )?(?:có )?(?:nghe|ghi âm|thu âm)(?: (?:suốt|lén|hết|cả ngày|liên tục|anh|chị|tôi|mình))+(?: (?:không|à|hả|ngày|luôn))*', '(?:em |chief )?(?:khi nào|lúc nào) (?:thì )?(?:em |chief )?nghe']],
   ['off', [`(?:how|where) (?:do|can|would|should) (?:i|we|you) (?:turn|switch|shut) ${YOU} (?:off|down|up)`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:turn|switch|shut) (?:off|down|up) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:mute|silence|stop|pause|disable|quiet) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:make|get|have) ${YOU} (?:to )?(?:be |keep |stay )?(?:quiet|silent|shut up|stop(?: talking| speaking)?)`, `can (?:i|we) (?:turn|switch) ${YOU} off`, `can (?:i|we) (?:mute|silence|pause) ${YOU}`,
     `(?:làm sao|làm thế nào|cách nào)(?: để)? (?:tắt|cho|bắt) (?:em|chief|cái này|nó)(?: im)?`, `(?:tắt|ngắt) (?:em|chief|cái này) (?:sao|thế nào|như thế nào|kiểu gì)`]],
+  // "Blue light, did you mean something else?", after seven seconds (2026-12-30). "Your": the light is what some of their agents build.
+  ['light', ['(?:(?:please|can you|could you|would you|can i|i want you to|just) )*(?:make|turn|set|change|switch|dim|keep|get|have) (?:(?:on|off|up|down) )?your (?:light|lights|colou?rs?|ring|glow|brightness)(?: \\p{L}+){0,6}', '(?:(?:em|chief) )?(?:đổi|tắt|bật|chỉnh|làm) (?:màu )?(?:cái )?đèn (?:của )?(?:em|chief)(?: \\p{L}+){0,5}']],
   ['how', [`how (?:do|does|can|should) (?:this|it|you|i|we) (?:thing )?(?:work|(?:use|talk to|speak to|start with) ${YOU})`, `what (?:do|can|should) (?:i|we) do with ${YOU}`, 'how do you work', 'how do i (?:start|begin)', '(?:cái này |chief )?(?:dùng|xài|sử dụng) (?:sao|thế nào|như thế nào|làm sao)(?: (?:vậy|thế))*']],
   ['who', ['(?:who|what) (?:exactly )?(?:are|r) you(?: (?:anyway|again|exactly|then))?', 'what(?: s| is) your name', 'do you have a name', 'who am i (?:talking|speaking) (?:to|with)', '(?:are|r) you (?:a |an )?(?:siri|alexa|chatgpt|chat gpt|gpt|gemini|copilot|claude|codex|cortana|robot|bot|ai|human|person|real|assistant|agent|computer|machine)(?: or (?:a |an )?\\p{L}+)?', '(?:em|bạn|mày|chief)(?: tên)? (?:tên )?(?:là )?gì', '(?:who|what) (?:is|s) (?:chief|this(?: thing)? for)', 'what (?:can|could) (?:you|i|we) (?:do|ask|say|tell)(?: (?:you|for me|here|with (?:you|this|it)|all|to you|for us))*', 'what (?:do|are) you (?:do|doing here|for|good for|here for|there for)(?: (?:here|all day|exactly))?', 'help(?: me)?(?: please)?',
     '(?:(?:em|chief|mày|bạn|đây) )?là (?:ai|gì|cái gì)(?: (?:vậy|thế|đấy|đó))*', '(?:(?:em|chief|bạn|cái này) )?(?:làm|giúp|biết làm)(?: được)? (?:được )?(?:những )?gì(?: (?:cho (?:anh|chị|tôi|mình)|vậy|thế|được))*']],
@@ -291,6 +294,7 @@ const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
   this: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
   how: { en: '[cheerful] Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.', vi: '[cheerful] Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.' },
   off: { en: '[calm] Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.', vi: '[calm] Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.' },
+  light: { en: "[calm] I can't change my light. It's bright while one of us talks, and dim while I rest.", vi: '[calm] Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.' },
   hears: { en: '[calm] Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.', vi: '[calm] Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.' },
 }
 export const ofItselfSaid = (what: OfItself, tongue: Tongue): string => ITS_OWN[what][tongue]

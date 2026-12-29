@@ -16,7 +16,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 const THOUGHTS = 'The gate note is waiting for a decision. The person said that they would rather not do it by themselves. That could be a no to it, or a wish that somebody else does it. I should think about which of the tools fits. '.repeat(4)
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, note: Decision
 /** What the model writes, one after the other; a function for what it does first. */
-let writes: Array<string | (() => Promise<string>)>
+let writes: Array<string | { looks: string[] } | (() => Promise<string>)>
 let given: string[], steps: Step[], voices: number
 
 /** As the real one does: what strays is stopped, it is told what to write, and a second time nothing comes of it. */
@@ -25,13 +25,21 @@ const session: Session = {
     given.push(text)
     const out: string[] = []
     for (let tries = 0; ; tries++) {
-      const next = writes.shift() ?? '<say></say>', all = typeof next === 'string' ? next : await next()
+      const next = writes.shift() ?? '<say></say>'
+      if (typeof next === 'object') {
+        const no = next.looks.map((tool) => { const vain = begins?.vain?.(tool); if (vain === undefined) (talk.turn()!.looks ??= []).push(`${tool} ${talk.turn()!.looks!.length}`); return vain }).find((one) => one !== undefined)
+        if (no === undefined) { tries--; continue }
+        begins!.told?.('looks')
+        given.push(no)
+        continue
+      }
+      const all = typeof next === 'string' ? next : await next()
       let soFar = '', how: 'before' | 'after' | undefined
       for (const part of all.match(/[^]{1,9}/g) ?? []) { soFar += part; onText?.(soFar, false); how = begins?.strays(soFar); if (how) break }
       out.push(soFar)
       const isLost = how === 'before' && tries > 0
       if (how !== 'before' || isLost) return { text: isLost ? '' : soFar, tokens: 1, run: { out: out.join('\n'), ms: 1, ...(isLost && { strayed: true }) } }
-      begins!.told?.()
+      begins!.told?.('thoughts')
       given.push(begins!.else)
     }
   },
@@ -75,6 +83,18 @@ it('is told once to answer, in the same turn, and nothing of its thoughts is hea
   expect(step.code).toContain('it wrote what it thought instead of an answer: it was stopped, and told to answer')
   // Whoever watches reads what it thought.
   expect(step.runs![0]!.thought).toMatch(/^The gate note is waiting/)
+})
+
+// "What is the score of the senses right now?": two looks found nothing, and it began the next as each was refused, for twelve seconds.
+it('is told to answer as it goes on looking after its second look, and may still do what they want', async () => {
+  writes = [{ looks: ['search', 'read_agent', 'search'] }, '<say>[calm] I have not seen a time for that. Do you mean the painters?</say>']
+  expect((await say('when do they come to the back door on Friday')).join(' ')).toMatch(/Do you mean the painters\?/)
+  expect(given).toHaveLength(2)
+  expect(given[1]).toBe('They hear none of that, and they are waiting. Nothing more can be looked up: answer with what you have, in one sentence. If you did not find it, say so and ask which one they mean, in English, as <say>[feeling] …</say>.')
+  expect(steps.find((one) => one.prompt === 'talk' && one.runs)!.code).toContain('it went on looking after its last look: it was stopped, and told to answer')
+  writes = [{ looks: ['search', 'read_agent', 'decide'] }, '<say>[calm] They come at nine.</say>']
+  expect((await say('and what if they come by the garden')).join(' ')).toMatch(/They come at nine\./)
+  expect(given).toHaveLength(3)
 })
 
 it('still does what they want of it', async () => {

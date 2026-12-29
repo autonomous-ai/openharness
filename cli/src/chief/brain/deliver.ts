@@ -87,7 +87,7 @@ export interface Turn {
   did?: boolean
   /** The model tried to send what may not be sent: with nothing sent, whatever it says of that is not so. */
   isRefused?: boolean
-  /** What was looked up for the answer, and that it has taken long enough: nothing more is looked up then (tools.ts). */
+  /** What was looked up for the answer, and that it has taken long enough: nothing more is looked up then (looksNoMore). */
   looks?: string[]
   isLate?: boolean
   /** One of those looks found something: then it is never said that nothing was seen. */
@@ -117,6 +117,13 @@ export interface Turn {
   /** Told when an order is for many: it goes once they said yes to that. */
   onCrowd?: (order: { agents: string[]; message: string; words: string }) => void
 }
+
+/** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
+const MOST_LOOKS = 2
+/** The tools that only look something up. */
+export const LOOKS = ['read_agent', 'search'] as const
+/** Nothing more is looked up for this answer. */
+export const looksNoMore = (turn: Turn): boolean => turn.isLate === true || (turn.looks?.length ?? 0) >= MOST_LOOKS
 
 /** `why` goes back to the model. [elsewhere]: they have answered it at another computer of theirs. */
 export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string; elsewhere?: true }

@@ -14,7 +14,7 @@ import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid,
 import { speaksOfIt } from '../could.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
-import { BACK_LETTERS, heardFirst, inSay, STILL_MS, type Talking, type Answering } from './talking.js'
+import { BACK_LETTERS, heardFirst, inSay, looksNoFurther, STILL_MS, type Talking, type Answering } from './talking.js'
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
@@ -151,10 +151,10 @@ export function openByModel(talk: Talking): ByModel {
       talk.begin(turn, first, { put: itsView(first) })
     }
     const ask = async (words: string, timeoutMs = DELIVERY_MS): Promise<{ text: string; claimed: boolean; isMarked: boolean; isLost?: boolean }> => {
-      const begins = heardFirst(talk.tongue, () => {
+      const begins = { ...heardFirst(talk.tongue, (why) => {
         turn.isWriting = false
-        code.push('it wrote what it thought instead of an answer: it was stopped, and told to answer')
-      })
+        code.push(`${why === 'looks' ? 'it went on looking after its last look' : 'it wrote what it thought instead of an answer'}: it was stopped, and told to answer`)
+      }), vain: looksNoFurther(turn, talk.tongue) }
       try {
         const reply = await talk.session.ask(words, { begins, timeoutMs, signal: AbortSignal.any([signal, turn.over.signal]), onText: (soFar, besideTool) => { turn.isWriting ||= soFar.trim() !== ''; early(soFar, besideTool) }, onWords: talk.trace.words?.(turn.step) })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said

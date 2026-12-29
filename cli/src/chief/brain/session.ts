@@ -69,8 +69,11 @@ export interface Begins {
   strays(soFar: string): 'before' | 'after' | undefined
   /** What it is told then, once: the answer alone. */
   else: string
+  /** What it is told where it calls [tool] though that is no use any more: twelve seconds of nothing, as each of five searches was refused
+   *  and it began the next (the owner's own question, played anew on 2026-12-30). */
+  vain?(tool: string): string | undefined
   /** It was stopped, and told so. */
-  told?: () => void
+  told?: (why: 'thoughts' | 'looks') => void
 }
 
 /** A turn as the person may watch it (Step): all the model thought, called and wrote, not its last words alone. */
@@ -188,6 +191,9 @@ function forgetOld(home: string): void {
   } catch { /* none yet, or one that went meanwhile */ }
 }
 
+/** Chief's own tools by their plain names. */
+const toolName = (name: unknown): string => String(name).replace(/^mcp__chief__/, '')
+
 interface Turn {
   text: string
   onText?: AskOptions['onText']
@@ -195,6 +201,8 @@ interface Turn {
   begins?: Begins
   /** It thought in writing, and is stopped for that; and how often it was. */
   strays?: 'before' | 'after'
+  /** It was stopped at a tool that is no use any more, and is told this. */
+  vain?: string
   strayed: number
   /** All it thought and wrote so far, kept for [onWords] alone. */
   live: string
@@ -326,6 +334,12 @@ export function openSession(options: SessionOptions): Session {
         from.tokens += event.usage?.output_tokens ?? 0
       } else if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
         if (turn) turn.usesTool = true
+        const vain = !turn || turn.settled || turn.strays ? undefined : turn.begins?.vain?.(toolName(event.content_block.name))
+        if (vain !== undefined) {
+          log(`${name}: it went on looking after it was told to answer, and was stopped after ${Date.now() - turn!.since} ms`)
+          Object.assign(turn!, { strays: 'before', vain })
+          interrupt(from)
+        }
       } else if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta' && turn && !turn.settled && !turn.strays) {
         turn.first ??= Date.now()
         turn.said += event.delta.text
@@ -360,7 +374,7 @@ export function openSession(options: SessionOptions): Session {
   const keepBlock = (of: Turn, block: any): void => {
     if (block?.type === 'thinking' && block.thinking) of.thought.push(block.thinking)
     else if (block?.type === 'text' && block.text) of.wrote.push(block.text)
-    else if (block?.type === 'tool_use') of.calls.set(block.id, { name: String(block.name).replace(/^mcp__chief__/, ''), in: JSON.stringify(block.input ?? {}), at: Date.now() })
+    else if (block?.type === 'tool_use') of.calls.set(block.id, { name: toolName(block.name), in: JSON.stringify(block.input ?? {}), at: Date.now() })
     else if (block?.type === 'tool_result') {
       const call = of.calls.get(block.tool_use_id)
       if (!call) return
@@ -384,13 +398,13 @@ export function openSession(options: SessionOptions): Session {
     const tokens = Math.max(from.tokens, Math.round(from.letters / 3))
     const took = Date.now() - done.since
     if (done.strays && !done.settled) {
-      const { strays, begins } = done
+      const { strays, begins, vain } = done
       if (strays === 'before' && done.strayed++ === 0 && claude === from) {
-        Object.assign(done, { strays: undefined, said: '', usesTool: false, first: undefined })
+        Object.assign(done, { strays: undefined, vain: undefined, said: '', usesTool: false, first: undefined })
         turn = done
-        begins!.told?.()
+        begins!.told?.(vain === undefined ? 'thoughts' : 'looks')
         // What is told may have ended it.
-        if (!done.settled) give(from, begins!.else)
+        if (!done.settled) give(from, vain ?? begins!.else)
         else turn = null
         return turn ? undefined : next()
       }

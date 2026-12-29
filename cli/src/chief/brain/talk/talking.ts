@@ -3,7 +3,7 @@ import type { Book } from '../../shared/book.js'
 import type { Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
 import type { Decisions } from '../decisions.js'
-import type { Again, Delivery, Turn } from '../deliver.js'
+import { LOOKS, looksNoMore, type Again, type Delivery, type Turn } from '../deliver.js'
 import type { Feelings } from '../feeling.js'
 import type { Tongue } from '../heard.js'
 import type { Notes } from '../notes.js'
@@ -44,8 +44,11 @@ export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer
 /** What every ask of the model ends in: nothing else of what it writes is spoken. */
 export const inSay = (tongue: Tongue): string => `in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, as <say>[feeling] …</say>.`
 /** What it writes begins with what they hear, or with a tool. Its thoughts are stopped, and it is told [what] to write instead. */
-export const heardFirst = (tongue: Tongue, told?: () => void, what = 'call a tool if they decided or gave an order, else answer'): Begins =>
+export const heardFirst = (tongue: Tongue, told?: Begins['told'], what = 'call a tool if they decided or gave an order, else answer'): Begins =>
   ({ strays, else: `They hear none of that, and they are waiting. No more thoughts: ${what} ${inSay(tongue)}`, told })
+/** Nor does it look on after its last look: that is refused, and it began the next, for twelve seconds of nothing (2026-12-30). */
+export const looksNoFurther = (turn: Turn, tongue: Tongue): Begins['vain'] => (tool) => (looksNoMore(turn) && LOOKS.some((look) => look === tool)
+  ? `They hear none of that, and they are waiting. Nothing more can be looked up: answer with what you have, in one sentence. If you did not find it, say so and ask which one they mean, ${inSay(tongue)}` : undefined)
 /** An option no longer than this is said back as it is. */
 export const BACK_LETTERS = 60
 /** Whether a decision still waits is asked of a model where something was written since, and for no longer than this. */

@@ -375,6 +375,10 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const spelt = words.map((_, at) => { const end = words.findIndex((word, i) => i >= at && counted(word).length > 1); return (end < 0 ? words.length : end) - at })
   for (const agent of called) {
     const name = names.get(agent.id)!
+    // "The lampOS PM", of "lampOS First Builder PM", also as "lamp OSPM": nobody says the middle of it, and the three that are called "lamp"
+    // were asked about (2026-12-30).
+    const its = telling(name.full), ends = its.length > 2 ? `${its[0]}${its.at(-1)}` : ''
+    if (ends) for (let from = 0; from < words.length; from++) for (let length = 2; length <= Math.min(4, words.length - from); length++) if (windowAt(from, length).said === ends && stands(from)) take(agent, windowAt(from, length).heard, 1)
     for (const form of new Set([name.say, name.full])) {
       const whole = joined(form), its = tokens(form), size = its.length
       const takesIn = (word: string): boolean => BESIDE.has(word) && !its.includes(word)

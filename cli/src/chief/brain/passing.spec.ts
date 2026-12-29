@@ -26,6 +26,7 @@ describe('what code can tell of a sentence', () => {
     expect(fault('The new menu page is live, photos of the cakes come next.', live)).toBe('')
     expect(fault('Trang thực đơn mới đã lên, tiếp theo là ảnh bánh.', live, 'Shop', 'vi')).toBe('')
     expect(fault('Kettle v2 boils in two minutes.', ['It boils in 2 minutes'], 'Kettle v2')).toBe('')
+    expect(fault('The green button opens the menu now.', ['The green button opens the menu page'])).toBe('')
   })
 
   it.each([
@@ -34,6 +35,10 @@ describe('what code can tell of a sentence', () => {
     ['The menu page v2 is live.', /version number/],
     ['The menu page is live at site/menu.', /only a computer/],
     ['The menu page is merged.', /those who build it/],
+    // "Lamp: Wednesday's build: elbow fix green, but ..." was heard of a project (2026-12-30).
+    ['Menu page: photos come next.', /reads like a list/],
+    ['The menu page fix is green.', /those who build it/],
+    ['Menu fix green, but photos come next.', /those who build it/],
     ['The menu page is live and waits for your word.', /told apart/],
     ['The menu page is live with 12 photos.', /says 12/],
     ['The menu page is live since Friday.', /names a day that its points do not/],

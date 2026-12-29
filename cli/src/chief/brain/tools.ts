@@ -13,7 +13,7 @@ import type { ChiefAgent, ChiefMessage, Log, Reader, Trace } from '../types.js'
 import { oneByOne } from './bring.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
-import type { Delivery, Turn } from './deliver.js'
+import { looksNoMore, type Delivery, type Turn } from './deliver.js'
 import { content, plain, takesBack, theirWords } from './heard.js'
 import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
@@ -51,8 +51,6 @@ const BODY_BYTES = 1024 * 1024
 /** One answer to `read_agent` or `search`: Talk waits for it with the person, so it reads less. */
 const LETTERS = { think: 14_000, talk: 6_000 }
 const MESSAGE_LETTERS = 1_800
-/** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
-const MOST_LOOKS = 2
 const ANSWER_NOW = 'Answer now with what you have, in one sentence. If you did not find it, say so and ask which one they mean.'
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '')
 const count = (value: unknown, least: number, most: number, otherwise: number): number => {
@@ -351,11 +349,11 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       const turn = talk?.turn()
       if (!turn) return tool.run(input)
       const looks = turn.looks ??= []
-      if (turn.isLate || looks.length >= MOST_LOOKS) throw new Refused(ANSWER_NOW)
+      if (looksNoMore(turn)) throw new Refused(ANSWER_NOW)
       const look = `${tool.name} ${tool.looksAt!(input)}`
       if (looks.includes(look)) throw new Refused(`You have that already. ${ANSWER_NOW}`)
       looks.push(look)
-      const end = looks.length >= MOST_LOOKS ? `\n\n${ANSWER_NOW}` : ''
+      const end = looksNoMore(turn) ? `\n\n${ANSWER_NOW}` : ''
       try {
         const found = await tool.run(input)
         if (!/^No message has all of|Nothing was written/.test(found)) turn.hasFound = true

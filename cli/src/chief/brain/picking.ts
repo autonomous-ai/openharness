@@ -111,9 +111,13 @@ const WAITING = whole([
   `(?:(?:còn|đang|giờ|hôm nay|hiện tại) )*(?:có )?(?:gì|cái gì|việc gì|chuyện gì|những gì|những việc gì) (?:(?:đang|còn|nào) )*(?:chờ|đợi|cần)(?: (?:${YOU}))?(?: (?:không|vậy|thế|quyết|quyết định|duyệt|trả lời|làm|nữa))*`,
   `(?:(?:còn|đang) )*có (?:gì|việc gì|cái gì|chuyện gì) cho (?:${YOU})(?: (?:không|vậy|nữa))*`, `(?:em|chief) (?:(?:đang|còn) )*(?:có|cần) gì(?: (?:cho|ở|từ))?(?: (?:${YOU}))?(?: (?:không|vậy|nữa))*`,
   `(?:còn|có|đang có)(?: tất cả)? (?:bao nhiêu|mấy) (?:việc|cái|vụ|câu|thứ|quyết định)(?: (?:đang|còn|cần|chờ|đợi|nữa|vậy|không|${YOU}))*`, '(?:đọc|cho xem|xem) danh sách(?: (?:đi|coi|xem|nào))*', 'danh sách (?:có|gồm|còn) (?:gì|những gì)', `đang (?:chờ|đợi) (?:${YOU} )?(?:gì|cái gì|những gì)(?: vậy)?`,
+  // "What do you need me for?", of Chief and of the agents alike.
+  `what(?: (?:answers?|decisions?|input))? (?:do|does) (?:you|they|(?:(?:the|my|our|all the|all my) )?(?:team|agents|others|everybody|everyone)) (?:still )?(?:need|want)(?: from)? me(?: (?:for|to (?:do|decide|answer|approve|say|look at|sign off)))?(?: (?:right now|now|today|tonight|first|next))*`,
+  `(?:(?:em|chief|cả đội|cả nhóm|tụi nó|mấy đứa|(?:các |mấy )?agent) )?(?:(?:đang|còn) )*cần (?:${YOU}) (?:(?:quyết định|quyết|duyệt|làm|trả lời) )?(?:gì|cái gì|việc gì)(?: (?:vậy|thế|không|nữa|bây giờ|hôm nay))*`,
 ].join('|'))
-/** They ask what waits for them. */
-const asksWhatWaits = (said: string): boolean => shortOf(said) === 'needs' || WAITING.test(plain(said).replace(/^(?:(?:hey|hi|ok|okay|chief|em ơi|chief ơi|so|well|um|uh) )+/u, '').replace(/(?: (?:please|chief|ạ|nhỉ|em|nhé))+$/u, ''))
+const isWhatWaits = (said: string): boolean => shortOf(said) === 'needs' || WAITING.test(plain(said).replace(/(?<=^| )(\S+)(?: \1)+(?= |$)/gu, '$1').replace(/^(?:(?:hey|hi|ok|okay|chief|em ơi|chief ơi|so|well|um|uh) )+/u, '').replace(/(?: (?:please|chief|ạ|nhỉ|em|nhé))+$/u, ''))
+/** They ask what waits for them, once or in two ways: "What what do you need me? What does the team need me for?" (2026-12-30). */
+const asksWhatWaits = (said: string): boolean => { const all = said.split(/(?<=[.!?…])\s+/u).filter((one) => plain(one) !== ''); return all.length > 0 && all.every(isWhatWaits) }
 
 // ── Naming ────────────────────────────────────────────────────────────────────────────────────────────
 

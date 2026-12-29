@@ -118,8 +118,8 @@ it('and one with such words in it stays one', () => all(isQuestion, ['khi nào x
 
 describe('what they ask for', () => {
   it('is Chief\'s own view only when they ask for one', () => all(asksView,
-    ['what would you do', 'What do you think?', "what's your pick", 'which one would you choose', 'should we open it', 'any advice?', 'what do you recommend', 'theo em thì sao', 'em nghĩ sao', 'nên chọn cái nào', 'có nên mở không?', 'cho xin ý kiến'],
-    ['yes', 'open it', "what's Site doing", 'what do you need from me', 'what do you know about the site', 'how many checks passed', 'mở đi', 'Site tới đâu rồi', 'tell Docs to wait']))
+    ['what would you do', 'what would you say?', 'What do you say?', 'What do you think?', "what's your pick", 'which one would you choose', 'should we open it', 'any advice?', 'what do you recommend', 'theo em thì sao', 'em nghĩ sao', 'nên chọn cái nào', 'có nên mở không?', 'cho xin ý kiến'],
+    ['yes', 'open it', "what's Site doing", 'What did you say?', 'what did you just say', 'what do you need from me', 'what do you know about the site', 'how many checks passed', 'mở đi', 'Site tới đâu rồi', 'tell Docs to wait']))
   it('is the whole picture when it is about no one', () => all(asksPicture,
     ["what's going on?", "what's new", 'how is it going', "so, how's everything going", 'catch me up', 'anything new?', 'give me an update', 'what did I miss', 'có gì mới không', 'tình hình sao rồi', 'mọi thứ thế nào rồi', 'chief ơi, có gì mới không'],
     ["what's going on with Docs", "what's new on the beta", 'how is the site going', 'yes', 'tình hình bản beta sao rồi', "who's stuck"]))

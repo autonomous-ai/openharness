@@ -179,6 +179,11 @@ describe('what is before them', () => {
     expect(pick('the button', [], NONE, NOW)).toBeNull()
     expect(pick("what's waiting?", [], NONE, NOW)).toEqual({ all: true })
   })
+  // "I have not seen anything about that", after nine seconds, of what waited for them (2026-12-30).
+  it('is asked for in many ways, also with a word said twice or the question put twice', () => {
+    for (const said of ['What answer do you need me for?', 'What what do you need me? What do the team need me right now?', 'what do you need me for', 'what do you need me to decide?', 'what decisions do you need from me today?', 'what does the team need from me', 'what do the agents need me to do right now?', 'So what do they need me for?', 'What do you need, chief?', 'what do you want me to decide', 'cần anh quyết gì', 'cả đội cần anh gì vậy']) expect(pick(said, EN, NONE, NOW), said).toEqual({ all: true })
+    for (const said of ['what do you need me to tell Site', 'what does Site need from me', 'what do you need the key for', 'what do they need the page for', 'what do you need me to buy for the kitchen', 'what does the customer need from me']) expect(pick(said, [], NONE, NOW), said).toBeNull()
+  })
 })
 
 describe('until when', () => {

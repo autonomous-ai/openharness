@@ -38,6 +38,7 @@ describe('they want it brought again', () => {
   })
   it('and hear when that is', () => {
     expect([day(1, 9), day(0, 20), hours(1), hours(1 / 3), day(3, 9), day(1, 9, 30), day(0, 15), day(20, 9)].map((time) => whenSaid(time, NOW, 'en'))).toEqual(['tomorrow at 9', 'tonight at 8', 'in an hour', 'in 20 minutes', 'on Friday at 9', 'tomorrow at 9:30', 'today at 3', 'on January 18'])
+    expect([hours(1 / 60), hours(1 / 40), hours(1 / 30)].map((time) => whenSaid(time, NOW, 'en'))).toEqual(['in a minute', 'in 2 minutes', 'in 2 minutes'])
     expect([day(1, 9), day(0, 20), hours(1), day(6, 9)].map((time) => whenSaid(time, NOW, 'vi'))).toEqual(['9 giờ sáng mai', '8 giờ tối nay', 'một tiếng nữa', '9 giờ sáng thứ hai'])
   })
 })

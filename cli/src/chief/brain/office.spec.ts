@@ -237,7 +237,7 @@ describe('a bare yes or no answers a question only where that was the last thing
 })
 
 describe('"That is not sent yet" is said of what they wanted sent, and of nothing else', () => {
-  it.each(['make your light green, please', 'get the door, will you', 'let the cat in'])('an order by its form alone, of no agent: the model says twice that nothing is to be sent, and its own answer is said: "%s"', async (words) => {
+  it.each(['get us a pizza, please', 'get the door, will you', 'let the cat in'])('an order by its form alone, of no agent: the model says twice that nothing is to be sent, and its own answer is said: "%s"', async (words) => {
     talk.line({ over: 'silence' })
     talk.line({ touch: 'talk' })
     mind = () => '<say>[calm] That is for you to do.</say>'

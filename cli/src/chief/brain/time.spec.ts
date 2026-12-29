@@ -14,7 +14,8 @@ it('where Chief had just offered to keep it, a yes to that is that', () => {
   for (const said of ['I can hold the question until you are back.', 'Shall I keep it for later?', 'I can come back with it when you know.', 'Để em giữ lại đến khi anh hỏi xong nhé?']) expect(offersToKeep(said), said).toBe(true)
   for (const said of ['Open it tonight?', 'Two pages are live.', 'I can ask Docs.']) expect(offersToKeep(said), said).toBe(false)
   for (const words of ['Hold it. Yes. That sounds right. Send it back to me.', 'yes', 'okay, hold it', 'keep it', 'that sounds good']) expect(wantsTime(words, gate, true), words).toBe(true)
-  for (const words of ['no, open it', 'open it']) expect(wantsTime(words, gate, true), words).toBe(false)
+  // Nor is a yes with an order after it: that order is what they want.
+  for (const words of ['no, open it', 'open it', 'Yeah. Tell tell it to check the camera and the speaker.', 'Okay, ask Docs for the plan.', 'yes, and tell Site to stop']) expect(wantsTime(words, gate, true), words).toBe(false)
 })
 
 describe('when it comes again', () => {

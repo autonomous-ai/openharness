@@ -34,6 +34,7 @@ const SURE = 2
 const DAY_MS = 24 * 60 * 60_000
 /** It has a mark, a path or an id in it: the voice would read that out, or leave it out (speech.ts). */
 export const isForComputers = (text: string): boolean => COMPUTERS.test(text) || sayable(text, 1_000) !== text.replace(/\s+/g, ' ').trim()
+const IS_GREEN = /\bgreen(?= *(?:[,.;!]|$)| (?:but|and|now|yet|again|since|so|on|in|for|by)\b)/i
 const VERSION = /\bv\d|\bversions? \d|\b\d+\.\d+\.\d+|\b(?:build|release|bản) \d/iu
 const wordsIn = (text: string): number => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length
 /** "Sure in 103 of 186, in time 9 of 47": nobody follows that by ear. */
@@ -123,10 +124,13 @@ export function faultsOf(said: string, { project, points, tongue, now }: Known, 
   if (count > most) all.push(`it has ${count} words, ${most} at most`)
   if (said.length > letters) all.push(`it is ${said.length} letters long, ${letters} at most`)
   if (said.includes('?')) all.push('it is a question')
+  if (/:(?!\d)/.test(said)) all.push('it reads like a list')
   if (isForComputers(said)) all.push('it has a mark, a path or an id that only a computer uses')
   if (VERSION.test(unnamed)) all.push('it has a version number')
   const [built] = [said, unnamed].flatMap((text) => buildersWords(text, project))
   if (built) all.push(`"${built}" is a word for those who build it`)
+  // Of work, not of a thing's colour: "the fix is green".
+  else if (IS_GREEN.test(said)) all.push('"green" is a word for those who build it')
   if (tongue === 'vi' && DAYS.some((name) => new RegExp(`\\b${name}`, 'i').test(said))) all.push('its day is in English')
   if (EMPTY.test(said)) all.push('it only says that all is well')
   if (waitsForThem(said)) all.push('it says that something waits for them, which is told apart from this')
