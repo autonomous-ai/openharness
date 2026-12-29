@@ -221,9 +221,16 @@ once that is gone the decision is too. Kinds: `ship`, `design`, `scope`, `order`
 
 ## Learning
 
-Each night: the share of decisions where `pick` is the person's `call`, by kind. Training rows are the record without
-`call`, answered by `call`. A LoRA adapter per person, never mixed. The newest fifth is never trained on, and a new
-adapter is used only when it scores higher on it.
+Each night: the share of decisions where `pick` is the person's `call`, by kind, and a model of their own that learns to
+give their call: a LoRA adapter per person, never mixed ([how](../training/README.md)).
+
+- It is asked with what was known when the decision opened, as it stood before they answered: kind, day and hour,
+  question, options, facts, and what Chief said. Never with `pick`, which it would copy.
+- It answers with `call`. `later`, `moved_on` and an answer that is none of the options teach it nothing.
+- The newest fifth is never trained on. A call from before Chief, brought in, says `"imported": true`: it trains, and is
+  never in that fifth.
+- A new adapter is used only when it is right more often on that fifth than the one in use, than `pick`, and than always
+  the first or the most common option. Under 20 decisions there, nothing is trained and no share is told.
 
 ## Trying it
 
