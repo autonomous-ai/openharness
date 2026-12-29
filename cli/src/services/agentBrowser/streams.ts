@@ -18,7 +18,7 @@
  */
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { RfbShaper, type StreamProfile, type TextOutcome } from './rfbShaper.js'
+import { RfbShaper, type StreamProfile, type TextAt, type TextOutcome } from './rfbShaper.js'
 import { errorKind, sid } from '../../lib/log.js'
 import type { AGENT_BROWSER_CLOSE_REASONS, ProductUsageMetric } from '../../lib/productUsageContract.js'
 import { TERMINAL_BINARY_HEADER_BYTES, TerminalBinaryKind, type TerminalBinaryClear } from '../../lib/terminalBinary.js'
@@ -94,7 +94,7 @@ export interface BrowserStreamDeps {
   sendBinaryTarget: (connId: string, frame: TerminalBinaryClear) => boolean
   measure: (metric: ProductUsageMetric) => void
   /** Inserts a viewer's committed text into the agent's browser (#6424), or refuses, and the shaper sends it as keys. */
-  typeText: (agentId: string, text: string) => Promise<TextOutcome>
+  typeText: (agentId: string, text: string, at: TextAt) => Promise<TextOutcome>
   pacing: { bytesPerSecond: number }
   window: { pauseBytes: number; resumeBytes: number }
   chunkBytes: number
@@ -140,7 +140,7 @@ export class BrowserStreamManager {
       console.warn(`[agent-browser] stream ${sid(stream.id)} closed: ${violation}`)
       this.end(stream, reason)
     })
-    stream.shaper.onText(text => this.deps.typeText(agentId, text))
+    stream.shaper.onText((text, at) => this.deps.typeText(agentId, text, at))
     child.stdout?.on('data', (data: Buffer) => this.output(stream, data))
     child.stderr?.on('data', (data: Buffer) => { stream.stderrBytes += data.length })
     // A child that died closes its stdin under a write: the exit below is what ends the stream.

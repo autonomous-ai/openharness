@@ -13,6 +13,10 @@
  *  in, so it is never sent as keys). */
 export type TextOutcome = 'typed' | 'refused' | 'unknown'
 
+/** Where a text goes, as the person's own input tells it: the screen point of their last press, and whether a Tab
+ *  moved the focus since (the tool server then inserts only into a field). */
+export interface TextAt { x: number; y: number; tabbed: boolean }
+
 export interface StreamProfile {
   quality: number
   compression: number
@@ -35,18 +39,44 @@ const MAX_MESSAGE = 8 + 256 * 1024
  */
 const TEXT = 200
 const TEXT_MAX = 4096
-/** How long the text waits for the service's word, and what may wait behind it meanwhile. Past any of them what waits
- *  goes on; the text goes as keys only if it was never asked for, since an insert asked for may still land. */
+/** How long a text waits for the service's word, and what may wait behind it meanwhile. Past any of them what waits
+ *  goes on, and the text is not sent as keys: an insert asked for may still land. */
 const TEXT_WAIT_MS = 1_500
-/**
- * Keys and clicks go Xvnc -> X -> Chrome, the text by CDP; once Chrome has read them they reach the page on the same
- * pipe as the insert (RenderWidgetHost's WidgetInputHandler), in order, but no CDP call waits for Chrome to read its X
- * socket. So the text is asked for only once the last key or click sent is this old: a rewrite's BackSpaces land first.
- * A margin, not a measure: an X event reaches a Chrome that is not stalled in well under it.
- */
-const KEY_SETTLE_MS = 150
 const HELD_MESSAGES_MAX = 256
 const HELD_BYTES_MAX = 64 * 1024
+
+/** Modifier keysyms as Chrome reads them: Meta is Alt to X. */
+const MODIFIERS = new Map([
+  [0xffe1, 'shift'], [0xffe2, 'shift'], [0xffe3, 'ctrl'], [0xffe4, 'ctrl'],
+  [0xffe7, 'alt'], [0xffe8, 'alt'], [0xffe9, 'alt'], [0xffea, 'alt'],
+])
+/** Keys named in LEAVES_PAGE other than letters, digits and F-keys; Shift+Tab is ISO_Left_Tab. */
+const KEY_NAMES = new Map([
+  [0xff09, 'tab'], [0xfe20, 'tab'], [0xff1b, 'escape'], [0xff55, 'page_up'], [0xff56, 'page_down'], [0xffff, 'delete'],
+])
+/**
+ * Chrome's keys (Linux, chrome/browser/ui/views/accelerator_table.cc) that take the focus out of the page: into its
+ * address bar, find box, menus, a bubble, a dialog or DevTools, or into another tab or window, whose own focus may be
+ * on Chrome's bar. After one, a text goes as keys into whatever has the focus, until the person presses in the page.
+ */
+const LEAVES_PAGE = new Set([
+  'ctrl+l', 'alt+d', 'f6', 'shift+f6', 'ctrl+k', 'ctrl+e', 'ctrl+f', 'f3', 'shift+f3', 'ctrl+g', 'ctrl+shift+g',
+  'alt+f', 'alt+e', 'f10', 'alt+shift+t', 'f12', 'ctrl+shift+i', 'ctrl+shift+j', 'ctrl+shift+c', 'f1', 'shift+escape',
+  'ctrl+d', 'ctrl+p', 'ctrl+s', 'ctrl+o', 'ctrl+h', 'ctrl+j', 'ctrl+shift+a', 'ctrl+shift+b', 'ctrl+shift+o',
+  'ctrl+shift+delete', 'ctrl+t', 'ctrl+n', 'ctrl+shift+n', 'ctrl+shift+t', 'ctrl+w', 'ctrl+shift+w', 'ctrl+tab',
+  'ctrl+shift+tab', 'ctrl+page_up', 'ctrl+page_down', ...'123456789'.split('').flatMap(n => [`ctrl+${n}`, `alt+${n}`]),
+])
+
+/** A key as LEAVES_PAGE names it: the held modifiers, then the key. */
+function chord(held: Set<number>, sym: number): string {
+  const on = new Set([...held].map(down => MODIFIERS.get(down)))
+  const letter = (sym >= 0x41 && sym <= 0x5a) || (sym >= 0x61 && sym <= 0x7a)
+  const name = letter ? String.fromCharCode(sym | 0x20)
+    : sym >= 0x30 && sym <= 0x39 ? String.fromCharCode(sym)
+    : sym >= 0xffbe && sym <= 0xffe0 ? `f${sym - 0xffbd}`
+    : KEY_NAMES.get(sym) ?? ''
+  return [...['ctrl', 'alt', 'shift'].filter(modifier => on.has(modifier)), name].join('+')
+}
 
 const QUALITY_0 = -32 // pseudo-encodings -32 to -23, RFC 6143 § 7.8 (JPEG quality level)
 const COMPRESSION_0 = -256 // pseudo-encodings -256 to -247 (compression level)
@@ -114,9 +144,7 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   return joined
 }
 
-/** A message held behind a text, with when it came: a held text's wait counts from then. */
-interface Held { message: Uint8Array; at: number }
-interface Waiting { text: string; held: Held[]; heldBytes: number; asked: boolean }
+interface Waiting { text: string; held: Uint8Array[]; heldBytes: number }
 
 export class RfbShaper {
   private profile: StreamProfile
@@ -132,12 +160,13 @@ export class RfbShaper {
   private heldRequest: Uint8Array | undefined
   /** The encodings of the last SetEncodings the viewer sent, less those the profile owns. */
   private encodings: number[] | undefined
-  private typeText: (text: string) => Promise<TextOutcome> = () => Promise.resolve('refused')
+  private typeText: (text: string, at: TextAt) => Promise<TextOutcome> = () => Promise.resolve('refused')
   /** The text waiting for the service's word, and the messages that came after it, in order. */
   private waiting: Waiting | undefined
-  /** When the last key or click went to Xvnc, and the pointer's buttons then. */
-  private keyAt: number | undefined
+  /** Where the person's typing goes, while it may be the page; the pointer's buttons and the modifiers held. */
+  private at: TextAt | undefined
   private buttons = 0
+  private readonly held = new Set<number>()
 
   constructor(
     profile: StreamProfile,
@@ -160,7 +189,7 @@ export class RfbShaper {
   }
 
   /** Who inserts a viewer's text; until told, every text goes as keys. */
-  onText(fn: (text: string) => Promise<TextOutcome>): void {
+  onText(fn: (text: string, at: TextAt) => Promise<TextOutcome>): void {
     this.typeText = fn
   }
 
@@ -207,9 +236,9 @@ export class RfbShaper {
     this.pending = this.pending.slice(at)
   }
 
-  private handle(message: Uint8Array, at = this.now()): void {
-    if (this.waiting) return this.hold({ message, at })
-    if (message[0] === TEXT) return this.text(message, at)
+  private handle(message: Uint8Array): void {
+    if (this.waiting) return this.hold(message)
+    if (message[0] === TEXT) return this.text(message)
     if (message[0] === 2) {
       const view = new DataView(message.buffer, message.byteOffset, message.byteLength)
       const encodings: number[] = []
@@ -221,21 +250,37 @@ export class RfbShaper {
       return this.output(this.setEncodings(encodings))
     }
     if (message[0] === 3) return this.request(message)
-    this.keyed(message)
+    this.follow(message)
     this.output(message)
   }
 
-  /** Notes a key, or a click: a pointer whose buttons changed. A pointer that only moves is not waited for. */
-  private keyed(message: Uint8Array): void {
-    const pointer = message[0] === 5
-    if (message[0] === 4 || (message[0] === 255 && message[1] === 0) || (pointer && message[1] !== this.buttons)) {
-      this.keyAt = this.now()
+  /**
+   * Follows where the person's typing goes, by their own presses and keys: Chrome's word (document.hasFocus(),
+   * visibilityState) is no use, since Playwright's focus emulation makes every tab it attached to say focused and seen.
+   */
+  private follow(message: Uint8Array): void {
+    const view = new DataView(message.buffer, message.byteOffset, message.byteLength)
+    if (message[0] === 5) {
+      // The left, middle or right button pressed; the wheel's buttons (4 to 7) move no focus.
+      if (message[1] & 7 && !(this.buttons & 7)) this.at = { x: view.getUint16(2), y: view.getUint16(4), tabbed: false }
+      this.buttons = message[1]
+      return
     }
-    if (pointer) this.buttons = message[1]
+    // A KeyEvent or a QEMU Extended Key Event: the keysym at byte 4 of both.
+    if (message[0] !== 4 && message[0] !== 255) return
+    const down = message[0] === 4 ? message[1] !== 0 : view.getUint16(2) !== 0
+    const sym = view.getUint32(4)
+    if (MODIFIERS.has(sym)) {
+      if (down) this.held.add(sym)
+      else this.held.delete(sym)
+    } else if (down && this.at) {
+      if (LEAVES_PAGE.has(chord(this.held, sym))) this.at = undefined
+      else if (KEY_NAMES.get(sym) === 'tab') this.at.tabbed = true
+    }
   }
 
-  /** Hands the text on and holds what follows until it is typed, or sent as keys. `at`: when it came. */
-  private text(message: Uint8Array, at: number): void {
+  /** Hands the text on and holds what follows until it is typed, or sent as keys. */
+  private text(message: Uint8Array): void {
     let text: string
     try {
       // A byte order mark is text the viewer committed, not a mark to drop.
@@ -245,59 +290,53 @@ export class RfbShaper {
     }
     // The viewer sends Enter, Tab and BackSpace as keys around a text (#6424); a control inside one is no commit.
     if (/[\u0000-\u001f\u007f]/.test(text)) return this.shut('RFB text message holds a control character')
-    const waiting: Waiting = { text, held: [], heldBytes: 0, asked: false }
+    // No press since the focus may have left the page: keys, into whatever has it.
+    if (!this.at) return this.keys(text)
+    const waiting: Waiting = { text, held: [], heldBytes: 0 }
     this.waiting = waiting
     // Whatever answers first ends the wait; a later answer finds it over and does nothing.
     const done = (outcome: TextOutcome) => { if (this.waiting === waiting) this.release(outcome) }
-    const left = at + TEXT_WAIT_MS - this.now()
-    // Its time ran out while it waited behind another text: never asked, so it goes as keys.
-    if (left <= 0) return done('refused')
-    this.schedule(left, () => done(waiting.asked ? 'unknown' : 'refused'))
-    const ask = () => {
-      if (this.waiting !== waiting) return
-      let asked: Promise<TextOutcome>
-      try {
-        asked = this.typeText(text)
-      } catch {
-        // It threw before asking anyone.
-        return done('refused')
-      }
-      waiting.asked = true
-      asked.then(done, () => done('unknown'))
+    this.schedule(TEXT_WAIT_MS, () => done('unknown'))
+    let asked: Promise<TextOutcome>
+    try {
+      asked = this.typeText(text, { ...this.at })
+    } catch {
+      // It threw before asking anyone.
+      return done('refused')
     }
-    const settle = this.keyAt === undefined ? 0 : this.keyAt + KEY_SETTLE_MS - this.now()
-    if (settle > 0) this.schedule(settle, ask)
-    else ask()
+    asked.then(done, () => done('unknown'))
   }
 
-  private hold(held: Held): void {
+  /** A press and release per code point. */
+  private keys(text: string): void {
+    for (const char of text) {
+      const sym = keysym(char.codePointAt(0)!)
+      this.output(keyEvent(true, sym))
+      this.output(keyEvent(false, sym))
+    }
+  }
+
+  private hold(message: Uint8Array): void {
     const waiting = this.waiting!
-    waiting.held.push(held)
-    waiting.heldBytes += held.message.length
-    if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.release(waiting.asked ? 'unknown' : 'refused')
+    waiting.held.push(message)
+    waiting.heldBytes += message.length
+    if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.release('unknown')
   }
 
-  /** Ends the wait: a refused text goes as a press and release per code point, then what was held, in order. A held
-   *  text starts its own wait, and what came after it stays held behind it. */
+  /** Ends the wait: a refused text goes as keys, then what was held, in order. A held text starts a wait of its own,
+   *  and what came after it stays held behind it. */
   private release(outcome: TextOutcome): void {
     const { text, held } = this.waiting!
     this.waiting = undefined
     if (this.closed) return
-    if (outcome === 'refused') {
-      for (const char of text) {
-        const sym = keysym(char.codePointAt(0)!)
-        this.output(keyEvent(true, sym))
-        this.output(keyEvent(false, sym))
-      }
-      this.keyAt = this.now()
-    }
+    if (outcome === 'refused') this.keys(text)
     for (let next = held.shift(); next && !this.closed; next = held.shift()) {
-      this.handle(next.message, next.at)
+      this.handle(next)
       // handle() may have started another wait: TypeScript cannot see it.
       const again = this.waiting as Waiting | undefined
       if (again) {
         again.held.push(...held)
-        again.heldBytes += held.reduce((sum, rest) => sum + rest.message.length, 0)
+        again.heldBytes += held.reduce((sum, rest) => sum + rest.length, 0)
         return
       }
     }

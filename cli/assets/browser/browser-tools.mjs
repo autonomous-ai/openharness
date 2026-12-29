@@ -36,8 +36,11 @@ async function connect(timeout) {
   return connected
 }
 
+/** The one connection, or the one attempt at it that every caller shares. */
+const connected = () => browser ?? connectWithRetry(connect, sleep)
+
 async function page() {
-  const context = (browser ?? await connectWithRetry(connect, sleep)).contexts()[0]
+  const context = (await connected()).contexts()[0]
   if (current && !current.isClosed()) return current
   current = context.pages().at(-1) ?? await withTimeout(context.newPage(), TOOL_MS, 'Opening a tab')
   return current
@@ -176,17 +179,17 @@ async function window({ width, height }) {
 }
 
 /**
- * The person's committed text, on the tab they see, never the agent's current one: beside any running call, and no
- * event of the agent's. The answer is 'typed', 'refused' or 'unknown', never an error, so no line holds the text.
+ * The person's committed text, on the tab in front, never the agent's current one: beside any running call, and no
+ * event of the agent's. `x`, `y`: where they last pressed; `tabbed`: a Tab came since. The answer is 'typed',
+ * 'refused' or 'unknown', never an error, so no line holds the text.
  */
-async function typeText({ text: value }) {
-  if (typeof value !== 'string' || !value) return 'refused'
-  return typeWithin(
-    async () => (browser ?? await connectWithRetry(connect, sleep)).contexts()[0]?.pages() ?? [],
-    p => p.context().newCDPSession(p),
-    value,
-    TEXT_MS,
-  )
+async function typeText({ text: value, x, y, tabbed }) {
+  if (typeof value !== 'string' || !value || !Number.isInteger(x) || !Number.isInteger(y)) return 'refused'
+  return typeWithin({
+    targets: async () => (await fetch(`${CDP}/json/list`, { signal: AbortSignal.timeout(TEXT_MS) })).json(),
+    pages: async () => (await connected()).contexts().flatMap(context => context.pages()),
+    open: p => p.context().newCDPSession(p),
+  }, value, { x, y, tabbed: tabbed === true }, TEXT_MS)
 }
 
 const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)

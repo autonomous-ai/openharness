@@ -9,7 +9,7 @@
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { errorKind } from '../../lib/log.js'
-import type { TextOutcome } from './rfbShaper.js'
+import type { TextAt, TextOutcome } from './rfbShaper.js'
 
 export interface ToolChild {
   stdin: Writable
@@ -137,7 +137,7 @@ export class ToolServers {
    * shaper sends keys: no tool server, its refusal, or an error, which it answers only for a method it lacks. A tool
    * server that goes first or says nothing in time may have inserted it: `unknown`.
    */
-  typeText(agentId: string, text: string): Promise<TextOutcome> {
+  typeText(agentId: string, text: string, at: TextAt): Promise<TextOutcome> {
     return new Promise((resolve) => {
       const child = this.childOf(agentId, this.serverOf(agentId))
       if (!child) return resolve('refused')
@@ -145,7 +145,7 @@ export class ToolServers {
         child.pending.delete(id)
         resolve('unknown')
       }, TEXT_MS)
-      const id = this.write(child, 'text', { text }, (reply) => {
+      const id = this.write(child, 'text', { text, ...at }, (reply) => {
         clearTimeout(timer)
         if (reply?.result === 'typed' || reply?.result === 'refused') resolve(reply.result)
         else resolve(reply && 'error' in reply ? 'refused' : 'unknown')

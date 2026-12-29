@@ -140,46 +140,79 @@ export async function windowWithin(open, size, ms) {
   }
 }
 
-/** In the page: whether the person sees this tab and the focus is in it, or in one of its frames. False when Chrome's
- *  own address bar or find box, or another window, has the focus. */
-const SEEN = () => document.visibilityState === 'visible' && document.hasFocus()
+/** How long one look at Chrome may take, a tab's or its target list's: one that does not answer in it does not qualify. */
+const LOOK_MS = 200
 
 /**
- * A viewer's committed text (#6424), inserted with CDP Input.insertText on the tab the person sees through a session
- * `open(page)` gives, which ends with it: 'typed'; 'refused', nothing sent, so the daemon sends the text as keys into
- * whatever has the focus; or 'unknown', an insert sent that failed and may have gone in, which the daemon never types
- * again. Chrome sends a page session's insertText to the focused widget of its page, a cross-site frame's included
- * (InputHandler::InsertText). Only one tab may pass: Playwright's focus emulation makes every tab it attaches to pass
- * (crPage.js; Chrome's EmulationHandler::SetFocusEmulationEnabled, FocusController::IsFocused), and then which one the
- * person sees is not known. Past `ms` before the insert is sent, it is refused and nothing more is sent. Its words are
+ * Run in the tab's isolated world, where nothing the page defines reaches: how tall Chrome's toolbars are above the
+ * page, in screen pixels, and whether the focus is in a field a person types into, through open shadow roots. A
+ * field inside a frame is not seen from here.
+ */
+const LOOK = `(() => {
+  let e = document.activeElement
+  while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
+  const field = !!e && (e.isContentEditable || e.localName === 'textarea'
+    || (e.localName === 'input' && ['text', 'search', 'email', 'url', 'tel', 'password'].includes(e.type)))
+  return { toolbars: outerHeight - Math.round(innerHeight * devicePixelRatio), field }
+})()`
+
+/**
+ * A viewer's committed text (#6424), inserted with CDP Input.insertText on the tab Chrome has in front, which reaches
+ * its focused widget, a cross-site frame's included (InputHandler::InsertText): 'typed'; 'refused', nothing sent, so
+ * the daemon sends the text as keys into whatever has the focus; or 'unknown', an insert sent that failed or did not
+ * answer by `ms`, which may have gone in, and which the daemon never types again.
+ *
+ * `at` is where the person last pressed, and whether a Tab came since (rfbShaper.ts). It is refused unless that press
+ * was in the tab's page, below Chrome's toolbars, and, after a Tab, unless the focus is in a field: a Tab past a page's
+ * last field hands the focus to Chrome's bar and clears the page's.
+ *
+ * The tab in front is the first page of `targets()`, Chrome's /json/list, which DevToolsHttpHandler sorts by each
+ * WebContents' last active time; only a WebContents that is shown takes one (WebContentsImpl::
+ * UpdateVisibilityAndNotifyPageAndView). Playwright's focus emulation leaves it be: its capture keeps a tab's own
+ * visibility (EmulationHandler::SetFocusEmulationEnabled), while it makes document.hasFocus() and visibilityState
+ * say every tab is focused and seen. `pages()` are Playwright's, `open(page)` gives a page's CDP session. Every look is
+ * bounded by LOOK_MS, all of it by `ms`; past `ms` nothing more is sent, and no session is waited on. Its words are
  * never said.
  */
-export function typeWithin(pages, open, text, ms) {
-  let state = 'waiting'
+export function typeWithin({ targets, pages, open }, text, at, ms) {
+  let state = 'looking'
+  const sessions = []
+  const look = work => withTimeout(work, LOOK_MS, 'look')
+  const send = (session, method, params) => state === 'over' ? Promise.reject(new Error('over')) : session.send(method, params)
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      if (state !== 'waiting') return
-      state = 'over'
-      resolve('refused')
-    }, ms)
-    const done = (outcome) => {
+    const finish = (outcome) => {
+      if (state === 'over') return
       clearTimeout(timer)
-      if (state !== 'over') resolve(outcome)
+      state = 'over'
+      for (const session of sessions) session.detach().catch(() => {})
+      resolve(outcome)
     }
-    ;(async () => {
-      const all = await pages()
-      const seen = await Promise.all(all.map(page => page.evaluate(SEEN).catch(() => false)))
-      const page = seen.filter(Boolean).length === 1 ? all[seen.indexOf(true)] : undefined
-      if (!page || state !== 'waiting') return 'refused'
+    const timer = setTimeout(() => finish(state === 'sent' ? 'unknown' : 'refused'), ms)
+    const tabOf = (id, page) => look((async () => {
       const session = await open(page)
-      try {
-        if (state !== 'waiting') return 'refused'
-        state = 'sent'
-        await session.send('Input.insertText', { text })
-        return 'typed'
-      } finally {
-        await session.detach().catch(() => {})
-      }
-    })().then(done, () => done(state === 'sent' ? 'unknown' : 'refused'))
+      sessions.push(session)
+      if (state === 'over') session.detach().catch(() => {})
+      const { targetInfo } = await send(session, 'Target.getTargetInfo')
+      return targetInfo.targetId === id ? session : null
+    })()).catch(() => null)
+    ;(async () => {
+      const [list, all] = await Promise.all([look(targets()), pages()])
+      const id = list.find(target => target.type === 'page')?.id
+      const tab = (await Promise.all(all.map(page => tabOf(id, page)))).find(Boolean)
+      if (!tab) return 'refused'
+      const seen = await look((async () => {
+        const { bounds } = await send(tab, 'Browser.getWindowForTarget')
+        const { frameTree } = await send(tab, 'Page.getFrameTree')
+        const world = await send(tab, 'Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'harness-text' })
+        const { result } = await send(tab, 'Runtime.evaluate', { expression: LOOK, contextId: world.executionContextId, returnByValue: true })
+        return { bounds, ...result.value }
+      })())
+      const { bounds: b, toolbars, field } = seen
+      const inPage = at.x >= b.left && at.x < b.left + b.width && at.y >= b.top + toolbars && at.y < b.top + b.height
+      if (!inPage || (at.tabbed && !field) || state !== 'looking') return 'refused'
+      state = 'sent'
+      await send(tab, 'Input.insertText', { text })
+      return 'typed'
+    })().then(finish, () => finish(state === 'sent' ? 'unknown' : 'refused'))
   })
 }
