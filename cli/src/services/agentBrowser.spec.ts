@@ -1539,7 +1539,8 @@ function toolServer(args: string[]) {
   const stdin = new PassThrough()
   const stdout = new PassThrough()
   const heard: ToolLine[] = []
-  createInterface({ input: stdin }).on('line', line => heard.push(JSON.parse(line) as ToolLine))
+  // A viewer's screen pipe is handed back as one of these too: its RFB bytes are no line it hears.
+  createInterface({ input: stdin }).on('line', (line) => { try { heard.push(JSON.parse(line) as ToolLine) } catch { /* RFB */ } })
   return Object.assign(new EventEmitter(), {
     args, stdin, stdout, stderr: null, heard,
     kill: vi.fn(() => true),
@@ -2648,6 +2649,24 @@ describe('the window', () => {
     c.tools[0]!.answer({ width: 1200, height: 800 })
     expect(await window).toEqual({ width: 1200, height: 800 })
     expect(readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')).toBe(before)
+  })
+
+  // #6424: committed text the viewer sends on its stream is inserted by the tool server of the stream's own browser.
+  it('a viewer\'s text is typed by its browser\'s tool server, written beside a running command', async () => {
+    const frames: Array<[string, string, Record<string, unknown>]> = []
+    const c = await commands({ core: { clients: { browserFrame: (connId, type, payload) => { frames.push([connId, type, payload]); return true }, browserBytes: () => true } } })
+    const running = c.run('snapshot')
+    await c.line(1)
+    expect(c.port.stream('local:w', 'agent_browser_open', { requestId: 'r-1', agentId: 'a1' }, LOCAL)).toBe(true)
+    const answer = frames.find(([, type]) => type === 'agent_browser_open_result')![2]
+    expect(answer).toEqual({ requestId: 'r-1', streamId: expect.any(String), text: true })
+    const chao = Buffer.from('chào')
+    c.port.streamInput(answer.streamId as string, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, 200, 0, 0, chao.length, ...chao))
+    const typed = await c.line(2)
+    expect(typed).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: 'chào' } })
+    c.tools[0]!.answer('typed', typed.id)
+    c.tools[0]!.answer(page('snapshot'), c.tools[0]!.heard[0]!.id)
+    expect(await running).toEqual({ ok: true, text: 'snapshot' })
   })
 
   it('the service\'s stop ends every tool server', async () => {

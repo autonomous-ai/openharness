@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error — the tool server's helpers are plain ESM, run by Node inside the browser's container.
-import { answer, connectWithRetry, roleSnapshot, setWindow, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
+import { answer, connectWithRetry, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
 
 describe('roleSnapshot', () => {
   it('gives each interactive line a ref', () => {
@@ -74,6 +74,11 @@ describe('answer', () => {
   const handlers = () => ({
     call: async (params: unknown) => ({ called: params }),
     window: async (params: unknown) => ({ sized: params }),
+    text: async (params: unknown) => ({ typed: params }),
+  })
+
+  it('routes text to text', async () => {
+    await expect(answer({ id: 4, method: 'text', params: { text: 'chào' } }, handlers())).resolves.toEqual({ typed: { text: 'chào' } })
   })
 
   it('routes tools/call to call and window to window', async () => {
@@ -235,5 +240,113 @@ describe('windowWithin', () => {
     await expect(asked).rejects.toThrow('window asked again')
     await older.detached
     expect(older.sent).toEqual(['Browser.getWindowForTarget'])
+  })
+})
+
+/**
+ * A tab as Chrome has it, for typeWithin: its document (visible or not, and whether the focus is in it or in one of its
+ * frames), and its frames, the focused one a cross-site frame in its own process when the spec says so. Its page CDP
+ * session's Input.insertText reaches the focused frame, as Chrome's InputHandler::InsertText sends it to the focused
+ * widget of the main frame's page (content/browser/devtools/protocol/input_handler.cc).
+ */
+function tab(seen: { visible: boolean; focus: 'none' | 'main' | 'cross-site frame' }, gate: Promise<void> = Promise.resolve()) {
+  const fields = { main: '', 'cross-site frame': '' }
+  const sent: string[] = []
+  let detached = false
+  const document = { visibilityState: seen.visible ? 'visible' : 'hidden', hasFocus: () => seen.focus !== 'none' }
+  return {
+    fields, sent,
+    get detached() { return detached },
+    page: {
+      // What runs in the page runs here against its document.
+      evaluate: async (fn: () => unknown) => {
+        await gate
+        vi.stubGlobal('document', document)
+        try { return fn() } finally { vi.unstubAllGlobals() }
+      },
+    },
+    session: {
+      send: async (method: string, params: { text: string }) => {
+        sent.push(method)
+        if (method === 'Input.insertText' && seen.focus !== 'none') fields[seen.focus] += params.text
+        return {}
+      },
+      detach: async () => { detached = true },
+    },
+  }
+}
+type Tab = ReturnType<typeof tab>
+
+function typing(tabs: Tab[], open: (page: Tab['page']) => Promise<Tab['session']> = async page => tabs.find(t => t.page === page)!.session) {
+  return (text: string, ms = 1_000) => typeWithin(async () => tabs.map(t => t.page), open, text, ms)
+}
+
+describe('typeWithin', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('inserts the text on the tab the person sees, with the focus in it, through Input.insertText, and detaches', async () => {
+    const behind = tab({ visible: false, focus: 'main' })
+    const seen = tab({ visible: true, focus: 'main' })
+    await expect(typing([behind, seen])('chào')).resolves.toBe('typed')
+    expect(seen.fields.main).toBe('chào')
+    expect(seen.sent).toEqual(['Input.insertText'])
+    expect(seen.detached).toBe(true)
+    expect(behind.sent).toEqual([])
+  })
+
+  it('reaches a field in a cross-site frame through the page\'s own session', async () => {
+    const seen = tab({ visible: true, focus: 'cross-site frame' })
+    await expect(typing([seen])('bạn')).resolves.toBe('typed')
+    expect(seen.fields).toEqual({ main: '', 'cross-site frame': 'bạn' })
+  })
+
+  it('refuses and inserts nothing when no tab has the focus: the address bar, the find box or another window has it', async () => {
+    const tabs = [tab({ visible: true, focus: 'none' }), tab({ visible: false, focus: 'none' })]
+    await expect(typing(tabs)('chào')).resolves.toBe('refused')
+    expect(tabs.flatMap(t => t.sent)).toEqual([])
+    await expect(typeWithin(async () => [], async () => { throw new Error('no tab') }, 'chào', 1_000)).resolves.toBe('refused')
+  })
+
+  it('a tab whose check fails is not the one', async () => {
+    const broken = tab({ visible: true, focus: 'main' })
+    broken.page.evaluate = async () => { throw new Error('Execution context was destroyed') }
+    const seen = tab({ visible: true, focus: 'main' })
+    await expect(typing([broken, seen])('ạ')).resolves.toBe('typed')
+    expect(seen.fields.main).toBe('ạ')
+  })
+
+  it('past its deadline it refuses, and inserts nothing after', async () => {
+    let answer!: () => void
+    const slow = tab({ visible: true, focus: 'main' }, new Promise((done) => { answer = done }))
+    await expect(typing([slow])('ạ', 5)).resolves.toBe('refused')
+    answer()
+    await new Promise(done => setTimeout(done, 0))
+    expect(slow.sent).toEqual([])
+
+    // A session that opens after the deadline is detached unused.
+    const late = tab({ visible: true, focus: 'main' })
+    let open!: () => void
+    const opening = new Promise<void>((done) => { open = done })
+    await expect(typing([late], async () => { await opening; return late.session })('ạ', 5)).resolves.toBe('refused')
+    open()
+    await vi.waitFor(() => { expect(late.detached).toBe(true) })
+    expect(late.sent).toEqual([])
+  })
+
+  it('a failed insert is refused', async () => {
+    const seen = tab({ visible: true, focus: 'main' })
+    seen.session.send = async () => { throw new Error('Protocol error') }
+    await expect(typing([seen])('ạ')).resolves.toBe('refused')
+    expect(seen.detached).toBe(true)
+  })
+
+  it('logs nothing of the text', async () => {
+    const said = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(process.stderr, 'write')]
+    const seen = tab({ visible: true, focus: 'main' })
+    seen.session.send = async () => { throw new Error('Protocol error') }
+    await typing([seen])('bí mật')
+    await typing([tab({ visible: true, focus: 'none' })])('bí mật')
+    await typing([tab({ visible: true, focus: 'main' }, new Promise(() => {}))])('bí mật', 5)
+    for (const spy of said) expect(spy).not.toHaveBeenCalled()
   })
 })

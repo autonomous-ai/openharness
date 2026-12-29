@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { MAX_WAITING, runLimitMs, ToolServers, WINDOW_MS, type ToolChild } from './toolServers.js'
+import { MAX_WAITING, runLimitMs, TEXT_MS, ToolServers, WINDOW_MS, type ToolChild } from './toolServers.js'
 
 type Line = { jsonrpc: string; id: number; method: string; params: Record<string, unknown> }
 type FakeChild = EventEmitter & {
@@ -436,5 +436,74 @@ describe('ToolServers', () => {
     expect(servers.end('a2', 'STOPPED')).toBe(0)
     for (const child of children) child.emit('exit')
     expect(log).not.toHaveBeenCalled()
+  })
+
+  describe('typeText (#6424)', () => {
+    it('is written at once beside a running call and a full queue, never as a tools/call, and answers typed', async () => {
+      const { servers, children } = harness()
+      track(servers.call('a1', 'browser_navigate', { url: 'example.com' }, 'normal'))
+      for (let n = 0; n < MAX_WAITING; n++) track(servers.call('a1', 'browser_tabs', {}, 'normal'))
+      await settle()
+      const typed = servers.typeText('a1', 'chào')
+      await settle()
+      const child = children[0]!
+      expect(child.lines[1]).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: 'chào' } })
+      await reply(child, child.lines[1]!.id, { result: 'typed' })
+      await expect(typed).resolves.toBe('typed')
+      // The queue never moved for it.
+      expect(child.lines).toHaveLength(2)
+    })
+
+    it('is refused on a refusal, an error, any other answer, a tool server that cannot start, or one that goes first', async () => {
+      const { servers, children, start } = harness()
+      const refused = servers.typeText('a1', 'ạ')
+      await settle()
+      const child = children[0]!
+      await reply(child, child.lines[0]!.id, { result: 'refused' })
+      await expect(refused).resolves.toBe('refused')
+      const unknown = servers.typeText('a1', 'ạ')
+      await reply(child, child.lines[1]!.id, { error: { code: -32601, message: 'Unknown method text' } })
+      await expect(unknown).resolves.toBe('refused')
+      const odd = servers.typeText('a1', 'ạ')
+      await reply(child, child.lines[2]!.id, { result: { typed: true } })
+      await expect(odd).resolves.toBe('refused')
+      const ended = servers.typeText('a1', 'ạ')
+      await settle()
+      servers.end('a1', 'ENDED')
+      await expect(ended).resolves.toBe('refused')
+      start.fails = true
+      await expect(servers.typeText('a2', 'ạ')).resolves.toBe('refused')
+    })
+
+    it('is refused when no answer comes in TEXT_MS, killing nothing; a late answer changes nothing', async () => {
+      expect(TEXT_MS).toBe(1_500)
+      const { servers, children } = harness()
+      const silent = track(servers.typeText('a1', 'ạ'))
+      await settle()
+      const child = children[0]!
+      await vi.advanceTimersByTimeAsync(TEXT_MS - 1)
+      expect(silent.value).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(silent.value).toBe('refused')
+      await reply(child, child.lines[0]!.id, { result: 'typed' })
+      expect(silent.value).toBe('refused')
+      expect(child.kill).not.toHaveBeenCalled()
+    })
+
+    it('logs nothing of the text', async () => {
+      const said = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(process.stderr, 'write')]
+      const { servers, children, log, start } = harness()
+      const typed = servers.typeText('a1', 'bí mật')
+      await settle()
+      await reply(children[0]!, children[0]!.lines[0]!.id, { result: 'refused' })
+      await typed
+      const silent = servers.typeText('a1', 'bí mật')
+      await vi.advanceTimersByTimeAsync(TEXT_MS)
+      await silent
+      start.fails = true
+      await servers.typeText('a2', 'bí mật')
+      for (const spy of said) expect(spy).not.toHaveBeenCalled()
+      expect(log.mock.calls.flat().join(' ')).not.toMatch(/bí|mật|\b6\b/)
+    })
   })
 })

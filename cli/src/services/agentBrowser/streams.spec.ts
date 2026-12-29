@@ -51,11 +51,14 @@ function harness(opts: { pauseBytes?: number; resumeBytes?: number; ignoresTerm?
   const binary: Array<{ connId: string; frame: TerminalBinaryClear }> = []
   const measures: string[] = []
   let binaryOk = true
+  /** What the service was asked to type, and by which agent's tool server; each answered as the spec says. */
+  const typeText = vi.fn((_agentId: string, _text: string) => Promise.resolve<'typed' | 'refused'>('typed'))
   const manager = new BrowserStreamManager({
     exec: (agentId) => agentId === 'a1' || agentId === 'a2' ? { spawn: () => spawn(agentId) } : agentId === 'starting' ? { error: 'NOT_READY' } : { error: 'NO_BROWSER' },
     sendTarget: (connId, type, payload) => { frames.push({ connId, type, payload }); return true },
     sendBinaryTarget: (connId, frame) => { binary.push({ connId, frame }); return binaryOk },
     measure: (metric) => { measures.push(metric) },
+    typeText,
     pacing: { bytesPerSecond: 512 * KiB },
     window: { pauseBytes: opts.pauseBytes ?? 256 * KiB, resumeBytes: opts.resumeBytes ?? 128 * KiB },
     chunkBytes: 32 * KiB,
@@ -70,7 +73,7 @@ function harness(opts: { pauseBytes?: number; resumeBytes?: number; ignoresTerm?
   }
   const closes = () => frames.filter(frame => frame.type === 'agent_browser_close').map(frame => [frame.connId, frame.payload.streamId, frame.payload.reason])
   const sentBytes = (streamId: string) => binary.filter(sent => sent.frame.streamId === streamId).reduce((sum, sent) => sum + sent.frame.bytes.length, 0)
-  return { manager, children, spawn, frames, binary, measures, open, closes, sentBytes, failBinary: () => { binaryOk = false } }
+  return { manager, children, spawn, frames, binary, measures, typeText, open, closes, sentBytes, failBinary: () => { binaryOk = false } }
 }
 
 const bytes = (length: number, fill = 7) => Buffer.alloc(length, fill)
@@ -125,6 +128,50 @@ describe('opening a browser stream', () => {
     h.open('guest')
     h.manager.close('local:w', { streamId })
     expect(h.measures).toEqual(['agent_browser_stream_opened', 'agent_browser_stream_closed_closed'])
+  })
+})
+
+describe('the text a viewer commits (#6424)', () => {
+  const version = new TextEncoder().encode('RFB 003.008\n')
+  const handshake = Uint8Array.of(...version, 1, 1)
+  const textMessage = (text: string) => { const b = Buffer.from(text); return Uint8Array.of(200, 0, b.length >> 8, b.length & 255, ...b) }
+
+  it('the open answer says the stream takes text', () => {
+    const h = harness()
+    const streamId = h.open('mac-2')
+    expect(h.frames.find(frame => frame.type === 'agent_browser_open_result')!.payload).toEqual({ requestId: 'r-1', streamId, text: true })
+  })
+
+  it('a text from a stream\'s viewer is typed by that stream\'s agent, and never reaches Xvnc', async () => {
+    const h = harness()
+    h.open('local:w', 'a1')
+    const streamId = h.open('local:w', 'a2')
+    h.manager.input(streamId, handshake)
+    h.manager.input(streamId, textMessage('chào'))
+    expect(h.typeText.mock.calls).toEqual([['a2', 'chào']])
+    await new Promise(done => setImmediate(done))
+    expect(Buffer.from(h.children[1].written()).equals(Buffer.from(handshake))).toBe(true)
+    expect(h.children[0].written()).toHaveLength(0)
+  })
+
+  it('text comes in only on the stream\'s own input: the manager has no other way in', () => {
+    expect(Object.getOwnPropertyNames(BrowserStreamManager.prototype).filter(name => !name.startsWith('constructor')).sort()).toEqual([
+      'ack', 'close', 'closeAgent', 'closeAll', 'closeConnection', 'end', 'heard', 'input', 'of', 'open', 'output', 'pace',
+      'paced', 'refused', 'route', 'routeLost', 'send', 'transportError', 'watchStall',
+    ])
+  })
+
+  it('a text message it cannot read closes the stream with a line that holds neither text nor length', () => {
+    const h = harness()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const streamId = h.open('local:w')
+    h.manager.input(streamId, handshake)
+    h.manager.input(streamId, Uint8Array.of(200, 0, 0, 3, 0x61, 0xff, 0x62))
+    expect(h.closes()).toEqual([['local:w', streamId, 'closed']])
+    const said = warn.mock.calls.flat().join(' ')
+    expect(said).toContain(`stream ${streamId.slice(0, 8)} closed: RFB text message is not UTF-8`)
+    expect(said.replace(streamId.slice(0, 8), '')).not.toMatch(/\d/)
+    expect(h.typeText).not.toHaveBeenCalled()
   })
 })
 

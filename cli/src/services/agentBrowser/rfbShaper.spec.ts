@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RfbShaper } from './rfbShaper.js'
+import { RfbShaper, type TextOutcome } from './rfbShaper.js'
 
 const relay = { quality: 3, compression: 6, fps: 5 }
 const direct = { quality: 6, compression: 2, fps: 15 }
@@ -20,6 +20,9 @@ function rig(profile = relay) {
   const shaper = new RfbShaper(profile, () => t, (ms, fn) => { timers.push({ at: t + ms, fn }) })
   shaper.onOutput((bytes) => { out.push([...bytes]) })
   shaper.onClose((reason, violation) => { closes.push([reason, violation]) })
+  /** The texts handed on, each with the answer the spec gives it. */
+  const texts: { text: string; answer: (outcome: TextOutcome) => void; fail: (error: Error) => void }[] = []
+  shaper.onText(text => new Promise((answer, fail) => { texts.push({ text, answer, fail }) }))
   const push = (...messages: number[][]) => { shaper.push(Uint8Array.from(messages.flat())) }
   const advance = (ms: number) => {
     t += ms
@@ -30,8 +33,19 @@ function rig(profile = relay) {
       due.fn()
     }
   }
-  return { shaper, out, closes, push, advance }
+  return { shaper, out, closes, texts, push, advance }
 }
+
+/** The private text message (#6424): type 200, padding, a big-endian length, then the UTF-8 bytes. */
+const textMessage = (text: string | number[]) => {
+  const bytes = typeof text === 'string' ? [...Buffer.from(text)] : text
+  return [200, 0, bytes.length >> 8, bytes.length & 255, ...bytes]
+}
+const keyEvent = (down: 0 | 1, keysym: number) => [4, down, 0, 0, ...s32(keysym)]
+/** Each code point pressed and released: Latin-1 as itself, others 0x01000000 + the code point. */
+const keysOf = (keysyms: number[]) => keysyms.flatMap(keysym => [keyEvent(1, keysym), keyEvent(0, keysym)])
+/** The handed-on text's answer has reached the shaper. */
+const settled = () => new Promise(done => setImmediate(done))
 
 function opened(profile = relay) {
   const r = rig(profile)
@@ -203,5 +217,161 @@ describe('RfbShaper', () => {
   it('needs no listeners', () => {
     const shaper = new RfbShaper(relay, () => 0, () => {})
     expect(() => { shaper.push(Uint8Array.from([...handshake, 7])) }).not.toThrow()
+  })
+
+  describe('the text message', () => {
+    it('is taken out, handed on once, and what follows waits for typed, then passes in order', async () => {
+      const r = opened()
+      r.push(textMessage('chào'), key, pointer)
+      r.push(update(1, 1))
+      expect(r.texts.map(asked => asked.text)).toEqual(['chào'])
+      expect(r.out).toEqual([])
+      r.texts[0]!.answer('typed')
+      await settled()
+      expect(r.out).toEqual([key, pointer, update(1, 1)])
+      // The wait is over: the next message passes at once.
+      r.push(pointer)
+      expect(r.out).toHaveLength(4)
+      expect(r.texts).toHaveLength(1)
+    })
+
+    it('refused: the text goes as KeyEvents, then the held messages', async () => {
+      const r = opened()
+      r.push(textMessage('é\tữ\n\b'), key)
+      r.texts[0]!.answer('refused')
+      await settled()
+      expect(r.out).toEqual([...keysOf([0xe9, 0xff09, 0x01001eef, 0xff0d, 0xff08]), key])
+    })
+
+    it('a thrown error or a failed answer sends the keys', async () => {
+      const failed = opened()
+      failed.push(textMessage('ạ'), pointer)
+      failed.texts[0]!.fail(new Error('gone'))
+      await settled()
+      expect(failed.out).toEqual([...keysOf([0x01001ea1]), pointer])
+
+      const thrown = opened()
+      thrown.shaper.onText(() => { throw new Error('no tool server') })
+      thrown.push(textMessage('ạ'), pointer)
+      await settled()
+      expect(thrown.out).toEqual([...keysOf([0x01001ea1]), pointer])
+    })
+
+    it('1500 ms without an answer sends the keys, and an answer after that is ignored', async () => {
+      const r = opened()
+      r.push(textMessage('ạ'), key)
+      r.advance(1499)
+      expect(r.out).toEqual([])
+      r.advance(1)
+      expect(r.out).toEqual([...keysOf([0x01001ea1]), key])
+      r.texts[0]!.answer('typed')
+      r.texts[0]!.answer('refused')
+      await settled()
+      expect(r.out).toHaveLength(3)
+
+      // Typed, then the old timer: nothing more.
+      const typed = opened()
+      typed.push(textMessage('ạ'), key)
+      typed.texts[0]!.answer('typed')
+      await settled()
+      typed.advance(1500)
+      expect(typed.out).toEqual([key])
+    })
+
+    it('a second text waits its turn behind the first, and has its own wait', async () => {
+      const r = opened()
+      r.push(textMessage('ạ'), key, textMessage('ữ'), pointer)
+      expect(r.texts.map(asked => asked.text)).toEqual(['ạ'])
+      r.texts[0]!.answer('typed')
+      await settled()
+      expect(r.out).toEqual([key])
+      expect(r.texts.map(asked => asked.text)).toEqual(['ạ', 'ữ'])
+      r.advance(1500)
+      expect(r.out).toEqual([key, ...keysOf([0x01001eef]), pointer])
+    })
+
+    it('held messages are shaped as they are released', async () => {
+      const r = opened()
+      r.push(textMessage('ạ'), setEncodings([7, -23]), update(1, 1), update(1, 2))
+      r.texts[0]!.answer('typed')
+      await settled()
+      expect(r.out).toEqual([setEncodings([7, -29, -250]), update(1, 1)])
+      r.advance(200)
+      expect(r.out[2]).toEqual(update(1, 2))
+    })
+
+    it('holds at most 256 messages: the 257th ends the wait with the keys', () => {
+      const r = opened()
+      r.push(textMessage('ạ'), ...Array.from({ length: 256 }, () => pointer))
+      expect(r.out).toEqual([])
+      r.push(key)
+      expect(r.out).toEqual([...keysOf([0x01001ea1]), ...Array.from({ length: 256 }, () => pointer), key])
+    })
+
+    it('holds at most 64 KiB: a message past it ends the wait with the keys', () => {
+      const r = opened()
+      const fills = cutText('x'.repeat(64 * 1024 - 8 - 6))
+      r.push(textMessage('ạ'), fills, pointer)
+      expect(r.out).toEqual([])
+      r.push(pointer)
+      expect(r.out).toEqual([...keysOf([0x01001ea1]), fills, pointer, pointer])
+    })
+
+    it('a length of 0 or past 4096, or bytes that are not UTF-8, close the stream, naming neither text nor length', () => {
+      const atLimit = opened()
+      atLimit.push(textMessage(`${'ạ'.repeat(1365)}a`))
+      expect(atLimit.texts).toHaveLength(1)
+      expect(atLimit.closes).toEqual([])
+
+      const empty = opened()
+      empty.push(textMessage(''))
+      expect(empty.closes).toEqual([['closed', 'RFB text message out of bounds']])
+
+      const long = opened()
+      // Past 4096 closes at the header, without waiting for the bytes.
+      long.push([200, 0, 0x10, 0x01])
+      expect(long.closes).toEqual([['closed', 'RFB text message out of bounds']])
+
+      const broken = opened()
+      broken.push(textMessage([0x61, 0xff, 0x62]), key)
+      expect(broken.closes).toEqual([['closed', 'RFB text message is not UTF-8']])
+      expect(broken.out).toEqual([])
+      expect(broken.texts).toEqual([])
+    })
+
+    it('a text split across pushes, byte by byte, is read whole', () => {
+      const r = opened()
+      for (const byte of [...textMessage('chào bạn'), ...key]) r.push([byte])
+      expect(r.texts.map(asked => asked.text)).toEqual(['chào bạn'])
+      expect(r.closes).toEqual([])
+      expect(r.out).toEqual([])
+    })
+
+    it('with no one to hand it to, the text goes as keys', async () => {
+      const out: number[][] = []
+      const shaper = new RfbShaper(relay, () => 0, () => {})
+      shaper.onOutput((bytes) => { out.push([...bytes]) })
+      shaper.push(Uint8Array.from([...handshake, ...textMessage('ạ'), ...key]))
+      await settled()
+      expect(out.slice(1)).toEqual([...keysOf([0x01001ea1]), key])
+    })
+
+    it('says nothing of the text in any log line', async () => {
+      const said = [
+        vi.spyOn(console, 'log'), vi.spyOn(console, 'info'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'),
+        vi.spyOn(console, 'debug'), vi.spyOn(process.stderr, 'write'),
+      ]
+      const r = opened()
+      r.push(textMessage('bí mật'))
+      r.texts[0]!.answer('refused')
+      r.push(textMessage('bí mật'))
+      r.texts[1]!.fail(new Error('bí mật'))
+      await settled()
+      r.push(textMessage('bí mật'))
+      r.advance(1500)
+      r.push(textMessage([0xff]))
+      for (const spy of said) expect(spy).not.toHaveBeenCalled()
+      expect(r.closes.flat().join(' ')).not.toMatch(/bí|mật|\d/)
+    })
   })
 })
