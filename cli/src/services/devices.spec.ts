@@ -7,6 +7,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { openDaemon } from '../agentClient/daemon.js'
 import type { CableFleetOptions } from '../cable/cableFleet.js'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
@@ -124,6 +125,7 @@ import {
 } from './devicesListener.js'
 import { toastText } from '../cable/toastLine.js'
 import { PANE_TOLD_MS, PANE_WAIT_MS, SETTLE_WITHIN_MS } from '../cable/paneDelivery.js'
+import { startChiefProcess } from '../chief/host.js'
 
 /** A failed open's toast as the device reads it: its typed line's words (#5364). */
 const openedLine = (opened: unknown): unknown =>
@@ -367,6 +369,9 @@ const recorded = (says: 'idle' | 'busy'): void => {
   readers.owners.set('sess-1', { engine: 'claude', pid: 4242 })
   readers.working.set('sess-1', says === 'busy')
 }
+// Chief's process and the tools' own way to a computer, where a test stands in for neither.
+vi.mock('../chief/host.js', () => ({ startChiefProcess: vi.fn() }))
+vi.mock('../agentClient/daemon.js', async (real) => ({ ...await real<object>(), openDaemon: vi.fn() }))
 vi.mock('../lib/sessionSearch/external.js', async (real) => ({
   ...await real<typeof import('../lib/sessionSearch/external.js')>(),
   OpenSessions: class {
@@ -1550,6 +1555,18 @@ describe('Chief at the devices', () => {
     expect(await begin({ line: daemon() }).tell('chiefSend', { agentId: 'a9', text: 'Hello?' })).toEqual({ ok: false, reason: 'It is not there any more.' })
     const away = begin({ line: async () => { throw new Error('no way there') } })
     expect(await away.tell('chiefSend', { agentId: 'a9', text: 'Hello?', machine: 'm2' })).toEqual({ ok: false, reason: 'Its computer cannot be reached now.' })
+  })
+
+  it('is started from its own files, and reaches another computer the way every tool of this one does', async () => {
+    const stop = vi.fn()
+    vi.mocked(startChiefProcess).mockResolvedValue({ stop } as never)
+    vi.mocked(openDaemon).mockRejectedValue(new Error('no way there'))
+    const { port, tell } = begin({ faults: [] })
+    await eventually(() => expect(startChiefProcess).toHaveBeenCalledWith({ log: expect.any(Function) }))
+    expect(await tell('chiefSend', { agentId: 'a9', text: 'Hello?', machine: 'm2' })).toEqual({ ok: false, reason: 'Its computer cannot be reached now.' })
+    expect(openDaemon).toHaveBeenCalledWith(expect.objectContaining({ dataDir }), 'm2')
+    await port.stop()
+    await eventually(() => expect(stop).toHaveBeenCalledOnce())
   })
 
   it('a process that cannot start is said by its kind, and the devices go on', async () => {
