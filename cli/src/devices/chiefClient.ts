@@ -1,0 +1,163 @@
+/**
+ * Chief's end of the devices' listener (devices/harness-pro/docs/chief.md, "At the devices' listener"): the stream
+ * `chief`, on which the devices say what the person said to their Pro and touched on it, and what Chief sends them, its
+ * light, a clip, nothing to say, and words for an agent. Chief's process alone uses it, and nothing here throws: with no
+ * devices there is no Pro, a clip is not taken, and words are not sent.
+ */
+import type { ChiefClip, ChiefLine, Devices } from '../chief/types.js'
+import { env } from '../config/env.js'
+import { REPLACED_LINE } from '../cable/hosts/tabs.js'
+import { askDevices, streamDevices, tellDevices } from './listenerClient.js'
+
+/** A stream that ends or does not open is opened again 1 s later, the wait doubling to 30 s while it does not open, as the
+ *  watch's is (devices/client.ts). */
+const RETRY_MS = 1_000
+const RETRY_MAX_MS = 30_000
+/** The longest line is what the person said: ten minutes of speech is about 10,000 letters. */
+const LINE_MAX = 256 * 1024
+/** Past the devices' own bound on a delivery (services/devicesListener.ts CHIEF_SEND_MS), so its answer is the one heard. */
+export const SEND_WAIT_MS = 125_000
+
+export interface ChiefClient {
+  /** Hands on each line of the stream until `close`, and opens it again when it ends. While it is not open there is no Pro:
+   *  its end is told as the clips on their way, not played, and `{"pro":false}`. */
+  openChief(onLine: (line: ChiefLine) => void): { close(): void }
+  /** What waits for the person, said again each time the stream opens. */
+  chiefLight(waiting: number): ReturnType<Devices['light']>
+  /** True once the devices took it: one `said` line tells what came of it. */
+  chiefSay(clip: ChiefClip): ReturnType<Devices['say']>
+  chiefEnd(): ReturnType<Devices['end']>
+  /** What really happened, a refusal in plain words. */
+  chiefSend(to: { agentId: string; text: string }): ReturnType<Devices['send']>
+}
+
+const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/** Only what is exactly one of the devices' lines is one. */
+function lineOf(text: string): ChiefLine | null {
+  let value: unknown
+  try { value = JSON.parse(text) } catch { return null }
+  if (!object(value)) return null
+  const { pro, quiet, heard, touch, light, said } = value
+  if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
+  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text } }
+  if (touch === 'next' && typeof light === 'number' && Number.isInteger(light)) return { touch, light }
+  if (touch === 'later' || touch === 'stop') return { touch }
+  if (object(said) && typeof said.id === 'number' && typeof said.ok === 'boolean') return { said: { id: said.id, ok: said.ok } }
+  return null
+}
+
+/** Why words were not sent, when it was not the devices that said so. */
+function unsent(answer: number | null, why: string | undefined): string {
+  if (answer === 429) return 'Too many messages at once. Try again in a moment.'
+  // It was on its way: said twice is worse than looked at once.
+  if (why?.startsWith('timeout')) return 'No answer came. It may have arrived: look before sending it again.'
+  return 'Harness could not send it from this computer.'
+}
+
+export function createChiefClient(dataDir: string, deps: {
+  tell?: typeof tellDevices
+  ask?: typeof askDevices
+  stream?: typeof streamDevices
+} = {}): ChiefClient {
+  const tell = deps.tell ?? tellDevices
+  const ask = deps.ask ?? askDevices
+  const stream = deps.stream ?? streamDevices
+  let waiting: number | undefined
+  let lights: Promise<unknown> = Promise.resolve()
+  /** One at a time, the newest at its turn, so an older light never lands last. */
+  const sendLight = (): Promise<void> => {
+    const sent = lights.then(async () => { await tell(dataDir, { type: 'chiefLight', waiting }) })
+    lights = sent
+    return sent
+  }
+  /** Clips the devices have, whose `said` has not come. */
+  const saying = new Set<number>()
+
+  return {
+    openChief(onLine) {
+      const stop = new AbortController()
+      let wait = RETRY_MS
+      let reopen: ReturnType<typeof setTimeout> | undefined
+      // A newer Chief took the stream: this one stands by, so the two do not take it from each other.
+      let standby = false
+      const give = (line: ChiefLine): void => {
+        if (stop.signal.aborted) return
+        if ('said' in line) saying.delete(line.said.id)
+        // Thrown inside the stream's reading it would only end the stream: a fault of Chief's is Chief's process's to show.
+        try { onLine(line) } catch (error) { queueMicrotask(() => { throw error }) }
+      }
+      const open = async (): Promise<void> => {
+        let replaced = false
+        let told = false
+        const utf8 = new TextDecoder()
+        let pending = ''
+        const opened = await stream(dataDir, { type: 'chief', ...(standby && { standby: true }) } as { type: string }, (data) => {
+          pending += utf8.decode(data, { stream: true })
+          for (let end = pending.indexOf('\n'); end >= 0; end = pending.indexOf('\n')) {
+            const text = pending.slice(0, end)
+            pending = pending.slice(end + 1)
+            if (text === REPLACED_LINE) {
+              replaced = true
+              continue
+            }
+            const line = lineOf(text)
+            if (!line) continue
+            // Devices that started again know no light.
+            if (!told && waiting !== undefined) void sendLight()
+            told = true
+            give(line)
+          }
+          if (pending.length > LINE_MAX) pending = ''
+        }, { signal: stop.signal })
+        if (stop.signal.aborted) return
+        if (opened) {
+          wait = RETRY_MS
+          standby = replaced
+          for (const id of [...saying]) give({ said: { id, ok: false } })
+          give({ pro: false, quiet: false })
+        }
+        reopen = setTimeout(() => void open(), wait)
+        wait = Math.min(wait * 2, RETRY_MAX_MS)
+      }
+      void open()
+      return {
+        close: () => {
+          stop.abort()
+          clearTimeout(reopen)
+        },
+      }
+    },
+    chiefLight(count) {
+      waiting = count
+      return sendLight()
+    },
+    async chiefSay({ id, text, answers, listen }) {
+      // Before it is asked: a clip that fails at once is told on the stream before this answer is read.
+      saying.add(id)
+      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), listen })
+      if (!taken) saying.delete(id)
+      return taken
+    },
+    async chiefEnd() {
+      await tell(dataDir, { type: 'chiefEnd' })
+    },
+    async chiefSend({ agentId, text }) {
+      let why: string | undefined
+      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
+      if (!object(answer)) return { ok: false, reason: unsent(answer, why) }
+      if (answer.ok === true) return { ok: true, held: answer.held === true }
+      return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why) }
+    },
+  }
+}
+
+let own: ChiefClient | undefined
+/** This process's, on its own data folder. */
+const client = (): ChiefClient => own ??= createChiefClient(env.ADAPTER_DATA_DIR)
+
+export const openChief: ChiefClient['openChief'] = (onLine) => client().openChief(onLine)
+export const chiefLight: ChiefClient['chiefLight'] = (waiting) => client().chiefLight(waiting)
+export const chiefSay: ChiefClient['chiefSay'] = (clip) => client().chiefSay(clip)
+export const chiefEnd: ChiefClient['chiefEnd'] = () => client().chiefEnd()
+export const chiefSend: ChiefClient['chiefSend'] = (to) => client().chiefSend(to)

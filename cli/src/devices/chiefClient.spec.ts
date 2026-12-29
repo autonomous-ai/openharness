@@ -1,0 +1,298 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { ServerResponse } from 'node:http'
+import type { ChiefLine } from '../chief/types.js'
+import { listenLocalSocket, type LocalSocketServer } from '../lib/localSocket.js'
+import { createChiefClient, SEND_WAIT_MS } from './chiefClient.js'
+import type { askDevices, streamDevices, tellDevices } from './listenerClient.js'
+import { devicesListenerPath } from './listenerPath.js'
+
+const PRO = { pro: true, quiet: false }
+const GONE = { pro: false, quiet: false }
+
+afterEach(() => { vi.useRealTimers() })
+
+/** The stream as the devices write it, by hand: each open is one entry, told lines and ended when the test says. */
+function byHand() {
+  const opens: Array<{ message: Record<string, unknown>; say(...lines: unknown[]): void; raw(data: string | Buffer): void; end(opened?: boolean): void; signal: AbortSignal }> = []
+  const stream: typeof streamDevices = (_dir, message, chunk, { signal }) => new Promise((resolve) => {
+    signal.addEventListener('abort', () => resolve(true), { once: true })
+    opens.push({
+      message: message as Record<string, unknown>,
+      signal,
+      say: (...lines) => { for (const line of lines) chunk(Buffer.from(`${JSON.stringify(line)}\n`)) },
+      raw: (data) => chunk(typeof data === 'string' ? Buffer.from(data) : data),
+      end: (opened = true) => resolve(opened),
+    })
+  })
+  const told: Array<Record<string, unknown>> = []
+  let taken = true
+  const tell: typeof tellDevices = async (_dir, message) => { told.push(message); return taken }
+  const client = createChiefClient('/none', { stream, tell })
+  const lines: ChiefLine[] = []
+  return { opens, told, client, lines, refuse: () => { taken = false } }
+}
+/** Every promise already settled has run. */
+const settled = () => vi.advanceTimersByTimeAsync(0)
+
+describe('the stream', () => {
+  it('hands on each of the devices\' lines, and nothing that is not one', () => {
+    const { client, opens, lines } = byHand()
+    client.openChief((line) => lines.push(line))
+    expect(opens[0]!.message).toEqual({ type: 'chief' })
+    const good = [PRO, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '' } }, { touch: 'next', light: 0 },
+      { touch: 'later' }, { touch: 'stop' }, { said: { id: 7, ok: true } }]
+    opens[0]!.say(...good)
+    opens[0]!.say({ pro: true }, { heard: { id: 1, text: 'no' } }, { heard: null }, { touch: 'next' }, { touch: 'next', light: 0.5 },
+      { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, [PRO], null, 7, {})
+    opens[0]!.raw('not json\n')
+    expect(lines).toEqual(good)
+  })
+
+  it('reads a line that comes in pieces, inside a letter too', () => {
+    const { client, opens, lines } = byHand()
+    client.openChief((line) => lines.push(line))
+    const heard = { heard: { id: 'v', text: 'được' } }
+    const bytes = Buffer.from(`${JSON.stringify(heard)}\n${JSON.stringify(PRO)}\n`)
+    // A byte at a time: đ and ư are two bytes, ợ is three.
+    for (const byte of bytes) opens[0]!.raw(Buffer.from([byte]))
+    expect(lines).toEqual([heard, PRO])
+  })
+
+  it('lets go of a line past any the devices say', () => {
+    const { client, opens, lines } = byHand()
+    client.openChief((line) => lines.push(line))
+    opens[0]!.raw(`{"heard":{"id":"v","text":"${'a'.repeat(300_000)}`)
+    opens[0]!.raw('"}}\n')
+    opens[0]!.say(PRO)
+    expect(lines).toEqual([PRO])
+  })
+
+  it('a fault in what reads the lines is the process\'s to show, and the stream stays', async () => {
+    vi.useFakeTimers()
+    const { client, opens, lines } = byHand()
+    const fault = new Error('a fault of the reader')
+    const thrown = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((run) => { expect(run).toThrow(fault) })
+    client.openChief((line) => { lines.push(line); throw fault })
+    opens[0]!.say(PRO, { touch: 'stop' })
+    expect(lines).toHaveLength(2)
+    expect(thrown).toHaveBeenCalledTimes(2)
+    thrown.mockRestore()
+  })
+
+  it('opens again when it ends: no Pro meanwhile, and what was being said was not', async () => {
+    vi.useFakeTimers()
+    const { client, opens, lines } = byHand()
+    client.openChief((line) => lines.push(line))
+    opens[0]!.say(PRO)
+    expect(await client.chiefSay({ id: 7, text: 'One.', listen: false })).toBe(true)
+    expect(await client.chiefSay({ id: 8, text: 'Two.', listen: false })).toBe(true)
+    opens[0]!.say({ said: { id: 7, ok: true } })
+    lines.length = 0
+    opens[0]!.end()
+    await settled()
+    expect(lines).toEqual([{ said: { id: 8, ok: false } }, GONE])
+    await vi.advanceTimersByTimeAsync(999)
+    expect(opens).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(opens[1]!.message).toEqual({ type: 'chief' })
+    opens[1]!.end()
+    await settled()
+    // Told once.
+    expect(lines.slice(2)).toEqual([GONE])
+  })
+
+  it('a clip the devices did not take is never told', async () => {
+    vi.useFakeTimers()
+    const { client, opens, lines, refuse } = byHand()
+    client.openChief((line) => lines.push(line))
+    opens[0]!.say(PRO)
+    refuse()
+    expect(await client.chiefSay({ id: 7, text: 'One.', listen: false })).toBe(false)
+    opens[0]!.end()
+    await settled()
+    expect(lines).toEqual([PRO, GONE])
+  })
+
+  it('waits longer each time there are no devices, 30 s at most, and 1 s again after one that opened', async () => {
+    vi.useFakeTimers()
+    const { client, opens, lines } = byHand()
+    client.openChief((line) => lines.push(line))
+    for (const [i, ms] of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000].entries()) {
+      opens[i]!.end(false)
+      await vi.advanceTimersByTimeAsync(ms - 1)
+      expect(opens).toHaveLength(i + 1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(opens).toHaveLength(i + 2)
+    }
+    // None had opened, so there was no Pro to lose.
+    expect(lines).toEqual([])
+    opens[7]!.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(opens).toHaveLength(9)
+  })
+
+  it('stands by once a newer Chief took the stream', async () => {
+    vi.useFakeTimers()
+    const { client, opens, lines } = byHand()
+    client.openChief((line) => lines.push(line))
+    opens[0]!.say(PRO, { replaced: true })
+    opens[0]!.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(opens[1]!.message).toEqual({ type: 'chief', standby: true })
+    expect(lines).toEqual([PRO, GONE])
+    // Refused while the other holds it, then its own again.
+    opens[1]!.end(false)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(opens[2]!.message).toEqual({ type: 'chief', standby: true })
+    opens[2]!.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(opens[3]!.message).toEqual({ type: 'chief' })
+  })
+
+  it('says the light again each time it opens, the newest', async () => {
+    vi.useFakeTimers()
+    const { client, opens, told } = byHand()
+    client.openChief(() => {})
+    opens[0]!.say(PRO, { touch: 'stop' })
+    await settled()
+    // Nothing waits until Chief has said so.
+    expect(told).toEqual([])
+    await client.chiefLight(2)
+    await client.chiefLight(3)
+    opens[0]!.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    opens[1]!.say(PRO, { touch: 'stop' })
+    await settled()
+    expect(told.map(({ waiting }) => waiting)).toEqual([2, 3, 3])
+  })
+
+  it('close ends it for good', async () => {
+    vi.useFakeTimers()
+    const { client, opens, lines } = byHand()
+    const chief = client.openChief((line) => lines.push(line))
+    opens[0]!.say(PRO)
+    chief.close()
+    expect(opens[0]!.signal.aborted).toBe(true)
+    opens[0]!.say({ touch: 'stop' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(opens).toHaveLength(1)
+    expect(lines).toEqual([PRO])
+
+    const waiting = client.openChief((line) => lines.push(line))
+    opens[1]!.end(false)
+    await settled()
+    waiting.close()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(opens).toHaveLength(2)
+  })
+})
+
+describe('what Chief sends', () => {
+  it('sends each message as the contract has it', async () => {
+    const { client, told } = byHand()
+    await client.chiefLight(2)
+    await client.chiefSay({ id: 7, text: 'Open it?', answers: 'v1', listen: true })
+    await client.chiefSay({ id: 8, text: 'The beta is ready.', listen: false })
+    await client.chiefEnd()
+    expect(told).toEqual([
+      { type: 'chiefLight', waiting: 2 },
+      { type: 'chiefSay', id: 7, text: 'Open it?', answers: 'v1', listen: true },
+      { type: 'chiefSay', id: 8, text: 'The beta is ready.', listen: false },
+      { type: 'chiefEnd' },
+    ])
+  })
+
+  it('an older light never lands last', async () => {
+    const landed: unknown[] = []
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const tell: typeof tellDevices = async (_dir, { waiting }) => {
+      if (landed.length === 0) await held
+      landed.push(waiting)
+      return true
+    }
+    const client = createChiefClient('/none', { tell })
+    const all = [client.chiefLight(1), client.chiefLight(2), client.chiefLight(0)]
+    await Promise.resolve()
+    release()
+    await Promise.all(all)
+    expect(landed.at(-1)).toBe(0)
+  })
+
+  const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string) => {
+    const asked: unknown[] = []
+    const ask: typeof askDevices = async (_dir, message, options) => {
+      asked.push(message, options?.timeoutMs)
+      if (why) options?.why?.(why)
+      return answer
+    }
+    return { asked, result: createChiefClient('/none', { ask }).chiefSend({ agentId: 'a1', text: 'Ship it.' }) }
+  }
+
+  it('what came of words for an agent is what the devices say', async () => {
+    const { asked, result } = sent({ ok: true, held: false })
+    expect(await result).toEqual({ ok: true, held: false })
+    expect(asked).toEqual([{ type: 'chiefSend', agentId: 'a1', text: 'Ship it.' }, SEND_WAIT_MS])
+    expect(await sent({ ok: true, held: true }).result).toEqual({ ok: true, held: true })
+    expect(await sent({ ok: false, reason: 'It has a question open.' }).result).toEqual({ ok: false, reason: 'It has a question open.' })
+  })
+
+  it('never says sent without their word, and says why in plain words', async () => {
+    const failed = 'Harness could not send it from this computer.'
+    expect(await sent(429).result).toEqual({ ok: false, reason: 'Too many messages at once. Try again in a moment.' })
+    expect(await sent(404).result).toEqual({ ok: false, reason: failed })
+    expect(await sent(null, 'no listener').result).toEqual({ ok: false, reason: failed })
+    expect(await sent({}).result).toEqual({ ok: false, reason: failed })
+    expect(await sent({ ok: false }).result).toEqual({ ok: false, reason: failed })
+    expect(await sent({ ok: 'true' }).result).toEqual({ ok: false, reason: failed })
+    expect(await sent(null, 'timeout before headers (125000 ms)').result)
+      .toEqual({ ok: false, reason: 'No answer came. It may have arrived: look before sending it again.' })
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('over the devices\' socket', () => {
+  const dirs: string[] = []
+  const servers: LocalSocketServer[] = []
+  afterEach(async () => {
+    for (const server of servers.splice(0)) await server.close()
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('opens the stream, says the light, and sends', async () => {
+    const dir = mkdtempSync('/tmp/hcc-')
+    dirs.push(dir)
+    const heard: string[] = []
+    let stream: ServerResponse | undefined
+    servers.push(await listenLocalSocket((req, res) => {
+      let body = ''
+      req.on('data', (chunk) => { body += chunk })
+      req.on('end', () => {
+        heard.push(body)
+        const { type } = JSON.parse(body)
+        if (type === 'chief') {
+          stream = res
+          res.writeHead(200).write('{"pro":true,"quiet":false}\n')
+        } else if (type === 'chiefSend') res.writeHead(200).end('{"ok":true,"held":true}')
+        else res.writeHead(type === 'chiefSay' ? 409 : 204).end()
+      })
+    }, devicesListenerPath(dir)!))
+    const client = createChiefClient(dir)
+    await client.chiefLight(1)
+    const lines: ChiefLine[] = []
+    const chief = client.openChief((line) => lines.push(line))
+    await vi.waitFor(() => expect(heard).toHaveLength(3))
+    expect(await client.chiefSay({ id: 1, text: 'Hello.', listen: false })).toBe(false)
+    expect(await client.chiefSend({ agentId: 'a', text: 'Go on.' })).toEqual({ ok: true, held: true })
+    // A letter of three bytes, cut between two writes.
+    const said = Buffer.from('{"heard":{"id":"v","text":"đi thử nào"}}\n')
+    const cut = said.indexOf(Buffer.from('ử')) + 1
+    stream!.write(said.subarray(0, cut))
+    await new Promise((resolve) => setImmediate(resolve))
+    stream!.write(said.subarray(cut))
+    await vi.waitFor(() => expect(lines).toEqual([PRO, { heard: { id: 'v', text: 'đi thử nào' } }]))
+    chief.close()
+    expect(heard).toEqual(['{"type":"chiefLight","waiting":1}', '{"type":"chief"}', '{"type":"chiefLight","waiting":1}',
+      '{"type":"chiefSay","id":1,"text":"Hello.","listen":false}', '{"type":"chiefSend","agentId":"a","text":"Go on."}'])
+  })
+})
