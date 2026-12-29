@@ -336,14 +336,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)
     if (isTheirs) room.heard(-Infinity)
     const known = talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud])), voice = nearer(turn.loud, known)
-    /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, and so is the first of
-     *  somebody new, whose voice nothing tells from the others yet. Their yes to that is one from wherever they stand: who is farther away
-     *  themselves would be asked for ever. */
+    /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, as soon as anybody else
+     *  was heard here lately. So is, in a full office, the first of somebody new, whose voice nothing tells from the others yet. Their yes to
+     *  that is one from wherever they stand: who is farther away themselves would be asked for ever. */
     const doubtsFar = (): void => {
       const { offer, crowd, again, later, leaves } = turn.stands
-      if (turn.loud === undefined || (known.length && voice > FAR) || room.lean() > 0 || turn.put?.how === 'back' || offer || crowd || again || later || leaves) return
+      if (turn.loud === undefined || (known.length ? voice > FAR || !room.hasOthers() : room.lean() > 0) || turn.put?.how === 'back' || offer || crowd || again || later || leaves) return
       Object.assign(turn, { unsure: turn.heard.split(/\s+/), loud: undefined })
-      turn.code.push(`${known.length ? 'they were heard from much farther away than they mostly are' : 'their voice is not known yet'}, in a full office: what that would send is asked first`)
+      turn.code.push(`${known.length ? 'they were heard from much farther away than they mostly are, and somebody else is here' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
     }
     if (isTheirs) return true
     if (turn.isSure) { doubtsFar(); return true }

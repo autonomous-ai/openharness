@@ -209,6 +209,12 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('yes', -30)).toMatch(/Sent|Done|have it/); expect(whose()).toEqual(['Site: Yes, open it'])
     await puts(); expect(await say('yes', -31)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(2)
   })
+  // Three Pros in one office, and nobody else in it: a colleague's "Yes." to their own Chief, at the next desk but one.
+  it('N5 one other voice is enough for a yes from much farther away to be said back', async () => {
+    await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
+    await puts(); expect(await say('yes', -34)).toMatch(/\?$/); expect(whose()).toEqual([])
+    expect(await say('yes', -22)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(1)
+  })
   it('N4 and where nobody else was heard their first yes goes at once', async () => {
     await puts(); expect(await say('yes', -45)).toMatch(/^Sent/)
   })

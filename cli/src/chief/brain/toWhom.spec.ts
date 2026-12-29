@@ -79,6 +79,17 @@ it('what else was heard lately says where they are: at home all may be for Chief
   expect(leans()).toBe(2)
 })
 
+it('one sentence that was more likely the room\'s says that somebody else is there, for as long', () => {
+  let at = 0
+  const room = openRoom(() => at)
+  room.heard(2)
+  expect(room.hasOthers()).toBe(false)
+  room.heard(-1)
+  expect(room.hasOthers()).toBe(true)
+  at = 10 * 60_000
+  expect(room.hasOthers()).toBe(false)
+})
+
 describe('in a talk', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, beta: Decision
   /** What the model says of whom words were for, what it was asked of, and what the talk's own model was. */

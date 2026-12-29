@@ -46,16 +46,17 @@ export interface Room {
   forget(): void
   /** What that says of the next words: over 0 for Chief. */
   lean(): number
+  /** One of them at least was more likely somebody else's. */
+  hasOthers(): boolean
 }
 export function openRoom(now: () => number): Room {
   let theirs: Array<{ at: number; of: number }> = []
+  const lately = (): typeof theirs => theirs = theirs.filter(({ at }) => now() - at < ROOM_MS)
   return {
     heard(odds) { theirs.push({ at: now(), of: 1 / (1 + Math.exp(odds)) }) },
     forget() { theirs.pop() },
-    lean() {
-      theirs = theirs.filter(({ at }) => now() - at < ROOM_MS)
-      return Math.max(LEAST, QUIET - EACH * theirs.reduce((sum, { of }) => sum + of, 0))
-    },
+    lean: () => Math.max(LEAST, QUIET - EACH * lately().reduce((sum, { of }) => sum + of, 0)),
+    hasOthers: () => lately().some(({ of }) => of > 1 / 2),
   }
 }
 
