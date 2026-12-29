@@ -305,6 +305,7 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
 - **When the model is slow** the page says so at its top, and Chief's log once as it begins and as it ends (`pace.ts`): the last ten
   calls, letter for letter, take 2.5 times the middle of that kind of call that day. It says that the model does not answer once
   three calls of two steps in a row had none. What was slow is no part of what is usual.
+- **While Chief looks back** ([Learning](#learning)) one plain line there says how far: "Looking back: 40 of 200".
 - **The page is one stream** in three columns: what came in, what it thought, what it did. An event with nothing for the person
   is one quiet line; one that reached them has all three. A click opens it in place, with all that was given, thought and written.
 - **A talk is one block.** A `conversation` step is there from its start (`began`, and why in `code`) and is added to at its
@@ -344,9 +345,9 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
-| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 200 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
+| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 70 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
 | `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
-| `past.json`: from when to when Chief looks back, how many answers it looked at, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
+| `past.json`: from when to when Chief looks back, how many answers it looked at and of how many, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
@@ -520,7 +521,7 @@ server has it until a release.
 
 | What | Goes to | Kept |
 |---|---|---|
-| What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts. Once, of the month before Chief: what the person answered an agent that had asked them something, and the end of what it had said, 800 at most | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
+| What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts. Once, of the month before Chief: what the person answered an agent that had asked them something, and the end of what it had said, 280 at most | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
 | The words Chief says | the Harness server, the relay, ElevenLabs | nowhere: each request asks ElevenLabs to keep nothing (`enable_logging=false`) |
 | What the person says to the Pro | the Harness server and its transcriber, as every voice note (`backend/README.md`, Voice) | as every voice note |
 | The computer and session Claude Code names in `metadata`, and its headers | the Harness server, which takes them off | nowhere |
@@ -608,10 +609,18 @@ an agent ended its turn on something to settle and the person's own next words s
 - Kept with `"imported": true`, `how` typed, no `pick`, and an id that the same answer has on every computer (`p…`). The
   store gives them for the pick alone (`Decisions.past`): they are in no list, light, count or talk. Whoever watches sees one
   line, "Looked back: 51 calls you made before".
-- The newest first, until 200 are kept or 800 were looked at. Two calls at a time, behind every look, and none while the
-  person talks. A restart goes on where it was. A computer that is off, or a model out of reach, is tried again every ten
-  minutes; a computer that stays away for a month is left.
+- The newest first, until the pick has 70 calls of theirs to go by, those they made with Chief among them, or 280 answers
+  were looked at. More add little: with 35 past calls the pick was right 344 times of 600, with 70 347, with 140 345, and
+  with 560 362 (three made-up people).
+- It costs no talk and no look. A call of it begins once nothing else that Chief asks of the model was under way or due for
+  five seconds: no look, no Think, no talk from its first word to its last (`Reasoned.behind`, `underWay` in
+  `brain/reason.ts`). The person's voice stops one that runs. Two answers at once while the model is as fast as usual, one
+  while nobody can tell, and none while it is slow or does not answer (`pace.ts`).
+- A restart goes on where it was. A slow model, or one or a computer out of reach, is tried again every ten minutes; a
+  computer that stays away for a month is left.
 - By the Chief that thinks. Where another computer's has done it, it is done.
+- When a pass went wrong, `PASS` in `brain/past.ts` is raised: at its next start Chief takes back all that the older one
+  brought in, for every computer, and does it anew. What was brought in by hand stays.
 
 **Each night**, by hand for now, a model of their own learns to give their call: a LoRA adapter per person, never mixed
 ([how](../training/README.md)). It is held against recalling on the newest calls, which neither has seen, and is what the

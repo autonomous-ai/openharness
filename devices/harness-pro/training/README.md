@@ -80,7 +80,19 @@ at three earlier moments of 133 (2026-12-29):
 | Qwen3.5 4B, trained | 32 | 12 to 4, p 0.08 |
 | Qwen3.8 27B in 4 bits, trained | 33 | 14 to 5, p 0.06 |
 
-So it is what Chief does (`cli/src/chief/brain/recall.ts`; `test_recall.py` and `recall.spec.ts` hold the two to the same
+Held against each other on those 51, the best trained one and the 9B with the 16 nearest are alike: 4 calls that only the
+one had right, and 3 that only the other (p 1.00). On made-up people (three, 200 calls held out of each, Qwen3.5 4B,
+right of 600; asked alone 308) recalling is ahead at every size:
+
+| Past calls | 35 | 70 | 140 | 280 | 560 |
+|---|---|---|---|---|---|
+| The 16 nearest beside it | 344 | 347 | 345 | 355 | 362 |
+| All of them beside it | 345 | 333 | 335 | 325 | 321 |
+| Trained on them | 301 | 284 | 327 | 323 | 332 |
+
+Nothing has to be trained up to there, and 35 to 70 past calls give most of what more would.
+
+So recalling is what Chief does (`cli/src/chief/brain/recall.ts`; `test_recall.py` and `recall.spec.ts` hold the two to the same
 words). `recall.py` measures it: Chief's own model on the relay, or with `--here` this computer's.
 
 ## What they ask for with it
