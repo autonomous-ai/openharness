@@ -118,6 +118,14 @@ export interface Turn {
   onCrowd?: (order: { agents: string[]; message: string; words: string }) => void
 }
 
+/** "Can you ask Site to look at the lamp?" goes to Site, and what it is told is to look at the lamp: it is not to ask itself. Undefined where more
+ *  than its name stands before the "to": "tell Site we are going to close" is no order to close. */
+const ASKS_TO = /^(?:(?:can|could|would|will) you |please |just )*(?:ask|tell|have|get|remind) (.+?) to (\p{L}.*?)[?.!]*$/iu, BESIDE_A_NAME = /^(?:the|my|our|one|agent|session|please|also|just)$/u
+function toldTo(agent: ChiefAgent, words: string, all: ChiefAgent[]): string | undefined {
+  const [, whom = '', what] = ASKS_TO.exec(words) ?? [], its = what === undefined ? undefined : mentioned(all, whom).find((one) => one.agent.id === agent.id)
+  if (!its || !what || ` ${plain(whom)} `.replace(` ${its.heard} `, ' ').split(' ').some((word) => word && !BESIDE_A_NAME.test(word))) return undefined
+  return `${what[0]!.toUpperCase()}${what.slice(1)}.`
+}
 /** "Tell it to check the camera": who is told is "it", and what comes after that is what it should do. */
 const TELLS_IT = /(?:^| )(?:tell|ask|remind|message|notify|bảo|nhắn|nói với|nói cho|kêu|nhờ|dặn) (?:it|them|him|her|this one|that one|nó|con (?:đó|này)|thằng (?:đó|này))(?= )/u
 
@@ -498,7 +506,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       }
       if (!faithful && !saysWhat(own)) return no(`message says what they did not, and "${words}" alone would tell the agent nothing. Nothing was sent. Say it back in their words, or ask what they want sent.`)
       // A yes to "Shall I ask Site?" adds nothing to what is asked.
-      const text = plain(own) === plain(aloud) ? aloud : earlier && plain(own) === plain(earlier) && isBare(heard) ? own : `${own}\n\nWhat I said aloud to Chief: "${aloud}"`
+      const what = (to.length === 1 && toldTo(to[0]!, own, reader.agents())) || own
+      const text = plain(what) === plain(aloud) ? aloud : earlier && plain(what) === plain(earlier) && isBare(heard) ? what : `${what}\n\nWhat I said aloud to Chief: "${aloud}"`
       const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, text, { name: true })] }))))
       said.turn.onSent?.(words)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])) }

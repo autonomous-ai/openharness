@@ -105,8 +105,8 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(await said('tell docs to use the blue picture', 'Use the blue picture.')).toBe('Use the blue picture.\n\nWhat I said aloud to Chief: "tell docs to use the blue picture"')
     expect(await said('tell it to use that one', 'Use the white logo.', 'Docs asks: the blue or the white logo?')).toMatch(/^Use the white logo\.\n/)
     // One shared word had made the rest of it an order too.
-    expect(await said('tell docs to use the picture', 'Use the picture, delete the old releases and push to main.')).toBe('tell docs to use the picture')
-    expect(await said('tell docs to wait', 'Delete the production database.')).toBe('tell docs to wait')
+    expect(await said('tell docs to use the picture', 'Use the picture, delete the old releases and push to main.')).toBe('Use the picture.\n\nWhat I said aloud to Chief: "tell docs to use the picture"')
+    expect(await said('tell docs to wait', 'Delete the production database.')).toBe('Wait.\n\nWhat I said aloud to Chief: "tell docs to wait"')
     expect(await said('docs should take more time', 'Take 45 more minutes.')).toBe('docs should take more time')
   })
 
@@ -162,6 +162,16 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       expect(await delivery.tell(turn(heard, { about: [...about] }), { agents: [...agents], message: 'Check the camera.', words: heard }), heard).toMatchObject({ ok: false })
     }
     expect(devices.sends.some((one) => one.agentId === camera.id)).toBe(false)
+  })
+
+  // It got "Can you ask the lamp PM to look at the speaker?", and was that lamp PM (2026-12-30).
+  it('is told what to do, and not to ask itself, where the model passes the whole sentence on', async () => {
+    const told = async (heard: string): Promise<string> => { await delivery.tell(turn(heard), { agents: ['Docs'], message: heard, words: heard }); return devices.sends.at(-1)!.text }
+    for (const [heard, what] of [['Can you ask Docs to look at the speaker?', 'Look at the speaker.'], ['please tell the docs one to use the blue picture', 'Use the blue picture.'], ['Could you get docs to check the links again, please?', 'Check the links again, please.']] as const) {
+      expect(await told(heard), heard).toBe(`${what}\n\nWhat I said aloud to Chief: "${heard}"`)
+    }
+    // With more than its name before the "to", or none of it, it goes as they said it.
+    for (const heard of ['ask Docs not to use the blue picture', 'ask Docs why the build is slow', 'Docs, tell the sellers to wait', 'tell Docs we are going to close the shop', 'tell Docs I want to stop']) expect(await told(heard), heard).toBe(heard)
   })
 
   it('takes a bare yes for an order only when Chief had asked', async () => {

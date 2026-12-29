@@ -477,7 +477,8 @@ Chief to devices:
 - **The way it is said** (`brain/feeling.ts`). Each answer begins with a feeling in brackets, one of nine, that the voice
   plays and does not read. It is taken off where words are made and put back only as they are spoken: what is kept,
   checked, counted or sent never has one. Bad news is never cheerful. "Sent" is said in a few ways, never the same twice.
-- **What may be sent** (`brain/deliver.ts`, held by `sends.spec.ts` and the review's own specs beside it). A choice or an order
+- **What may be sent** (`brain/deliver.ts`, held by `sends.spec.ts` and the review's own specs beside it). Of "can you ask Docs to close
+  the page" Docs gets "Close the page.", and under it what they said, whole. A choice or an order
   that one who heard nothing of the talk can carry out. With no model, an order goes to one agent alone: named as written, or
   by two words of its name that no other has. By one ordinary word, a sound, or a wish it is asked first: "Shall I tell Coral
   PM: stop?". Two or more are said back with how many. A doubt, a question, how something looks, and words nobody can follow are
