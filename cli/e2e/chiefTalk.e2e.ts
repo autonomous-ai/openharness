@@ -368,6 +368,65 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.waiting).toBe(1)
   })
 
+  // A tap shuts the microphone for good, in the noise of an office, where nothing else would: it only opens again where Chief asks.
+  const isDeaf = async (it: ChiefWorld, ms = 6_000): Promise<void> => {
+    await until('the talk to be over', () => it.pro.talk === null || null, 10_000, 20)
+    const opened = it.pro.opened.length, heard = it.pro.heard.length
+    await sleep(ms)
+    expect([it.pro.opened.length, it.pro.heard.length, it.pro.isListening], 'deaf and still').toEqual([opened, heard, false])
+  }
+  story('a tap in a loud office: what they said is answered, and the Pro is dark and deaf after it', async (it, mind) => {
+    await it.agent('site')
+    await it.plug()
+    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
+    it.pro.touch()
+    it.backend.speech = 'How many orders came in?'
+    const since = it.pro.heard.length
+    it.pro.press(true)
+    it.pro.touch()
+    expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
+    await isDeaf(it)
+    // And begins again as ever.
+    it.pro.touch()
+    expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+  })
+
+  story('the room talks and they tap, twice as one does: nothing is said, and nothing is sent', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    await it.says(site, PHONE.words)
+    await it.pro.light(1)
+    mind.hears.push({ when: /match|scissors/i, answer: ['<say></say>'] }, { when: /orders/i, answer: ['Four came in this morning.'] })
+    it.pro.touch()
+    expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+    const heard = it.pro.heard.length, given = it.allGiven(site).length
+    it.backend.speech = 'Did you see the match last night? He missed it again.'
+    it.pro.press(true)
+    it.pro.touch()
+    await sleep(250)
+    it.pro.touch()
+    await isDeaf(it)
+    expect(it.pro.heard.length, 'said to the room').toBe(heard)
+    expect(it.allGiven(site).length).toBe(given)
+    expect(it.pro.waiting).toBe(1)
+  })
+
+  story('Chief asks something after a tap, and listens to what they say to that', async (it) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.touch()
+    it.backend.speech = 'Tell it to use the short title.'
+    const since = it.pro.heard.length
+    it.pro.press(true)
+    it.pro.touch()
+    expect((await it.pro.says(since)).text).toMatch(/\?$/)
+    await until('it to listen', () => it.pro.isListening || null, 10_000, 20)
+    expect(await goesOn(it, 'Tell Site to use the short title.')).toMatch(SAYS_SENT)
+    expect(await it.given(site, 'short title')).toMatch(/short title/i)
+  })
+
   story('who swipes away shuts the microphone: what they said is answered, and the talk is over with that', async (it, mind) => {
     await it.agent('site')
     await it.plug()
@@ -380,7 +439,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.pro.swipe('live')
     expect((await it.pro.says(since)).text).toContain('Four came in this morning.')
     await until('the talk to be over', () => it.pro.talk === null || null, 5_000, 20)
-    expect([it.pro.talks.at(-1)!.over, it.pro.screen]).toEqual(['tap', 'live'])
+    // As by a tap: Chief's answer is the last of it.
+    expect([it.pro.talks.at(-1)!.over, it.pro.screen]).toEqual(['end', 'live'])
     // With nothing said, at once.
     it.pro.touch()
     await sleep(500)

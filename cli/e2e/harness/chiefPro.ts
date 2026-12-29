@@ -43,6 +43,8 @@ const LEAD_MS = 2_500
 /** A light that thinks for so long is answered by nobody; and a tap so soon after a pause ended their words means only that pause. */
 const THINK_MS = 60_000
 const LATE_TAP_MS = 1_000
+/** From the eye to the finger: a tap so soon after a talk is over was for that talk. */
+const SAW_MS = 400
 /** What it draws beside Chief, none of which comes in a talk; and so long after one began, what comes was on its way. */
 const LISTS = new Set(['machines.begin', 'machine', 'machines.end', 'machine.updated', 'swarms', 'agents.begin', 'agent', 'agents.end', 'apps', 'notif.replace', 'needs', 'clock'])
 const ON_ITS_WAY_MS = 2_000
@@ -218,6 +220,7 @@ export class ChiefPro {
     if (this.screen !== 'light') this.swipe('light')
     if (this.wishes()) return
     this.seen()
+    if (!this.talk && Date.now() - (this.talks.at(-1)?.overAt ?? 0) < SAW_MS) return
     if (this.clip?.began) this.cut()
     else if (this.isOpen) this.shutsIt()
     else if (this.thinking && Date.now() - this.paused < LATE_TAP_MS) this.last('tap')
@@ -238,7 +241,8 @@ export class ChiefPro {
   private last(by: Over): void {
     this.dial.send({ t: 'chief.control', op: 'last', id: 0, by: by === 'silence' ? 'time' : 'tap' })
     if (this.mic) this.release()
-    this.paused = 0
+    // Once more within a second means the same.
+    if (!this.shutBy) this.paused = Date.now()
     this.shutBy = by
   }
   /** They end the talk that is on, by a touch: until it is over, what comes from the agents waits. */
