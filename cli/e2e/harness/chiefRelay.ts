@@ -72,6 +72,11 @@ export class ChiefRelay {
   readonly looks: Look[] = []
   readonly spoken: string[] = []
   mind: Mind = () => undefined
+  /** Whom words are for, where Chief asks the model for that one word first (brain/toWhom.ts): how likely it is Chief, 0 to 1. Without it
+   *  the server has no such question, as before. */
+  whom?: (heard: string) => number | { status: number } | { hang: true }
+  /** The words it was asked that of. */
+  readonly judged: string[] = []
   /** Every request is refused, as with a key that is good no more. */
   isKeyRefused = false
   /** How long the model takes in a conversation: to its first word, and for each few letters from there on. */
@@ -119,6 +124,7 @@ export class ChiefRelay {
     if (this.isKeyRefused) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
     if (path.includes('/text-to-speech/')) return this.speak(body, res)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
+    if (path.endsWith('/chat/completions') && this.whom) return this.judge(body, res)
     if (!path.endsWith('/messages')) { res.writeHead(404).end('{}'); return }
     const look = new Look(JSON.parse(body) as ModelRequest)
     this.looks.push(look)
@@ -133,6 +139,16 @@ export class ChiefRelay {
       id: `msg_${++this.ids}`, type: 'message', role: 'assistant', model: look.request.model, stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 20 },
       content: answer.map((block) => ({ type: 'text', text: typeof block === 'string' ? block : '' })),
     }))
+  }
+
+  private judge(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /Heard now: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
+    this.judged.push(heard)
+    const is = this.whom!(heard)
+    if (typeof is === 'object' && 'hang' in is) return
+    if (typeof is === 'object') { res.writeHead(is.status, { 'content-type': 'application/json' }).end('{}'); return }
+    const top = [['chief', is], ['room', 1 - is]].map(([token, of]) => ({ token, logprob: Math.log(Math.max(Number(of), 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: top[0]!.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
   }
 
   private async stream(look: Look, blocks: Block[], res: ServerResponse): Promise<void> {

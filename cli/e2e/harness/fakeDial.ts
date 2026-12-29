@@ -154,7 +154,7 @@ export class FakeDial {
     const bridge = spawn('python3', [join(here, 'ptyBridge.py'), path], { stdio: ['pipe', 'pipe', 'pipe'] })
     await new Promise<void>((resolve, reject) => {
       let said = ''
-      const timer = setTimeout(() => reject(new Error(`the pseudo-terminal did not open: ${said}`)), 10_000)
+      const timer = setTimeout(() => reject(new Error(`the pseudo-terminal did not open: ${said}`)), 60_000)
       bridge.stderr!.on('data', (chunk: Buffer) => {
         said += chunk.toString('utf8')
         const line = said.split('\n')[0]

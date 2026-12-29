@@ -1,0 +1,137 @@
+/**
+ * Whom the words are for, in a room where others talk too (devices/harness-pro/docs/chief.md, "For whom the words are"). Where code
+ * is not sure, the model is asked for one word first. The world of chief.e2e.ts; the word, and how sure it is, are the story's.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import type { Answer } from './harness/chiefRelay.js'
+import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { until } from './harness/daemon.js'
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+/** Nothing in these says whom they are for. */
+const ANYBODYS = ['It would take them until the end of the week, that is what he said.', 'That is a long time for such a small thing.', 'We had the same last year in the old house.']
+
+describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
+  let world: ChiefWorld, site: string, posters = 0
+  const story = new StoryMind()
+  beforeAll(async () => {
+    world = await ChiefWorld.start()
+    world.relay.mind = story.mind
+    site = await world.agent('site')
+    await world.plug()
+  }, 200_000)
+  beforeEach(() => { world.relay.whom = undefined; story.hears.length = 0; world.pro.hangUp() })
+  afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
+  afterAll(async () => { await world?.close() })
+  const failure = () => onTestFailed(() => {
+    console.log(`---- heard\n${world.pro.heard.slice(-6).map(({ text }) => text).join('\n')}\n---- judged\n${world.relay.judged.slice(-6).join('\n')}\n---- why\n${world.why(8)}`)
+  })
+  /** They, or somebody, say it: what Chief says to that, '' for nothing, and how long it took. */
+  const say = async (words: string): Promise<{ text: string; ms: number; renews: boolean }> => {
+    const { pro } = world, since = pro.heard.length, ends = pro.ended, missed = pro.missed, at = Date.now()
+    world.tell(words)
+    await until(`an end to “${words}”`, () => (pro.thinking === null && (pro.heard.length > since || pro.ended > ends)) || null, 45_000, 20)
+    return { text: pro.heard.slice(since).map(({ text }) => text).join(' '), ms: Date.now() - at, renews: pro.missed === missed }
+  }
+  /** A talk is on, and Chief has just answered: from here on somebody else may be heard. */
+  const talks = async (): Promise<void> => {
+    story.hears.push({ when: /how many orders/i, answer: ['Four came in this morning.'] }, { when: /week|small thing|old house/i, answer: ['Nothing of yours waits for that.'] })
+    world.pro.touch()
+    expect((await say('How many orders came in?')).text).toContain('Four came in this morning.')
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+  }
+  const asked = (): number => world.relay.of('talk').length
+
+  it('says nothing to what the model gives to the room: it is asked nothing else, nobody gets a word, and the twenty seconds run on', async () => {
+    failure()
+    world.relay.whom = () => 0.02
+    await talks()
+    const opened = world.pro.opened.at(-1)!, before = [asked(), world.allGiven(site).length], judged = world.relay.judged.length
+    for (const words of ANYBODYS) {
+      const { text, renews } = await say(words)
+      expect(text, words).toBe('')
+      expect(renews, `the twenty seconds anew for “${words}”`).toBe(false)
+      await until('it to listen', () => world.pro.isListening || world.pro.talk === null || null, 10_000, 20)
+      await sleep(1_000)
+    }
+    expect(world.relay.judged.length - judged, 'asked for whom').toBeGreaterThan(0)
+    expect([asked(), world.allGiven(site).length]).toEqual(before)
+    await until('the talk to be over', () => world.pro.talk === null || null, 30_000, 20)
+    expect(world.pro.talks.at(-1)!.overAt! - opened).toBeLessThan(24_000)
+  }, 120_000)
+
+  it('answers the very same where the model gives it to Chief', async () => {
+    failure()
+    world.relay.whom = () => 0.98
+    await talks()
+    for (const words of ANYBODYS) {
+      expect((await say(words)).text, words).toContain('Nothing of yours waits for that.')
+      await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+    }
+  }, 120_000)
+
+  it.each([['answers with an error', { status: 500 }], ['never answers', { hang: true }], ['is not there', undefined]] as const)('goes on as if nobody had been asked where the model %s', async (_, is) => {
+    failure()
+    await talks()
+    world.relay.whom = is && (() => is)
+    const { text, ms } = await say(ANYBODYS[0]!)
+    expect(text).toContain('Nothing of yours waits for that.')
+    expect(ms, 'waited for one word').toBeLessThan(8_000)
+  }, 120_000)
+
+  /** A question waits, and they have just heard it. */
+  const brought = async (): Promise<string> => {
+    const poster = `poster ${++posters}`
+    story.brings.push({ when: `The ${poster}`, open: { kind: 'ship', question: `Print the ${poster} today?`, options: ['Yes, print it', 'No, wait with it'], spoken: `The ${poster} is drawn. Print it today?` } })
+    await world.says(site, `The ${poster} is drawn. Should I print it today?`)
+    await world.pro.light(1)
+    return poster
+  }
+  const hears = async (): Promise<void> => {
+    const since = world.pro.heard.length
+    world.pro.tap()
+    expect((await world.pro.says(since)).text).toMatch(/print it today\?/i)
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+  }
+  // The worst judge there is: whatever is heard, it is surely the room's.
+  it.each([
+    ['Yes, print it.', 'Yes'], ['No, wait with it.', 'No'], ['Yes.', 'Yes'], ['No.', 'No'], ['Okay.', 'Yes'], ['Print it on Friday.', 'Friday'],
+  ])('never silences an answer to what it has just asked, whatever the model says of it: %s', async (words, holds) => {
+    failure()
+    const poster = await brought()
+    await hears()
+    story.hears.push({ when: /friday/i, answer: () => [{ use: 'decide', input: { decision: world.decisions().at(-1)!.id, words } }, 'Okay.'] as Answer })
+    world.relay.whom = () => 0.01
+    const { text } = await say(words)
+    expect(text, 'silence').not.toBe('')
+    if (!text.trim().endsWith('?')) expect(await world.given(site, holds)).toContain(holds)
+    else { expect((await say('Yes.')).text, `after “${text}”`).toMatch(SAYS_SENT) }
+    await world.pro.light(0)
+    expect(poster).toBeTruthy()
+  }, 120_000)
+
+  it('never silences a yes to "Got a minute?", what waits by its name, an order by a name, or "Chief", whatever the model says of it', async () => {
+    failure()
+    world.relay.whom = () => 0.01
+    await sleep(1_000)
+    world.pro.swipe('light')
+    const since = world.pro.heard.length
+    await brought()
+    // Chief begins by itself, a minute after the last talk.
+    expect((await world.pro.says(since, 110_000, 'Chief to begin')).text).toMatch(/minute|time\?|quick/i)
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+    expect((await say('Yes.')).text).toMatch(/print it today\?/i)
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+    expect((await say('Yes, print it.')).text).toMatch(SAYS_SENT)
+    await world.pro.light(0)
+    // Right after that.
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+    const given = world.allGiven(site).length
+    expect((await say('Tell Site to use the short title.')).text).toMatch(SAYS_SENT)
+    expect(world.allGiven(site).length).toBeGreaterThan(given)
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+    story.hears.push({ when: /weather|chief/i, answer: ['Right here.'] })
+    expect((await say('Chief, are you still there?')).text).not.toBe('')
+  }, 240_000)
+})
