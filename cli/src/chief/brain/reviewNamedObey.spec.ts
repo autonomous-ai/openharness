@@ -39,8 +39,6 @@ const session: Session = {
   },
   close: async () => {},
 }
-/** The second thought: what the call with room to think is given, and what comes of it. */
-let thoughts: Array<{ system: string; text: string; signal: AbortSignal; found: (written: string) => void; failed: (error: Error) => void }>
 /** What whoever watches is shown, each step as it stands at the end. */
 let steps: Map<string, Step>
 const trace: Trace = (step) => {
@@ -51,7 +49,6 @@ const trace: Trace = (step) => {
 const story = (): string[] => [...steps.values()].map((step) => `${step.id} ${step.kind}${step.from?.length ? ` from ${step.from.join(' ')}` : ''}: ${step.title.replace(/\[[a-z]+\] /g, '')}`)
 const start = (): Talk => talk = openTalk({
   book: new Book(dir), reader, decisions, notes, delivery, devices, session, log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
-  reason: (given) => new Promise((found, failed) => { thoughts.push({ ...given, found: (text) => found({ text, ms: 1 }), failed }) }),
 })
 const hear = (text: string): string => {
   const id = `v${++voices}`
@@ -87,7 +84,6 @@ beforeEach(async () => {
   steps = new Map()
   delivery = openDelivery({ reader, decisions, devices, trace })
   asked = []
-  thoughts = []
   mind = () => { throw new Error('no model was needed') }
   start()
 })

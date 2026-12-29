@@ -1,6 +1,6 @@
 /**
- * One call to the model with room to think, and no session: a look at an agent (look.ts), a second thought behind an answer
- * (second.ts). At most [AT_ONCE] at a time, and those of an agent that asks before the others.
+ * One call to the model with room to think, and no session: a look at an agent (look.ts), and what came of an order
+ * (report.ts). At most [AT_ONCE] at a time, and those of an agent that asks before the others.
  *
  * The person comes before all of them. With looks on the same model the first word of an answer took 4.7 s, and 0.5 s
  * without (their first try, 2026-12-29). So while Talk holds them no look begins, and one that had is stopped and begins again.
@@ -57,6 +57,9 @@ interface Call extends Reasoned {
   /** It was stopped to give way, and begins again. */
   isBack?: boolean
 }
+
+/** One call to the model, with room to think. */
+export type Reason = (options: { system: string; text: string; signal: AbortSignal; onWords?: (soFar: string) => void }) => Promise<Reasoning>
 const waiting: Call[] = []
 const running = new Set<Call>()
 let holds = 0

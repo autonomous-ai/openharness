@@ -9,7 +9,7 @@ import type { Tongue } from '../heard.js'
 import type { Notes } from '../notes.js'
 import type { Begun, Opening, Raised } from '../opening.js'
 import type { Reports } from '../report.js'
-import type { Reason, Second } from '../second.js'
+import type { Reason } from '../reason.js'
 import type { Begins, Run, Session } from '../session.js'
 import { strays, type Behind } from '../speech.js'
 import type { Clip, Voice } from '../voice.js'
@@ -119,9 +119,7 @@ export interface TalkOptions {
   delivery: Delivery
   devices: Devices
   session: Session
-  /** A call with room to think, for the second thought behind an answer (second.ts). Left out, there is none. */
-  reason?: Reason
-  /** The same for the sentence of what came of an order (report.ts). Left out, code has its own. */
+  /** A call with room to think, for the sentence of what came of an order (report.ts). Left out, code has its own. */
   report?: Reason
   /** The model refuses us, as another call has found already (reach.ts). */
   isOut?: () => boolean
@@ -144,8 +142,7 @@ export interface TalkOptions {
 }
 
 /** That, with what it is where it was left out. */
-export interface Given extends Required<Omit<TalkOptions, 'reason' | 'trace'>> {
-  reason?: Reason
+export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
   /** [trace], before each step is made part of the talk it is in. */
   write: Trace
 }
@@ -207,7 +204,6 @@ export interface State {
   closed: boolean
   /** From their first word on, looks give way. */
   speaking?: { release: () => void; late: NodeJS.Timeout }
-  readonly second: Second | undefined
   moments: number
   greeted: number
   /** Words of theirs that were held, and never reached their agent: by the row they wait in now, or an id of their own. */

@@ -27,7 +27,6 @@ import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
 import { forWhom } from './room.js'
-import { openSecond } from './second.js'
 import { SessionFailed } from './session.js'
 import { aloud, asksWhole, MOST_LETTERS, questionsIn, SAID } from './speech.js'
 import { untraced } from './steps.js'
@@ -82,9 +81,9 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, reason, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), tryNow = () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), tryNow = () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, reason, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, tryNow,
+    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, tryNow,
     endedAt: 0,
     past: [],
     tongue: 'en',
@@ -319,7 +318,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
 
   const cut = (): void => {
-    talk.second?.drop()
     talk.drop()
     talk.current?.abort.abort()
     talk.current = undefined
@@ -350,17 +348,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.reports = openReports({ reader: talk.reader, waits: () => talk.decisions.open(), ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace, changed: () => talk.opening.changed() })
   talk.begun = { raised: new Map(), at: 0, times: 0, until: 0 }
   talk.voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })
-  talk.second = talk.reason && openSecond({
-    reader: talk.reader, notes: talk.notes, reason: talk.reason, log: talk.log, now: talk.now, trace: talk.trace,
-    async say(text, from) {
-      const { clip, taken } = talk.voice.say({ text, from: [from] })
-      if (!await taken) return false
-      // What was put forward before it still is.
-      talk.before = { ...talk.before, text, at: talk.now(), step: clip.step }
-      talk.keep({ t: iso(talk.now()), heard: '', said: text, ...(talk.before && { stands: standsOf(talk.before) }) }, false)
-      return true
-    },
-  })
 
   talk.readOn()
   talk.unheard = talk.past.slice(-EXCHANGES)
@@ -423,7 +410,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (talk.closed) return
       if ('said' in line || 'speaks' in line) {
         if ('said' in line) {
-          talk.second?.played(line.said.id, line.said.ok)
           const last = talk.past.at(-1)
           if (!line.said.ok && last) talk.halfHeard.add(last.t)
           talk.heardIt()
@@ -431,7 +417,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.voice.line(line)
       }
       else if ('pro' in line) {
-        if (!line.pro || line.quiet) talk.second?.drop()
         if (line.pro !== talk.pro?.pro) talk.trace({ kind: 'touch', title: line.pro ? 'A Pro is there' : 'No Pro is there', ...(line.quiet && { code: ['it is set quiet'] }) })
         else if (line.quiet !== talk.pro?.quiet) talk.trace({ kind: 'touch', title: line.quiet ? 'Set the Pro quiet' : 'Took quiet off' })
         talk.pro = { pro: line.pro, quiet: line.quiet }

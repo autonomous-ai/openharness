@@ -8,7 +8,7 @@ import type { Exchange, Stands } from '../brief.js'
 import { shorter } from '../bring.js'
 import { isOpen, unspeakable } from '../check.js'
 import type { Again, Sent } from '../deliver.js'
-import { needsThought, plain, saysNot, shares, tongueOf } from '../heard.js'
+import { plain, saysNot, shares, tongueOf } from '../heard.js'
 import { handles, namedIn } from '../names.js'
 import { asksToLeave } from '../sound.js'
 import { behindSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
@@ -138,12 +138,6 @@ export function openSays(talk: Talking): Says {
     const more = { ...its, from: [turn.step], decision: brought?.id ?? turn.asked?.id, ...(ends && { ends }) }
     // A clip that ran dry while the model wrote is over: what comes after it is said by itself.
     const clip = on?.isOver && rest ? await speak({ text: rest, ...more }) : await speak({ text: on ? rest : text, answers: turn.id, ...more }, on)
-    // Apart from the answer, which is given: whatever comes of this changes nothing about it.
-    if (clip !== undefined && heardBySession && !turn.sent.length && !turn.did && needsThought(turn.heard) && !turn.signal.aborted) {
-      const think = (): void => talk.second?.after({ heard: turn.heard, answer: text, clip, tongue: talk.tongue, ...(turn.asked && { asked: turn.asked }), view: view === true, step: turn.step })
-      if (talk.guess) talk.guess.then.push(think)
-      else think()
-    }
   }
   /** Nothing was said yet: a few words by code, and the answer goes on in the same clip. No microphone opens in between. */
   const hold = (turn: Answering, isLast = false): void => {

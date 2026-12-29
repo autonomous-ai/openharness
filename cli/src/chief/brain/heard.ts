@@ -588,16 +588,6 @@ export const leavesIt = (text: string): boolean => (LEFT.test(meant(text).join('
 /** "I don't know" alone is a doubt; with "you decide" it is left to Chief. */
 const TO_YOU = /(?:^| )(?:you (?:tell me|decide|choose|pick)|up to you|(?:em|chief) (?:tự |cứ )?(?:quyết|chọn))(?= |$)/u
 
-const THOUGHT = [
-  /\bwhy\b|\bhow come\b|\bwhat(?:['’]s| is| was) (?:the |your )?(?:reason|root cause|cause|risk|catch|downside|difference|problem|matter|issue)|\bwhat(?:['’]s| is| went) wrong\b/i,
-  /\b(?:compare|compared|versus|vs|pros and cons|trade-?offs?|worth it|worth doing|better|worse|safer|riskier|risky|dangerous|explain|make sense)\b/i,
-  /\bwhat (?:happens|if|should (?:i|we)|would you|am i missing|are we missing|could go wrong|do you (?:think|recommend|suggest|make of))\b|\bshould (?:i|we)\b|\bdo (?:i|we) (?:need|have) to\b/i,
-  /\b(?:is|was|are) (?:that|this|it|they) (?:really |still |actually )?(?:right|true|correct|enough|safe|okay|ok|fine|normal|a problem|a good idea|the right)\b|\bare you sure\b|\b(?:sure|certain) about\b|\breally\?/i,
-  /(?:^|\s)(?:tại sao|vì sao|sao lại|sao mà|lý do|nguyên nhân)(?:\s|$)|(?:so sánh|khác (?:gì|nhau|biệt)|tốt hơn|tệ hơn|an toàn hơn|rủi ro|nguy hiểm|giải thích|có đáng|hợp lý không)/iu,
-  /nếu .+ thì sao|(?:^|\s)nên\s.*(?:không|gì|nào|sao|\?)|nghĩ (?:sao|gì|thế nào)|(?:đúng|chắc|ổn|an toàn|đủ|thật) (?:không|chưa|chứ|vậy không|hả)/iu,
-]
-/** They ask for more than what is: why, which is better, whether that is right, what to do. A quick answer may leave out what decides it. */
-export const needsThought = (text: string): boolean => { const said = text.normalize('NFC'); return meant(said).length >= 1 && THOUGHT.some((one) => one.test(said)) }
 
 const PICTURE = new RegExp([
   'what(?: s| is) (?:going on|happening|up|new|the latest|the news|the status|the state of things)', 'what(?: s| is) (?:everyone|everybody|the team) (?:doing|up to)', 'how(?: s| is| are) (?:it|things|everything|everyone|everybody|we|the team)(?: going| doing| looking)?',

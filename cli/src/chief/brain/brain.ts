@@ -17,7 +17,6 @@ import { prompt } from './prompts.js'
 import { pickBeside } from './recall.js'
 import { holdLooks, LookFailed, reason, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
-import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { bareOption } from './speech.js'
 import { openSession, type Session } from './session.js'
 import { chained, decisionStep, untraced } from './steps.js'
@@ -118,7 +117,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(true),
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
-    reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
     report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: model, timeoutMs: SENTENCE_MS, first: true }),
     isOut: reach.isOut,
     checkOut: reach.check,

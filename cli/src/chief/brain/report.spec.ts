@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { LookFailed } from './reason.js'
 import { openReports, readReport, reportSaid, type Line, type News, type Reports } from './report.js'
-import type { Reason } from './second.js'
+import type { Reason } from './reason.js'
 import { FakeReader } from './testing/fakes.js'
 
 const MINUTE = 60_000, START = new Date(2026, 11, 29, 9, 0).getTime()

@@ -39,8 +39,6 @@ const session: Session = {
   },
   close: async () => {},
 }
-/** The second thought: what the call with room to think is given, and what comes of it. */
-let thoughts: Array<{ system: string; text: string; signal: AbortSignal; found: (written: string) => void; failed: (error: Error) => void }>
 /** What whoever watches is shown, each step as it stands at the end. */
 let steps: Map<string, Step>
 const trace: Trace = (step) => {
@@ -51,7 +49,6 @@ const trace: Trace = (step) => {
 const story = (): string[] => [...steps.values()].map((step) => `${step.id} ${step.kind}${step.from?.length ? ` from ${step.from.join(' ')}` : ''}: ${step.title.replace(/\[[a-z]+\] /g, '')}`)
 const start = (): Talk => talk = openTalk({
   book: new Book(dir), reader, decisions, notes, delivery, devices, session, log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
-  reason: (given) => new Promise((found, failed) => { thoughts.push({ ...given, found: (text) => found({ text, ms: 1 }), failed }) }),
 })
 const hear = (text: string): string => {
   const id = `v${++voices}`
@@ -87,7 +84,6 @@ beforeEach(async () => {
   steps = new Map()
   delivery = openDelivery({ reader, decisions, devices, trace })
   asked = []
-  thoughts = []
   mind = () => { throw new Error('no model was needed') }
   start()
 })
@@ -1503,115 +1499,6 @@ describe('what thinks gives way', () => {
   })
 })
 
-describe('a second thought behind the answer', () => {
-  const found = (verdict: string, words = 'The provider checks the company until Thursday.'): string => JSON.stringify({ found: 'x', verdict, say: words })
-  const thought = async (): Promise<(typeof thoughts)[number]> => { while (!thoughts.length) await new Promise((done) => setImmediate(done)); return thoughts.at(-1)! }
-  const shop = (): void => {
-    const agent = reader.add('Shop')
-    reader.write(agent, 'person', 'Turn on card payments.')
-    reader.write(agent, 'agent', 'The provider checks the company until Thursday, then the key comes by mail.')
-    reader.write(agent, 'agent', 'I cannot go on: the live key is missing.', { state: 'failed' })
-  }
-
-  it('is said once, after the answer was heard, and never holds the answer up', async () => {
-    shop()
-    mind = () => 'Shop stopped: its payment key is missing.'
-    const quick = await say('why is the shop stuck')
-    expect(quick.text).toBe('Shop stopped: its payment key is missing.')
-    const { text, system, found: write } = await thought()
-    expect(system).toContain('the careful half of Chief')
-    expect(text).toMatch(/=== Shop · Claude Code on Mac 1, failed[^]*#2 .*until Thursday[^]*They asked: "why is the shop stuck"\nThe quick answer they heard: "Shop stopped/)
-    write(found('adds'))
-    await settle()
-    // Not over the answer: that is still being heard.
-    expect(devices.clips).toHaveLength(1)
-    talk.line({ said: { id: quick.id, ok: true } })
-    const more = await devices.says()
-    expect(more).toMatchObject({ text: 'One more thing: The provider checks the company until Thursday.' })
-    expect(more).not.toHaveProperty('answers')
-    await settle()
-    // The session hears of it with the next turn.
-    mind = () => 'Fine.'
-    await say('and Docs')
-    expect(asked[1]).toContain('You: "One more thing: The provider checks')
-    expect(thoughts).toHaveLength(1)
-  })
-
-  it('is not said when it found nothing, when they went on, or when it is no use', async () => {
-    shop()
-    mind = () => 'Shop stopped: its payment key is missing.'
-    const ask = async (): Promise<{ quick: ChiefClip; it: (typeof thoughts)[number] }> => { thoughts = []; const quick = await say('why is the shop stuck'); return { quick, it: await thought() } }
-    const silent = async (what: (one: { quick: ChiefClip; it: (typeof thoughts)[number] }) => void): Promise<void> => {
-      const one = await ask()
-      const before = devices.clips.length
-      what(one)
-      await settle()
-      expect(devices.clips.length, String(what)).toBe(before)
-    }
-    const over = (id: number): void => talk.line({ said: { id, ok: true } })
-    await silent(({ quick, it }) => { over(quick.id); it.found(found('nothing', '')) })
-    await silent(({ quick, it }) => { over(quick.id); it.found('I think it is fine.') })
-    await silent(({ quick, it }) => { over(quick.id); it.found(found('adds', 'Shop stopped as its payment key is missing.')) })
-    await silent(({ quick, it }) => { over(quick.id); it.found(found('adds', "I've told Shop to go on.")) })
-    await silent(({ quick, it }) => { over(quick.id); it.found(found('adds', 'It costs 900 dollars a month.')) })
-    await silent(({ quick, it }) => { over(quick.id); it.failed(new Error('gone')) })
-    // They cut the answer off, touched, went quiet, or the Pro left.
-    await silent(({ quick, it }) => { talk.line({ said: { id: quick.id, ok: false } }); it.found(found('adds')) })
-    await silent(({ quick, it }) => { over(quick.id); talk.line({ touch: 'stop' }); it.found(found('adds')) })
-    await silent(({ quick, it }) => { over(quick.id); talk.line({ pro: true, quiet: true }); it.found(found('adds')) })
-    await silent(({ quick, it }) => { over(quick.id); talk.line({ pro: false, quiet: false }); it.found(found('adds')) })
-    // A microphone that closed on silence is no new talk; a word is.
-    const { quick, it: last } = await ask()
-    over(quick.id)
-    talk.line({ heard: { id: 'x', text: '' } })
-    expect(last.signal.aborted).toBe(false)
-    mind = () => 'Docs is fine.'
-    await say('and Docs')
-    expect(last.signal.aborted).toBe(true)
-  })
-
-  it('comes only behind a question that asks for more, never behind an order or a decision', async () => {
-    shop()
-    const beta = open(site, 'Open the beta to everyone tonight?')
-    mind = () => 'Fine.'
-    for (const words of ["what's Shop doing", "what's going on", 'who is stuck', 'how far is it']) await say(words)
-    await tap()
-    await say('yes')
-    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Explain why it is slow.', words: 'tell Docs to explain why it is slow' }); return '-' }
-    await say('tell Docs to explain why it is slow')
-    expect(thoughts).toEqual([])
-    expect(decisions.get(beta.id)!.how).toBe('said')
-  })
-
-  it('opens the microphone again when the answer had, and "do that" is still to what was put forward', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
-    await tap()
-    mind = () => 'I would keep it closed: euros are untested.'
-    const quick = await say('what would you do about the Friday launch')
-    const { found: write, text } = await thought()
-    expect(text).toContain('They asked for your view.')
-    talk.line({ said: { id: quick.id, ok: true } })
-    write(found('changes', 'Euros were tested on Friday.'))
-    // The words are nobody's: a number or a name that no message has would not be said either.
-    expect(await devices.says()).toMatchObject({ text: 'I was wrong: Euros were tested on Friday.' })
-    expect(await say('okay do that')).toMatchObject({ text: expect.stringMatching(WENT) })
-    expect(decisions.get(beta.id)).toMatchObject({ call: 1 })
-  })
-
-  it('changes nothing of the talk when the Pro does not take it', async () => {
-    const beta = open(site, 'Open the beta to everyone tonight?')
-    await tap()
-    mind = () => 'Euros are untested. Open it tonight?'
-    const quick = await say('what is the risk')
-    devices.takes = (clip) => clip.answers !== undefined
-    talk.line({ said: { id: quick.id, ok: true } })
-    ;(await thought()).found(found('adds'))
-    await settle()
-    expect(await say('yes')).toMatchObject({ text: expect.stringMatching(WENT) })
-    expect(decisions.get(beta.id)!.how).toBe('said')
-  })
-})
-
 describe('the one they mean', () => {
   it('is not asked about when no other fits, and is asked with both names when two do', async () => {
     const desk = reader.add('Cut back desk plants on the server')
@@ -1747,16 +1634,13 @@ describe('for whoever watches', () => {
     await say('why is it slow')
     mind = () => 'It waits for a key.'
     const quick = await say('why is it slow')
-    while (!thoughts.length) await settle()
     talk.line({ said: { id: quick.id, ok: false } })
-    thoughts[0].found('{"verdict":"adds","say":"The key comes on Thursday."}')
     await settle()
     hear('uh')
     talk.line({ touch: 'stop' })
     talk.line({ pro: true, quiet: true })
     const titles = story().join('\n')
     expect(titles).toMatch(/fault from s\d+: Claude Code is not on this computer/)
-    expect(titles).toMatch(/talk from s\d+: Thought on, too late: One more thing: The key comes on Thursday\./)
     expect(titles).toMatch(/heard.*They said: uh\n.*touch.*Touched to stop\n.*touch: A Pro is there/)
     expect([...steps.values()].find((one) => one.title.endsWith('] It waits for a key.'))!.code).toEqual(['it did not come to its end: they cut it off, or the voice failed'])
   })
