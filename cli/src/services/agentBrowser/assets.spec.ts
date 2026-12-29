@@ -37,7 +37,7 @@ describe('browser assets', () => {
   })
 
   it('the bundle\'s copies win over the files', () => {
-    const names = ['CONTAINERFILE', 'ENTRYPOINT', 'POLICY', 'TOOLS_JSON', 'TOOLS', 'TOOLS_LIB', 'SOCKS5', 'HUMAN_INPUT', 'CHALLENGE', 'PROXY_RELAY', 'DEVICE_INJECT']
+    const names = ['CONTAINERFILE', 'ENTRYPOINT', 'POLICY', 'TOOLS_JSON', 'TOOLS', 'TOOLS_LIB', 'SOCKS5', 'HUMAN_INPUT', 'CHALLENGE', 'PROXY_RELAY', 'DEVICE_INJECT', 'KEYMAP']
     for (const name of names) vi.stubGlobal(`__BROWSER_${name}__`, `bundled ${name}`)
     expect(Object.values(browserContextFiles()).sort()).toEqual(names.map(name => `bundled ${name}`).sort())
   })
@@ -142,6 +142,19 @@ describe('browser assets', () => {
       expect(file.split(flag).length, flag).toBe(2)
     }
     expect(file).not.toContain('PROXY_FLAGS')
+  })
+
+  // Xvnc reuses only the keycodes it added itself, so letters loaded before Chrome stay put (#6424). An X server may
+  // reset, keymap and all, once its last client goes, so openbox is up first; a loader that fails or hangs never stops
+  // Chrome.
+  it('entrypoint gives Xvnc the letters, bounded, once openbox runs and before the browser starts', () => {
+    const file = onDisk('entrypoint.sh')
+    const line = /^timeout 10 node --input-type=module -e "import \{ loadLetters \} from '\/opt\/harness-browser\/keymap\.mjs'; loadLetters\(\)" >> \/tmp\/keymap\.log 2>&1$/m
+    expect(file).toMatch(line)
+    const loaded = file.search(line)
+    expect(loaded).toBeGreaterThan(file.search(/\[ -e \/tmp\/openbox-ready \] && break/))
+    expect(file.indexOf('google-chrome-stable ')).toBeGreaterThan(loaded)
+    expect(file.split('keymap.mjs').length).toBe(2)
   })
 
   it('entrypoint starts the device script, detached, only when DEVICE is set', () => {
