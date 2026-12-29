@@ -28,10 +28,15 @@ it('is urgent while its time is ahead, and for an hour after it', () => {
   expect(isUrgent(decision('d1', 'working', at(9), { due: at(17) }), reader.agent, NOW)).toBe(false)
 })
 
+it('says by when, as a row of it is lit for its time', () => {
+  const of = (due: string) => rowsOf([decision('d1', 'idle', at(9), { due })], reader, NOW)[0]!.urgent
+  expect([of(at(18)), of(at(13, 5)), of(new Date(2026, 11, 30, 9).toISOString()), of(new Date(2026, 11, 31, 9).toISOString())]).toEqual(['by 18:00', 'was due 13:05', 'by 9:00 tomorrow', undefined])
+})
+
 it('is a row each, named also when nobody named it, with why it stands there', () => {
   const rows = rowsOf([decision('d3', 'idle', at(13), { topic: 'Phone prices', due: at(17) }), decision('d1', 'asking', at(12)), decision('d2', 'working', at(11), { question: 'Which one?' })], reader, NOW)
   expect(rows).toEqual([
-    { id: 'd3', topic: 'Phone prices', agent: 'the idle one', urgent: true, why: 'its agent stands still, and it has to be settled by 29 Dec 17:00, open since 29 Dec 13:00' },
+    { id: 'd3', topic: 'Phone prices', agent: 'the idle one', urgent: 'by 17:00', why: 'its agent stands still, and it has to be settled by 29 Dec 17:00, open since 29 Dec 13:00' },
     { id: 'd1', topic: 'Monthly price', agent: 'the asking one', why: 'its agent stands still on it, open since 29 Dec 12:00' },
     { id: 'd2', topic: 'the working one\'s question', agent: 'the working one', why: 'its agent works on beside it, open since 29 Dec 11:00' },
   ])

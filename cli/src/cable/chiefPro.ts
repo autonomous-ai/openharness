@@ -376,7 +376,7 @@ export class ChiefPro {
       // Newer rows are on their way: half of these would be drawn for nothing.
       if (this.desk.rows !== rows) return
       // What it shows of each, and no more: the options are for hearing alone.
-      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ options: _, ...row }) => row)
+      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, urgent }) => ({ id, topic, ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
       await this.port.send({ t: 'chief.list', total: rows.length, at, items })
     }
   }
@@ -840,13 +840,13 @@ export const isLetter = (text: string): boolean => /^[^\p{L}\p{M}\p{N}]*[a-z][^\
 const doubts = (unsure: string[]): { unsure?: string[] } => unsure.length > 0 ? { unsure } : {}
 const isDecision = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,24}$/.test(id)
 
-/** [text] on one line, at a word's end where it is longer than a row. */
-function cutToRow(text: string): string {
+/** [text] on one line, at a word's end where it is longer than a row, or than what is left of one. */
+function cutToRow(text: string, most = ROW_BYTES): string {
   const flat = text.replace(/\s+/g, ' ').trim()
-  if (Buffer.byteLength(flat) <= ROW_BYTES) return flat
+  if (Buffer.byteLength(flat) <= most) return flat
   let cut = ''
   for (const letter of flat) {
-    if (Buffer.byteLength(cut + letter) > ROW_BYTES - 3) break
+    if (Buffer.byteLength(cut + letter) > most - 3) break
     cut += letter
   }
   return `${cut.replace(/\s+\S*$/, '')}…`

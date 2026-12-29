@@ -22,6 +22,12 @@ export const isUrgent = (d: Decision, agentOf: AgentOf, now: number): boolean =>
   return due > now - LATE_MS && due < now + 24 * 60 * 60_000 && standsStill(d, agentOf)
 }
 
+/** Why a row is amber, in its own words: the person saw one lit and asked what for (2026-12-29). */
+const byWhen = (due: number, now: number): string => {
+  const at = new Date(due), time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`
+  return due <= now ? `was due ${time}` : at.getDate() === new Date(now).getDate() ? `by ${time}` : `by ${time} tomorrow`
+}
+
 const rank = (d: Decision, agentOf: AgentOf, now: number): number => (isUrgent(d, agentOf, now) ? 0 : standsStill(d, agentOf) ? 1 : 2)
 
 export function inOrder(open: Decision[], agentOf: AgentOf, now: number): Decision[] {
@@ -37,6 +43,6 @@ export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'
     const urgent = isUrgent(d, agentOf, now)
     const why = urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
     const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? ''
-    return { id: d.id, topic: topicFor(d, agent), agent, ...(urgent && { urgent: true as const }), why: `${why}, open since ${stamp(d.t)}` }
+    return { id: d.id, topic: topicFor(d, agent), agent, ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }

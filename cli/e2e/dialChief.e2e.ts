@@ -38,7 +38,7 @@ describe('Chief on a Harness Pro\'s cable', () => {
   let clips = 0
   /** The one in a pane, once it is there. */
   let agent = ''
-  const ROWS = [{ id: 'd1-abc', topic: 'Phone prices', agent: 'button edge', urgent: true as const }, { id: 'd2-abc', topic: 'Opening the beta', agent: 'api' }]
+  const ROWS = [{ id: 'd1-abc', topic: 'Phone prices', agent: 'button edge', urgent: 'by 18:00' }, { id: 'd2-abc', topic: 'Opening the beta', agent: 'api' }]
   /** Chief hears the next line that [is] so. */
   const hears = (what: string, is: (line: ChiefLine) => boolean, since: number) => until(what, () => lines.slice(since).find(is) ?? null, 30_000, 50)
 
@@ -80,7 +80,7 @@ describe('Chief on a Harness Pro\'s cable', () => {
     await pro.dial.next((m) => m.t === 'chief.ready', 15_000, 'chief.ready')
     await pro.light(2)
     await until('the rows', () => pro.rows.length || null, 15_000, 50)
-    expect(pro.rows).toEqual(ROWS)
+    expect(pro.rows).toEqual([{ ...ROWS[0], agent: 'by 18:00 · button edge', urgent: true }, ROWS[1]])
     await until('Chief to hear of the Pro', () => lines.some((one) => 'pro' in one && one.pro) || null, 15_000, 50)
     await chief.chiefKeys(['b', 'a'])
     await pro.dial.next((m) => m.t === 'chief.keys' && JSON.stringify(m.ids) === '["b","a"]', 15_000, 'Live\'s order')

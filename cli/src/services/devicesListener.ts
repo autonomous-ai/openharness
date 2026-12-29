@@ -1231,7 +1231,7 @@ const isDecisionId = (id: unknown): id is string => typeof id === 'string' && /^
 const isRowText = (text: unknown, max = CHIEF_ROW_TEXT_MAX): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= max
 const isChiefRow = (row: unknown): row is ChiefRow => {
   const { id, topic, agent, urgent, options } = (row ?? {}) as Record<string, unknown>
-  return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (urgent === undefined || urgent === true)
+  return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (urgent === undefined || isRowText(urgent))
     && (options === undefined || (Array.isArray(options) && options.length <= CHIEF_OPTIONS_MAX && options.every((one) => isRowText(one, CHIEF_OPTION_MAX))))
 }
 const isChiefText = (text: unknown): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= CHIEF_TEXT_MAX
