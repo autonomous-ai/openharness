@@ -495,6 +495,23 @@ describe('ToolServers', () => {
       expect(child.kill).not.toHaveBeenCalled()
     })
 
+    // A tool server that stopped reading never gets more text than this to hold.
+    it('is refused, with nothing written, while 1 MiB already waits for the tool server to read it', async () => {
+      const { servers, children } = harness()
+      const first = servers.typeText('a1', 'ạ', AT)
+      await settle()
+      const child = children[0]!
+      await reply(child, child.lines[0]!.id, { result: 'typed' })
+      await first
+      child.stdin.pause()
+      child.stdin.write(Buffer.alloc(1024 * 1024 + 1, 0x20))
+      const before = child.stdin.writableLength
+      const second = track(servers.typeText('a1', 'ạ', AT))
+      await settle()
+      expect(second.value).toBe('refused')
+      expect(child.stdin.writableLength).toBe(before)
+    })
+
     it('logs nothing of the text', async () => {
       const said = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(process.stderr, 'write')]
       const { servers, children, log, start } = harness()

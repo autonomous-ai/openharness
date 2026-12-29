@@ -158,6 +158,21 @@ describe('the text a viewer commits (#6424)', () => {
     expect(h.children[0].written()).toHaveLength(0)
   })
 
+  // A viewer may send faster than Xvnc reads: what waits for the exec's input is bounded, as the screen's credit is.
+  it('a viewer whose bytes Xvnc does not take, 1 MiB of them, closes the stream with a line that says so', () => {
+    const h = harness()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const streamId = h.open('local:w')
+    h.manager.input(streamId, handshake)
+    h.children[0].stdin.pause()
+    const cut = (n: number) => Buffer.concat([Uint8Array.of(6, 0, 0, 0, 0, (n >> 16) & 255, (n >> 8) & 255, n & 255), Buffer.alloc(n, 0x61)])
+    for (let n = 0; n < 4; n++) h.manager.input(streamId, cut(250 * KiB))
+    expect(h.closes()).toEqual([])
+    h.manager.input(streamId, cut(250 * KiB))
+    expect(h.closes()).toEqual([['local:w', streamId, 'backlog']])
+    expect(warn.mock.calls.flat().join(' ')).toContain(`stream ${streamId.slice(0, 8)} closed: Xvnc did not take the viewer's input`)
+  })
+
   it('text comes in only on the stream\'s own input: the manager has no other way in', () => {
     expect(Object.getOwnPropertyNames(BrowserStreamManager.prototype).filter(name => !name.startsWith('constructor')).sort()).toEqual([
       'ack', 'close', 'closeAgent', 'closeAll', 'closeConnection', 'end', 'heard', 'input', 'of', 'open', 'output', 'pace',
