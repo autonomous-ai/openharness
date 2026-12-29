@@ -147,6 +147,9 @@ export const STILL_PROMPT = 'think-still'
 /** The words of a decision in five seconds, `prompts/think-say.md`. */
 export const SAY_PROMPT = 'think-say'
 
+/** What one says of a project in passing, `prompts/think-passing.md`. */
+export const PASSING_PROMPT = 'think-passing'
+
 /** What Think asks the model itself, with no session. */
 export interface Asking {
   /** Which model looks, with which prompt: what another made of a message is asked again. */
@@ -160,6 +163,8 @@ export interface Asking {
   still(text: string, signal: AbortSignal, onWords?: (soFar: string) => void, theirs?: boolean): Promise<Reasoning>
   /** What is said of a decision, shorter (sound.ts). It is open already, and they may ask for it at any moment. */
   say(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
+  /** What is said of a project in passing (passing.ts). Nobody waits for it, and one sentence needs no thinking. */
+  passing(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
 }
 
 export const asking = (access: LookAccess): Asking => ({
@@ -169,4 +174,5 @@ export const asking = (access: LookAccess): Asking => ({
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.
   still: (text, signal, onWords, theirs) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, theirs, onWords }),
   say: (text, signal, onWords) => reason({ system: prompt(SAY_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 300, timeoutMs: LOOK_MS, signal, first: true, onWords }),
+  passing: (text, signal, onWords) => reason({ system: prompt(PASSING_PROMPT), text, access, thinking: 0, maxTokens: 200, timeoutMs: LOOK_MS, signal, last: true, onWords }),
 })

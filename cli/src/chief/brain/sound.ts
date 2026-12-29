@@ -145,7 +145,7 @@ function whoAreThey(text: string): string | undefined {
 }
 
 const WHY_LETTERS = 90
-const COMPUTERS = /https?:|[`*|{}<>[\]_#]|\b[a-z]:\\|\b\w{2,}[\\/]\w{2,}|\b\w+\.(?:ts|tsx|js|py|c|h|md|json|dart|go|rs|sh|ya?ml)\b|\bd\d+\b|\b(?:PRs?|pull requests?|issues?|tickets?|commits?) (?:number )?\d+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b/i
+export const COMPUTERS = /https?:|[`*|{}<>[\]_#]|\b[a-z]:\\|\b\w{2,}[\\/]\w{2,}|\b\w+\.(?:ts|tsx|js|py|c|h|md|json|dart|go|rs|sh|ya?ml)\b|\bd\d+\b|\b(?:PRs?|pull requests?|issues?|tickets?|commits?) (?:number )?\d+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b/i
 /** The reasons of code, where no look gave one that can be said: by what it needs them for, and for a pick. */
 const REASONS: Record<Tongue, Record<Answer['need'] | 'pick' | 'between', string>> = {
   en: {

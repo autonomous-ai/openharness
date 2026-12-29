@@ -11,12 +11,14 @@ import { redact } from '../listen/redact.js'
 import type { Book } from '../shared/book.js'
 import type { Log } from '../types.js'
 
-/** The page, and all the rules together, each at most. */
+/** All the rules together at most. */
 export const NOTE_BYTES = 8 * 1024
+/** The page: its points, and what is said of each project in passing (page.ts). */
+export const PAGE_MOST = 2 * NOTE_BYTES
 
 export interface Notes {
   page(): string
-  /** Written whole. Throws past 8 KB. */
+  /** Written whole. Throws past 16 KB. */
   writePage(text: string): void
   /** Oldest first. */
   rules(): string[]
@@ -92,7 +94,7 @@ export async function openNotes({ book, log }: { book: Book; log: Log }): Promis
     page: () => page,
     writePage(next) {
       const kept = redact(next)
-      if (Buffer.byteLength(kept) > NOTE_BYTES) throw new Error('the page is too long')
+      if (Buffer.byteLength(kept) > PAGE_MOST) throw new Error('the page is too long')
       if (kept !== page) book.writePage(kept)
       page = kept
     },

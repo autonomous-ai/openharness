@@ -125,6 +125,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
       async check(text, signal) { checked.push(text); return { text: await uncut(check(text), signal), thought: 'Is it covered?', ms: 1 } },
       async still(text, signal, _, theirs) { beside.push(theirs === true); weighed.push(text); return { text: await uncut(still(text), signal), ms: 1 } },
       async say(text, signal) { resaid.push(text); return { text: await uncut(say(text), signal), ms: 1 } },
+      passing: async () => ({ text: '', ms: 1 }),
     },
     trace, ...more,
   })
@@ -979,7 +980,7 @@ describe('for whoever watches', () => {
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
       decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
-      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }) },
+      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
     await think.turn()

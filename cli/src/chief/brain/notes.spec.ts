@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
-import { NOTE_BYTES, openNotes, type Notes } from './notes.js'
+import { NOTE_BYTES, openNotes, PAGE_MOST, type Notes } from './notes.js'
 import { folder } from './testing/fakes.js'
 
 let at: string, notes: Notes, clock: number
@@ -120,7 +120,7 @@ describe('the page', () => {
     expect(notes.page()).toBe('Site: ready')
     notes.shared()
     expect(notes.page()).toBe('Site: live')
-    expect(() => notes.writePage('x'.repeat(NOTE_BYTES + 1))).toThrow('too long')
+    expect(() => notes.writePage('x'.repeat(PAGE_MOST + 1))).toThrow('too long')
     expect(existsSync(join(at, 'rules.jsonl'))).toBe(false)
   })
 

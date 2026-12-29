@@ -56,7 +56,7 @@ export async function lookText(c: Case, agent: string): Promise<string> {
   const kept = scene(c)
   const name = handles(kept.agents).get(caseId(agent))
   const texts: string[] = []
-  const ask: Asking = { by: '', look: async (text) => { texts.push(text); return { answers: [], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }) }
+  const ask: Asking = { by: '', look: async (text) => { texts.push(text); return { answers: [], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 0 }), still: async () => ({ text: '', ms: 0 }), say: async () => ({ text: '', ms: 0 }), passing: async () => ({ text: '', ms: 0 }) }
   await rehearse({ kept, start: startOf(c), times: timesOf(c), rules: c.rules, model: { baseUrl: '', model: '', keyHelper: '', key: async () => '' }, log: () => {}, session: silent, ask })
   const text = texts.findLast((one) => one.includes(`=== ${name} ·`))
   if (!text) throw new Error(`No look is taken at ${agent} in "${c.name}".`)
@@ -108,6 +108,7 @@ export function limited(ask: Asking, calls: number): Asking {
     check: ask.check,
     still: ask.still,
     say: ask.say,
+    passing: ask.passing,
     async look(text, options) {
       if (free > 0) free--
       else await new Promise<void>((go) => waiting.push(go))

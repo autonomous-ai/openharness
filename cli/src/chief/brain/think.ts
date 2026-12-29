@@ -25,6 +25,7 @@ import { openLookBook, type KeptLook } from './lookBook.js'
 import { handles } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOn, stamp } from './page.js'
+import { openPassing } from './passing.js'
 import { underWay, untilFree, whenHeld } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
@@ -119,6 +120,8 @@ export interface ThinkOptions {
   /** Every step, whole, for whoever watches. It takes no time of Chief's. */
   trace?: Trace
   now?: () => number
+  /** The languages they speak with Chief, for what is said of a project in passing. English when left out. */
+  tongues?: () => Tongue[]
   /** False: it tells the session only when `turn` is called. */
   timed?: boolean
   /** How long what two looks would bring waits for its check. */
@@ -231,7 +234,7 @@ const rank = (a: ChiefAgent) => (a.state === 'asking' ? 0 : a.state === 'failed'
 /** At a start: those that ask, then those the person wrote to last, then what is newest. */
 const firstAtStart = (a: ChiefAgent, b: ChiefAgent) => Number(b.state === 'asking') - Number(a.state === 'asking') || (Date.parse(b.personAt) || 0) - (Date.parse(a.personAt) || 0) || Date.parse(b.at) - Date.parse(a.at)
 
-export function openThink({ folder, reader, decisions, notes, session, ask, recall, log, trace = () => '', now = Date.now, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached }: ThinkOptions): Think {
+export function openThink({ folder, reader, decisions, notes, session, ask, recall, log, trace = () => '', now = Date.now, tongues, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached }: ThinkOptions): Think {
   const file = path(folder, READ_FILE)
   const news = new Map<string, News>()
   const looks = new Map<string, Looked>()
@@ -258,6 +261,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const seen: Read = kept.state === 'ok' ? kept.value : { read: {}, lying: {} }
   const stop = new AbortController()
   const desk = { reader, decisions, now }
+  /** What is said of each project in passing. The replay has no use for it. */
+  const passing = timed ? openPassing({ notes, ask, tongues, trace, log, signal: stop.signal, now }) : undefined
   /** For `turn`: the looks taken since it was last called. */
   const landed: Turned['looks'] = []
   let isFresh = true
@@ -864,6 +869,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   /** What its tools did in a turn, a step each: the page it wrote, and the decisions it opened, closed or saw the end of. */
   const did = (run: Run | undefined, think: string) => {
+    let wrote: string | undefined
     for (const { name, in: given, out } of run?.tools ?? []) {
       let input: Record<string, unknown>
       try { input = JSON.parse(given) as Record<string, unknown> } catch { continue }
@@ -872,7 +878,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const opened = /^Opened as (d[\w-]+)/.exec(out)?.[1]
       const d = decisions.get(opened ?? text('id'))
       const about = d && { decision: d.id, agent: d.agent }
-      if (tool === 'write_page' && out === 'Written.') trace({ kind: 'page', title: `Wrote the page: ${text('project')}`, ...from(think), in: [input.lines ?? input.text].flat().join('\n') || '(taken off)' })
+      if (tool === 'write_page' && out === 'Written.') wrote = trace({ kind: 'page', title: `Wrote the page: ${text('project')}`, ...from(think), in: [input.lines ?? input.text].flat().join('\n') || '(taken off)' })
       else if (tool === 'open_decision' && d && opened) {
         const step = trace({ kind: 'decision', title: `Opened ${d.id}: ${d.question}`, ...about, ...from(think), code: ['Think opened it itself: the looks at one agent cannot see what lies between two.', `They hear, ${d.tone}: "${d.spoken}"`] })
         better.begin(d, step)
@@ -880,6 +886,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       else if (tool === 'close_decision' && d && out === 'Closed.') trace({ kind: 'decision', title: `Closed ${d.id}: ${d.question}`, ...about, ...from(think), code: [input.message === undefined ? `Think says which it was: ${d.options[d.call ?? -1] ?? 'none of the options'}.` : `Settled by ${text('agent')} #${String(input.message)}.`] })
       else if (tool === 'set_outcome' && d && out === 'Kept.') trace({ kind: 'decision', title: `What came of ${d.id}: ${text('outcome')}`, ...about, ...from(think) })
     }
+    passing?.look(wrote)
   }
 
   const once = async (): Promise<Omit<Turned, 'looks'> | undefined> => {
@@ -978,12 +985,17 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   const unfollow = reader.follow(take)
   const filled = remember().catch((error: unknown) => log(`[chief] think: the last day could not be read (${errorKind(error)})`))
-  const again = timed ? setInterval(() => void lookAgain().catch((error: unknown) => log(`[chief] think: a second look could not begin (${errorKind(error)})`)), LYING_EVERY_MS) : undefined
+  const again = timed ? setInterval(() => {
+    void lookAgain().catch((error: unknown) => log(`[chief] think: a second look could not begin (${errorKind(error)})`))
+    // The server may have been down, or they speak another language with Chief by now.
+    passing?.look()
+  }, LYING_EVERY_MS) : undefined
   if (timed) {
     void catchUp().catch((error: unknown) => log(`[chief] think: what was written before could not be read (${errorKind(error)})`)).finally(() => {
       isReading = false
       if (!stop.signal.aborted) reached?.(upTo())
       schedule()
+      passing?.look()
     })
   }
 
@@ -1018,7 +1030,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       clearInterval(again)
       clearTimeout(timer)
       letGo()
-      await Promise.all([running?.catch(() => {}), better.done(), waits.close(), ...[...looks.values()].map((l) => l.done)])
+      await Promise.all([running?.catch(() => {}), better.done(), passing?.done(), waits.close(), ...[...looks.values()].map((l) => l.done)])
       book?.close()
     },
   }

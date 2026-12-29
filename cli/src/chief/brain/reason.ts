@@ -27,7 +27,8 @@ export interface Reasoned {
   system: string
   text: string
   access: LookAccess
-  /** Tokens it may think, of [maxTokens] in all: [LEAST_THINKING] when it is less, and as many more in all. */
+  /** Tokens it may think, of [maxTokens] in all: [LEAST_THINKING] when it is less, and as many more in all. 0: none, for a
+   *  sentence that needs none. */
   thinking: number
   maxTokens: number
   /** From when its turn comes. */
@@ -165,12 +166,12 @@ async function run(call: Call): Promise<void> {
 }
 
 async function once({ system, text, access, thinking, maxTokens, onWords }: Reasoned, signal: AbortSignal): Promise<Reasoning> {
-  const since = Date.now(), room = Math.max(thinking, LEAST_THINKING)
+  const since = Date.now(), room = thinking && Math.max(thinking, LEAST_THINKING)
   const ask = async (key: string) => fetch(`${access.baseUrl}/v1/messages`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
     body: JSON.stringify({
-      model: access.model, max_tokens: maxTokens - thinking + room, temperature: 0.7, thinking: { type: 'enabled', budget_tokens: room },
+      model: access.model, max_tokens: maxTokens - thinking + room, temperature: room ? 0.7 : 0.3, thinking: room ? { type: 'enabled', budget_tokens: room } : { type: 'disabled' },
       system, messages: [{ role: 'user', content: text }], ...(onWords && { stream: true }),
     }),
   })

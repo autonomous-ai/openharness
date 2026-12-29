@@ -277,6 +277,20 @@ Chief to devices:
   sentences, in the language they just spoke, and only what it marks to be heard is spoken. With an answer or an order that no
   tool was called for, only a question of its is said; and what an agent "will do" is never said unless something was sent to
   it in that turn. How work stands is told as to its owner: what they can use or see now, what comes next, what is stuck.
+- **"How is everything going?"** (`brain/going.ts`) is what they ask first, and code answers it from the page and the
+  decisions that are open: how many wait, then up to three projects, one sentence each, then what the others are at: "Two more
+  are stuck, the rest is quiet." The one with most at stake first: something due today or in two days, something stuck,
+  something that waits for them. Under twelve seconds, by letters; where that is short each project gets its main part alone,
+  never less than what is stuck or the day. What they were told in the last hour is not told again: "This is new since we last
+  spoke.", or that nothing is; and to "what did I miss?" it is what moved since they last talked: "This is new since last
+  night." News of an hour or more says how old it is. After it "and the shop?" gets the lines the page has of the shop, with
+  what is stuck among them. Where the page has no words in their language, or they ask more than that, the model answers.
+- **What is said of a project in passing** (`brain/passing.ts`) stands on the page above its lines and begins with `>`, in
+  English, and in Vietnamese once they speak that with Chief. One small call that does not think writes it when the lines
+  change, last of all in the line; asked in the tool that writes the page, one that is no good would have held up Think's
+  session. Code keeps it only when it is twelve words at most, with no id and no version number, names no number and no day
+  that the lines do not, calls nothing done, live or mended that is not, and leaves out nothing that is stuck. It is told all
+  that is wrong and asked once more; after that code says the line of the page that matters most. No model reads these.
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("One moment."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. By the tenth, what code
@@ -410,7 +424,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 |---|---|---|---|
 | `events/<machine>/<agent>.jsonl`: each message, with its number and time | as an agent or the person writes | about 7 MB a day for 50 busy agents | 30 days, and the oldest first past 1 GB; an agent's file when the agent is purged |
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
-| `page.md`: what matters now, a time on every line | by Think | 8 KB | replaced; a line after three days |
+| `page.md`: what matters now, a time on every line; of each project what is said in passing | by Think | 8 KB, and what is said in passing | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
