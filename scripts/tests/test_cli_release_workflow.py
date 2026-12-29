@@ -199,11 +199,14 @@ class CliReleaseWorkflowTests(unittest.TestCase):
                           "name: Verify the published release against the bundle",
                           "name: Publish and verify the CLI installer"])
         self.assertEqual([index for index, step in enumerate(steps(job)) if "cli/dist" in step], [compare - 1, compare])
+        self.assertEqual(step.split("\n        run: |\n", 1)[1].strip(),
+                         f"bash scripts/check-recorded.sh build-cli uploaded cli/dist {' '.join(BUNDLE)}")
         for text in ("npm", "npx", "yarn", "child_process", "dist/"):
             with self.subTest(text=text):
                 self.assertNotIn(text, "".join(steps(job)[compare + 1:]))
         # A dry run's manifest is the one it writes, and it leaves the installer people run alone.
         self.assertIn("      METADATA_PATH: ${{ needs.version.outputs.metadata_path }}\n", header(job) + "\n")
+        self.assertEqual(job.count("METADATA_PATH:"), 1)
         installer = steps(job)[self.step(job, "name: Publish and verify the CLI installer\n")]
         self.assertIn("        if: needs.version.outputs.metadata_path == 'harness/cli/metadata.json'\n", installer)
         upload = self.step(job, 'run: bash cli/scripts/upload-cli.sh "$VERSION"\n')
