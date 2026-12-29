@@ -4465,6 +4465,7 @@ class AppNotifier extends ChangeNotifier {
         devicesRevision++;
         unawaited(_syncPendingDevices());
         unawaited(_redialNewlyTrusted());
+        unawaited(_sayRemovedWhileDown());
         if (!_disposed) notifyListeners();
       },
       onTakenOut: _machineTakenOut,
@@ -4656,6 +4657,13 @@ class AppNotifier extends ChangeNotifier {
         continue;
       }
       if (_trustWakes[machineId] case final wake? when !wake.isCompleted) {
+        // Its new key is here: it is dialled by the settling, which may not get through.
+        if (state.linkAsk == LinkAsk.removed) {
+          state
+            ..needsLink = false
+            ..linkAsk = null
+            ..agentLoadStatus = AgentLoadStatus.idle;
+        }
         wake.complete();
         continue;
       }
@@ -5091,7 +5099,7 @@ class AppNotifier extends ChangeNotifier {
     if (!visible.contains(selectedMachineId)) {
       selectedMachineId = machines.first.machineId;
     }
-    final dial = <MachineState>[], down = <MachineState>[];
+    final dial = <MachineState>[];
     for (final machine in machines) {
       final state = machineStates[machine.machineId]!;
       // ⚠️ **A machine the account says is down is not dialled, and this is the
@@ -5128,7 +5136,6 @@ class AppNotifier extends ChangeNotifier {
       // the thing that breaks if it ever gains an await before the assignment.
       if (_nodeOnlineFromStatus(machine.status) == false) {
         StartupTrace.mark('skipped offline machine ${machine.machineId}');
-        down.add(state);
         continue;
       }
       // Held until the launch's own terminal is up — see [_launchMachineId]. The cached ones were
@@ -5140,15 +5147,25 @@ class AppNotifier extends ChangeNotifier {
       dial.add(state);
     }
     unawaited(_connectAfterDeviceLog(dial, load: true));
-    unawaited(_sayRemovedWhileDown(down));
+    unawaited(_sayRemovedWhileDown());
   }
 
-  /// Has those of [down] whose key the log took out say so: not dialled, no refusal tells it of them.
-  Future<void> _sayRemovedWhileDown(List<MachineState> down) async {
-    var said = false;
-    for (final machine in down) {
+  /// Has the computers that are off and whose key the log took out say so: not dialled, no refusal
+  /// tells it of them. One this phone holds a key for is asked nothing.
+  Future<void> _sayRemovedWhileDown() async {
+    final log = _deviceLog;
+    for (final machine in [...machineStates.values]) {
       final machineId = machine.machine.machineId;
-      if (machine.needsLink || await _linkAskOf(machineId) != LinkAsk.removed) {
+      if (log == null || machine.needsLink || machine.nodeOnline != false) {
+        continue;
+      }
+      try {
+        if (await _holdsMachineKey(machineId) ||
+            await log.linkAsk(machineId) != LinkAsk.removed ||
+            await _holdsMachineKey(machineId)) {
+          continue;
+        }
+      } catch (_) {
         continue;
       }
       if (_disposed ||
@@ -5160,10 +5177,8 @@ class AppNotifier extends ChangeNotifier {
         ..needsLink = true
         ..agentLoadStatus = AgentLoadStatus.needsLink;
       _setLinkAsk(machine, LinkAsk.removed);
-      said = true;
+      notifyListeners();
     }
-    // One whose new key came in meanwhile is dialled.
-    if (said) await _redialNewlyTrusted();
   }
 
   /// Dial [states]: at once a machine this phone holds a key for, one already locked

@@ -358,6 +358,49 @@ void main() {
       },
     );
 
+    test('signed in again, and its line fails before it is up: no longer said to be removed', () async {
+      expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+      await until(() => machine().linkAsk == LinkAsk.removed);
+      app.trustSettleRound = const Duration(seconds: 5);
+      final again = await E2eeIdentity.fromSeed(List.filled(32, 4));
+      await backend.add(again, 'machine', _mid, 'Studio');
+      // Dialled before this phone read of its new key: refused, and the list is read for it.
+      app.localFailureForTest(_mid, 4404, 'NO_PEER_LINK');
+      await until(() => !machine().needsLink);
+      expect(status(), PhoneMachineStatus.offline);
+    });
+
+    test('taken off by another device before this phone read of it: said once it reads so', () async {
+      final next = await E2eeIdentity.fromSeed(List.filled(32, 4));
+      expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+      await until(() => machine().linkAsk == LinkAsk.removed);
+      await backend.add(next, 'machine', _mid, 'Studio');
+      await app.deviceLog!.refresh();
+      await until(() => !machine().needsLink);
+      // One read that brings it, and one that takes it, with nothing of it kept in memory.
+      await backend.removeBy(b64e(next.pub), next);
+      await app.deviceLog!.refresh();
+      await until(() => machine().linkAsk == LinkAsk.removed);
+      expect(status(), PhoneMachineStatus.needsPassword);
+    });
+
+    test(
+      'linked by the person since: asked nothing, and not dialled',
+      () async {
+        expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+        final viewer = app.viewer;
+        await viewer.keys.pin(_mid, box.pub);
+        app.handleAppPaused();
+        app = await launch(status: 'offline', viewer: viewer);
+        final dialled = <String>[];
+        app.onRedialForTest = dialled.add;
+        await settle();
+        expect(machine().needsLink, isFalse);
+        expect(status(), PhoneMachineStatus.offline);
+        expect(dialled, isEmpty);
+      },
+    );
+
     test('the app opened again says so, by itself', () async {
       expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
       app.handleAppPaused();
@@ -386,7 +429,7 @@ void main() {
   });
 
   test('a computer the list never had a key of is not removed', () async {
-    final app = await launch()
+    final app = await launch(status: 'offline')
       ..trustSettleRound = const Duration(milliseconds: 1);
     final machine = app.stateOf(_mid)!..nodeOnline = false;
     for (final unreadable in [false, true]) {
