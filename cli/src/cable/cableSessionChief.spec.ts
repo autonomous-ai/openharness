@@ -410,6 +410,9 @@ async function streamed(over: Partial<CableHost> = {}) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false })
   onTestFinished(() => { server.close() })
   const transcriber = new Promise<ServerSocket>((resolve) => server.once('connection', resolve))
+  /** Of each recording one, in their order. */
+  const streams: ServerSocket[] = []
+  server.on('connection', (socket) => { streams.push(socket); socket.send(JSON.stringify({ type: 'ready' })) })
   await new Promise((resolve) => server.once('listening', resolve))
   const all = await plugged({ voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }), ...over })
   await all.greet()
@@ -418,13 +421,12 @@ async function streamed(over: Partial<CableHost> = {}) {
   const got: Buffer[] = []
   backend.on('message', (data: Buffer, isBinary: boolean) => { if (isBinary) got.push(data) })
   const say = (frame: Record<string, unknown>) => backend.send(JSON.stringify(frame))
-  say({ type: 'ready' })
   /** Its sound, once the backend has all of it. */
   const sound = async (pcm: Buffer) => {
     all.port.pcm(pcm)
     await vi.waitFor(() => expect(Buffer.concat(got)).toHaveLength(pcm.length))
   }
-  return { ...all, say, sound, over: () => all.port.say({ t: 'voice.end', uploadId: 'u1' }) }
+  return { ...all, say, sound, streams, over: () => all.port.say({ t: 'voice.end', uploadId: 'u1' }) }
 }
 
 describe('a note to Chief that is only the room', () => {
@@ -505,7 +507,7 @@ describe('a note to Chief whose words are still looked for', () => {
     one.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u2' })
     one.say({ type: 'done', text: '' })
     await vi.waitFor(() => expect(answers).toHaveLength(1))
-    return { ...one, openedAfter, second: (text: string) => answers[0]!(says(text)) }
+    return { ...one, openedAfter, answers, second: (text: string) => answers[0]!(says(text)) }
   }
   const noteOf = (lines: ChiefLine[]) => lines.flatMap((line) => 'heard' in line ? [line.heard] : []).at(-1)!
 
@@ -538,6 +540,41 @@ describe('a note to Chief whose words are still looked for', () => {
     expect(one.port.of('chief.end')).toEqual([])
     one.say({ type: 'done', text: '' })
     await vi.waitFor(() => expect(one.port.of('chief.end')).toEqual([{ t: 'chief.end' }]))
+  })
+
+  it('stays shut where they shut it for good, by a tap: only that nothing was made out ends the talk then, and their word is answered', async () => {
+    for (const text of ['Hello?', '']) {
+      const one = await streamed({ transcribe: async () => { await new Promise((resolve) => setTimeout(resolve, 100)); return says(text) } })
+      await one.sound(Buffer.concat(heardClip()))
+      one.port.say({ t: 'chief.control', op: 'last' })
+      one.over()
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      expect(one.port.of('chief.end')).toEqual([])
+      one.say({ type: 'done', text: '' })
+      await vi.waitFor(() => expect(one.notes()).toEqual([text]))
+      expect(one.port.of('chief.end')).toEqual(text ? [] : [{ t: 'chief.end' }])
+      if (!text) continue
+      expect(one.desk.say({ id: 5, text: 'Here.', answers: noteOf(one.lines).id })).toBe(true)
+      await vi.waitFor(() => expect(one.port.of('chief.say')).toEqual([{ t: 'chief.say', id: 5, answer: true, ends: false }]))
+    }
+  })
+
+  it('opens it after the next one too, and that this was nothing takes nothing from the word before it', async () => {
+    const { desk, lines, port, notes, second, answers, streams } = await looked()
+    await vi.waitFor(() => expect(streams).toHaveLength(2))
+    port.pcm(Buffer.concat(heardClip()))
+    await settle()
+    port.say({ t: 'voice.end', uploadId: 'u2', heard: true })
+    await vi.waitFor(() => expect(port.of('chief.end')).toHaveLength(2), { timeout: 600 })
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u3' })
+    second('Hello?')
+    await vi.waitFor(() => expect(notes()).toEqual(['Hello?']))
+    const word = noteOf(lines).id
+    streams[1]!.send(JSON.stringify({ type: 'done', text: '' }))
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    answers[1]!(says(''))
+    await vi.waitFor(() => expect(notes()).toEqual(['Hello?', '']))
+    expect(desk.say({ id: 5, text: 'Here.', answers: word })).toBe(true)
   })
 
   it('is nothing in the end when nobody finds a word, and the microphone stays as it is', async () => {

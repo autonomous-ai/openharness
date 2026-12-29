@@ -997,8 +997,8 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
 
 /** Words for a draft, a question, a field, a search or Chief: use of the dial, not voice to an agent's turn (its usage counts). */
 /** A note to Chief from its end until Chief has its words. [before]: the one said before it, whose words go first. [known]: what
- *  Chief has of it already (chiefPro.ts `ended`). */
-interface ChiefNote { uploadId: string; over: Promise<void>; before?: Promise<void>; known?: string; isDropped?: true }
+ *  Chief has of it already (chiefPro.ts `ended`). [isLate]: the microphone opened before its words were known. */
+interface ChiefNote { uploadId: string; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
 
 const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search || turn.chief)
 
@@ -3610,7 +3610,7 @@ export class CableSession {
     if (turn?.chief) {
       // Its own from here on.
       this.voiceSegments = undefined
-      note = this.chiefNote = { uploadId: this.voiceUploadId, over: new Promise((resolve) => { isOver = resolve }), before: before?.over }
+      note = this.chiefNote = { uploadId: this.voiceUploadId, over: new Promise((resolve) => { isOver = resolve }), before }
     }
     const isAgents = turn !== null && !note
     if (isAgents) this.agentNotes++
@@ -3672,19 +3672,18 @@ export class CableSession {
     const toChief = async (words: string, unsure?: string[]): Promise<boolean> => {
       const ms = performance.now() - arrived
       clearTimeout(opens)
-      await note?.before
-      const sent = isLate || await isOver()
-      if (current()) chief?.heard(words, ms, note?.known, unsure, isLate)
+      await note?.before?.over
+      const sent = note?.isLate || await isOver()
+      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
     /** They said something, no word of it has shown, and one is still looked for, which may take two seconds: the Pro is told that
      *  it is over, and its microphone opens meanwhile, so that what they add is heard. */
-    let isLate = false
     let opens: NodeJS.Timeout | undefined
     const openEarly = () => {
-      if (!current()) return
-      isLate = true
+      if (!note || !current() || chief?.isShut) return
+      note.isLate = true
       void isOver()
       chief?.listensOn()
     }
@@ -3751,7 +3750,8 @@ export class CableSession {
       this.log(`cable: voice segments=${uploaded} early=${early} retries=${retries} ` +
         `tail=${Math.round(performance.now() - arrived)}ms`)
     })
-    if (note && !note.before && isWordless && (isVoice || segments.level().heard)) opens = setTimeout(openEarly, NO_WORD_MS)
+    // The one before it may be looked for still: unless it was opened after too, its words are answered next.
+    if (note && (!note.before || note.before.isLate) && isWordless && (isVoice || segments.level().heard)) opens = setTimeout(openEarly, NO_WORD_MS)
     // One line per turn, numbers only: whether an empty transcript was silence on the dial or words the
     // transcriber missed, and for which agent (OPENHARNES-18); and whether it went to transcription at all, as a short
     // recording with no speech in it does not (voiceSegments.ts). No audio and no text. The level is read once the

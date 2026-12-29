@@ -1291,6 +1291,29 @@ describe('a word made out while they speak', () => {
     expect(pro.sentOf('chief.heard')).toHaveLength(2)
   })
 
+  // In an office every recording has a voice in it, and what was in it is known a second or two later.
+  it('or none, and by then Chief says what answers the words before it: that goes on', async () => {
+    const { desk, lines, plug } = deskOf()
+    const pro = plug()
+    pro.plays = false
+    pro.control('talk')
+    pro.pro.begun()
+    pro.pro.listensOn()
+    pro.pro.begun()
+    pro.pro.heard('What waits?', 1_200, undefined, [], true)
+    expect(desk.say(clip({ id: 5, answers: lines.flatMap((line) => 'heard' in line ? [line.heard.id] : [])[0] }))).toBe(true)
+    await pass(100)
+    pro.frames.length = lines.length = 0
+    pro.pro.heard('', 1_900)
+    await pass(100)
+    // Told, as every note is. The light speaks: it is not told to listen.
+    expect(lines).toEqual([{ heard: { id: expect.any(String), text: '', ms: 1_900 } }])
+    expect(pro.sentOf('chief.end')).toEqual([])
+    pro.say({ t: 'chief.played', id: 5, ok: true })
+    await pass(0)
+    expect(lines.at(-1)).toEqual({ said: { id: 5, ok: true } })
+  })
+
   // A tap on the microphone ends a recording that had only a sound in it, and the talk with it.
   it('or none: a talk that the Pro ends by that tap is over once, after the answer to it', async () => {
     const { lines, plug } = deskOf()

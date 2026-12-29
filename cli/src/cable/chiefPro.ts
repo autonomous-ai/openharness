@@ -344,6 +344,9 @@ export class ChiefPro {
   /** The Pro's own ear heard a voice in the recording under way. It says so with its end; one from before 0.1.6414 only tells
    *  a pause after a voice. */
   hasVoice = false
+  /** They shut the microphone for good, by a tap or their silence (`last`): told that nothing was said to it, the Pro ends the talk. So
+   *  that waits until it is known. */
+  isShut = false
   /** The note whose words came once the microphone was open again. */
   private late: string | undefined
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
@@ -507,6 +510,7 @@ export class ChiefPro {
     if (!this.talk) this.touched({ t: 'chief.control', op: 'talk' })
     this.goes('they')
     this.goesOn()
+    this.isShut = false
     this.hasVoice = false
     this.madeOut = 0
     this.speaks(true)
@@ -580,16 +584,19 @@ export class ChiefPro {
     this.perhaps = undefined
     // It was all, and what Chief began on it at the pause stands: said from here on.
     const isAll = perhaps !== undefined && isSame(text, perhaps.text)
-    if (!isAll) this.cut()
+    // It was nothing, and what Chief says by now answers the words before it.
+    const isBeside = !text && this.clip !== undefined && !this.clip.waits
+    if (!isAll && !isBeside) this.cut()
     // Words end it by themselves.
     if (text) this.speaking = false
     else this.speaks(false)
-    this.listens = 0
+    if (!isBeside) this.listens = 0
     const note = isAll ? perhaps.id : randomUUID()
     const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure) } })
     if (text) this.goes('they').turns++
     // The light listens and does not think: it is answered as long as nobody says more.
-    if (isLate) { this.late = text ? note : undefined; return }
+    if (isLate && text) this.late = note
+    if (isLate || isBeside) return
     // They speak on to it already: what they say now is what is answered.
     if (this.port.talking() === 'chief') return this.speaks(true)
     this.think(note)
@@ -641,6 +648,9 @@ export class ChiefPro {
         return
       case 'seen':
         this.desk.tell({ seen: true })
+        return
+      case 'last':
+        this.isShut = true
         return
       case 'pause':
         this.paused = performance.now()
