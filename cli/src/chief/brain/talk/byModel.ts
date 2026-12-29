@@ -71,7 +71,7 @@ export function openByModel(talk: Talking): ByModel {
     turn.onUnclear = (d, option) => {
       if (turn.spoken) return
       code.push(option === undefined ? 'nobody can follow these words, so they are not sent' : `nobody can follow these words, so they are not sent: they may have been "${d.options[option]}"`)
-      if (option !== undefined && tongueOf(d.options[option]) === talk.tongue && bareOption(d.options[option]).length <= BACK_LETTERS) return void talk.finish(turn, heardSaid(d.options[option]), { put: { option, how: 'back' }, heardBySession: true })
+      if (option !== undefined && tongueOf(d.options[option]) === talk.tongue && bareOption(d.options[option]).length <= BACK_LETTERS) return void talk.finish(turn, heardSaid(d.options[option], talk.tongue), { put: { option, how: 'back' }, heardBySession: true })
       const both = option === undefined && d.options.every((one) => tongueOf(one) === talk.tongue) ? d.options.length === 2 ? bothSaid(d.options, talk.tongue) : d.options.map(bareOption).join().length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined : undefined
       if (both) return void talk.finish(turn, both, { asks: d.id, isBack: true, heardBySession: true })
       // In their language only the model can ask it: their yes is to the option all the same.

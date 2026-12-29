@@ -372,8 +372,9 @@ export function openByCode(talk: Talking): ByCode {
     const { again } = turn.stands, shaky = isShaky(heard, turn.unsure)
     /** They are asked whether these words go to [agent], as the answer to [decision] where they are one. */
     const askFirst = (agent: string, words: string, decision?: string, why = 'one of these words may have been heard wrong'): Promise<boolean> => isTwice(agent, words) ? Promise.resolve(false) : did(`${why}: they are asked, and nothing is sent`, () => talk.finish(turn, tellSaid(decision ? talk.whoHas(decision) : talk.nameOf(agent), words, talk.tongue), { offer: { agent, words, ...(decision && { decision }) } }))
-    // A yes that the recognizer doubts is no yes yet: what it was to is asked again.
-    if (shaky && isYesOrNo(heard) && (again || turn.stands.rest || turn.stands.crowd || turn.stands.offer || turn.stands.later) && questionsIn(turn.before)) return did('that yes or no may have been heard wrong: they are asked again', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
+    // A yes that the recognizer doubts is no yes yet, and nor is "Yes?": what it was to is asked again.
+    const isAsked = /\?\s*$/.test(heard)
+    if ((shaky || isAsked) && isYesOrNo(isAsked ? heard.replace(/\?\s*$/, '') : heard) && (again || turn.stands.rest || turn.stands.crowd || turn.stands.offer || turn.stands.later) && questionsIn(turn.before)) return did('that yes or no may have been heard wrong: they are asked again', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
     if (again && (isYes(heard) || isRetry(heard))) {
       const sent = await talk.delivery.again(turn, again)
       return did('they want it sent again: the very same words go', () => talk.finish(turn, sent.ok ? '' : SAID.settled[talk.tongue]))

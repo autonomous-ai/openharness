@@ -97,7 +97,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     // They said that it is not needed: it is not offered to them again.
     if (talk.lean.has(d.id) && choice.option !== leaving(d)) return askNeeded(turn, d)
     const option = d.options[choice.option]
-    const say = (of: string): string => (isHeard ? heardSaid(of) : backSaid(of, talk.tongue))
+    const say = (of: string): string => (isHeard ? heardSaid(of, talk.tongue) : backSaid(of, talk.tongue))
     const text = tongueOf(option) === talk.tongue && bareOption(option).length <= BACK_LETTERS ? say(option)
       : await askShort(turn, d, 'Saying it back, short and in their language', `They most likely mean this choice: "${option}" Say only that choice back to them as one yes-or-no question, such as ${talk.tongue === 'vi' ? '"Phần mở đầu lên trước, đúng không?"' : '"The primer up front, yes?"'}`)
     talk.trace({ id: turn.step, code: turn.code })

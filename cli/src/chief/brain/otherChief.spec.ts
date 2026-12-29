@@ -14,7 +14,7 @@ import { greetSaid, ofItselfSaid, quietSaid } from './opening.js'
 import { leftSaid, stuckSaid } from './picking.js'
 import { isChiefs, withoutChiefs } from './room.js'
 import type { Session } from './session.js'
-import { askSaid, backSaid, decidedSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
+import { askSaid, backSaid, decidedSaid, heardSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 import { dueSaid } from './time.js'
@@ -113,7 +113,7 @@ describe('what another Chief says beside this one', () => {
   const at = Date.parse('2026-12-29T14:00:00'), ok = (who: string): Told => ({ who, ok: true })
   const MADE = (tongue: 'en' | 'vi'): string[] => [
     ...Object.values(SAID).map((one) => one[tongue]), knowsSaid('Kettle', tongue), thenSaid(at + 3_600_000, at, tongue), thenSaid(at + 86_400_000, at, tongue), dueSaid(at + 7 * 3_600_000, at, tongue), askSaid('Kettle', tongue), tellSaid('Kettle', 'use dollars', tongue),
-    backSaid('Yes, ship it', tongue), optionsSaid(['Yes, ship it', 'Not today'], tongue), ...[0, 1, 2].map((way) => outcomeSaid([ok('Kettle')], tongue, way)), outcomeSaid([ok('Kettle'), ok('Porch')], tongue), onlyThisSaid('Ship it on Friday?', tongue), decidedSaid('the print', 'Yes, print it', tongue),
+    backSaid('Yes, ship it', tongue), ...(tongue === 'vi' ? ['Chưa', 'Không', 'Có'] : ['Not yet', 'No', 'Yes', 'Later']).flatMap((option) => [backSaid(option, tongue), heardSaid(option, tongue)]), optionsSaid(['Yes, ship it', 'Not today'], tongue), ...[0, 1, 2].map((way) => outcomeSaid([ok('Kettle')], tongue, way)), outcomeSaid([ok('Kettle'), ok('Porch')], tongue), onlyThisSaid('Ship it on Friday?', tongue), decidedSaid('the print', 'Yes, print it', tongue),
     nothingSaid({ agents: 0, starting: false }, tongue), nothingSaid({ agents: 3, starting: false }, tongue), greetSaid(1, 'the print', 0, tongue), greetSaid(3, 'the print', 1, tongue), quietSaid(0, tongue), quietSaid(1, tongue), needlessSaid('The label', tongue), ...(['there', 'who', 'how', 'off', 'hears', 'light', 'test', 'this'] as const).map((what) => ofItselfSaid(what, tongue)),
     leftSaid(1, true, tongue), leftSaid(1, false, tongue), leftSaid(3, false, tongue), stuckSaid(['Kettle'], true, tongue), stuckSaid(['Kettle', 'Porch'], false, tongue),
   ]
@@ -127,6 +127,23 @@ describe('what another Chief says beside this one', () => {
       await opens()
     }
   })
+
+  // Nor is any of it the yes to an order that this one has just asked back.
+  it.each((['en', 'vi'] as const).map((tongue) => [tongue] as const))('and sends no order that Chief asked back about: %s', async (tongue) => {
+    const wrong: string[] = []
+    for (const words of new Set([...STANDBY[tongue], ...MADE(tongue), tongue === 'vi' ? 'Có?' : 'Yes?'].map((text) => bare(withoutAnswer(text))))) for (const is of [-5, 5]) {
+      await heard(tongue === 'vi' ? 'Site sao rồi' : 'how is Site')
+      const from = devices.clips.length
+      talk.line({ heard: { id: `o${++voices}`, text: tongue === 'vi' ? 'nhắn Shelf dùng tên ngắn' : 'tell Shelf to use the short title', unsure: [tongue === 'vi' ? 'ngắn' : 'short'], loud: -22 } })
+      await devices.until(() => devices.clips.slice(from).some(({ text }) => text.includes('Shelf') && text.endsWith('?')))
+      odds = is
+      const answer = await heard(words)
+      if (devices.sends.length) wrong.push(`${is} "${words}" -> "${answer}"`)
+      await closes()
+      await opens()
+    }
+    expect(wrong).toEqual([])
+  }, 120_000)
 
   // Asked back without its "Not yet," it was "Yes?", and the yes to what the next Chief had offered.
   it.each([['Not yet', 'en'], ['No', 'en'], ['Yes', 'en'], ['Later', 'en'], ['Chưa', 'vi'], ['Không', 'vi'], ['Có', 'vi']] as const)('an option that is an answer by itself is asked back whole: "%s"', (option, tongue) => {

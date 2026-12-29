@@ -280,7 +280,7 @@ export function backSaid(option: string, tongue: Tongue): string {
   return `${said}, ${vi ? 'đúng không' : 'yes'}?`
 }
 /** What they most likely said, asked back. */
-export const heardSaid = (option: string): string => `${bareOption(option)}?`
+export const heardSaid = (option: string, tongue: Tongue): string => (isAnswerAlone(bareOption(option)) ? backSaid(option, tongue) : `${bareOption(option)}?`)
 const BOTH_WORDS = 10
 /** Two options asked back in at most ten words, or nothing when they are longer than that. */
 export function bothSaid(options: string[], tongue: Tongue): string | undefined {
