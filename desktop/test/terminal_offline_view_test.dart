@@ -126,7 +126,7 @@ void main() {
       machine.needsLink = true;
       app.dismissError();
       await tester.pump();
-      expect(find.text('Link required'), findsOneWidget);
+      expect(find.text('Not connected'), findsOneWidget);
       expect(pane.session, same(session));
       expect(tester.widget<TextField>(field).enabled, isFalse);
       machine.needsLink = false;

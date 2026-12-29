@@ -9,11 +9,11 @@ import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'agent_pager_fixture.dart' show goLive;
 import 'viewer_app_fixture.dart';
 
-/// Linking a phone to a machine: by its password, by the code an "Add phone" QR
+/// Linking a phone to a machine by the code an "Add phone" QR
 /// carries, and taking the link away again.
 void main() {
   /// [machineId] refuses this phone for want of a link, and goes on refusing after the device list
-  /// was checked (two short rounds, each dial refused again): it wants its password.
+  /// was checked (two short rounds, each dial refused again).
   Future<void> refuse(ViewerRig rig, String machineId) async {
     rig.app
       ..trustSettleRound = Duration.zero
@@ -27,7 +27,7 @@ void main() {
     expect(rig.app.stateOf(machineId)!.needsLink, isTrue);
   }
 
-  /// Signed in to an account with one machine, `m`, that wants its password.
+  /// Signed in to an account with one machine, `m`, that refuses this phone.
   Future<ViewerRig> lockedMachine() async {
     final rig = viewerApp();
     rig.api.onMachines = () async => [remoteMachine('m')];
@@ -37,50 +37,7 @@ void main() {
     return rig;
   }
 
-  group('by password', () {
-    test('an empty one is not sent', () async {
-      final rig = await lockedMachine();
-      addTearDown(rig.app.dispose);
-
-      expect(
-        await rig.app.connectWithPassword('m', ''),
-        'Enter the remote password first',
-      );
-      expect(rig.links.passwords, isEmpty);
-    });
-
-    test('a refused one says why and leaves the machine locked', () async {
-      final rig = await lockedMachine();
-      addTearDown(rig.app.dispose);
-      rig.links.connectResult = const CliLinkConnectResult(
-        error: 'Wrong password',
-      );
-
-      expect(await rig.app.connectWithPassword('m', 'nope'), 'Wrong password');
-      expect(rig.app.stateOf('m')!.needsLink, isTrue);
-    });
-
-    test('a right one unlocks the machine and dials it again', () async {
-      final rig = await lockedMachine();
-      addTearDown(rig.app.dispose);
-      final stages = <String>[];
-
-      final error = await rig.app.connectWithPassword(
-        'm',
-        'hunter2',
-        onProgress: stages.add,
-      );
-
-      expect(error, isNull);
-      expect(rig.links.passwords.single, ('m', 'hunter2'));
-      // The computer files the pairing under this phone's own name ("Dee's iPhone").
-      expect(rig.links.labels.single, rig.app.phoneClientDescriptor().name);
-      expect(stages, ['connecting']);
-      final machine = rig.app.stateOf('m')!;
-      expect(machine.needsLink, isFalse);
-      expect(machine.agentLoadStatus, AgentLoadStatus.idle);
-    });
-
+  group('by the code a QR carries', () {
     test('the machine the link actually named is the one unlocked', () async {
       final rig = viewerApp();
       addTearDown(rig.app.dispose);
@@ -89,18 +46,14 @@ void main() {
       await settle();
       await refuse(rig, 'm');
       await refuse(rig, 'n');
-      rig.links.connectResult = const CliLinkConnectResult(
-        linkedMachineId: 'n',
-      );
+      rig.links.codeResult = const CliLinkConnectResult(linkedMachineId: 'n');
 
-      expect(await rig.app.connectWithPassword('m', 'pw'), isNull);
+      expect(await rig.app.connectWithCode('m', 'K7QM'), isNull);
 
       expect(rig.app.stateOf('n')!.needsLink, isFalse);
       expect(rig.app.stateOf('m')!.needsLink, isTrue);
     });
-  });
 
-  group('by the code a QR carries', () {
     test('pairs, naming this phone, and unlocks the machine', () async {
       final rig = await lockedMachine();
       addTearDown(rig.app.dispose);
@@ -148,7 +101,7 @@ void main() {
 
         // Left standing, the next sign-in — perhaps another account's — would
         // try this spent code on the first locked machine of that id instead of
-        // offering its password.
+        // showing its page.
         expect(rig.app.pendingPairing, isNull);
       },
     );
@@ -161,12 +114,12 @@ void main() {
       await rig.app.bootstrap();
       await settle();
 
-      // Already linked: the socket comes up and nothing asks for a password.
+      // Already linked: the socket comes up and nothing is asked.
       rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
       await settle();
       expect(rig.app.pendingPairing, isNull);
 
-      // So unlinking it later offers the password, not a code long spent.
+      // So unlinking it later shows its page, not a code long spent.
       await rig.app.unlinkMachine('m');
       expect(rig.app.pendingPairing, isNull);
     });

@@ -15,7 +15,7 @@ import '../tty_controls.dart';
 import 'scan_to_connect.dart';
 
 /// The moment after signing in from a scanned "Add phone" QR: the phone pairs with the computer by
-/// the QR's one-time code ([AppNotifier.connectWithCode]) — no password — while this says so.
+/// the QR's one-time code ([AppNotifier.connectWithCode]) while this says so.
 ///
 /// ```
 /// Connecting to MacBook Pro…
@@ -24,8 +24,8 @@ import 'scan_to_connect.dart';
 ///
 /// On success the computer unlocks and the home screen moves on by itself. On failure the reason is
 /// shown, and the way on is the one it names: **Scan again** — Add Phone shows a new code after
-/// one that did not match, and keeps its code up after a phone that went quiet. The computer's
-/// password is under it, for a computer whose Add Phone is not to hand.
+/// one that did not match, and keeps its code up after a phone that went quiet. **Not now** is under
+/// it, for a computer whose Add Phone is not to hand.
 class PairingWithCode extends StatefulWidget {
   const PairingWithCode({
     super.key,
@@ -67,8 +67,7 @@ class _PairingWithCodeState extends State<PairingWithCode> {
   }
 
   /// What every one of these errors tells the person to do — "Scan the new one", "scan again" —
-  /// and which this screen used to offer no button for: only the password, which somebody adding
-  /// their first phone has never set.
+  /// and which this screen used to offer no button for.
   ///
   /// Only a code of THIS computer is taken: the screen is its, and the home screen moves on by
   /// itself once it is unlocked. Back from the camera with nothing leaves the error as it was.
@@ -101,8 +100,8 @@ class _PairingWithCodeState extends State<PairingWithCode> {
     await _pair(pairCode);
   }
 
-  /// The code is spent either way: the computer's password form is what is left.
-  void _usePassword() => widget.notifier.dropPendingPairing();
+  /// The code is spent either way: the computer's own page is what is left.
+  void _leave() => widget.notifier.dropPendingPairing();
 
   @override
   Widget build(BuildContext context) {
@@ -161,7 +160,7 @@ class _PairingWithCodeState extends State<PairingWithCode> {
                   ),
                 ),
                 const Spacer(),
-                // Neither the code nor the password can link it until there is room.
+                // No code can link it until there is room.
                 if (error == tooManyDevices) ...[
                   TtyPrimaryButton(
                     key: const ValueKey('device-list-review'),
@@ -196,9 +195,9 @@ class _PairingWithCodeState extends State<PairingWithCode> {
                   const SizedBox(height: 4),
                   Center(
                     child: TtyTextButton(
-                      label: 'Use its password instead',
+                      label: 'Not now',
                       color: tty.faint,
-                      onPressed: _scanning ? null : _usePassword,
+                      onPressed: _scanning ? null : _leave,
                     ),
                   ),
                 ],

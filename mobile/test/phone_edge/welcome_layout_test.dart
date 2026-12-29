@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
@@ -15,6 +14,7 @@ import 'package:harness_mobile/phone/welcome/pick_up_page.dart';
 import 'package:harness_mobile/phone/welcome/scan_to_connect.dart';
 import 'package:harness_mobile/phone/welcome/unlock_computer.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart' show LinkAsk;
 
 import '../voice_fakes.dart';
 import 'edge_fixture.dart';
@@ -150,40 +150,31 @@ void main() {
     });
   });
 
-  testWidgets('unlocking a computer with a long name', (tester) async {
-    await expectNoLayoutErrors(tester, (scale, brightness) async {
-      final app = edgeApp(machineName: longMachine);
-      addTearDown(app.dispose);
-      await pump(
-        tester,
-        Scaffold(
-          body: UnlockComputer(notifier: app, machineState: app.stateOf('m')!),
-        ),
-        scale,
-        brightness,
-      );
-      // Its hint reads whole, at the largest text on the narrowest phone too.
-      final field = find.byKey(const Key('remote-password-connect-field'));
-      if (field.evaluate().isEmpty) {
-        await tester.scrollUntilVisible(
-          field,
-          200,
-          scrollable: find.byType(Scrollable).first,
+  for (final ask in [null, ...LinkAsk.values]) {
+    testWidgets('a computer with a long name that can\'t be opened: $ask', (
+      tester,
+    ) async {
+      await expectNoLayoutErrors(tester, (scale, brightness) async {
+        final app = edgeApp(machineName: longMachine);
+        addTearDown(app.dispose);
+        final machine = app.stateOf('m')!..linkAsk = ask;
+        await pump(
+          tester,
+          Scaffold(
+            body: UnlockComputer(notifier: app, machineState: machine),
+          ),
+          scale,
+          brightness,
         );
-      }
-      final hint = tester.renderObject<RenderParagraph>(
-        find.text('Phone password'),
-      );
-      expect(hint.didExceedMaxLines, isFalse);
-      expect(
-        hint.size.width,
-        greaterThanOrEqualTo(hint.getMaxIntrinsicWidth(double.infinity) - 0.5),
-      );
-      await tapInView(tester, find.text('Unlock'));
-      await frames(tester, count: 1);
-      expect(find.text('✗ Enter the password first.'), findsOneWidget);
+        // Whatever the size, its last button can be reached and answers: Remove, with its question.
+        if (ask == LinkAsk.setUpAgain) {
+          await tapInView(tester, find.byKey(const ValueKey('unlock-remove')));
+          await frames(tester);
+          expect(find.textContaining('Remove Ada’s MacBook'), findsOneWidget);
+        }
+      });
     });
-  });
+  }
 
   testWidgets('pairing with a code, and failing', (tester) async {
     await expectNoLayoutErrors(tester, (scale, brightness) async {

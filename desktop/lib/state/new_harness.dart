@@ -32,6 +32,7 @@ import '../core/test_run.dart';
 import '../finder/finder_availability.dart';
 import '../widgets/engine_identity.dart';
 import '../widgets/resting_model_words.dart';
+import 'account_devices.dart' show notConnected;
 import 'app_state.dart';
 import 'machine_reach.dart';
 import 'attached_task_delivery.dart';
@@ -3308,10 +3309,8 @@ class NewHarnessController extends ChangeNotifier {
           title: machine.machine.displayName,
           detail: [
             machine.isLocalMachine ? 'This computer' : 'Remote',
-            if (machine.needsLink)
-              'link required'
-            else if (machine.isOffline)
-              'offline',
+            if (machine.needsLink) notConnected.toLowerCase(),
+            if (machine.isOffline) 'offline',
           ].join(' · '),
           // `isOffline`, not `nodeOnline == false`: a machine nothing has been
           // heard from yet still has the machine list's word for it, and a
@@ -3319,8 +3318,7 @@ class NewHarnessController extends ChangeNotifier {
           // it is offering a failure a minute from now.
           enabled: !machine.needsLink && !machine.isOffline,
           why: machine.needsLink
-              ? '${machine.machine.displayName} is not linked to this '
-                    'computer yet. Link it from the Machines menu.'
+              ? app.linkWordsOf(machine).line
               : reachLine(
                   machineReach(app, machine) ?? MachineReach.computerOffline,
                   machine.machine.displayName,
@@ -3444,7 +3442,7 @@ class NewHarnessController extends ChangeNotifier {
             ),
             machineId: id,
             enabled: _machineUsable(machine),
-            why: machine.needsLink ? 'Link required' : 'Offline',
+            why: machine.needsLink ? notConnected : 'Offline',
           ),
         );
       }

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/dsh_catalog.dart';
 import 'package:harness/core/machine_resources.dart';
 import 'package:harness/core/models.dart';
@@ -77,9 +76,6 @@ class _App extends ModelManagerTestApp {
       );
   @override
   Future<void> retryMachines() async => machineRefreshes++;
-  @override
-  Future<RemotePasswordStatus> remotePasswordStatus() async =>
-      const RemotePasswordStatus(hasPassword: false);
   @override
   Future<String?> deleteMachine(String machineId) async {
     deleted.add(machineId);
@@ -524,9 +520,6 @@ void main() {
       expect(app.machineRefreshes, 1);
       expect(find.textContaining('CPU 25%'), findsOneWidget);
       expect(find.textContaining('RAM 4.0 / 16 GB'), findsOneWidget);
-      await invoke(tester, 'picker.resource_settings');
-      expect(find.textContaining('password'), findsWidgets);
-      await invoke(tester, 'picker.cancel');
       await invoke(tester, 'picker.resource_link');
       expect(search.query, '@');
       search.setQuery('@This Mac');
@@ -540,7 +533,22 @@ void main() {
       app.notifyListeners();
       await tester.pump();
       expect(find.textContaining('View only'), findsOneWidget);
+      expect(controls.invoke('picker.resource_rename'), isFalse);
+    },
+  );
+
+  testWidgets(
+    'this computer\'s page offers no password and keeps no row in its place',
+    (tester) async {
+      await mount(tester, '@This Mac');
+      expect(search.selected!.machineId, 'm');
+      expect(find.text('Password'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('resource-action:picker.resource_settings')),
+        findsNothing,
+      );
       expect(controls.invoke('picker.resource_settings'), isFalse);
+      expect(find.textContaining('password'), findsNothing);
     },
   );
 
@@ -558,7 +566,7 @@ void main() {
     },
   );
 
-  testWidgets('machine rename and connection forms cancel without mutations', (
+  testWidgets('a rename cancels, and an unreachable machine says why', (
     tester,
   ) async {
     await mount(tester, '@Other computer');
@@ -569,10 +577,8 @@ void main() {
     app.machineStates['other']!.needsLink = true;
     app.notifyListeners();
     await tester.pump();
-    await invoke(tester, 'picker.resource_connect');
-    expect(find.textContaining('Other computer'), findsWidgets);
+    expect(find.textContaining('Can’t reach Other computer'), findsOneWidget);
     expect(find.byType(Dialog), findsNothing);
-    await invoke(tester, 'picker.cancel');
     expect(app.deleted, isEmpty);
     expect(choices, isEmpty);
     expect(search.selected!.machineId, 'other');

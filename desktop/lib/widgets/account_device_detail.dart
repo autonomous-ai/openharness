@@ -8,17 +8,26 @@ import '../shared/widgets/app_dialog.dart';
 import '../shared/widgets/fingerprint_text.dart';
 import '../state/account_devices.dart';
 import '../state/app_state.dart';
-import '../state/machine_devices.dart'
-    show deviceUnsavedMessage, removalAskedMessage;
+import '../state/machine_devices.dart';
 import '../theme/app_theme.dart';
+import 'machine_actions.dart';
 
-/// What removing a device does, said in the confirm and nowhere else so the two entry points (the list
-/// row and the detail) cannot word it differently.
+/// What removing a phone or an app does, said in the confirm and nowhere else so the two entry points
+/// (the list row and the detail) cannot word it differently.
 const removeDeviceDetail =
     'It stops reaching your machines on every device, and is signed out. '
     'Signing in on it again adds it back as a new device.';
 
-/// A yes/no question in the app's dialog. True only on the confirming button.
+/// The question before [device], called [name], is removed.
+({String title, String text}) removeDeviceQuestion(
+  AccountDevice device,
+  String name,
+) => device.isMachine
+    ? removeComputerQuestion(name)
+    : (title: 'Remove $name?', text: removeDeviceDetail);
+
+/// A yes/no question in the app's dialog. True only on the confirming button, which Return does not press
+/// when it is [destructive].
 Future<bool> confirmDeviceAction(
   BuildContext context,
   String title,
@@ -28,223 +37,231 @@ Future<bool> confirmDeviceAction(
 }) async =>
     await showAppDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: 360,
-          child: Text(detail, style: grid.AppType.body(height: 1.4)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            style: TextButton.styleFrom(
-              foregroundColor: grid.AppPalette.textSecondary,
-              overlayColor: grid.AppSurface.hoverFill,
-            ),
-            child: const Text('Cancel'),
+      builder: (context) {
+        final confirm = FilledButton(
+          key: const Key('account-device-confirm'),
+          style: destructive
+              ? FilledButton.styleFrom(
+                  backgroundColor: grid.AppPalette.dangerFill,
+                  overlayColor: const Color(0x1FFFFFFF),
+                )
+              : null,
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(action),
+        );
+        return AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 360,
+            child: Text(detail, style: grid.AppType.body(height: 1.4)),
           ),
-          FilledButton(
-            key: const Key('account-device-confirm'),
-            style: destructive
-                ? FilledButton.styleFrom(
-                    backgroundColor: grid.AppPalette.dangerFill,
-                    overlayColor: const Color(0x1FFFFFFF),
-                  )
-                : null,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(action),
-          ),
-        ],
-      ),
+          actions: [
+            _CancelButton(first: destructive),
+            destructive ? NotByReturn(child: confirm) : confirm,
+          ],
+        );
+      },
     ) ??
     false;
 
+/// No, with the keyboard on it when it is [first].
+class _CancelButton extends StatefulWidget {
+  const _CancelButton({required this.first});
+  final bool first;
+
+  @override
+  State<_CancelButton> createState() => _CancelButtonState();
+}
+
+class _CancelButtonState extends State<_CancelButton> {
+  final _focus = FocusNode(debugLabel: 'Cancel');
+
+  @override
+  void initState() {
+    super.initState();
+    // The dialog's fallback focus wins an autofocus.
+    if (widget.first) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    focusNode: _focus,
+    onPressed: () => Navigator.pop(context, false),
+    style: TextButton.styleFrom(
+      foregroundColor: grid.AppPalette.textSecondary,
+      overlayColor: grid.AppSurface.hoverFill,
+    ),
+    child: const Text('Cancel'),
+  );
+}
+
 /// One device in full: its facts, its whole key code to compare on that device, and what to do about
-/// it.
+/// it. A computer that can't be opened says why, with the buttons of that ([AppNotifier.whyNotOpened]), also
+/// once its key is gone while its machine record stays. [machineId] is the computer's, when it is one.
 Future<void> showAccountDeviceDetail(
   BuildContext context,
   AppNotifier app, {
   required String pub,
+  String machineId = '',
 }) => showAppDialog<void>(
   context: context,
-  builder: (context) => _AccountDeviceDetail(app: app, pub: pub),
+  builder: (context) =>
+      _AccountDeviceDetail(app: app, pub: pub, machineId: machineId),
 );
 
 class _AccountDeviceDetail extends StatefulWidget {
-  const _AccountDeviceDetail({required this.app, required this.pub});
+  const _AccountDeviceDetail({
+    required this.app,
+    required this.pub,
+    required this.machineId,
+  });
 
   final AppNotifier app;
-  final String pub;
+  final String pub, machineId;
 
   @override
   State<_AccountDeviceDetail> createState() => _AccountDeviceDetailState();
 }
 
 class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
-  AccountDevice? _device;
-  AccountDevices? _list;
+  /// Read again as the account's devices change; what the last press came to is its [MachineDevices.error].
+  late final MachineDevices _devices;
 
-  /// What it was called when it was last on the list.
-  String _name = 'this device';
-  bool _loading = true, _failed = false, _saving = false;
-  int _revision = 0;
-  bool _removing = false;
-  String? _error;
+  /// As it was when it was last on the list.
+  AccountDevice? _last;
+  bool _retrying = false, _saving = false, _trying = false;
+
+  AppNotifier get _app => widget.app;
+  AccountDevice? get _device => _devices.byPub(widget.pub);
+  String get _machineId => _last?.machineId ?? widget.machineId;
 
   @override
   void initState() {
     super.initState();
-    widget.app.addListener(_changed);
-    unawaited(_load());
+    _devices = MachineDevices(_app)..start();
   }
 
   @override
   void dispose() {
-    widget.app.removeListener(_changed);
+    _devices.dispose();
     super.dispose();
   }
 
-  void _changed() {
-    if (widget.app.devicesRevision != _revision) unawaited(_load());
-  }
-
-  /// Read again as the account's devices change. One that is gone says so; a list that cannot be read
-  /// changes nothing on screen, and says so when nothing is.
-  Future<void> _load() async {
-    final revision = _revision = widget.app.devicesRevision;
-    AccountDevices? devices;
-    try {
-      devices = await widget.app.loadDevices();
-    } catch (_) {
-      devices = null;
+  Future<void> _step(LinkStep step, String name) async {
+    setState(() => _trying = step == LinkStep.retry);
+    await runLinkStep(
+      context,
+      _app,
+      step,
+      machineId: _machineId,
+      displayName: name,
+      devices: _devices,
+    );
+    if (!mounted) return;
+    setState(() => _trying = false);
+    if (step == LinkStep.remove && _app.stateOf(_machineId) == null) {
+      Navigator.pop(context);
     }
-    if (!mounted || revision != _revision) return;
-    setState(() {
-      _loading = false;
-      _failed = devices == null;
-      if (devices != null) {
-        _list = devices;
-        _device = devices.devices.where((d) => d.pub == widget.pub).firstOrNull;
-        final name = _device?.label.trim() ?? '';
-        if (name.isNotEmpty) _name = name;
-      }
-    });
   }
 
   Future<void> _remove(String name) async {
+    // Its machine record goes with it; not this computer's own, whose place on the list another key holds.
+    if (_app.stateOf(_machineId) case final machine?
+        when !machine.isLocalMachine && _machineId != _app.ownDaemonMachineId) {
+      return _step(LinkStep.remove, name);
+    }
+    final device = _device;
+    if (device == null) return;
+    final question = removeDeviceQuestion(device, name);
     final confirmed = await confirmDeviceAction(
       context,
-      'Remove $name?',
-      removeDeviceDetail,
+      question.title,
+      question.text,
       'Remove',
       destructive: true,
     );
     if (!confirmed || !mounted) return;
-    setState(() {
-      _removing = true;
-      _error = null;
-    });
-    final error = await widget.app.removeDevice(
-      widget.pub,
-      machineId: _device?.machineId ?? '',
-    );
-    if (!mounted) return;
-    if (error == null) {
+    if (await _devices.remove(device) == null && mounted) {
       Navigator.pop(context);
-      return;
     }
-    setState(() {
-      _removing = false;
-      // Said for as long as the list leaves it open.
-      if (error == AppNotifier.removalUnconfirmed) return;
-      _error = 'Couldn’t remove $name ($error). Try again.';
-    });
   }
 
-  Future<void> _mine() async {
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    final saved = await widget.app.dismissNewDevice(
-      widget.pub,
-      liftSuspension: _device?.suspended == true,
-    );
+  Future<void> _mine(AccountDevice device) async {
+    setState(() => _saving = true);
+    await _devices.mine(device);
     if (!mounted) return;
-    if (saved) {
-      // Closed while it was being saved: what is under it stays.
-      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
-      return;
+    setState(() => _saving = false);
+    // Closed while it was being saved: what is under it stays.
+    if (_devices.error == null &&
+        (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.pop(context);
     }
-    setState(() {
-      _saving = false;
-      _error = deviceUnsavedMessage;
-    });
   }
 
-  void _retry() {
-    setState(() => _loading = true);
-    unawaited(_load());
+  Future<void> _retry() async {
+    setState(() => _retrying = true);
+    await _devices.load();
+    if (mounted) setState(() => _retrying = false);
   }
 
   @override
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
-    final device = _device;
-    final closeButton = TextButton(
-      key: const Key('device-detail-close'),
-      onPressed: () => Navigator.pop(context),
-      style: TextButton.styleFrom(
-        foregroundColor: grid.AppPalette.textSecondary,
-        overlayColor: grid.AppSurface.hoverFill,
-      ),
-      child: const Text('Close'),
+    return ListenableBuilder(
+      listenable: Listenable.merge([_app, _devices]),
+      builder: _build,
     );
-    if (device == null) {
-      final asked =
-          !_loading && !_failed && widget.app.removalAsked(widget.pub, _list);
-      return AlertDialog(
-        title: const Text('Device'),
-        content: SizedBox(
-          width: 420,
-          child: Text(
-            _loading
-                ? 'Loading…'
-                : _failed
-                ? 'Couldn’t load this device. Try again.'
-                : asked
-                ? removalAskedMessage(_name)
-                : 'This device is no longer on your account.',
-            key: const Key('device-detail-gone'),
-            style: grid.AppType.body(
-              color: asked
-                  ? grid.AppPalette.warn
-                  : grid.AppPalette.textSecondary,
-            ),
-          ),
-        ),
-        actions: [
-          closeButton,
-          if (_failed && !_loading)
-            TextButton(
-              key: const Key('device-detail-retry'),
-              onPressed: _retry,
-              child: const Text('Try again'),
-            ),
-        ],
-      );
-    }
-    final name = device.label.trim().isEmpty
-        ? 'Unnamed device'
-        : device.label.trim();
-    final isMachine = device.isMachine;
-    final waits = widget.app.waitsForLink(device);
-    final fp = device.fingerprint;
-    final machineId = device.machineId;
-    final lastSeen = device.lastSeen;
-    final now = DateTime.now();
+  }
+
+  Widget _build(BuildContext context, Widget? _) {
+    final device = _device;
+    if (device != null) _last = device;
+    final machine = _app.stateOf(_machineId);
+    final loading = !_devices.loaded || _retrying;
+    // Never read, or read before but without it.
+    final failed =
+        device == null && (_devices.unread || _devices.devices == null);
+    final words = loading || failed || device?.self == true
+        ? null
+        : _app.whyNotOpened(
+            _machineId,
+            device: device ?? _devices.forMachine(_machineId),
+          );
+    final name = switch (device ?? _last) {
+      final known? => _app.deviceName(known),
+      null => machine?.machine.displayName ?? 'this device',
+    };
+    final gone = device == null && words == null;
+    final removing = _devices.removing.contains(widget.pub);
+    final asked =
+        !loading &&
+        !failed &&
+        !removing &&
+        _app.removalAsked(widget.pub, _devices.devices);
+    final said = _trying
+        ? 'Connecting…'
+        : _devices.error ?? (asked ? removalAskedMessage(name) : null);
+    final busy = removing || _saving || _trying;
+    Widget line(String text, Color color, {Key? key}) => Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Text(
+        text,
+        key: key,
+        style: grid.AppType.body(color: color, height: 1.4),
+      ),
+    );
     return AlertDialog(
-      title: Text(name),
+      title: Text(gone ? 'Device' : name),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -252,105 +269,132 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Fact('Kind', isMachine ? 'Computer' : 'App'),
-              _Fact('Added', fullDateTime(device.addedAt)),
-              if (lastSeen != null)
-                _Fact('Last active', relativeAgo(lastSeen, now)),
-              if (isMachine && machineId.isNotEmpty)
-                _Fact(
-                  'Machine',
-                  machineId.substring(
-                    0,
-                    machineId.length < 8 ? machineId.length : 8,
-                  ),
-                ),
-              // Another of the person's devices said "It's mine" for it while it was new here.
-              if (device.confirmedOn case final on?)
-                _Fact(
-                  'Confirmed',
-                  'on ${on.trim().isEmpty ? 'another device' : on.trim()}',
-                  key: const Key('device-detail-confirmed'),
-                ),
-              const SizedBox(height: 14),
-              if (fp.isNotEmpty) ...[
-                FingerprintText(
-                  fp,
-                  large: true,
-                  copyKey: const Key('device-detail-copy'),
-                ),
-                const SizedBox(height: 8),
+              if (gone && said == null)
                 Text(
-                  fingerprintHowToCompare(computer: isMachine),
+                  loading
+                      ? 'Loading…'
+                      : failed
+                      ? 'Couldn’t load this device. Try again.'
+                      : 'This device is no longer on your account.',
+                  key: const Key('device-detail-gone'),
                   style: grid.AppType.body(
                     color: grid.AppPalette.textSecondary,
-                    height: 1.4,
                   ),
                 ),
+              if (device != null) ..._facts(device),
+              if (words != null) ...[
+                for (final text in [?words.title, words.text])
+                  line(text, grid.AppPalette.warn),
+                for (final text in words.more)
+                  line(text, grid.AppPalette.textSecondary),
               ],
-              if (device.suspended) ...[
-                const SizedBox(height: 12),
-                Text(
-                  'Not trusted here: added after this device’s list and another’s split. '
-                  'Review the list to trust it again.',
-                  key: const Key('device-detail-suspended'),
-                  style: grid.AppType.body(
-                    color: grid.AppPalette.warn,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-              if (waits) ...[
-                const SizedBox(height: 12),
-                Text(
-                  device.waitsSentence(name),
-                  style: grid.AppType.body(color: grid.AppPalette.warn),
-                ),
-              ],
-              if (_error == null &&
-                  !_removing &&
-                  widget.app.removalAsked(widget.pub, _list)) ...[
-                const SizedBox(height: 12),
-                Text(
-                  removalAskedMessage(name),
-                  key: const Key('device-detail-asked'),
-                  style: grid.AppType.body(color: grid.AppPalette.warn),
-                ),
-              ],
-              if (_error case final error?) ...[
-                const SizedBox(height: 12),
-                Text(
-                  error,
-                  key: const Key('device-detail-error'),
+              if (said != null)
+                line(
+                  said,
                   // A failure to remove is red; only a state to review again is amber.
-                  style: grid.AppType.body(color: AppColors.danger),
+                  _trying
+                      ? grid.AppPalette.textSecondary
+                      : _devices.error == null || _devices.errorIsNotice
+                      ? grid.AppPalette.warn
+                      : AppColors.danger,
+                  key: const Key('device-detail-error'),
                 ),
-              ],
             ],
           ),
         ),
       ),
       actions: [
-        closeButton,
-        if (device.pending && !device.self && !waits)
+        TextButton(
+          key: const Key('device-detail-close'),
+          onPressed: () => Navigator.pop(context),
+          style: TextButton.styleFrom(
+            foregroundColor: grid.AppPalette.textSecondary,
+            overlayColor: grid.AppSurface.hoverFill,
+          ),
+          child: const Text('Close'),
+        ),
+        if (failed && !loading)
+          TextButton(
+            key: const Key('device-detail-retry'),
+            onPressed: () => unawaited(_retry()),
+            child: const Text('Try again'),
+          ),
+        if (device != null &&
+            device.pending &&
+            !device.self &&
+            !_app.waitsForLink(device))
           TextButton(
             key: const Key('device-detail-mine'),
-            onPressed: _removing || _saving ? null : () => unawaited(_mine()),
+            onPressed: busy ? null : () => unawaited(_mine(device)),
             child: const Text('It’s mine'),
           ),
-        if (!device.self)
+        for (final step in words?.steps ?? const <LinkStep>[])
+          if (step != LinkStep.remove)
+            TextButton(
+              onPressed: busy ? null : () => unawaited(_step(step, name)),
+              child: Text(step.label),
+            ),
+        // What is on the account can be taken off it here, whatever else is said of it.
+        if (device != null && !device.self ||
+            words?.steps.contains(LinkStep.remove) == true)
           FilledButton(
             key: const Key('device-detail-remove'),
             style: FilledButton.styleFrom(
               backgroundColor: grid.AppPalette.dangerFill,
               overlayColor: const Color(0x1FFFFFFF),
             ),
-            onPressed: _removing || _saving
-                ? null
-                : () => unawaited(_remove(name)),
-            child: Text(_removing ? 'Removing…' : 'Remove'),
+            onPressed: busy ? null : () => unawaited(_remove(name)),
+            child: Text(removing ? 'Removing…' : 'Remove'),
           ),
       ],
     );
+  }
+
+  List<Widget> _facts(AccountDevice device) {
+    final fp = device.fingerprint, machineId = device.machineId;
+    return [
+      _Fact('Kind', device.isMachine ? 'Computer' : 'App'),
+      _Fact('Added', fullDateTime(device.addedAt)),
+      if (device.lastSeen case final seen?)
+        _Fact('Last active', relativeAgo(seen, DateTime.now())),
+      if (device.isMachine && machineId.isNotEmpty)
+        _Fact(
+          'Machine',
+          machineId.substring(0, machineId.length < 8 ? machineId.length : 8),
+        ),
+      // Another of the person's devices said "It's mine" for it while it was new here.
+      if (device.confirmedOn case final on?)
+        _Fact(
+          'Confirmed',
+          'on ${on.trim().isEmpty ? 'another device' : on.trim()}',
+          key: const Key('device-detail-confirmed'),
+        ),
+      const SizedBox(height: 14),
+      if (fp.isNotEmpty) ...[
+        FingerprintText(
+          fp,
+          large: true,
+          copyKey: const Key('device-detail-copy'),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          fingerprintHowToCompare(computer: device.isMachine),
+          style: grid.AppType.body(
+            color: grid.AppPalette.textSecondary,
+            height: 1.4,
+          ),
+        ),
+      ],
+      if (device.suspended) ...[
+        const SizedBox(height: 12),
+        Text(
+          'Not trusted here: added after this device’s list and another’s split. '
+          'Review the list to trust it again.',
+          key: const Key('device-detail-suspended'),
+          style: grid.AppType.body(color: grid.AppPalette.warn, height: 1.4),
+        ),
+      ],
+    ];
   }
 }
 

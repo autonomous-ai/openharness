@@ -180,7 +180,7 @@ class SampleNotifier extends AppNotifier {
       machineEvent(machineId, event);
 
   // Everything below would start real work — a sign-in, a sign-out, a fetch of the account's
-  // machines, a link with a password — and the sample has none of it to do.
+  // machines, a link — and the sample has none of it to do.
 
   @override
   Future<void> bootstrap() async {}
@@ -201,13 +201,6 @@ class SampleNotifier extends AppNotifier {
 
   @override
   Future<void> reloadMachineData(String machineId) async {}
-
-  @override
-  Future<String?> connectWithPassword(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-  }) async => 'Sample computers are already linked.';
 
   @override
   Future<String?> unlinkMachine(String machineId) async =>

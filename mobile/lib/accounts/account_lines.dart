@@ -395,13 +395,11 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    // Made by a Now, it stays: its turn was stopped, which the person is told (#5869).
-    AgentAccountShow.moved when state.stoppedTurn => [
+    // One that went through asks nothing (#5852), a Now's too: only a command that outlived it is said (#6380).
+    AgentAccountShow.moved when state.survivors > 0 => [
       to == null ? kSwitchedAccounts : 'On $to',
-      'stopped its turn to switch',
-      if (state.survivors > 0) "${_commands(state.survivors)} didn't stop",
+      "${_commands(state.survivors)} didn't stop",
     ].join(' · '),
-    // One that went through asks nothing (#5852).
     AgentAccountShow.moved || AgentAccountShow.refused => null,
   };
 }

@@ -279,7 +279,7 @@ bool _sameFlags(Uint8List a, Uint8List b) {
 /// The machines the filter chips offer, in the order they are drawn.
 ///
 /// Every machine on the account, not just the ready ones: a chip is also how somebody notices that
-/// a machine needs its password. A chip for a machine that cannot be opened is drawn disabled by
+/// a machine is locked. A chip for a machine that cannot be opened is drawn disabled by
 /// the widget, from [phoneMachineStatusOf].
 ///
 /// ⚠️ **Ordered by what a chip can DO, not by account order.** The rail is one line on a phone and
@@ -304,7 +304,7 @@ List<MachineState> filterableMachines(AppNotifier notifier) {
 int _chipRank(MachineState machine) => switch (phoneMachineStatusOf(machine)) {
   PhoneMachineStatus.ready => 0,
   PhoneMachineStatus.connecting => 1,
-  // Both need action somewhere else before a chip here can do anything, but a password is
+  // Both need action somewhere else before a chip here can do anything, but a lock is
   // something the person holding the phone can fix right now; a machine that is off is not.
   PhoneMachineStatus.needsPassword => 2,
   PhoneMachineStatus.offline => 3,

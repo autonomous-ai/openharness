@@ -823,6 +823,102 @@ void main() {
     expect(backend.state.active[b64e(box2.pub)], isNull);
   });
 
+  test('a computer unlinked here: not linked, by the key it had, on the list or never on it', () async {
+    // No list read yet.
+    await keys.pin(_mid3, box3.pub);
+    final log = makeLog();
+    expect(await log.linkAsk(_mid3), isNull);
+    await keys.unlink(_mid3);
+    expect(await log.linkAsk(_mid3), LinkAsk.notLinked);
+
+    await backend.add(box2, 'machine', _mid2, 'box2');
+    await log.register();
+    expect(await log.linkAsk(_mid3), LinkAsk.notLinked);
+    expect(await log.linkAsk(_mid2), isNull);
+    await keys.unlink(_mid2);
+    expect(await log.linkAsk(_mid2), LinkAsk.notLinked);
+
+    await keys.pin(_mid2, box2.pub);
+    expect(await log.linkAsk(_mid2), isNull);
+
+    // Another key than the list's: held back.
+    await keys.pin(_mid2, box3.pub);
+    await keys.unlink(_mid2);
+    expect(await log.linkAsk(_mid2), LinkAsk.setUpAgain);
+    expect(await log.linkAsk('d' * 32), isNull);
+  });
+
+  group('a computer unlinked here', () {
+    late ViewerDeviceLog log;
+
+    Future<GroupMember?> inGroup() async =>
+        GroupRoster.parse(await keys.groupRoster()).members
+            .where((m) => m.pub == b64e(box2.pub))
+            .firstOrNull;
+
+    /// Its name on the list.
+    Future<String> listed() async => (await log.list()).members
+        .firstWhere((r) => r.member.pub == b64e(box2.pub))
+        .member
+        .label;
+
+    Future<void> expectNotLinked() async {
+      expect(await keys.peer(_mid2), isNull);
+      expect(await log.linkAsk(_mid2), LinkAsk.notLinked);
+      expect(await inGroup(), isNull);
+    }
+
+    setUp(() async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      log = makeLog();
+      await log.register();
+    });
+
+    /// Unlinked, and in no group of this app's yet: whatever puts it in one from here on is the list.
+    Future<void> unlink() async {
+      await keys.unlink(_mid2);
+      await keys.writeGroupRoster(GroupRoster.empty.toJson());
+    }
+
+    test('renamed on the list: still not linked; a scan links it', () async {
+      await unlink();
+      await backend.add(box2, 'machine', _mid2, 'renamed');
+      await log.refresh();
+      expect(await listed(), 'renamed');
+      await expectNotLinked();
+
+      await keys.pin(_mid2, box2.pub);
+      expect(await log.linkAsk(_mid2), isNull);
+      await backend.add(box2, 'machine', _mid2, 'renamed again');
+      await log.refresh();
+      expect((await keys.peer(_mid2))!.pub, box2.pub);
+      expect(await listed(), 'renamed again');
+    });
+
+    test('one that is linked keeps its link and gets its new name', () async {
+      await backend.add(box2, 'machine', _mid2, 'renamed');
+      await log.refresh();
+      expect((await keys.peer(_mid2))!.pub, box2.pub);
+      expect(await listed(), 'renamed');
+      expect(await inGroup(), isNotNull);
+    });
+
+    test('the list read anew from its start: still not linked', () async {
+      await unlink();
+      await keys.writeDeviceLog({});
+      log = makeLog();
+      await log.refresh();
+      expect((await log.list()).members, hasLength(2));
+      await expectNotLinked();
+    });
+
+    test('the list looked over and trusted again: still not linked', () async {
+      await unlink();
+      await log.rebaseline(confirm: true);
+      await expectNotLinked();
+    });
+  });
+
   group('a computer set up again', () {
     late E2eeIdentity again, viewer;
     late ViewerDeviceLog log;
@@ -1142,6 +1238,84 @@ void main() {
           await keys.pin(_mid2, again.pub);
           expect((await row()).pending, isTrue);
           expect((await row()).waits, isFalse);
+        },
+      );
+
+      // The one not known here of the two a removal names; none when neither is, or it cannot be told.
+      for (final (what, byKnown, told, name) in [
+        ('a new device', false, null, 'other'),
+        (
+          'a known device, told by a new one',
+          true,
+          () => 'told:${b64e(viewer.pub)}',
+          'other',
+        ),
+        (
+          'a known device, told by one the list does not hold',
+          true,
+          () => 'told:${b64e(List.filled(32, 7))}',
+          null,
+        ),
+        (
+          'a known device, told by it cannot say whom',
+          true,
+          () => 'told:x',
+          null,
+        ),
+      ]) {
+        test('says who took it out: $what', () async {
+          // Back in with the key it has, then out once more.
+          await keys.pin(_mid2, again.pub);
+          await log.refresh();
+          expect((await row()).heldBy, isNull);
+          await backend.removeBy(
+            b64e(again.pub),
+            byKnown ? box3 : viewer,
+            label: told?.call(),
+          );
+          final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+          await backend.add(third, 'machine', _mid2, 'box2');
+          await log.refresh();
+          expect((await row(third)).waits, isTrue);
+          expect((await row(third)).heldBy, name);
+          expect((await row(viewer)).heldBy, isNull);
+          await keys.pin(_mid2, third.pub);
+          expect((await row(third)).heldBy, isNull);
+        });
+      }
+
+      test('a device known here is not said to have taken it out, once it is gone itself', () async {
+        await keys.pin(_mid2, again.pub);
+        await log.refresh();
+        await backend.removeBy(
+          b64e(again.pub),
+          box3,
+          label: 'told:${b64e(viewer.pub)}',
+        );
+        final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+        await backend.add(third, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect((await row(third)).heldBy, 'other');
+        for (final gone in [box3, viewer]) {
+          await backend.removeBy(b64e(gone.pub), gone);
+          await log.refresh();
+          expect((await row(third)).waits, isTrue);
+          expect((await row(third)).heldBy, 'other');
+        }
+      });
+
+      test(
+        'a name one of the devices known here has as well says nothing',
+        () async {
+          await keys.pin(_mid2, again.pub);
+          await backend.add(viewer, 'viewer', '', 'B\u200box3\u2800 ');
+          await log.refresh();
+          await backend.removeBy(b64e(again.pub), viewer);
+          final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+          await backend.add(third, 'machine', _mid2, 'box2');
+          await log.refresh();
+          expect((await row(third)).waits, isTrue);
+          expect((await row(third)).heldBy, isNull);
         },
       );
 

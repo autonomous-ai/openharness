@@ -99,14 +99,23 @@ void main() {
           pending: true,
           waits: waits,
           otherKey: otherKey,
+          heldBy: waits ? 'Phone' : null,
         ),
       );
+      const check =
+          'Check your devices, then remove mbp and sign in on it again.';
       expect(
-        find.text('mbp was set up again. Link it again to open it.'),
+        find.text('mbp needs a new sign-in'),
+        waits ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text(
+          'Its access was removed by Phone, a device you haven’t confirmed. $check',
+        ),
         waits && !otherKey ? findsOneWidget : findsNothing,
       );
       expect(
-        find.text('Another key holds mbp’s place on your account.'),
+        find.text('Another key holds mbp’s place on your account. $check'),
         otherKey ? findsOneWidget : findsNothing,
       );
       expect(
@@ -274,6 +283,45 @@ void main() {
     expect(notifier.removed, isEmpty);
     expect(find.byType(DeviceDetailPage), findsOneWidget);
   });
+
+  testWidgets(
+    'a computer: Remove asks as everywhere for a computer, and takes its record too',
+    (tester) async {
+      final notifier = DevicesApp();
+      addTearDown(notifier.dispose);
+      final r = computer();
+      await pump(tester, notifier, r);
+      Future<void> remove() async {
+        await tester.tap(find.byKey(const Key('device-detail-remove')));
+        await tester.pumpAndSettle();
+        expect(find.text('Remove mbp?'), findsOneWidget);
+        expect(
+          find.text(
+            'It leaves your tabs and shares. To use it again, sign in to Harness on mbp itself. '
+            'When it’s back, compare its code.',
+          ),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Remove mbp?'), findsOneWidget);
+        await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+        await tester.pumpAndSettle();
+      }
+
+      notifier.deleteError = 'Couldn’t read your devices. Nothing was removed.';
+      await remove();
+      expect(find.text(notifier.deleteError!), findsOneWidget);
+      expect(find.byType(DeviceDetailPage), findsOneWidget);
+
+      notifier.deleteError = null;
+      await remove();
+      expect(notifier.deleted, [r.member.machineId, r.member.machineId]);
+      // The key goes with it, in the one act: never alone from here.
+      expect(notifier.removed, isEmpty);
+      expect(find.byType(DeviceDetailPage), findsNothing);
+    },
+  );
 
   testWidgets('confirming Remove removes that device and closes', (
     tester,

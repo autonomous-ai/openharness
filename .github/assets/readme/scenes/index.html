@@ -240,7 +240,8 @@ SCENES.agents = { dur: 7.5, draw(t) {
     pane({ ...r[3], engine: 'opencode', name: 'OpenCode', title: 'eval', machine: 'gpu-box', project: 'llm', branch: 'main', body: openEval(t) });
 } };
 
-// Every machine: set up a new box in four commands, link it, start an agent there.
+// Every machine: set up a new box in three commands; signed in to the same account, it comes up
+// in Machines by itself, and an agent starts there.
 SCENES.machines = { dur: 12.5, draw(t) {
   let html = tabbar({ tab: 'work' });
   const base = [
@@ -251,16 +252,16 @@ SCENES.machines = { dur: 12.5, draw(t) {
   let box = '', boxH = 0;
   if (t >= 4.6 && t < 7.4) {
     boxH = boxHeight('picker', 4);
-    const linking = t >= 5.6, linked = t >= 6.7;
+    // No step of its own: signed in to the same account, gpu-box shows up on its own.
+    const arrived = t >= 5.6;
     const rows = [
-      `<div class="row"><span class="t">macbook-pro</span><span class="m">this Mac</span><span class="g">● online</span></div>`,
-      `<div class="row"><span class="t">home-server</span><span class="m">linked</span><span class="g">● online</span></div>`,
-      `<div class="row"><span class="t">office-desktop</span><span class="m">linked</span><span class="g">● online</span></div>`,
-      `<div class="row sel"><span class="t">gpu-box</span>${linked ? '<span class="g">✓ linked · AA24·B561·0B81·EF21</span>' : '<span class="m">Link this machine · Enter its remote password</span>'}<span class="ret">↵</span></div>`,
+      `<div class="row${arrived ? '' : ' sel'}"><span class="t">macbook-pro</span><span class="m">this Mac</span><span class="g">● online</span></div>`,
+      `<div class="row"><span class="t">home-server</span><span class="m">2 harnesses</span><span class="g">● online</span></div>`,
+      `<div class="row"><span class="t">office-desktop</span><span class="m">1 harness</span><span class="g">● online</span></div>`,
+      ...(arrived ? [`<div class="row sel"><span class="t">gpu-box</span><span class="m">new · same account</span><span class="g">● online</span><span class="ret">↵</span></div>`] : []),
     ];
-    const query = linking && !linked ? `<span class="dim">password </span>${'•'.repeat(clamp(Math.floor((t - 5.7) * 14), 0, 12))}` : linked ? '' : 'gpu';
-    box = pickerBox({ title: 'Machines', count: '4 machines', rows, query, t,
-      hints: hint('↑↓', 'select') + hint('enter', 'link') + hint('esc', 'close') });
+    box = pickerBox({ title: 'Machines', count: `${arrived ? 4 : 3} machines`, rows, query: '', t,
+      hints: hint('↑↓', 'select') + hint('enter', 'focus') + hint('esc', 'close') });
   } else if (t >= 7.6 && t < 10.0) {
     boxH = boxHeight('form');
     box = formBox({ title: 'New Harness · work', agent: '<img src="../../engines/claude.png" style="width:12px;height:12px;vertical-align:-1px;border-radius:2px"> Claude Code',
@@ -293,9 +294,8 @@ SCENES.machines = { dur: 12.5, draw(t) {
     const lines = [];
     const steps = [
       [0.2, 'curl -fsSL harness.autonomous.ai/cli/install.sh | bash', 1.8, '<span class="g">✓</span> harness installed'],
-      [2.0, 'harness login', 2.5, '<span class="g">✓</span> signed in'],
-      [2.7, 'harness remote-password set', 3.3, '<span class="g">✓</span> password saved'],
-      [3.4, 'harness start', 3.8, '<span class="g">✓</span> gpu-box is online'],
+      [2.1, 'harness login', 2.8, '<span class="g">✓</span> signed in'],
+      [3.0, 'harness start', 3.7, '<span class="g">✓</span> gpu-box is online'],
     ];
     for (const [t0, c, t1, out] of steps) {
       if (t < t0) break;
@@ -304,7 +304,7 @@ SCENES.machines = { dur: 12.5, draw(t) {
     }
     html += `<div class="dimmer" style="opacity:${op}"></div><div class="term" style="opacity:${op}"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><span class="ttl">ubuntu@gpu-box: ~</span></div><div class="body">${lines.join('\n')}</div></div>`;
   }
-  html += hud(t, [[6.6, ['⏎'], 'link'], [7.6, ['⌘', 'N'], 'new harness'], [9.8, ['⏎'], 'start']], boxH);
+  html += hud(t, [[7.6, ['⌘', 'N'], 'new harness'], [9.8, ['⏎'], 'start']], boxH);
   return html;
 } };
 

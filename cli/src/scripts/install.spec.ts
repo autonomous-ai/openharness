@@ -17,6 +17,12 @@ const installCli = join(process.cwd(), "scripts", "install-cli.sh");
 // already set 20 s did so for the same reason.
 vi.setConfig({ testTimeout: 20_000 });
 
+// Signing in to the same account is what links a person's computers (#6349).
+it.each(["install.sh", "install.ps1"])("%s sends no one to set this computer's password", name => {
+  const text = readFileSync(join(process.cwd(), "scripts", name), "utf8");
+  expect(text).not.toMatch(/remote-password set|this computer['’]s password|per-machine remote password|with a password|let your other machines reach this one/i);
+});
+
 describe('installer interrupted downloads', () => {
   it('recovers real truncated HTTP responses without mixing manifest or binary bytes', async () => {
     const { createServer } = await import('node:http');
@@ -395,20 +401,23 @@ const LOGO = [
 ];
 
 describe("scripts/install.sh: what it says once it is done", () => {
-  it("ends with the wordmark and the guide — login, start, remote password, then harness remote — in that order", () => {
+  it("ends with the wordmark and the guide — login, start, then harness remote — in that order", () => {
     const result = runFinale("standalone", true);
     expect(result.status).toBe(0);
     const out = result.stdout;
     for (const line of LOGO) expect(out).toContain(line);
     expect(out).toContain("✓ harness 0.2.60 installed.");
-    const order = ["harness login", "harness start", "harness remote-password set", "harness remote  ", "harness machines", "harness status", "harness --help"];
+    const order = ["harness login", "harness start", "harness remote  ", "harness machines", "harness status", "harness --help"];
     const at = order.map((command) => out.indexOf(command));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect(at).toEqual([...at].sort((a, b) => a - b));
     expect(out.indexOf(LOGO[1])).toBeLessThan(out.indexOf("harness login"));
     // Every command is explained, and nothing is run: the fixture launcher only answered `version`.
     expect(out).toContain("# 1. sign in");
-    expect(out).toContain("# 3. let your OTHER machines reach this one");
+    expect(out).toContain("# 2. connect this computer");
+    // Signing in links a person's computers: no step sets this one's remote password (#6349).
+    expect(out).not.toContain("remote-password");
+    expect(out).toContain("two commands, in this order");
     expect(out).not.toContain("'harness' is installed in ~/.local/bin");
   }, 20_000);
 
@@ -485,10 +494,10 @@ describe("scripts/install.sh: what it says once it is done", () => {
   };
   const STARTS_AT_LOGIN = "  Harness starts when you log in to the desktop.\n";
 
-  it("on Linux, with its own login entry in place, says Harness starts at login, after the three commands", () => {
+  it("on Linux, with its own login entry in place, says Harness starts at login, after the two commands", () => {
     const out = guideWith({ entry: ownLoginEntry });
     expect(out).toContain(STARTS_AT_LOGIN);
-    expect(out.indexOf(STARTS_AT_LOGIN)).toBeGreaterThan(out.indexOf("harness remote-password set"));
+    expect(out.indexOf(STARTS_AT_LOGIN)).toBeGreaterThan(out.indexOf("harness start"));
     expect(out.indexOf(STARTS_AT_LOGIN)).toBeLessThan(out.indexOf("harness remote  "));
   }, 20_000);
 

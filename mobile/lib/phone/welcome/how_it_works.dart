@@ -39,13 +39,6 @@ class HowItWorksPage extends StatelessWidget {
       'The folder a harness works in. In a git project it can take its own '
           'branch in a new worktree, so two harnesses never trip over each other.',
     ),
-    (
-      'Phone password',
-      'For a computer with no Tim app to show a code (a server): unlocks '
-          'it from this phone, once, over an end-to-end encrypted link. It never '
-          'leaves your devices. A computer with the Tim app shows a code to '
-          'scan instead.',
-    ),
   ];
 
   static const _gestures = [

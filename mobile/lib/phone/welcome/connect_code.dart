@@ -21,8 +21,8 @@ class ConnectCode {
   final String email;
   final String? machineId;
 
-  /// The one-time code the computer's daemon pairs with (its live-code CPace pairing), so no remote
-  /// password is typed. Held until the phone is signed in.
+  /// The one-time code the computer's daemon pairs with (its live-code CPace pairing), so nothing
+  /// is typed. Held until the phone is signed in.
   final String? pairCode;
 
   /// The one-time code that signs the phone in with no emailed code — minted

@@ -15,7 +15,7 @@ import 'phone_sheet.dart';
 /// as the same function on two platforms.
 ///
 /// ⚠️ The wording has to say the work goes with it. Unlinking a machine — the
-/// other red row in the same sheet — only forgets a password and leaves every
+/// other red row in the same sheet — only ends this phone's link and leaves every
 /// agent running; this destroys the agent on the machine. Both arrive looking
 /// identical, so only the sentence tells them apart.
 ///

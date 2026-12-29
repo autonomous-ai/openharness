@@ -66,10 +66,10 @@ class AgentHome extends StatefulWidget {
   /// still being waited for: it is a choice made by hand a moment ago.
   final ValueListenable<({String machineId, String agentId})?>? openAgent;
 
-  /// A machine whose password has just been accepted, whose first agent should take the screen once
+  /// A machine that has just been unlocked, whose first agent should take the screen once
   /// it answers. Holds null the rest of the time.
   ///
-  /// ⚠️ **Without it, entering a password appears to do nothing.** The home screen holds the agent
+  /// ⚠️ **Without it, unlocking appears to do nothing.** The home screen holds the agent
   /// it is showing ([_AgentHomeState._showing]) and keeps it while it is still openable, which is
   /// exactly right for an agent list reshuffling underneath — and exactly wrong here: somebody who
   /// has just unlocked a machine is waiting for THAT machine's agents, and a perfectly healthy
@@ -323,7 +323,7 @@ class _AgentHomeState extends State<AgentHome>
     });
   }
 
-  /// A machine's password was accepted somewhere in the app: its first agent now outranks whatever
+  /// A machine was unlocked somewhere in the app: its first agent now outranks whatever
   /// is on screen. See [AgentHome.openMachineId].
   void _onLinkedMachineChanged() {
     final requested = widget.openMachineId?.value;
@@ -394,7 +394,7 @@ class _AgentHomeState extends State<AgentHome>
   }
 
   /// Whether [agent]'s machine is on its way — connecting, or connected with its agent list still
-  /// owed — rather than answered, offline, or wanting a password.
+  /// owed — rather than answered, offline, or locked.
   ///
   /// ⚠️ **"Offline" and a failed agent list are NOT taken at their word here.** A socket that drops
   /// while it is still being dialled marks the node offline for a moment, and `agents_list` answers
@@ -402,7 +402,7 @@ class _AgentHomeState extends State<AgentHome>
   /// later. Believing either ended the wait and handed the screen to the faster machine's agent.
   /// So offline counts as coming while the account's own record (`/api/machines`) says the machine
   /// is up, and an errored list counts as coming too; the deadline is what ends a wait that is not
-  /// going to be met. Only a password prompt, a machine the account says is down, or a list that
+  /// going to be met. Only a locked machine, a machine the account says is down, or a list that
   /// LOADED without the agent end it early.
   bool _machineStillComing(({String machineId, String agentId}) agent) {
     final notifier = widget.notifier;
@@ -841,7 +841,7 @@ class _AgentHomeState extends State<AgentHome>
   /// exactly as it was.
   ///
   /// Null once the machine answers (a loaded list without the agent is a real deletion, which
-  /// [_dropPagerIfShownAgentWasDeleted] handles), when it wants its password (nothing comes back
+  /// [_dropPagerIfShownAgentWasDeleted] handles), when it is locked (nothing comes back
   /// until somebody enters it), for a machine no longer on the account, and for a stopped agent,
   /// whose terminal is not coming back on its own.
   ///
@@ -879,7 +879,7 @@ class _AgentHomeState extends State<AgentHome>
       if (kTypingTrace) typingCount('home.build');
       AppTheme.watch(context);
       // Signed in from a scanned "Add phone" QR: once its computer is here and locked, pair with
-      // the QR's code — no password. See `welcome/connect_code.dart`.
+      // the QR's code. See `welcome/connect_code.dart`.
       if (widget.notifier.pendingPairing case final pending?) {
         final machine = widget.notifier.machineStates[pending.machineId];
         // ⚠️ Kept up once its pairing has begun ([AppNotifier.pendingPairingTried]), not only while
@@ -933,16 +933,16 @@ class _AgentHomeState extends State<AgentHome>
         _endLaunchWait();
         // ⚠️ **No machine is open → this is a MACHINE problem, so the machine screen is what the
         // person gets.** An "Agents" header over "No machines are open yet" named the thing that is
-        // missing rather than the thing to do about it, and the only route to a password form was
+        // missing rather than the thing to do about it, and the only route to a locked one's page was
         // the search glyph in the corner — the least likely place to look for one. An agent cannot
         // exist before a machine is linked, so until one is, this screen IS the machines screen:
-        // rows to tap, a password form behind the one that wants it, and pull-to-refresh.
+        // rows to tap, its page behind a locked one, and pull-to-refresh.
         //
         // The Machines TAB itself is untouched and still reachable by every other route; this just
         // borrows its body rather than growing a second, drifting copy of the same list.
         if (!_anyMachineReady()) {
           // No computer at all: how to set one up, watching for it to appear. One that is there
-          // but locked or asleep: the machines list, with its password form.
+          // but locked or asleep: the machines list.
           if (widget.notifier.machines.isEmpty &&
               !widget.notifier.machinesLoading) {
             // ⚠️ **A list that could not be read is not an empty account.** A first fetch that
@@ -956,7 +956,7 @@ class _AgentHomeState extends State<AgentHome>
             }
             return _goToYourComputer();
           }
-          // The one computer there is, awake and waiting for its phone password: the unlock
+          // The one computer there is, awake and locked: its page
           // itself, not a list of one to tap through — the moment setup pays off.
           final only = widget.notifier.machineStates.values
               .where(
@@ -1233,7 +1233,7 @@ class _AgentHomeState extends State<AgentHome>
   /// Whether "… is ready." holds the screen: through the moment, and after it while the computer's
   /// session is still on its way — the computer connecting, its list loading, or, connected and
   /// listed, no session on it yet (its own tour starts one) for up to [_firstSessionPatience]. A
-  /// computer that turns out to want a password, or that the account says is down, lets go: what
+  /// computer that turns out to be locked, or that the account says is down, lets go: what
   /// home shows for those is what to do about them.
   bool _holdForJoin(AgentEntry? target) {
     final joining = _joining;
@@ -1447,8 +1447,8 @@ class _AgentHomeState extends State<AgentHome>
     _pagerGeneration++;
   }
 
-  /// Whether no machine on the account answers or is on its way: each one asleep, or locked for a
-  /// password nothing here enters by itself. False before the account's machines are known — that
+  /// Whether no machine on the account answers or is on its way: each one asleep, or locked, which
+  /// nothing here ends by itself. False before the account's machines are known — that
   /// is a launch, not an answer.
   bool _everyMachineAway() {
     final notifier = widget.notifier;
@@ -1492,9 +1492,9 @@ class _AgentHomeState extends State<AgentHome>
   /// A machine just unlocked that turns out to have no agents: the form for its first one, rather
   /// than a screen saying there is nothing here.
   ///
-  /// Somebody who has just entered a password came to use that machine, and with nothing on it the
+  /// Somebody who has just unlocked a machine came to use that machine, and with nothing on it the
   /// only next step is creating an agent — so the phone takes that step for them. The form opens on
-  /// the machine the password was for, which is the one they will want it on.
+  /// that machine, which is the one they will want it on.
   ///
   /// ⚠️ Only once the machine has ANSWERED with its list — ready and `loaded` — never while it is
   /// still dialling. Before that an empty list means "not yet", and opening the form then would put
@@ -1725,8 +1725,8 @@ void _seeComputers(BuildContext context, AppNotifier notifier) {
   );
 }
 
-/// Under a wait that has gone on: what is true, and the computers — each with what it needs, a
-/// password form behind a locked one — over the wait rather than in place of it, so back returns
+/// Under a wait that has gone on: what is true, and the computers — each with what it needs, the
+/// page of a locked one behind it — over the wait rather than in place of it, so back returns
 /// to it and a wait that ends meanwhile still lands where it would have.
 class _SlowWaitHint extends StatelessWidget {
   const _SlowWaitHint({super.key, required this.notifier});
@@ -1761,7 +1761,7 @@ class _SlowWaitHint extends StatelessWidget {
 /// simply is not an agent yet.
 ///
 /// ⚠️ **Every other empty case belongs to [MachinesTab] and is routed there instead.** No machines
-/// on the account, machines that all want a password, machines that are switched off — those are
+/// on the account, machines that are all locked, machines that are switched off — those are
 /// machine problems wearing an Agents header, and the thing to do about them is a row on the
 /// machines list, not a sentence pointing at one. By the time this widget is built the only thing
 /// missing is the agent, which is exactly what its `+` creates.
