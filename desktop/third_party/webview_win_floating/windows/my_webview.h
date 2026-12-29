@@ -49,6 +49,9 @@ public:
 	virtual HRESULT setVisible(bool isVisible) = 0;
 	virtual HRESULT setBackgroundColor(int32_t argb) = 0;
 	virtual HRESULT requestFocus(bool isNext = true) = 0;
+	// Harness (#6414): MoveFocus(PROGRAMMATIC) when shown at the point, in its
+	// parent's client pixels; false otherwise.
+	virtual bool focusAt(POINT point) = 0;
 
 	virtual bool canGoBack() = 0;
 	virtual bool canGoForward() = 0;

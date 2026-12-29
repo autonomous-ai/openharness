@@ -626,10 +626,12 @@ by Flutter. It is MIT-licensed; retain its attribution in Flutter's bundled noti
 
 `webview_win_floating` is deliberately kept at `2.3.2`, in-tree under `third_party/` (#6414), its
 last release that registers on Windows alone: `3.x` registers on Linux too, where it would replace
-`webview_all_linux`. Its
-`fullscreen_window` dependency still adds that small native plugin to the Linux build. It is
-BSD-3-Clause and one author's work, not endorsed by Flutter. Upgrading it requires reviewing its
-native code and [retesting on Windows](../docs/windows-rules.md#5-testing-on-windows).
+`webview_all_linux`. Its `fullscreen_window` dependency still adds that small native plugin to
+the Linux build. It is BSD-3-Clause and one author's work, not endorsed by Flutter. Its small
+native patch hands the runner a page's keys and focus
+([README.harness.md](third_party/webview_win_floating/README.harness.md)). Upgrading it requires
+reviewing its native code, carrying the patch over and
+[retesting on Windows](../docs/windows-rules.md#5-testing-on-windows).
 Its DLL ships in the Windows package, which the release signs. Retain its attribution in Flutter's bundled notices.
 
 The official [`webview_flutter`](https://pub.dev/packages/webview_flutter/versions/4.14.1)

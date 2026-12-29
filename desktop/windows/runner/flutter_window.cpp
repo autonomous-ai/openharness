@@ -70,6 +70,9 @@ bool FlutterWindow::OnCreate() {
   fonts_->Start();
   session_lock_ = std::make_unique<HarnessSessionLock>(messenger, GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  // After the view has the window for a parent: it watches the view's focus.
+  page_keyboard_ = std::make_unique<HarnessPageKeyboard>(
+      messenger, GetHandle(), flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -91,7 +94,8 @@ void FlutterWindow::OnDestroy() {
     fonts->Shutdown();
   }
   clipboard_image_ = nullptr;
-  // Unregistered while the window still exists.
+  // Unregistered while the window and Flutter's view still exist.
+  page_keyboard_ = nullptr;
   session_lock_ = nullptr;
   // Every feature's channel goes before the engine its messenger belongs to.
   HarnessCommunityLinks::Instance().Detach();
@@ -131,6 +135,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
 
+  // A page's key or focus, from the vendored webview_win_floating.
+  if (page_keyboard_) {
+    if (const std::optional<LRESULT> answer =
+            page_keyboard_->HandleMessage(message, wparam, lparam)) {
+      return *answer;
+    }
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -144,6 +156,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case WM_ACTIVATE:
+      // A page that had the keyboard has it back, and keeps it while the
+      // window is inactive; otherwise Win32Window gives it to Flutter's view.
+      if (page_keyboard_ && page_keyboard_->OnActivate(wparam)) {
+        return 0;
+      }
       break;
   }
 

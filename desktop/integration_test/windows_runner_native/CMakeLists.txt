@@ -34,3 +34,14 @@ target_compile_features(session_lock_flags_test PRIVATE cxx_std_17)
 target_compile_definitions(session_lock_flags_test PRIVATE NOMINMAX UNICODE _UNICODE)
 add_test(NAME session-lock-flags COMMAND session_lock_flags_test)
 set_tests_properties(session-lock-flags PROPERTIES TIMEOUT 30)
+
+# A web page's keyboard (#6414): the runner's pure half, header only, without
+# Flutter or windows.h (test/windows_runner_page_keys_test.dart builds the same
+# test on Linux and macOS).
+add_executable(page_keys_test page_keys_test.cpp)
+target_include_directories(page_keys_test PRIVATE
+  "${CMAKE_CURRENT_LIST_DIR}/../../windows/runner")
+target_compile_features(page_keys_test PRIVATE cxx_std_17)
+target_compile_definitions(page_keys_test PRIVATE NOMINMAX UNICODE _UNICODE)
+add_test(NAME page-keys COMMAND page_keys_test)
+set_tests_properties(page-keys PROPERTIES TIMEOUT 30)

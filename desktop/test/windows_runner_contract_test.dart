@@ -296,4 +296,62 @@ void main() {
     expect(native, contains('session_lock_flags_test.cpp'));
     expect(native, contains('add_test(NAME session-lock-flags'));
   });
+
+  // #6414: a web page that has the keyboard hands Harness its keys first, on
+  // the channel macOS and Linux answer. WebView2 tells only its host a page's
+  // keys before the page, so the plugin and the runner meet on registered
+  // window messages, by name: a name that differs leaves every key the page's.
+  test('a page\'s keyboard answers the names Dart calls, and the plugin and '
+      'the runner name the same messages', () {
+    final cmake = runner('CMakeLists.txt');
+    expect(cmake, contains('"page_keyboard.cpp"'));
+    expect(cmake, contains('"comctl32.lib"'));
+    final keyboard = runner('page_keyboard.cpp');
+    for (final text in [
+      '"harness/page_keyboard"',
+      '"pageKeys"',
+      '"ahead"',
+      '"prefixes"',
+      '"focusPage"',
+      '"releasePage"',
+      '"pageKeyboard"',
+      '"pageKey"',
+      '"stroke"',
+      '"repeat"',
+      '"pageReleased"',
+      '#include "page_keys.h"',
+      'SetWindowSubclass(',
+      'RemoveWindowSubclass(',
+      'WM_KILLFOCUS',
+    ]) {
+      expect(keyboard, contains(text), reason: text);
+    }
+    // Every virtual key page_keys.h names by number is windows.h's.
+    final keys = runner('page_keys.h');
+    final names = RegExp(r'\b(k\w+) = 0x').allMatches(keys).map((m) => m[1]!);
+    expect(names, isNotEmpty);
+    for (final name in names) {
+      expect(keyboard, contains('vk::$name =='), reason: name);
+    }
+    final window = runner('flutter_window.cpp');
+    expect(window, contains('std::make_unique<HarnessPageKeyboard>('));
+    expect(window, contains('page_keyboard_->HandleMessage('));
+    expect(window, contains('page_keyboard_->OnActivate('));
+
+    String plugin(String name) =>
+        File('third_party/webview_win_floating/windows/$name')
+            .readAsStringSync();
+    final webview = plugin('my_webview.cpp');
+    final registrar = plugin('webview_win_floating_plugin.cpp');
+    for (final name in ['HarnessPageKey', 'HarnessPageFocused']) {
+      expect(keyboard, contains('L"$name"'), reason: name);
+      expect(webview, contains('L"$name"'), reason: name);
+    }
+    expect(keyboard, contains('L"HarnessFocusPage"'));
+    expect(registrar, contains('L"HarnessFocusPage"'));
+    expect(webview, contains('add_AcceleratorKeyPressed('));
+    expect(webview, contains('add_GotFocus('));
+    expect(webview, contains('COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC'));
+    expect(registrar, contains('RegisterTopLevelWindowProcDelegate('));
+  });
 }

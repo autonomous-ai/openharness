@@ -71,7 +71,7 @@ The terminal keeps ⌘C, ⌘V, ⌘A, Esc, ⌥⏎ and ⌃C for itself. `pane.pin`
 A web page in a pane (a viewer, the Browser, a web pane) gets the keyboard when you click it, and its pane's frame
 moves there. Moving to its pane with a Harness key (⌘H ⌘J ⌘K ⌘L, a pane number) or a click on its frame does the same.
 The page's own script cannot take the keyboard or move the frame. Closing a menu or a dialog over the page gives it the
-keys back. On a Mac and Linux; Windows follows.
+keys back. On a Mac, Linux and Windows.
 
 | Keys, typed in a page | 1.5.2 | Now |
 |---|---|---|
@@ -89,12 +89,16 @@ keys back. On a Mac and Linux; Windows follows.
 In the Browser the page keeps ⌘← ⌘→ as Home and End and ⌘↑ ⌘↓ as its top and bottom, with ⇧ to select, as every Mac
 browser does; ⌘H ⌘J ⌘K ⌘L move the pane from it.
 
-On Linux, Ctrl and Alt stand for ⌘, and Harness's keys come first:
+On Linux and Windows, Ctrl and Alt stand for ⌘, and Harness's keys come first:
 
-- **Harness's, before the page:** every bound Ctrl, Alt or Super key, and a sequence's first stroke with Ctrl, Alt or
-  Super. By default Alt+arrows, Alt+H J K L, Alt+1…9, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+P and the other Alt keys.
-- **The page's:** Ctrl+C X V A Z Y, Ctrl+Shift+Z, Ctrl with arrows, Home, End, Backspace or Delete (unless bound to
-  move to another pane or tab), find (Alt+G, Alt+Shift+F, Alt+Shift+G), and every other key.
+- **Harness's, before the page:** every bound Ctrl or Alt key (Super too on Linux), and a sequence's first stroke with
+  them. By default on Linux Alt+arrows, Alt+H J K L, Alt+1…9, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+P and the other Alt
+  keys; on Windows Alt+arrows, Ctrl+1…9, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Page Up and Down, Ctrl+Shift+P and the other
+  Ctrl+Shift and Alt+Shift keys.
+- **The page's:** Ctrl+C X V A Z Y, Ctrl+Shift+Z (so on Windows it redoes in the page rather than zooms), Ctrl with
+  arrows, Home, End, Backspace or Delete (unless bound to move to another pane or tab), find (Alt+G, Alt+Shift+F,
+  Alt+Shift+G on Linux; Ctrl+F, Ctrl+G, Ctrl+Shift+F, Ctrl+Shift+G, Alt+Shift+G on Windows), AltGr's characters, and
+  every other key.
 
 Remap anything in `~/.config/harness/keybindings.jsonc` (`$XDG_CONFIG_HOME` respected). The file is
 JSONC: `{ "version": 1, "bindings": [{ "keys": "cmd+k cmd+l", "command": "pane.focus_right",

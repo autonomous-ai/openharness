@@ -10,7 +10,10 @@
 #include <flutter/plugin_registrar_windows.h>
 #include <flutter/standard_method_codec.h>
 
+#include <windowsx.h>
+
 #include <memory>
+#include <optional>
 #include <sstream>
 
 // Jacky {
@@ -55,6 +58,19 @@ void WebviewWinFloatingPlugin::RegisterWithRegistrar(
   registrar->AddPlugin(std::move(plugin));
 
   g_registrar = registrar; //Jacky
+
+  // Harness (#6414): the app's runner gives a page the keyboard back (focusPage)
+  // by its centre, in its parent's client pixels; 1 when one took it.
+  static const UINT kFocusPage = RegisterWindowMessageW(L"HarnessFocusPage");
+  registrar->RegisterTopLevelWindowProcDelegate(
+      [](HWND, UINT message, WPARAM, LPARAM lparam) -> std::optional<LRESULT> {
+        if (message != kFocusPage) return std::nullopt;
+        const POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        for (const auto& entry : webviewMap) {
+          if (entry.second != NULL && entry.second->focusAt(point)) return 1;
+        }
+        return 0;
+      });
   g_NativeHWND = GetAncestor(registrar->GetView()->GetNativeWindow(), GA_ROOT); //Jacky
   gMethodChannel = new flutter::MethodChannel<flutter::EncodableValue>(registrar->messenger(), "webview_win_floating",
           &flutter::StandardMethodCodec::GetInstance()); //Jacky

@@ -139,10 +139,11 @@ abstract final class PageKeyboard {
     );
   }
 
-  /// The Linux runner gave Flutter's view the keys a page had lost by itself
-  /// (it went, or was hidden). A page still focused in Flutter lets go, or
-  /// Dart would think the keys there while they reach nothing. A page under a
-  /// menu or a dialog keeps its claim: the keys go back to it as that closes.
+  /// The Linux or Windows runner gave Flutter's view the keys a page had lost
+  /// by itself (it went, or was hidden). A page still focused in Flutter lets
+  /// go, or Dart would think the keys there while they reach nothing. A page
+  /// under a menu or a dialog keeps its claim: the keys go back to it as that
+  /// closes.
   static void _pageReleased() {
     // Hidden under a menu that left Flutter's focus on it.
     if (transientMenusVisible.value) return;

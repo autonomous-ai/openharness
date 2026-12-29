@@ -73,6 +73,7 @@ public:
     HRESULT setVisible(bool isVisible);
     HRESULT setBackgroundColor(int32_t argb);
     HRESULT requestFocus(bool isNext);
+    bool focusAt(POINT point);
 
     bool canGoBack();
     bool canGoForward();
@@ -334,6 +335,37 @@ MyWebViewImpl::MyWebViewImpl(HWND hWnd,
                             return S_OK;
                         }).Get(), NULL);
 
+                // Harness (#6414): the app's window hears a page's Ctrl, Alt and
+                // named keys before the page does, and keeps Harness's own (an
+                // answer that is not 0). The window is the root at each key: the
+                // runner parents Flutter's view after the plugins register.
+                if (FAILED(m_pController->add_AcceleratorKeyPressed(
+                    Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
+                        [hWnd](ICoreWebView2Controller* sender, ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {
+                            static const UINT kPageKey = RegisterWindowMessageW(L"HarnessPageKey");
+                            UINT key = 0;
+                            INT lParam = 0;
+                            if (FAILED(args->get_VirtualKey(&key)) || FAILED(args->get_KeyEventLParam(&lParam))) return S_OK;
+                            if (SendMessageW(GetAncestor(hWnd, GA_ROOT), kPageKey, key, lParam) != 0) {
+                                args->put_Handled(TRUE);
+                            }
+                            return S_OK;
+                        }).Get(), NULL))) {
+                    std::cerr << "[webview] AcceleratorKeyPressed not heard" << std::endl;
+                }
+
+                // Harness (#6414): a page took the keyboard; the app's window
+                // decides whether it keeps it.
+                if (FAILED(m_pController->add_GotFocus(
+                    Callback<ICoreWebView2FocusChangedEventHandler>(
+                        [hWnd](ICoreWebView2Controller* sender, IUnknown* args) -> HRESULT {
+                            static const UINT kPageFocused = RegisterWindowMessageW(L"HarnessPageFocused");
+                            SendMessageW(GetAncestor(hWnd, GA_ROOT), kPageFocused, 0, 0);
+                            return S_OK;
+                        }).Get(), NULL))) {
+                    std::cerr << "[webview] GotFocus not heard" << std::endl;
+                }
+
                 hr = m_pWebview->add_ContainsFullScreenElementChanged(
                     Callback<ICoreWebView2ContainsFullScreenElementChangedEventHandler>(
                         [=](ICoreWebView2* sender, IUnknown* args) -> HRESULT {
@@ -491,6 +523,17 @@ HRESULT MyWebViewImpl::requestFocus(bool isNext)
 {
     m_pController->MoveFocus(isNext ? COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT : COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS);
     return S_OK;
+}
+
+// Harness (#6414): the keyboard back into a shown page at a point, in the field
+// it had (PROGRAMMATIC); requestFocus's NEXT would move it to the first.
+bool MyWebViewImpl::focusAt(POINT point)
+{
+    BOOL visible = FALSE;
+    if (!m_pController || FAILED(m_pController->get_IsVisible(&visible)) || !visible || !PtInRect(&m_bounds, point)) {
+        return false;
+    }
+    return SUCCEEDED(m_pController->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC));
 }
 
 void MyWebViewImpl::enableJavascript(bool bEnable)

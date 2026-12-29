@@ -12,6 +12,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "fonts.cpp"
   "main.cpp"
+  "page_keyboard.cpp"
   "session_lock.cpp"
   "single_instance.cpp"
   "utils.cpp"
@@ -59,6 +60,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE harness_notifications "windowsapp.l
 target_link_libraries(${BINARY_NAME} PRIVATE "windowscodecs.lib" "ole32.lib")
 # The session's lock and unlock, and whether it is locked now (session_lock.cpp).
 target_link_libraries(${BINARY_NAME} PRIVATE "wtsapi32.lib")
+# Flutter's view subclassed for a web page's keyboard (page_keyboard.cpp).
+target_link_libraries(${BINARY_NAME} PRIVATE "comctl32.lib")
 set_source_files_properties("notifications.cpp" PROPERTIES COMPILE_OPTIONS "/bigobj;/permissive-")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
