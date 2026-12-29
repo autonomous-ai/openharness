@@ -3,7 +3,7 @@ import type { ChiefAgent, ChiefMessage, Decision } from '../types.js'
 import { stamp } from './page.js'
 
 const MINUTE = 60_000
-export const AGENT_TOKENS = 8_000
+const AGENT_TOKENS = 8_000
 /** Its last words are read whole; those on the way to them, by their start and end. */
 const LAST_CHARS = 12_000
 const TOLD_CHARS = 2_500

@@ -48,7 +48,7 @@ export type Closed = { ok: true; id: string; how: 'typed' | 'moved_on'; settled:
 
 /** Under 12 s of speech, at 15 letters a second. */
 export const SPOKEN_CHARS = 180
-export const OPEN_LIMIT = 49
+const OPEN_LIMIT = 49
 /** How far back of the message its facts may come from. */
 const FACT_MESSAGES = 60
 const FACTS = 8

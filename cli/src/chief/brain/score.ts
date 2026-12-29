@@ -16,7 +16,7 @@ import type { Moment, Rehearsal } from './rehearse.js'
 
 const MINUTE = 60_000
 
-export interface Verdict {
+interface Verdict {
   rightly: number
   missed: number
   /** Brought though nobody needed it, or a second time. */

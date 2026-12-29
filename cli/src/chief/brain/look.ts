@@ -88,7 +88,7 @@ export async function lookAt(text: string, access: LookAccess, { first = false, 
 }
 
 /** What a check may take: past it the choice opens unchecked. */
-export const CHECK_MS = 10_000
+const CHECK_MS = 10_000
 const CHECK_THINKING = 1_000
 /** Its standing prompt, `prompts/think-check.md`. */
 export const CHECK_PROMPT = 'think-check'
