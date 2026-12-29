@@ -23,7 +23,21 @@ function h(what, ...rest) {
   return element
 }
 
+const secret = location.pathname.split('/')[1]
+/** Whether the page's own command answers at this address again. Another program may have taken its port while it was away:
+ *  that one is told nothing. */
+async function isOurs() {
+  const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((one) => one.toString(16).padStart(2, '0')).join(''), bytes = (text) => new TextEncoder().encode(text)
+  try {
+    const answer = await (await fetch(`/here?${nonce}`, { redirect: 'error' })).text()
+    const key = await crypto.subtle.importKey('raw', bytes(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    const proof = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, bytes(`here ${nonce}`)))].map((one) => one.toString(16).padStart(2, '0')).join('')
+    return answer === proof
+  } catch { return false }
+}
+
 async function ask(question) {
+  if (link === 'over') throw new Error('The monitor has ended.')
   const response = await fetch('ask', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(question) })
   if (!response.ok) throw new Error(`The monitor answered ${response.status}.`)
   return response.json()
@@ -120,7 +134,9 @@ async function load(older = false) {
 
 let wordsLater
 let build = ''
-function listen() {
+async function listen() {
+  if (!await isOurs()) { if (link !== 'over') { link = 'over'; drawNow() } setTimeout(listen, 1_500); return }
+  link = 'opening'
   const events = new EventSource('events')
   events.onopen = () => { link = 'live'; drawNow(); void load() }
   events.onmessage = ({ data }) => {
@@ -677,4 +693,4 @@ addEventListener('keydown', (event) => {
 drawFilter()
 drawNow()
 arrive()
-listen()
+void listen()

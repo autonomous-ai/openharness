@@ -6,7 +6,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { atomicWriteJson, jsonObject, readState } from '../../lib/secureState.js'
-import { isServed, urlOf, type Address, type Served } from './serve.js'
+import { isServed, type Address, type Served } from './serve.js'
 
 /** How long a taken port is waited for: the command that had it may still be ending. */
 const WAIT_MS = 5_000
@@ -24,9 +24,9 @@ export function keptAddress(folder: string): Address | null {
 
 /**
  * Serves where it was served before, or gives the address of the one that began meanwhile. A port that stays another
- * program's is given up with its secret: the open tab has told that program both.
+ * program's is given up with its secret.
  */
-export async function openAt(folder: string, serve: (at?: Address) => Promise<Served>, { waitMs = WAIT_MS, signal }: { waitMs?: number; signal?: AbortSignal } = {}): Promise<Served | { url: string }> {
+export async function openAt(folder: string, serve: (at?: Address) => Promise<Served>, { waitMs = WAIT_MS, signal }: { waitMs?: number; signal?: AbortSignal } = {}): Promise<Served | Address> {
   const until = Date.now() + waitMs
   for (;;) {
     const at = keptAddress(folder)
@@ -36,7 +36,7 @@ export async function openAt(folder: string, serve: (at?: Address) => Promise<Se
       return served
     } catch (error) {
       if (!at) throw error
-      if (await isServed(at)) return { url: urlOf(at) }
+      if (await isServed(at)) return at
       if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE' && Date.now() < until && !signal?.aborted) { await pause(AGAIN_MS); continue }
       const served = await serve()
       keep(folder, served)

@@ -4,7 +4,7 @@
  * it has the secret, names this very host and comes from this page or from the address bar; the page may load nothing
  * and reach nothing but this server.
  */
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { PAGE_FILES, pageBuild, pageFile, type PageFile } from './page.js'
@@ -15,6 +15,7 @@ const STREAMS = 16
 /** A line now and then, so a browser that went away without a word is noticed. */
 const BEAT_MS = 25_000
 const HERE_MS = 1_500
+const DOOR_MS = 60_000
 /** What one that reads too slowly may hold here. It asks for all of it again when it is back. */
 const BEHIND_BYTES = 8 * 1024 * 1024
 
@@ -42,18 +43,37 @@ export interface Served extends Address { url: string; close(): Promise<void> }
 
 export const urlOf = ({ port, secret }: Address): string => `http://127.0.0.1:${port}/${secret}/`
 
-/** Whether a page is served at [address] now. */
-export async function isServed(address: Address): Promise<boolean> {
+const proofOf = (secret: string, of: string): string => createHmac('sha256', secret).update(of).digest('hex')
+
+/** Whether a page is served at [address] now. It is not sent the secret: it shows that it has it, as another program may
+ *  have taken the port. The page asks the same before it goes on (page.js `isOurs`). */
+export async function isServed({ port, secret }: Address): Promise<boolean> {
+  const nonce = randomBytes(16).toString('hex')
   try {
-    const response = await fetch(`${urlOf(address)}here`, { signal: AbortSignal.timeout(HERE_MS) })
-    return response.status === 204
+    const response = await fetch(`http://127.0.0.1:${port}/here?${nonce}`, { signal: AbortSignal.timeout(HERE_MS), redirect: 'error' })
+    return response.ok && same((await response.text()).slice(0, 64), proofOf(secret, `here ${nonce}`))
   } catch { return false }
+}
+
+/** What the browser is started with: good once, for a minute. Any account of this computer can read a process's arguments. */
+export function doorOf({ port, secret }: Address): string {
+  const pass = `${Date.now()}-${randomBytes(8).toString('hex')}`
+  return `http://127.0.0.1:${port}/open?${pass}-${proofOf(secret, `open ${pass}`)}`
 }
 
 /** [at]: where it was served before. Rejects when that port is another's. */
 export async function serve(watched: Watched, at?: Address): Promise<Served> {
   const secret = at?.secret ?? randomBytes(24).toString('base64url')
   const build = pageBuild()
+  /** The doors gone through, with when. */
+  const used = new Map<string, number>()
+  const isDoor = (query: string): boolean => {
+    const [, pass = '', at = '', proof = ''] = /^((\d{13})-[0-9a-f]{16})-([0-9a-f]{64})$/.exec(query) ?? []
+    for (const [one, when] of used) if (Date.now() - when > DOOR_MS) used.delete(one)
+    if (!pass || Math.abs(Date.now() - Number(at)) > DOOR_MS || used.has(pass) || !same(proof, proofOf(secret, `open ${pass}`))) return false
+    used.set(pass, Number(at))
+    return true
+  }
   let host = ''
   const streams = new Set<ServerResponse>()
 
@@ -63,7 +83,14 @@ export async function serve(watched: Watched, at?: Address): Promise<Served> {
     const { origin } = request.headers
     const site = request.headers['sec-fetch-site']
     if (request.headers.host !== host || (origin !== undefined && origin !== `http://${host}`) || (site !== undefined && site !== 'same-origin' && site !== 'none')) return end(403)
-    const [, key = '', name = '', ...more] = (request.url ?? '').split('?')[0]!.split('/')
+    const [path = '', query = ''] = (request.url ?? '').split('?')
+    if (request.method === 'GET' && path === '/here' && /^[0-9a-f]{32}$/.test(query)) return end(200, undefined, proofOf(secret, `here ${query}`))
+    if (request.method === 'GET' && path === '/open') {
+      if (!isDoor(query)) return end(404)
+      response.setHeader('location', `/${secret}/`)
+      return end(303)
+    }
+    const [, key = '', name = '', ...more] = path.split('/')
     if (!same(key, secret) || more.length) return end(404)
     if (request.method === 'GET') {
       const file = (name || 'index.html') as PageFile
@@ -79,7 +106,6 @@ export async function serve(watched: Watched, at?: Address): Promise<Served> {
         response.write(`data: ${JSON.stringify({ build })}\n\n`)
         return
       }
-      if (name === 'here') return end(204)
       if (name === 'marks.jsonl') {
         const cases = await watched.ask({ get: 'cases' })
         if (!Array.isArray(cases)) return end(502)

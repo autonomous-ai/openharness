@@ -5,7 +5,7 @@ import { openInBrowser } from '../../lib/openInBrowser.js'
 import type { Answers, Brief, Watched } from './protocol.js'
 import { findChief, watchElsewhere, whereOf, type Found } from './remote.js'
 import { keptAddress, openAt } from './address.js'
-import { isServed, serve, urlOf } from './serve.js'
+import { doorOf, isServed, serve, urlOf, type Address } from './serve.js'
 import { openWatcher } from './watcher.js'
 
 export const WATCH_USAGE = `Usage: harness chief watch [--json | --cases]
@@ -86,24 +86,29 @@ export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<W
     for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(name, () => over.abort())
     signal = over.signal
   }
-  const said = (url: string, more: string): void => out(open(url) ? `Chief's brain is open in your browser: ${url}\n${more}` : `Open this in a browser on this computer: ${url}\n${more}`)
+  const said = (at: Address, more: string): void => {
+    const url = urlOf(at)
+    out(open(doorOf(at)) ? `Chief's brain is open in your browser: ${url}\n${more}` : `Open this in a browser on this computer: ${url}\n${more}`)
+  }
   // One page a computer: the one that runs is opened.
   const kept = args[0] ? null : keptAddress(folder)
-  if (kept && await isServed(kept)) { said(urlOf(kept), 'It runs already, in another terminal.'); return 0 }
+  if (kept && await isServed(kept)) { said(kept, 'It runs already, in another terminal.'); return 0 }
   const there = await findChief(await whereOf(folder), found, err)
   const watched = there ? watchElsewhere(there, err) : openWatcher(folder, err)
   try {
     if ('ready' in watched) { if (args[0]) await watched.ready } else err(`Chief runs on ${there!.name}.`)
     if (args[0] === '--cases') {
-      for (const one of await watched.ask({ get: 'cases' }) as Answers['cases']) out(JSON.stringify(one))
+      const cases = await watched.ask({ get: 'cases' }) as Answers['cases'] | { error: string }
+      if ('error' in cases) { err(cases.error); return 1 }
+      for (const one of cases) out(JSON.stringify(one))
       return 0
     }
     if (args[0] === '--json') { await lines(watched, { out, signal }); return 0 }
     const server = await openAt(folder, (at) => serve(watched, at), { signal })
     if (signal.aborted) { if ('close' in server) await server.close(); return 0 }
-    if (!('close' in server)) { said(server.url, 'It runs already, in another terminal.'); return 0 }
+    if (!('close' in server)) { said(server, 'It runs already, in another terminal.'); return 0 }
     try {
-      said(server.url, 'Ctrl-C ends it.')
+      said(server, 'Ctrl-C ends it.')
       await until(signal)
     } finally { await server.close() }
     return 0

@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Mark, Step } from '../types.js'
 import { isOpen } from '../brain/check.js'
 import { readAnswer } from '../brain/look.js'
+import { isFileName } from '../listen/kept.js'
+import { redact } from '../listen/redact.js'
 import { aloud } from '../brain/speech.js'
 import type { Answer, Answers, Ask, Brief, Cause, CauseKind, Exchange, Filter, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
 import { causesOf } from './cause.js'
@@ -50,6 +52,7 @@ interface Entry { brief: Brief; where: Array<{ file: string; from: number; lengt
 
 const markOf = ({ right, note, cause }: Mark): NonNullable<Brief['mark']> => ({ right, ...(note ? { note } : {}), ...(cause ? { cause } : {}) })
 const parse = <T>(line: string): T | null => { try { return JSON.parse(line) as T } catch { return null } }
+const goneIsNone = (error: NodeJS.ErrnoException): null => { if (error.code === 'ENOENT') return null; throw error }
 const jsonl = async <T>(path: string): Promise<T[]> =>
   (await readFile(path, 'utf8').catch(() => '')).split('\n').flatMap((line) => { const value = line && parse<T>(line); return value ? [value] : [] })
 
@@ -131,6 +134,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   let agents: ChiefAgent[] = []
   let computers: Now['computers'] = []
   let page = ''
+  let letters: string | undefined
   let loading = true
   let closed = false
   const followers = new Set<(news: News) => void>()
@@ -208,10 +212,12 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     } finally { await handle.close() }
   }
 
+  /** One whole, or what is left of it when its file was just taken out. */
   async function whole(entry: Entry): Promise<Step> {
     let step = {} as Step
     for (const { file, from, length } of entry.where) {
-      const handle = await open(join(dir, file), 'r')
+      const handle = await open(join(dir, file), 'r').catch(goneIsNone)
+      if (!handle) continue
       try {
         const bytes = Buffer.alloc(length)
         await handle.read(bytes, 0, length, from)
@@ -244,6 +250,13 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       }
     },
     'running.json': async () => {},
+    // Its letters are new each time Chief forgets (shared/book.ts): also when it wrote again before anyone looked.
+    'book.json': async () => {
+      const me = parse<{ me?: string }>(await readFile(join(folder, 'book.json'), 'utf8').catch(() => ''))?.me
+      if (me === undefined) return
+      if (letters !== undefined && me !== letters) forgotten()
+      letters = me
+    },
   }
 
   // --- Following them ---
@@ -258,14 +271,19 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   async function sweep(list: boolean): Promise<void> {
     // Its folder stays, with nothing of what was in it (`harness chief forget`).
     if (order.length && !existsSync(dir)) { forgotten(); return }
+    if (letters !== undefined) await readers['book.json']!()
     // The first ever, or all of them back after the folder was away or emptied.
     if (!order.length && (await stepsFiles(dir)).length) {
       for (const one of Object.values(readers)) await one()
       await readAll()
       if (order.length) { const news: News = { now: now(), again: true }; for (const one of followers) one(news) }
     }
-    if (list || !stepFiles.length) stepFiles = (await stepsFiles(dir)).slice(-2)
     let changed = false
+    if (list || !stepFiles.length) {
+      const files = await stepsFiles(dir)
+      stepFiles = files.slice(-2)
+      changed = expire(new Set(files))
+    }
     const look = async (path: string, name: string, take: () => Promise<void>): Promise<void> => {
       const at = await stat(path).then((is) => `${is.size} ${is.mtimeMs}`, () => 'none')
       if (seen.get(name) === at) return
@@ -299,6 +317,18 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   let slow: NodeJS.Timeout | undefined
   const rest = (): void => { clearTimeout(beat); clearInterval(slow); beat = slow = undefined }
   const tellIfOther = (): void => { if (JSON.stringify(now()) !== told) tell() }
+
+  /** Files past their seven days were taken out: what they held is let go. */
+  const expire = (files: ReadonlySet<string>): boolean => {
+    if ([...read.keys()].every((file) => files.has(file))) return false
+    for (const file of read.keys()) if (!files.has(file)) read.delete(file)
+    order = order.filter((entry) => {
+      if (entry.where.every(({ file }) => files.has(file))) return true
+      entries.delete(entry.brief.id)
+      return false
+    })
+    return true
+  }
 
   /** `harness chief forget`: all this holds goes too. */
   const forgotten = (): void => {
@@ -433,10 +463,11 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   }
 
   /** Whether a step holds every one of [words], anywhere in it. [handles]: the files opened for this search. */
-  async function hasWords(entry: Entry, words: string[], handles: Map<string, Promise<FileHandle>>): Promise<boolean> {
+  async function hasWords(entry: Entry, words: string[], handles: Map<string, Promise<FileHandle | null>>): Promise<boolean> {
     let text = `${entry.brief.agent ? nameOf(entry.brief.agent) : ''} ${entry.brief.decision ?? ''} `
     for (const { file, from, length } of entry.where) {
-      const handle = await (handles.get(file) ?? handles.set(file, open(join(dir, file), 'r')).get(file)!)
+      const handle = await (handles.get(file) ?? handles.set(file, open(join(dir, file), 'r').catch(goneIsNone)).get(file)!)
+      if (!handle) return false
       const bytes = Buffer.allocUnsafe(length)
       await handle.read(bytes, 0, length, from)
       text += bytes.toString('utf8')
@@ -451,7 +482,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const words = (filter.words ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10).map((word) => JSON.stringify(word).slice(1, -1))
     const most = Math.min(Math.max(1, limit), PAGE_STEPS)
     const found: Brief[] = []
-    const handles = new Map<string, Promise<FileHandle>>()
+    const handles = new Map<string, Promise<FileHandle | null>>()
     try {
       let i = before ? order.findLastIndex((entry) => entry.brief.id === before) - 1 : order.length - 1
       while (i >= 0) {
@@ -468,7 +499,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
         }
       }
       return { steps: found, more: loading }
-    } finally { for (const handle of handles.values()) void handle.then((one) => one.close(), () => {}) }
+    } finally { for (const handle of handles.values()) void handle.then((one) => one?.close(), () => {}) }
   }
 
   /** A decision's steps from the agent's message to what the agent did with the answer; for another step, what it came
@@ -520,7 +551,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   /** The last thing the agent itself wrote, from what Listen keeps. */
   async function lastMessage(agent: ChiefAgent): Promise<{ at: string; text: string } | undefined> {
-    if (![agent.machine, agent.id].every((id) => /^[A-Za-z0-9_-]{1,128}$/.test(id))) return undefined
+    if (![agent.machine, agent.id].every(isFileName)) return undefined
     const path = join(folder, 'events', agent.machine, `${agent.id}.jsonl`)
     const { size } = await stat(path).catch(() => ({ size: 0 }))
     if (!size) return undefined
@@ -535,10 +566,11 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   const stepAnswer = async (id: string): Promise<Answers['step'] | undefined> => {
     const entry = entries.get(id)
-    if (entry) {
+    const step = entry && await whole(entry)
+    if (entry && step?.id) {
       const { brief } = entry, before = brief.again && entries.get(brief.again)?.brief
       return {
-        ...await whole(entry), title: brief.title, ...(brief.mark ? { mark: brief.mark } : {}), ...tookIn(brief),
+        ...step, title: brief.title, ...(brief.mark ? { mark: brief.mark } : {}), ...tookIn(brief),
         ...(before ? { again: { step: before.id, why: before.code ?? 'It gave no answer.' } } : {}),
         ...(brief.mark && !brief.mark.right ? { causes: await causes(brief, brief.mark.note ?? '') } : {}),
       }
@@ -580,7 +612,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const theirs = right ? undefined : said ?? (had?.cause?.by === 'person' && !had.right ? had.cause.what : undefined)
     const cause: Mark['cause'] = right ? undefined : theirs ? { text: 'They say so.', ...all.find((one) => one.what === theirs), what: theirs, by: 'person' } : all[0] ? { ...all[0], by: 'code' } : had?.cause
     const line: Mark = {
-      t: new Date().toISOString(), step, right, ...(note?.trim() ? { note: note.trim().slice(0, NOTE_CHARS) } : {}),
+      t: new Date().toISOString(), step, right, ...(note?.trim() ? { note: redact(note.trim().slice(0, NOTE_CHARS)) } : {}),
       ...(cause ? { cause } : {}), of, ...(came?.length ? { came } : {}), ...(decision ? { decision } : {}),
     }
     // not a state file: a line is added, and one a crash cut is passed over

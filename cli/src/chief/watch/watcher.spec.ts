@@ -77,6 +77,32 @@ describe('the steps', () => {
     await vi.waitFor(() => expect(told.at(-1)?.steps?.map((step) => step.id)).toEqual(['e']), { timeout: 5_000 })
   })
 
+  it('lets a day go once its file was taken out, and finds words in the rest', async () => {
+    write({ id: 'a', at: '2026-12-22T10:00:00.000Z', kind: 'said', title: 'old words' }, { id: 'b', at: '2026-12-29T10:00:00.000Z', kind: 'said', title: 'new words' })
+    const one = await watcher()
+    const stop = one.follow(() => {})
+    rmSync(day('2026-12-22'))
+    // At once, before anyone noticed, and after.
+    for (let i = 0; i < 2; i += 1) {
+      expect((await ask<'steps'>(one, { get: 'steps', filter: { words: 'words' } })).steps.map((step) => step.id)).toEqual(['b'])
+      expect(await one.ask({ get: 'step', id: 'a' })).toHaveProperty('error')
+      stop()
+    }
+    expect((await ask<'now'>(one, { get: 'now' })).steps).toBe(1)
+  })
+
+  it('knows that Chief forgot also when it wrote again before anyone looked', async () => {
+    writeFileSync(join(folder, 'book.json'), '{"me":"aaaaaaaa"}')
+    write({ id: 'a', at: '2026-12-29T10:00:00.000Z', kind: 'said', title: 'what was forgotten, with a long line of it' })
+    const one = await watcher()
+    rmSync(stepsFolder(folder), { recursive: true })
+    mkdirSync(stepsFolder(folder))
+    writeFileSync(join(folder, 'book.json'), '{"me":"bbbbbbbb"}')
+    write({ id: 'b', at: '2026-12-29T11:00:00.000Z', kind: 'said', title: 'new' })
+    expect((await ask<'steps'>(one, { get: 'steps' })).steps.map((step) => step.id)).toEqual(['b'])
+    expect(await one.ask({ get: 'step', id: 'a' })).toHaveProperty('error')
+  })
+
   it('begins before Chief ever ran, and lets all of it go when Chief forgets', async () => {
     const none = join(folder, 'none')
     const one = await watcher(none)
@@ -189,15 +215,15 @@ describe('marks', () => {
     write({ id: 'l', at: now(), kind: 'look', title: 'Looked', agent: 'a1', in: 'told', prompt: 'think-look', runs: [run(true), run(true), run(false)] }, { id: 'd', at: now(), kind: 'decision', title: 'Opened d1', decision: 'd1', from: ['l'] })
     writeFileSync(join(folder, 'decisions.jsonl'), `${JSON.stringify({ id: 'd1', t: now(), kind: 'ship', agent: 'a1', question: 'Now?', options: ['Yes', 'No'], facts: [], spoken: 'Now?', pick: 0, call: 1 })}\n`)
     let one = await watcher()
-    for (const right of [true, false]) expect(await one.ask({ mark: { step: 'l', right, note: right ? '' : ' it was settled ' } })).toEqual({ ok: true })
+    for (const right of [true, false]) expect(await one.ask({ mark: { step: 'l', right, note: right ? '' : ' it was settled, password=hunter2pass1 ' } })).toEqual({ ok: true })
     await one.ask({ mark: { step: 'd', right: false } })
-    expect((await ask<'steps'>(one, { get: 'steps' })).steps.find((step) => step.id === 'l')?.mark).toMatchObject({ right: false, note: 'it was settled', cause: { by: 'code' } })
+    expect((await ask<'steps'>(one, { get: 'steps' })).steps.find((step) => step.id === 'l')?.mark).toMatchObject({ right: false, note: expect.stringMatching(/^it was settled, password=\[secret\]$/), cause: { by: 'code' } })
     rmSync(stepsFolder(folder), { recursive: true })
     one = await watcher()
     expect(await ask<'marks'>(one, { get: 'marks' })).toMatchObject([{ step: 'd', right: false }, { step: 'l', right: false, brief: { title: 'Looked' } }])
     expect(await ask(one, { get: 'step', id: 'l' })).toMatchObject({ in: 'told', mark: { right: false } })
     const cases = await ask<'cases'>(one, { get: 'cases' })
-    expect(cases.find((each) => each.step === 'l')).toMatchObject({ kind: 'look', in: 'told', prompt: 'think-look', brought: true, bring: false, right: false, note: 'it was settled' })
+    expect(cases.find((each) => each.step === 'l')).toMatchObject({ kind: 'look', in: 'told', prompt: 'think-look', brought: true, bring: false, right: false, note: expect.not.stringContaining('hunter2') })
     expect(cases.find((each) => each.step === 'l')!.outs).toHaveLength(3)
     expect(cases.find((each) => each.step === 'd')).toMatchObject({ kind: 'decision', in: 'told', brought: true, bring: false, decision: { id: 'd1', call: 1 } })
     expect(await one.ask({ mark: { step: 'none', right: true } })).toHaveProperty('error')

@@ -1,4 +1,5 @@
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -191,6 +192,16 @@ describe.skipIf(!path)('the page', () => {
     const { port, secret } = server
     await server.close()
     await page.until("document.querySelector('#now h1').textContent === 'The monitor has ended'")
+    // Another program takes the port, and the tab tells it nothing.
+    const told: string[] = []
+    const other = createServer((request, response) => { told.push(request.url ?? ''); response.writeHead(200).end('yes') })
+    await new Promise<void>((done) => other.listen(port, '127.0.0.1', done))
+    await expect.poll(() => told.length, { timeout: 8_000 }).toBeGreaterThan(0)
+    await page.click('#now button', 'Agents')
+    await page.run("location.hash = '#marks'")
+    expect(told.join()).not.toContain(secret)
+    other.closeAllConnections()
+    await new Promise((done) => other.close(done))
     append({ id: 'meanwhile', at: new Date().toISOString(), kind: 'said', title: 'Said: meanwhile', in: 'meanwhile' })
     server = await serve(watcher, { port, secret })
     await page.until("document.querySelector('#now h1').textContent !== 'The monitor has ended' && document.querySelector('#rows [data-step=meanwhile]')")

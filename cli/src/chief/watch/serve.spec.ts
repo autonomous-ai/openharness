@@ -1,7 +1,7 @@
-import { request } from 'node:http'
+import { createServer, request } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ask, News, Watched } from './protocol.js'
-import { isServed, serve } from './serve.js'
+import { doorOf, isServed, serve } from './serve.js'
 
 let server: Awaited<ReturnType<typeof serve>>
 let asked: Ask[]
@@ -63,8 +63,30 @@ it('is known by its address and secret together, and serves there again', async 
   await expect(serve(watched, { port, secret })).rejects.toMatchObject({ code: 'EADDRINUSE' })
   await server.close()
   expect(await isServed({ port, secret })).toBe(false)
+  // Another program that has the port answers yes to all, and is told nothing of the secret.
+  const told: string[] = []
+  const other = createServer((request, response) => { told.push(`${request.url} ${JSON.stringify(request.headers)}`); response.writeHead(200).end('yes') })
+  await new Promise<void>((done) => other.listen(port, '127.0.0.1', done))
+  expect(await isServed({ port, secret })).toBe(false)
+  expect(told.join()).not.toContain(secret)
+  other.closeAllConnections()
+  await new Promise((done) => other.close(done))
   server = await serve(watched, { port, secret })
   expect(server.url).toBe(url)
+})
+
+it('is opened by a door that is good once, and shows no secret', async () => {
+  const door = doorOf(server), { pathname, search } = new URL(door)
+  expect(door).not.toContain(server.secret)
+  expect((await send(`${pathname}${search.slice(0, -1)}0`.replace(/.$/, search.endsWith('0') ? '1' : '0'))).status).toBe(404)
+  expect((await send(pathname + search, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403)
+  expect(await send(pathname + search)).toMatchObject({ status: 303, headers: { location: `/${server.secret}/` } })
+  expect((await send(pathname + search)).status).toBe(404)
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 120_000 })
+  const old = new URL(doorOf(server))
+  vi.useRealTimers()
+  expect((await send(old.pathname + old.search)).status).toBe(404)
+  expect((await send('/here')).status).toBe(404)
 })
 
 it('pushes what is new, and lets go of one that left', async () => {

@@ -19,8 +19,13 @@ afterEach(() => { over.abort(); rmSync(made.folder, { recursive: true, force: tr
 
 it('serves the page until it is ended, and no longer', async () => {
   let url = ''
-  const running = run([], { open: (at) => { url = at; return false } })
-  await vi.waitFor(() => expect(said[0]).toContain(url || 'http'))
+  let door = ''
+  const running = run([], { open: (at) => { door = at; return false } })
+  await vi.waitFor(() => expect(said[0]).toMatch(/http:\S+/))
+  url = /http:\S+/.exec(said[0]!)![0]
+  // What the browser is started with has no secret, and leads there.
+  expect(door).not.toContain(new URL(url).pathname)
+  expect((await fetch(door)).url).toBe(url)
   expect((await fetch(url)).status).toBe(200)
   over.abort()
   expect(await running).toBe(0)
@@ -40,7 +45,7 @@ it('has one address, also after it ended, and a second one opens the page of the
   over = new AbortController()
   const next = run([], more)
   await vi.waitFor(() => expect(opened).toHaveLength(3))
-  expect(new Set(opened).size).toBe(1)
+  expect(new Set(said.flatMap((line) => /http:\S+/.exec(line)?.[0] ?? [])).size).toBe(1)
   over.abort()
   await next
 })
@@ -96,6 +101,10 @@ it('prints what was marked and ends, and refuses what it does not know', async (
   watcher.close()
   expect(await run(['--cases'])).toBe(0)
   expect(said.map((line) => JSON.parse(line) as object)).toMatchObject([{ kind: 'look', right: true }])
+  // Chief runs elsewhere, and that computer stops answering.
+  const away = { computers: async () => [{ id: 'b', name: 'Studio' }], open: async () => ({ close() {}, ask: async (payload: Record<string, unknown>) => { if (!JSON.stringify(payload).includes('find')) throw new Error('gone'); return { ok: true, runs: true, wrote: 9e15 } } }) }
+  expect(await run(['--cases'], { found: away })).toBe(1)
+  expect(wrong.at(-1)).toBe('Studio does not answer.')
   expect([await run(['--all']), await run(['--json', '--cases'])]).toEqual([2, 2])
   expect(await run([], { folder: () => null })).toBe(1)
   expect(wrong.at(-1)).toContain('harness login')
