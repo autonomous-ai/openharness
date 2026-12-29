@@ -95,6 +95,9 @@ class _Computer extends WsConn {
   /// Each agent as its last frame told it, which its list says after a reconnect too.
   final agents = <String, _Json>{};
 
+  /// The agents on none of its accounts that can be switched to one all the same (#6416).
+  final leaving = <String>{};
+
   /// Not for a Harness from before, which answers that with its list.
   bool says = true;
 
@@ -151,7 +154,9 @@ class _Computer extends WsConn {
             payload: const {'error': 'NOT_KNOWN_YET'},
           );
         }
-        return {'agentId': agent, 'account': openedOn[agent]};
+        return leaving.contains(agent)
+            ? {'agentId': agent, 'account': null, 'leaves': true}
+            : {'agentId': agent, 'account': openedOn[agent]};
       }
     }
     return {
@@ -818,6 +823,76 @@ void main() {
       expect(studio.located, ['a1', 'a1', 'a1']);
       expect(window.modelsOpen, isTrue);
       expect(window.row('work').first, '●');
+    });
+
+    // Its folder was System default as Harness started, and is no account since: its row names none, before a switch to
+    // System default nor after it (#6416).
+    group('as the switch of an agent on none of the accounts ends', () {
+      const waiting = {'show': 'waiting', 'from': '', 'to': 'x'};
+      const moving = {'show': 'moving', 'from': '', 'to': 'x'};
+
+      testWidgets('once, and the account it went to is there', (tester) async {
+        final studio = _studio()..leaving.add('a1');
+        final window = _Window(tester, [studio]);
+        await window.openAgent(studio);
+        await window.show();
+        expect(window.shown, isNull);
+        expect(studio.located, ['a1']);
+
+        for (final state in [waiting, moving, moving]) {
+          await window.frame(studio, says: state);
+        }
+        expect(studio.located, ['a1']);
+        studio.leaving.clear();
+        for (var i = 0; i < 3; i++) {
+          await window.frame(studio);
+        }
+        expect(window.shown, 'System default 73%');
+        expect(studio.located, ['a1', 'a1']);
+      });
+
+      testWidgets('still on none, it waits for the end of the next', (
+        tester,
+      ) async {
+        final studio = _studio()..leaving.add('a1');
+        final window = _Window(tester, [studio]);
+        await window.openAgent(studio);
+        await window.show();
+        for (var asked = 2; asked < 4; asked++) {
+          await window.frame(studio, says: moving);
+          for (var i = 0; i < 3; i++) {
+            await window.frame(
+              studio,
+              says: const {'show': 'refused', 'why': 'draft', 'to': 'x'},
+            );
+          }
+          expect(window.shown, isNull);
+          expect(studio.located, hasLength(asked));
+        }
+      });
+
+      testWidgets('once too where its folder changes with it', (tester) async {
+        final studio = _studio()..leaving.add('a1');
+        final window = _Window(tester, [studio]);
+        await window.openAgent(studio);
+        await window.show();
+        await window.frame(studio, says: moving);
+        studio.leaving.clear();
+        await window.frame(studio, account: 'work');
+        expect(window.shown, 'Work 4%');
+        expect(studio.located, ['a1', 'a1']);
+      });
+
+      testWidgets('not of one whose account is known', (tester) async {
+        final studio = _studio();
+        final window = _Window(tester, [studio]);
+        await window.openAgent(studio);
+        await window.show();
+        await window.frame(studio, says: moving);
+        await window.frame(studio);
+        expect(window.shown, 'System default 73%');
+        expect(studio.located, ['a1']);
+      });
     });
 
     testWidgets('but an agent on no listed account is an answer', (

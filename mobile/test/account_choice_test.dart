@@ -632,9 +632,9 @@ void main() {
     },
   );
 
-  // "Restart the agent" is offered: the page's own restart, and the line goes as Not now's does (#6005).
+  // A restart doesn't tell it either (#6416).
   testWidgets(
-    "one that can't tell its account offers Restart, which restarts it",
+    "one that can't tell its account says so, and has Not now alone",
     (tester) async {
       final page = _Page(tester);
       await page.open({
@@ -644,27 +644,13 @@ void main() {
       });
       expect(
         page.shown,
-        "Can't tell which account it's on. Restart the agent. | Restart | Not now",
+        "Can't tell which account this agent is on. | Not now",
       );
-      await page.tap('Restart');
-      expect(page.conn.payloads['agent_restart'], hasLength(1));
+      await page.tap('Not now');
       expect(page.sent.single['action'], 'dismiss');
       await page.close();
     },
   );
-
-  // At no limit, a tap's own switch: Restart cancels it as Not now does.
-  testWidgets('Restart at no limit cancels its switch', (tester) async {
-    final page = _Page(tester);
-    await page.open(
-      {...choiceState, 'show': 'refused', 'why': 'home_unknown'}
-        ..remove('stop'),
-    );
-    await page.tap('Restart');
-    expect(page.conn.payloads['agent_restart'], hasLength(1));
-    expect(page.sent.single['action'], 'cancel');
-    await page.close();
-  });
 
   // Codex refused the conversation there (#5900): on that account it goes back, and back already, it goes nowhere.
   testWidgets('a Codex refusal offers Go back, and none once it is back', (
@@ -1739,6 +1725,84 @@ void main() {
       }
     },
   );
+
+  // Its folder was System default as Harness started, and is no account since (#6416).
+  group('an agent whose folder is no account now', () {
+    final two = claudeAccounts([
+      ('id-from', 'Personal', 12),
+      ('id-to', 'Work', 37),
+    ]);
+
+    for (final (name, accounts, title, to) in [
+      ('another account', two, 'Work', 'id-to'),
+      ('System default', two, 'System default · Personal', 'id-from'),
+      (
+        'the only account',
+        claudeAccounts([('id-from', 'Personal', 12)]),
+        'System default · Personal',
+        'id-from',
+      ),
+    ]) {
+      testWidgets('one that can leave it is switched to $name', (tester) async {
+        final page = _Page(tester)
+          ..accounts = accounts
+          ..onAnswer = const {'agentId': 'b', 'account': null, 'leaves': true};
+        await page.open(null);
+        await page.accountsOf();
+        expect(find.byType(AccountsPage), findsNothing);
+        expect(find.text('In use'), findsNothing);
+        await tester.tap(find.text(title));
+        await frames(tester);
+        expect(page.sent, [
+          {'agentId': 'b', 'to': to},
+        ]);
+        expect(find.byType(SnackBar), findsNothing);
+        await page.close();
+      });
+    }
+
+    const unknown = "Can't tell which account this agent is on.";
+    for (final (what, answer, line) in <(String, Json, String?)>[
+      (
+        "one that can't leave it",
+        {'agentId': 'b', 'account': null, 'leaves': false},
+        unknown,
+      ),
+      ('one of an older Harness', {'agentId': 'b', 'account': null}, unknown),
+      ('one not known yet', {'error': 'NOT_KNOWN_YET'}, null),
+    ]) {
+      testWidgets('$what: all accounts, and ${line ?? 'nothing said'}', (
+        tester,
+      ) async {
+        final page = _Page(tester)
+          ..accounts = two
+          ..onAnswer = answer;
+        await page.open(null);
+        await page.accountsOf();
+        expect(find.byType(AccountsPage), findsOneWidget);
+        expect(
+          find.byType(SnackBar),
+          line == null ? findsNothing : findsOneWidget,
+        );
+        if (line != null) expect(find.text(line), findsOneWidget);
+        expect(page.sent, isEmpty);
+        await page.close();
+      });
+    }
+
+    testWidgets("nothing is said where Codex agents don't switch", (
+      tester,
+    ) async {
+      final page = _Page(tester, engine: 'codex')
+        ..accounts = _codexAccounts(says: false)
+        ..onAnswer = const {'agentId': 'b', 'account': null};
+      await page.open(null);
+      await page.accountsOf();
+      expect(find.byType(AccountsPage), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      await page.close();
+    });
+  });
 
   testWidgets(
     "the agent's menu says no account of someone else's agent, nor asks for it",

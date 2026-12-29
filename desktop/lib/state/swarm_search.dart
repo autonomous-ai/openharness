@@ -325,7 +325,7 @@ class SwarmSearchController extends ChangeNotifier {
       .firstOrNull;
 
   /// What [modelsPane]'s agent was on when its computer was asked which account it runs on, and what that said.
-  ({PanePlace place, ({String? id})? said})? _paneAccount;
+  ({PanePlace place, AgentOn? said})? _paneAccount;
 
   /// How many times the pane's computer had connected when [_paneAccount] was asked.
   int _paneConnects = 0;
@@ -358,6 +358,17 @@ class SwarmSearchController extends ChangeNotifier {
     _readPaneAccount();
   }
 
+  /// What the pane's computer said of its agent where that is now. Null: nothing yet.
+  AgentOn? get _paneSaid {
+    final agent = _paneAgent, asked = _paneAccount;
+    return agent != null && asked?.place == _placeOf(agent)
+        ? asked!.said
+        : null;
+  }
+
+  /// Whether the pane's agent is on none of its computer's accounts, and can go on with any all the same (#6416).
+  bool get _paneLeaves => _paneSaid?.leaves ?? false;
+
   static PanePlace _placeOf(Agent agent) =>
       (home: agent.claudeHome ?? agent.codexHome, session: agent.sessionId);
 
@@ -366,14 +377,10 @@ class SwarmSearchController extends ChangeNotifier {
     final agent = _paneAgent;
     if (agent == null || agent.engine != account.engine.name) return false;
     if (account.id.isEmpty) return true;
-    final place = _placeOf(agent);
-    if (_paneAccount case (place: final asked, said: (:final id))
-        when asked == place) {
-      return account.id == id;
-    }
+    if (_paneSaid case final said?) return account.id == said.id;
     // With no home it isn't System default's for sure: one started by hand in another account's folder has none either,
     // until its conversation is found.
-    final home = place.home;
+    final home = _placeOf(agent).home;
     return home != null && account.id == accountId(account.engine.name, home);
   }
 
@@ -391,7 +398,7 @@ class SwarmSearchController extends ChangeNotifier {
 
   /// Whether [modelsPane]'s agent can go on with [account], its limit aside: what its computer would refuse whatever the
   /// agent does is not offered (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), what isn't known of
-  /// [account] is. While the agent's own isn't known its computer takes no switch at all, so [accountPick] has none.
+  /// [account] is. While the agent's own isn't known its computer takes a switch only where it says the agent leaves it.
   bool _takesPane(EngineAccount account) {
     if (!app.accounts.switchesAgents(
           models!.accountsMachineId!,
@@ -420,7 +427,7 @@ class SwarmSearchController extends ChangeNotifier {
       return null;
     }
     if (agent.gridModel != null) return _isPaneOwn(account) ? kUse : null;
-    if (_ownAccount == null ||
+    if (_ownAccount == null && !_paneLeaves ||
         !_takesPane(account) ||
         stoppedThere(account, paneListClock.now())) {
       return null;
@@ -724,6 +731,12 @@ class SwarmSearchController extends ChangeNotifier {
             : 'Codex only';
       }
       if (account.state == AccountState.signedOut) return kNotSignedIn;
+      if (agent != null &&
+          agent.gridModel == null &&
+          _paneSaid == (id: null, leaves: false) &&
+          app.accounts.switchesAgents(modelsPane!.machineId, account.engine)) {
+        return kAccountUnknown;
+      }
       if (agent?.gridModel == null ||
           !_takesPane(account) ||
           _isPaneOwn(account)) {
@@ -873,7 +886,7 @@ class SwarmSearchController extends ChangeNotifier {
 
   /// Whether [row] is a subscription that may be one of this computer's accounts, for new agents, or a pane's login, which
   /// its computer hasn't said yet: nothing is offered for it until then. From a pane, an account its agent can't switch to
-  /// before its own is known.
+  /// before its own is known, or known to be none that it can leave.
   bool awaitsAccounts(SwarmDestination? row) {
     final entry = models?.entries[row?.modelId];
     if (modelsPane == null) {
@@ -883,7 +896,8 @@ class SwarmSearchController extends ChangeNotifier {
     return agent != null &&
         agent.gridModel == null &&
         entry?.account?.engine.name == agent.engine &&
-        _ownAccount == null;
+        _ownAccount == null &&
+        !_paneLeaves;
   }
 
   bool canSelectModel(SwarmDestination? row) {
@@ -1888,7 +1902,8 @@ class SwarmSearchController extends ChangeNotifier {
     if (!isModelMode) return;
     final before = selected?.id;
     _filter();
-    final own = _ownAccount?.id, isTold = own != null && own != _toldOwn;
+    final own = _ownAccount?.id ?? (_paneLeaves ? _none : null);
+    final isTold = own != null && own != _toldOwn;
     _toldOwn = own;
     if (isAccountRow(selected)) {
       // The accounts took the place of the row that was selected, or only now it is said which is the pane's, and the
@@ -1905,8 +1920,9 @@ class SwarmSearchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The pane's own account as the rows last had it.
+  /// The pane's own account as the rows last had it; [_none] for none, which its agent can leave.
   String? _toldOwn;
+  static const _none = '';
 
   /// When an account was last selected by itself or the picks came, or a press was held to be for what was there before.
   DateTime? _accountsCameAt;

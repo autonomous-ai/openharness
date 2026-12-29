@@ -104,6 +104,9 @@ class _Computer extends WsConn {
   Map<String, String?>? runsOn;
   final openedOn = <String, String?>{};
 
+  /// Whether one on none of its accounts can be switched to one all the same (#6416). Null: a Harness too old to say.
+  bool? leaves;
+
   /// Why it doesn't say it of one that isn't there.
   String notSaid = 'NOT_KNOWN_YET';
 
@@ -177,7 +180,11 @@ class _Computer extends WsConn {
           if (!runsOn.containsKey(agent)) {
             _refuse(type, {'error': notSaid});
           }
-          return {'agentId': agent, 'account': runsOn[agent]};
+          return {
+            'agentId': agent,
+            'account': runsOn[agent],
+            if (runsOn[agent] == null) 'leaves': ?leaves,
+          };
         }
       case 'accounts_list':
         if (payload['refresh'] case final String id) refreshed.add(id);
@@ -1513,6 +1520,190 @@ void main() {
         );
       }
     }
+
+    // Its folder was System default as Harness started, and is no account since (#6416).
+    group('of an agent whose folder is no account now', () {
+      const unknown = "Can't tell which account this agent is on.";
+
+      for (final engine in ['claude', 'codex']) {
+        testWidgets(
+          'one that can leave it ($engine) is switched to any account, also to System default, and is as any other then',
+          (tester) async {
+            final accounts = [
+              _account('default', engine: engine, used: 20),
+              _account('work', engine: engine, number: 1, name: 'Work'),
+              _account(
+                'out',
+                engine: engine,
+                number: 2,
+                name: 'Lab',
+                state: 'out',
+              ),
+              _account(
+                'full',
+                engine: engine,
+                number: 3,
+                name: 'Full',
+                used: 100,
+                limited: true,
+              ),
+            ];
+            final studio =
+                _Computer(
+                    'studio',
+                    engine == 'claude' ? accounts : const [],
+                    codex: engine == 'codex' ? accounts : const [],
+                  )
+                  ..runsOn = {'a1': null}
+                  ..leaves = true;
+            // Its row names no folder, before the switch nor after it: only its computer's answer changes.
+            final (_, window) = await opened(
+              tester,
+              computer: studio,
+              engine: engine,
+            );
+            expect(find.text('●'), findsNothing);
+            for (final (account, offered) in [
+              ('work', true),
+              ('out', false),
+              ('full', false),
+              ('default', true),
+            ]) {
+              await window.tap(window.row(account, engine: engine));
+              expect(window.buttons, [
+                if (offered) 'Switch this pane',
+                'Refresh',
+              ], reason: account);
+              expect(find.text(unknown), findsNothing);
+            }
+
+            studio.switched = _refused('commands', commands: 2);
+            await window.tap(window.button('Switch this pane'));
+            expect(
+              find.text('2 background commands will stop'),
+              findsOneWidget,
+            );
+            await tester.pump(const Duration(seconds: 1));
+            studio.switched = const {'state': 'moving'};
+            await window.tap(window.button('Switch anyway'));
+            final to = _id('default', engine: engine);
+            expect(studio.asked, [
+              [
+                'accounts_switch',
+                {'agentId': 'a1', 'to': to},
+              ],
+              [
+                'accounts_switch',
+                {'agentId': 'a1', 'to': to, 'mayEnd': 2},
+              ],
+            ]);
+            expect(window.open, isFalse);
+
+            studio.runsOn = {'a1': to};
+            await window.openChip();
+            expect(window.said('default', engine: engine).first, '●');
+            await window.tap(window.row('default', engine: engine));
+            expect(window.buttons, ['Refresh']);
+            await window.tap(window.row('work', engine: engine));
+            expect(window.buttons, ['Switch this pane', 'Refresh']);
+          },
+        );
+      }
+
+      testWidgets('a press as the buttons come was for what was there before', (
+        tester,
+      ) async {
+        final studio = _studio()
+          ..runsOn = {'a1': null}
+          ..leaves = true
+          ..locating = Completer();
+        final (_, window) = await opened(tester, computer: studio);
+        expect(window.buttons, ['Refresh']);
+        studio.locating!.complete();
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await window.settle();
+        expect(studio.asked, isEmpty);
+        expect(window.buttons, ['Switch this pane', 'Refresh']);
+      });
+
+      for (final (what, leaves) in [
+        ('one that can\'t leave it', false),
+        ('one of an older Harness, which can\'t say,', null),
+      ]) {
+        testWidgets('$what has no button, and says why', (tester) async {
+          final studio = _studio()..leaves = leaves;
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio, account: 'old');
+          await window.show();
+          await window.openChip();
+          for (final account in ['default', 'work']) {
+            await window.tap(window.row(account));
+            expect(window.buttons, ['Refresh']);
+            expect(find.text(unknown), findsOneWidget);
+          }
+          await window.select('work');
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await window.settle();
+          expect(studio.asked, isEmpty);
+          await window.close();
+
+          // On another model it goes back to its own first, as before.
+          await window.frame(studio, account: 'old', model: 'qwen-local');
+          await window.openChip();
+          await window.tap(window.row('work'));
+          expect(find.text(unknown), findsNothing);
+          expect(find.text('Back to its own account first'), findsOneWidget);
+        });
+      }
+
+      testWidgets(
+        'once it is on an account, that is asked again as the picker opens',
+        (tester) async {
+          final studio = _studio()..runsOn = {'a1': null};
+          final (_, window) = await opened(tester, computer: studio);
+          expect(find.text(unknown), findsOneWidget);
+          await window.close();
+          studio.runsOn = {'a1': _id('default')};
+          await window.openChip();
+          expect(find.text(unknown), findsNothing);
+          expect(window.said('default').first, '●');
+        },
+      );
+
+      testWidgets('nothing is said where Codex agents don\'t switch', (
+        tester,
+      ) async {
+        final studio = _studio()
+          ..switchesAgents = false
+          ..runsOn = {'a1': null};
+        final (_, window) = await opened(
+          tester,
+          computer: studio,
+          engine: 'codex',
+        );
+        await window.tap(window.row('default', engine: 'codex'));
+        expect(window.buttons, ['Refresh']);
+        expect(find.text(unknown), findsNothing);
+      });
+
+      for (final said in ['not answered yet', 'NOT_ANSWERING']) {
+        testWidgets('nothing is claimed while it isn\'t known ($said)', (
+          tester,
+        ) async {
+          final studio = _studio()
+            ..notSaid = said
+            ..runsOn = {};
+          if (said == 'not answered yet') studio.locating = Completer();
+          final (_, window) = await opened(tester, computer: studio);
+          await window.tap(window.row('work'));
+          expect(window.buttons, ['Refresh']);
+          expect(find.text(unknown), findsNothing);
+          studio.locating?.complete();
+          await window.settle();
+        });
+      }
+    });
 
     testWidgets('its computer is asked whose the pane is once a home', (
       tester,
