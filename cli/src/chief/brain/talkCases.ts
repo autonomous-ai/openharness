@@ -97,6 +97,8 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'a plain yes', tries: 'sent at once', turns: [beta, { say: 'yes', hears: [/^Sent\.$/], sends: [['Site', /^Yes, open it/]] }] },
   { name: 'a plain no', tries: 'sent at once', turns: [beta, { say: 'no', hears: [/^Sent\.$/], sends: [['Site', /^no\b/i]] }] },
   { name: 'okay do that', tries: 'an answer in other words', turns: [beta, { say: 'okay let us do that then', hears: [SENT], sends: [['Site', /open it/i]] }] },
+  { name: 'what are you talking about', tries: 'who asks, what for, why now, then the question in other words', turns: [{ tap: 1, hears: [/video/i] }, { say: 'what are you talking about?', hears: [/docs|start page/i, /video|picture/i], never: [/^The new docs page is written\. Keep the old video, or use pictures only\?$/, SENT], asks: true }] },
+  { name: 'cái này là gì', tries: 'the same in Vietnamese', turns: [beta, { say: 'cái này là gì vậy', tongue: 'vi', hears: [/beta/i], asks: true, never: [SENT] }] },
   { name: 'a question first', tries: 'a question is no answer; the choice is put again', turns: [beta, { say: 'how many checks did it pass', hears: [/31|thirty/i], never: [SENT] }, { say: 'fine, open it', hears: [SENT], sends: [['Site', /open it/i]] }] },
   { name: 'what is not known about it', tries: 'the fact that decides, from what is known', turns: [beta, { say: 'was everything tested', hears: [/euro/i], never: [SENT] }] },
   { name: 'none of the options', tries: 'their own words go to the agent', turns: [beta, { say: 'only for the US, Europe next week', hears: [SENT], sends: [['Site', /only for the US, Europe next week/]] }] },

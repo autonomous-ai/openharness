@@ -14,12 +14,12 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent, ChiefLine, Decision, Devices, Log, Reader, Trace } from '../types.js'
-import { EXCHANGES, LATELY_MS, openBrief, took, type Exchange } from './brief.js'
-import { isOpen } from './check.js'
+import { EXCHANGES, LATELY_MS, oneLine, openBrief, took, type Exchange, type Talked } from './brief.js'
+import { alike, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
 import {
-  asksOptions, asksPicture, asksSent, asksView, isAnswer, isFinal, isNoise, isOrder, isQuestion, isRetry, meant, needsThought, plain, shortOf, tongueOf, understood, viewOf, within, wrongTongue,
+  asksBackground, asksOptions, asksPicture, asksSent, asksView, isAnswer, isFinal, isNoise, isOrder, isQuestion, isRetry, meant, needsThought, plain, shortOf, tongueOf, understood, viewOf, within, wrongTongue,
   type Choice, type Put, type Tongue,
 } from './heard.js'
 import { handles, mentioned, named } from './names.js'
@@ -52,6 +52,8 @@ const QUICK_MS = 2_500
 const SPEAKING_MS = 60_000
 /** An option no longer than this is said back as it is. */
 const BACK_LETTERS = 60
+/** From here on an answer is what they had just heard. */
+const SAME_AGAIN = 0.7
 /** What was just asked is what a "yes" is about, for this long. */
 const TABLE_MS = 10 * 60_000
 /** An order Chief asked back about is still meant for this long. */
@@ -346,8 +348,11 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
         throw error
       }
     }
-    const told = brief.compose(turn, { asked: onTable(), past, unheard, tongue, behind: behind() })
+    const background = asked && asksBackground(heard) ? await backgroundOf(asked) : undefined
+    const talked = (): Talked => ({ asked: onTable(), past, unheard, tongue, behind: behind(), background })
+    const told = brief.compose(turn, talked())
     unheard = []
+    if (background) code.push('they do not know what it is about: the model was given what the agent was asked, and what it wrote')
     turn.step = trace({ kind: 'talk', title: `Answering: ${heard}`, from: [from], prompt: 'talk', in: told.text, ...(asked && { decision: asked.id }) })
     if (told.view) code.push('they ask what Chief would do, so the model was told its own pick')
     if (acting) code.push('they gave an answer or an order: only a tool can carry it out')
@@ -359,7 +364,11 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       // It died in the middle: a new one is told everything and asked again, but nothing is sent twice (Turn.done).
       if (!(error instanceof SessionFailed) || error.kind !== 'crashed' || signal.aborted) throw error
       code.push('Claude Code ended in the middle: a new one was told everything, and asked again')
-      reply = await ask(brief.compose(turn, { asked: onTable(), past, unheard: past.slice(-EXCHANGES), tongue, behind: behind() }).text)
+      reply = await ask(brief.compose(turn, { ...talked(), unheard: past.slice(-EXCHANGES) }).text)
+    }
+    if (background && !turn.spoken && [asked!.spoken, turn.before].some((heard) => heard && alike(heard, reply.text) >= SAME_AGAIN)) {
+      code.push('it said again what they had not understood, and is asked for what is behind it')
+      reply = await ask(`That is what they have just heard, and it told them nothing. Say who asks: ${background.who}, and what it works on for them. Say why it needs them now. Then the question, in words a friend would use.`)
     }
     // "The disk agent" is one agent when no other fits as well: asking whether they mean it is asking twice.
     const whom = isOrder(heard) || turn.earlier ? named(reader.agents(), heard) : undefined
@@ -415,6 +424,14 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       from = at
     }
     return undefined
+  }
+
+  /** What is behind a decision: what its agent was asked last before it, and its own message that needs them. */
+  const backgroundOf = async (d: Decision): Promise<NonNullable<Talked['background']>> => {
+    const near = await reader.read(d.agent, { before: d.message + 1, limit: 60 })
+    const order = near.findLast((one) => one.from === 'person') ?? near.findLast((one) => one.from === 'other')
+    const wrote = near.find((one) => one.n === d.message)
+    return { who: nameOf(d.agent), ...(order && { order: oneLine(order.text, 400) }), ...(wrote && { wrote: oneLine(wrote.text, 700) }) }
   }
 
   const answer = async (id: string, heard: string): Promise<void> => {

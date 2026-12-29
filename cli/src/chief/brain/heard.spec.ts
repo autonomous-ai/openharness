@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksOptions, isFinal, type Put } from './heard.js'
+import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksOptions, isFinal, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -116,6 +116,9 @@ describe('a yes, as code understands it', () => {
       expect(understood(beta, 'sure'), spoken).toEqual({ option: 0, sure: true })
       expect(understood(beta, 'nope'), spoken).toEqual({ option: 1, sure: true, not: true })
     }
+    const both = { options: ['Primer up front', 'Skip the primer'], spoken: primer.spoken }
+    expect(understood(both, 'yes')).toEqual({ option: 0, sure: true })
+    expect(understood(both, 'no')).toEqual({ option: 1, sure: true, not: true })
     expect(understood({ options: ['Mở tối nay', 'Để mai'], spoken: 'Bản beta xong rồi. Mở tối nay không?' }, 'ừ')).toEqual({ option: 0, sure: true })
   })
   it('to "this, or that?" is the first at most, and not for sure', () => {
@@ -158,6 +161,10 @@ it('what cannot be taken back is known by its kind and by its words, and not doi
   expect(isFinal(of('design', ['Blue', 'No, delete both']), { option: 1, sure: true, not: true })).toBe(true)
   expect(isFinal(of('design', ['Blue', 'White']), { option: 0, sure: true })).toBe(false)
 })
+
+it('they do not know what it is about', () => all(asksBackground,
+  ['What are you talking about?', "what's this about", 'what is this for', 'sorry, what is this?', 'what do you mean', "who's asking?", 'why are you asking me', "I don't know what that is", "I'm lost", 'which project is this', 'give me some context', 'cái này là gì', 'đang nói về cái gì vậy', 'là sao', 'chuyện gì vậy', 'không hiểu', 'ai hỏi vậy'],
+  ['what do you think', 'what are my options', 'yes', "what's going on", 'say that again', 'why is the shop stuck', 'what is Site doing', 'I do not want that', 'có gì mới không', 'what was that']))
 
 it('they ask what they can choose from', () => all(asksOptions, ['what are my options', 'what can I choose?', 'read me the options', 'có những lựa chọn nào', 'phương án nào'], ['what do you think', 'which one', 'yes', 'what are you talking about', 'chọn cái đầu']))
 

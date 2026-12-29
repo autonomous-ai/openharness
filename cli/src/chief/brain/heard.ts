@@ -115,10 +115,10 @@ function offers(spoken: string): { first: string; second?: string; orNot: boolea
   return { first, ...(second !== undefined && { second }), orNot: more.length === 0 || (second !== undefined && OR_NOT.test(plain(second))) }
 }
 const OR_NOT = /^(?:not|no|skip|leave|wait|hold|keep|drop|stop|don t|later|never|cancel|không|chưa|thôi|bỏ|để|khoan|đợi|chờ|giữ)(?= |$)/u
-/** The one option that says most of what [clause] says. */
-function fitting(options: string[], clause: string): number | undefined {
+/** The one option that says most of what [clause] says, [but] one that is something else. */
+function fitting(options: string[], clause: string, but?: number): number | undefined {
   const said = new Set(content(clause))
-  const [best, next] = options.map((option, index) => ({ index, there: new Set(content(option).filter((word) => said.has(word))).size })).sort((a, b) => b.there - a.there)
+  const [best, next] = options.map((option, index) => ({ index, there: new Set(content(option).filter((word) => said.has(word))).size })).filter(({ index }) => index !== but).sort((a, b) => b.there - a.there)
   return best && best.there > 0 && best.there > (next?.there ?? 0) ? best.index : undefined
 }
 
@@ -140,7 +140,9 @@ export function understood(d: Pick<Decision, 'options' | 'spoken'>, words: strin
   const offered = offers(d.spoken)
   const other = (option: number): number | undefined => (options.length === 2 ? 1 - option : undefined)
   const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
-  const doing = yes ?? (no === undefined ? undefined : other(no)) ?? fitting(options, offered.first)
+  // "Put a primer first, or skip it?": what is skipped is a primer too, so that one is found first, and the other is to do it.
+  const skips = no ?? (offered.orNot && offered.second !== undefined ? fitting(options, offered.second) : undefined)
+  const doing = yes ?? (skips === undefined ? undefined : other(skips)) ?? fitting(options, offered.first, skips)
   if (isYes(words)) {
     if (put) return { option: put.option, sure: true }
     return doing === undefined ? { option: 0, sure: false } : { option: doing, sure: yes !== undefined || offered.orNot }
@@ -150,7 +152,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken'>, words: strin
     const left = put && other(put.option)
     if (put) return left === undefined || put.how === 'other' ? 'neither' : { option: left, sure: false, how: 'other' }
     if (no !== undefined) return { option: no, sure: true, not: true }
-    const not = offered.orNot ? (offered.second === undefined ? undefined : fitting(options, offered.second)) ?? (doing === undefined ? undefined : other(doing)) : undefined
+    const not = offered.orNot ? skips ?? (doing === undefined ? undefined : other(doing)) : undefined
     return not === undefined ? 'neither' : { option: not, sure: true, not: true }
   }
   const nth = NTH.findIndex((one) => forms(words).some((form) => one.test(form)))
@@ -274,6 +276,14 @@ export function asksSent(text: string, names: string[]): { of?: string } | undef
   }
   return undefined
 }
+const BACKGROUND = whole([
+  '(?:sorry )?what (?:are you|is this|s this|is it|s it|was this) (?:talking about|on about|asking about|all about|about|for)', '(?:sorry )?what(?: s| is) this(?: again| now)?', 'what do you mean(?: by that| exactly)?', '(?:what s |what is |give me |tell me |i need )?(?:some |more |the |a bit of )?(?:context|background)(?: please)?',
+  'who(?: s| is) (?:this|that|asking|it)(?: for| from| about)?', 'why (?:are you|do you|is it|are they|does it|is this) (?:asking|ask|asks|coming)(?: me| to me)?(?: this| that)?', 'why me',
+  'i (?:don t|do not|didn t) (?:understand|get it|get that|follow|remember)(?: (?:that|this|it|the question|you))?', 'i (?:don t|do not) know what (?:this|that|it|you)(?: \\p{L}+){0,4}', 'i m (?:lost|confused)', 'which (?:one|project|agent|thing|task) is (?:this|that|it)(?: about)?', 'remind me what (?:this|that|it) (?:is|was)(?: about)?',
+  '(?:đang )?(?:nói|hỏi) (?:về )?(?:cái )?gì(?: vậy| thế| đấy| đó)?', '(?:cái |việc |chuyện )?(?:này|đó|đấy) là (?:cái |việc |chuyện )?(?:gì|sao)(?: vậy| thế)?', '(?:là|nghĩa là|ý là|tức là) (?:sao|gì)(?: vậy| thế)?', 'chuyện gì(?: vậy| thế| đấy)?', 'ai hỏi(?: vậy| thế)?', 'sao (?:lại )?hỏi(?: (?:tôi|mình|anh|em|chị))?(?: vậy)?', '(?:tôi |mình |anh |em |chị )?(?:không|chưa|chẳng) hiểu(?: gì| lắm| câu hỏi)?', '(?:cho )?(?:xin )?(?:thêm )?bối cảnh',
+].join('|'))
+/** They do not know what they are being asked: who, what for, why them. Not "pardon?", which wants it again. */
+export const asksBackground = (text: string): boolean => BACKGROUND.test(meant(text).join(' ')) || BACKGROUND.test(plain(text))
 const OPTIONS = /\bwhat (?:are|were) (?:my|the|our) (?:options|choices)\b|\bwhat can i (?:choose|pick|say|answer)\b|\b(?:which|what) (?:options|choices)\b|\b(?:read|list|give|tell) (?:me )?(?:the|my) (?:options|choices)\b|(?:lựa chọn|phương án) (?:nào|gì)|(?:những|các) (?:lựa chọn|phương án)/iu
 /** They ask what they can choose from: only then are the options read to them. */
 export const asksOptions = (text: string): boolean => OPTIONS.test(text.normalize('NFC'))

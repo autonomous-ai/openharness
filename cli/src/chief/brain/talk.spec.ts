@@ -272,6 +272,23 @@ describe('a decision', () => {
     expect(devices.sends[0].text).toMatch(/^Approve as proposed: one-screen primer up front, depth at the back\n/)
   })
 
+  it('is explained when they do not know what it is about, and is not said again word for word (the owner\'s first try)', async () => {
+    reader.write(site, 'person', 'Get the robot course ready for the summer school.')
+    reader.write(site, 'tool', 'Bash: open course.md')
+    open(site, 'Primer first, or skip it?', { kind: 'design', spoken: 'ROS keeps theory at the back. Put a one-screen primer before the first command, or skip it?', options: ['Primer up front', 'Skip the primer'], facts: ['New students ask what a node is.'] })
+    await tap()
+    const said = ['ROS keeps the theory at the back. Put a one-screen primer before the first command, or skip it?', 'Site is writing the robot course for your summer school. New students get lost at the first command. Explain the basics on one screen first?']
+    mind = () => said.shift()!
+    expect(await say('What are you talking about?')).toMatchObject({ text: 'Site is writing the robot course for your summer school. New students get lost at the first command. Explain the basics on one screen first?', listen: true })
+    expect(asked[0]).toContain('They do not know what this is about.')
+    expect(asked[0]).toContain('What Site was asked: "Get the robot course ready for the summer school."')
+    expect(asked[0]).toContain('What it wrote that needs them: "Primer first, or skip it?"')
+    expect(asked[1]).toContain('That is what they have just heard')
+    // It is still the same decision that they answer.
+    expect((await say('yes')).text).toBe('Sent.')
+    expect(devices.sends[0].text).toMatch(/^Primer up front\n/)
+  })
+
   it('is put off by a touch or a word, and nothing else happens', async () => {
     const beta = open(site, 'Open the beta to everyone tonight?')
     const video = open(docs, 'Drop the video?')

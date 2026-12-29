@@ -44,6 +44,8 @@ export interface Talked {
   tongue: Tongue
   /** What was not looked at yet (speech.ts `Behind`), and so may still need them. */
   behind: Behind
+  /** They do not know what they were asked: what there is to tell them of it. */
+  background?: { who: string; order?: string; wrote?: string }
 }
 
 export interface Brief {
@@ -122,7 +124,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
 
   return {
     line: (agent) => agentLine(agent, namesOf(reader.agents()).get(agent.id)!),
-    compose(turn, { asked, past, unheard, tongue, behind }) {
+    compose(turn, { asked, past, unheard, tongue, behind, background }) {
       const at = now()
       const all = reader.agents()
       const names = namesOf(all)
@@ -182,6 +184,10 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (background) {
+        text += `They do not know what this is about. ${background.order ? `What ${background.who} was asked: "${background.order}" ` : ''}${background.wrote ? `What it wrote that needs them: "${background.wrote}" ` : ''}\n`
+          + 'Tell them in two short sentences who asks and what that is for, and why it came to them. Then put the question again in other, simpler words. At most 35 words in all. No tool.\n'
+      }
       // Its own pick is in nothing the model reads until they ask for it.
       const viewed = asksView(turn.heard) ? (asked ? [asked] : waiting.slice(0, 3)) : []
       if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}": ${d.why}`).join(' ')}\n`
