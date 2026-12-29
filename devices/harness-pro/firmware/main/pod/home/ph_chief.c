@@ -61,9 +61,11 @@ void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
         ph_room_pet(s,m,a,ph_room_scene(m,a),360,464,now,0);
         const pod_state_t state=pod_model_eff(m,a);
         const ht_need_t *request=pod_home_request(m,a);   // what its tile's "?" stands for
+        char answer[POD_UNREAD_TEXT];
+        pod_model_recap_joined(a,answer,sizeof answer);
         const char *line=direct && c->sending ? "Sending" : direct && c->sent_until ? "Sent" :
             state==POD_OFFLINE ? "Offline" : request ? request->text : state==POD_WORKING ? a->activity :
-            state==POD_ASKING ? a->question : a->recap;
+            state==POD_ASKING ? a->question : answer;
         if (*line) {
             ht_need_line_t lines[4];
             const int n=ph_need_layout(line,lines,4);

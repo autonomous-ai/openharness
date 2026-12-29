@@ -1763,9 +1763,9 @@ bool pro_app_take_scene(ht_scene_t *scene)
     const int64_t asked = esp_timer_get_time();
     pro_app_lock();
     const int64_t got = esp_timer_get_time();
-    // Dark, nothing is built (#5473): the scene stays dirty and the first lit pass builds it once, so a dark Pro does no
-    // scene work for each cable update. A touch on dark glass only wakes it: the hits of the last lit frame are not used.
-    if (s_dirty && !pro_app_asleep()) {   // R9; the hits stay in s_pod.frame for the touch task
+    // Dark, nothing is built (#5473) but the boot's first frame: the scene stays dirty and the first lit pass builds it
+    // once, so a dark Pro does no scene work for each cable update. A touch on dark glass only wakes it: the hits of the last lit frame are not used.
+    if (s_dirty && (!pro_app_asleep() || !atomic_load(&s_painted))) {   // R9; the hits stay in s_pod.frame for the touch task
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
         s_pod.frame.speech_level = (int)audio_speech_level();
@@ -1908,6 +1908,65 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     if (frame_stats_close(&s_frames, now, &done)) frames_log(&done);
 }
 
+uint32_t pro_app_render_pass(void)
+{
+    static int front;
+    static bool painted, panel_on = true;
+    static uint32_t frames, raster_max_us, frame_max_us;
+    last_words_phase(LW_RENDER, "render");
+    pro_app_tick();
+    bool fresh = pro_app_take_scene(&s_scene[front ^ 1]);
+    uint32_t wake_ms = pro_app_next_wake_ms();
+    const int64_t wake_at = esp_timer_get_time() + (int64_t)wake_ms * 1000;
+    const bool on = !pro_app_asleep();
+    if (on != panel_on) {
+        frame_stats_t done;   // asleep is no screen: the dark time counts in no window
+        if (frame_stats_close(&s_frames, ms(), &done)) frames_log(&done);
+        // Backlit, so "off" is the light: cutting the DSI stream would need a full re-init to come back from.
+        pro_display_power(on);
+        panel_on = on;
+    }
+    // A touch or power wake can arrive after `on` was sampled; keep its repaint request until an awake pass.
+    const bool force = on && atomic_exchange(&s_force_frame, false);
+    // A wake that landed after take_scene found the glass dark and built nothing (#5473): build now, so the first lit
+    // frame is the scene of now, never the last one lit before the dark.
+    if (force && !fresh) fresh = pro_app_take_scene(&s_scene[front ^ 1]);
+    // The first frame goes out on a dark glass too: an image that shows none is rolled back (app_main.c), and a computer
+    // that is locked as the Pro starts, or a finger on the side button, may have put the glass to sleep before it.
+    if ((on || !atomic_load(&s_painted)) && (fresh || force)) {
+        if (!fresh) s_scene[front ^ 1] = s_scene[front];
+        const int64_t started = esp_timer_get_time();
+        uint32_t pushed_px = 0;
+        const uint32_t raster_us = pro_frame_present(painted && !force ? &s_scene[front] : NULL, &s_scene[front ^ 1], &pushed_px);
+        const uint32_t frame_us = (uint32_t)(esp_timer_get_time() - started);
+        if (pushed_px) {   // a scene identical to the last one paints nothing: it is no frame, and its few microseconds of damage compare must not
+            if (raster_us > raster_max_us) raster_max_us = raster_us;   // dilute the heartbeat's frame count or hide the slowest real frame
+            if (frame_us > frame_max_us) frame_max_us = frame_us;
+            frames++;
+            frame_stats_t done;
+            if (frame_stats_frame(&s_frames, s_shown, ms(), raster_us, frame_us, pushed_px, fresh ? s_shown_touch : (frame_touch_t){0}, &done)) frames_log(&done);
+        }
+        front ^= 1;
+        painted = true;
+        atomic_store(&s_painted, true);
+        wake_lit();
+    } else if (fresh) {
+        front ^= 1;
+        painted = false;
+    }
+    pro_app_glass_tick();
+    // The awake minutes of each hour (#5465's measure; since #5553 60 while the computer is unlocked, few while
+    // locked).
+    static pod_wake_hour_t awake_hour;
+    unsigned awake_min;
+    if (pod_wake_hour(&awake_hour, !pro_app_asleep(), ms(), &awake_min)) ESP_LOGI(TAG, "glass: awake %u min in the last hour", awake_min);
+    heartbeat(frames, raster_max_us, frame_max_us);
+    // Painting used part of this frame's budget: waiting the whole interval again would halve the pet's cadence.
+    const int64_t remaining = (wake_at - esp_timer_get_time() + 999) / 1000;
+    wake_ms = remaining > 0 ? (uint32_t)remaining : 1;
+    return wake_ms > 1000 ? 1000 : wake_ms;
+}
+
 static void render_task(void *arg)
 {
     (void)arg;
@@ -1915,62 +1974,9 @@ static void render_task(void *arg)
     // last log lines come back over the cable (last_words.c), not a frozen glass.
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     cable_link_sender(CABLE_SENDER_RENDER);
-    int front = 0;
-    bool painted = false, panel_on = true;
-    uint32_t frames = 0, raster_max_us = 0, frame_max_us = 0;
     for (;;) {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
-        last_words_phase(LW_RENDER, "render");
-        pro_app_tick();
-        bool fresh = pro_app_take_scene(&s_scene[front ^ 1]);
-        uint32_t wake_ms = pro_app_next_wake_ms();
-        const int64_t wake_at = esp_timer_get_time() + (int64_t)wake_ms * 1000;
-        const bool on = !pro_app_asleep();
-        if (on != panel_on) {
-            frame_stats_t done;   // asleep is no screen: the dark time counts in no window
-            if (frame_stats_close(&s_frames, ms(), &done)) frames_log(&done);
-            // Backlit, so "off" is the light: cutting the DSI stream would need a full re-init to come back from.
-            pro_display_power(on);
-            panel_on = on;
-        }
-        // A touch or power wake can arrive after `on` was sampled; keep its repaint request until an awake pass.
-        const bool force = on && atomic_exchange(&s_force_frame, false);
-        // A wake that landed after take_scene found the glass dark and built nothing (#5473): build now, so the first lit
-        // frame is the scene of now, never the last one lit before the dark.
-        if (force && !fresh) fresh = pro_app_take_scene(&s_scene[front ^ 1]);
-        if (on && (fresh || force)) {
-            if (!fresh) s_scene[front ^ 1] = s_scene[front];
-            const int64_t started = esp_timer_get_time();
-            uint32_t pushed_px = 0;
-            const uint32_t raster_us = pro_frame_present(painted && !force ? &s_scene[front] : NULL, &s_scene[front ^ 1], &pushed_px);
-            const uint32_t frame_us = (uint32_t)(esp_timer_get_time() - started);
-            if (pushed_px) {   // a scene identical to the last one paints nothing: it is no frame, and its few microseconds of damage compare must not
-                if (raster_us > raster_max_us) raster_max_us = raster_us;   // dilute the heartbeat's frame count or hide the slowest real frame
-                if (frame_us > frame_max_us) frame_max_us = frame_us;
-                frames++;
-                frame_stats_t done;
-                if (frame_stats_frame(&s_frames, s_shown, ms(), raster_us, frame_us, pushed_px, fresh ? s_shown_touch : (frame_touch_t){0}, &done)) frames_log(&done);
-            }
-            front ^= 1;
-            painted = true;
-            atomic_store(&s_painted, true);
-            wake_lit();
-        }
-        if (!on && fresh) {
-            front ^= 1;
-            painted = false;
-        }
-        pro_app_glass_tick();
-        // The awake minutes of each hour (#5465's measure; since #5553 60 while the computer is unlocked, few while
-        // locked).
-        static pod_wake_hour_t awake_hour;
-        unsigned awake_min;
-        if (pod_wake_hour(&awake_hour, !pro_app_asleep(), ms(), &awake_min)) ESP_LOGI(TAG, "glass: awake %u min in the last hour", awake_min);
-        heartbeat(frames, raster_max_us, frame_max_us);
-        // Painting used part of this frame's budget: waiting the whole interval again would halve the pet's cadence.
-        const int64_t remaining = (wake_at - esp_timer_get_time() + 999) / 1000;
-        wake_ms = remaining > 0 ? (uint32_t)remaining : 1;
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wake_ms > 1000 ? 1000 : wake_ms));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(pro_app_render_pass()));
     }
 }
 
@@ -2138,5 +2144,6 @@ void pro_app_test_reset(void)
     meter_take(&s_scene_build);
     atomic_store(&s_force_frame, false);
     atomic_store(&s_updating, false);
+    atomic_store(&s_painted, false);
     s_updated[0] = 0;
 }

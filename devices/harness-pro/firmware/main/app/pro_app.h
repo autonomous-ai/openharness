@@ -68,6 +68,7 @@ bool pro_app_wait_first_frame(uint32_t timeout_ms);   // the render task has put
 void pro_app_note_update(void);                       // after fw_mark_valid: the first boot of an update shows "Updated to X.Y.Z"
 
 // ---- the render task's steps, public so the host tests drive them with a fake clock ----
+uint32_t pro_app_render_pass(void);      // one turn of the task: its tick, the scene, the panel's light, the frame. The ms it may then sleep
 void pro_app_tick(void);                 // clock edge, talk_over, library sweep
 uint32_t pro_app_next_wake_ms(void);     // how long the renderer may sleep
 bool pro_app_take_scene(ht_scene_t *scene);   // draw the model into `scene` when it changed

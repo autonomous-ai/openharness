@@ -1,9 +1,9 @@
 // Harness Pro entry point: board pins, board, panel, Pod and the cable.
 //
-//   BOOT -> display -> pro_app (render task) -> touch -> USB cable link -> the daemon's agents and tabs -> Pod
+//   BOOT -> display -> pro_app (render task) -> touch -> the first frame -> USB cable link -> the daemon
 //
 // The cable is the one way in: plugging the Pro into a computer running the harness daemon IS the authorization,
-// and everything on the glass arrives over that wire. Without a daemon the Pro shows "Not connected".
+// and everything on the glass arrives over that wire. Without a daemon the light is dim and still.
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -64,7 +64,7 @@ void app_main(void)
     pro_voice_init();    // the PSRAM ring and the microphone, while the heap is unfragmented
     audio_beep_init();   // the ES8311 speaker for the notification beep
     pod_model_random(esp_random);   // each turn draws the chef or the builder (pod_agent_t.work_alt)
-    pro_app_start();     // the render task; Pod shows "Connecting" until the daemon says hello
+    pro_app_start();     // the render task, whose first frame is the light, dim and still
     pro_touch_start();
     // The side button, after the microphone and the app are up (as the round firmware started its button after the
     // codec): a press goes home or wakes the screen, a 0.8 s hold toggles screen sleep.
@@ -80,6 +80,10 @@ void app_main(void)
         ESP_LOGW(TAG, "usj.reset streak %u: the cable waits %u ms", (unsigned)last_words_usj_streak(), (unsigned)usj_hold);
         vTaskDelay(pdMS_TO_TICKS(usj_hold));
     }
+    // The light first, then the cable, whose first words may put the glass to sleep (0.1.6401: a locked computer greeted
+    // the Pro before its first frame, and the image was rolled back). Its texture is baked for that frame, a third of a
+    // second. A render task that does not get there still has the cable, to say so.
+    (void)pro_app_wait_first_frame(2000);
     pro_cable_start();
     ram_telemetry_checkpoint("app_ready");
 

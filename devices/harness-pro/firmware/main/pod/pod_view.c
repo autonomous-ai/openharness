@@ -13,7 +13,9 @@ void pod_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32
 uint32_t pod_view_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
     (void)nav;
-    (void)m;
+    // A light that is off does not move, but for its small "no".
+    const struct pod_chief *c = &m->chief;
+    if (!c->team && !c->ready && !(c->refused_at && now_ms - c->refused_at < CHIEF_NO_MS)) return 1000;
     return POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;
 }
 

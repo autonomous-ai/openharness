@@ -36,6 +36,8 @@
 #include "sys/last_words.h"
 #include "sys/ram_telemetry.h"
 #include "sys/cpu_load.h"
+#include "board/board_i2c.h"
+#include "board/ptt_pro.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
@@ -51,9 +53,10 @@ enum { LINK_WAIT_MS = 100, FRAME_IDLE_MS = 300 };   // cable_link.c's READ_WAIT_
 // ---- the clock and what is due -------------------------------------------------------------------------------
 
 static int64_t g_now_ms;                   // the Pro's clock
+static int64_t g_zero_ms;                  // it at the end of app_main: a command's times count from here
 static int64_t g_hello_at = INT64_MAX;     // the hello task's next wake
-static int64_t g_tick_at = LINK_WAIT_MS;   // the link reader's next tick: its read gives up after LINK_WAIT_MS
-static int64_t g_render_at;                // the render task's next pass
+static int64_t g_tick_at = INT64_MAX;      // the link reader's next tick, once the link is up: its read gives up after LINK_WAIT_MS
+static int64_t g_render_at = INT64_MAX;    // the render task's next pass
 
 int64_t esp_timer_get_time(void) { return g_now_ms * 1000; }
 
@@ -114,8 +117,17 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
 
 // The hello task's sleep: its wake is recorded and the main thread runs until the clock reaches it. Any other
 // thread's sleep would wait for a turn that never comes.
+static bool g_booting;   // app_main runs on the main thread: its sleeps are the board's time passing
+static void run_due(int64_t t, bool inclusive);
+
 void vTaskDelay(TickType_t ticks)
 {
+    if (g_booting && !(g_hello_fn && pthread_equal(pthread_self(), g_hello_thread))) {
+        const int64_t until = g_now_ms + (int64_t)ticks;
+        run_due(until, true);
+        g_now_ms = until;
+        return;
+    }
     if (!g_hello_fn || !pthread_equal(pthread_self(), g_hello_thread)) fail("vTaskDelay outside the hello task");
     pthread_mutex_lock(&g_turn_lock);
     g_hello_at = g_now_ms + (int64_t)ticks;
@@ -134,11 +146,14 @@ static void run_hello(void)
     pthread_mutex_unlock(&g_turn_lock);
 }
 
-// The render and touch tasks are the sim's own steps, and the recorder's tasks are faked below: none is started.
+// The render and touch tasks are the sim's own steps, and the recorder's tasks are faked below: none is started. The
+// first turn of the render task ends after what the board needs to bake the light and paint the whole glass.
+enum { FIRST_FRAME_MS = 350 };
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, unsigned prio,
                                    TaskHandle_t *out, int core)
 {
-    (void)fn; (void)name; (void)stack; (void)arg; (void)prio; (void)out; (void)core;
+    (void)fn; (void)stack; (void)arg; (void)prio; (void)out; (void)core;
+    if (!strcmp(name, "pro_render")) g_render_at = g_now_ms + FIRST_FRAME_MS;
     return pdPASS;
 }
 void vTaskDelete(TaskHandle_t t) { (void)t; }
@@ -162,6 +177,8 @@ static cable_decoder_t g_decoder;
 static int64_t g_last_rx_ms;
 static uint32_t g_rx_bytes, g_frames_ok;
 static bool g_host;   // a USB host drives the port
+static const char *g_greeting;   // what a computer that waits for the Pro answers its first hello with (base64)
+static int64_t g_greet_at = INT64_MAX;
 
 static void render(void);
 
@@ -193,6 +210,7 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx)
     g_on_frame = cb;
     g_on_tick = tick;
     g_link_ctx = ctx;
+    g_tick_at = g_now_ms + LINK_WAIT_MS;
     cable_decoder_init(&g_decoder);
     return true;
 }
@@ -209,6 +227,7 @@ static bool link_write(uint8_t type, const uint8_t *payload, size_t len)
     }
     g_tx.frame[g_tx.n] = f;
     g_tx.len[g_tx.n++] = (size_t)n;
+    if (g_greeting && g_greet_at == INT64_MAX) g_greet_at = g_now_ms + 5;
     return true;
 }
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
@@ -385,24 +404,57 @@ size_t heap_caps_get_largest_free_block(unsigned caps) { (void)caps; return 0; }
 void pro_frame_init(void) {}
 uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint32_t *pushed_px)
 {
-    (void)prev; (void)next;
+    (void)prev;
+    g_scene = *next;
+    g_drawn = true;
     if (pushed_px) *pushed_px = 1;
     return 0;
 }
+void pro_frame_hold_line(const char *line, const ht_pro_font_t *font) { (void)line; (void)font; }
+void pro_display_init(void) {}
 void pro_display_set_brightness(uint8_t level) { (void)level; }
 void pro_display_power(bool on) { (void)on; }
+// What app_main starts besides the app: nothing of it is here, but a finger on the side button from the first moment.
+static bool g_boot_dark;
+static ptt_handlers_t g_ptt;
+void ptt_set_handlers(const ptt_handlers_t *handlers) { g_ptt = *handlers; }
+void ptt_start(void) { if (g_boot_dark) g_ptt.on_hold(); }
+void power_hold_init(void) {}
+bool power_init(void) { return true; }
+void board_pro_hold_coprocessor(void) {}
+void board_detect(void) {}
+i2c_master_bus_handle_t board_i2c_get(void) { return NULL; }
+void config_store_init(void) {}
+void audio_beep_init(void) {}
+void ram_telemetry_init(void) {}
+void ram_telemetry_checkpoint(const char *stage) { (void)stage; }
+void last_words_boot(void) {}
+uint32_t last_words_usj_streak(void) { return 0; }
+bg_act_t fw_boot_guard(void) { return BG_STAY; }
+void fw_confirm_frame_painted(void) {}
+bool fw_confirm_pending(void) { return false; }   // the late confirm is test_fw_update.c's
+bool fw_confirm_tick(uint32_t uptime_ms) { (void)uptime_ms; return false; }
+void fw_no_frame(void) { fail("no first frame: rolling back"); }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }
 bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
-// ---- the render task's body, as render_task runs it --------------------------------------------------------------
+// ---- the render task ----------------------------------------------------------------------------------------------
 
 static void render(void)
 {
     if (g_rec.active) g_rec.mic_tried = true;
-    pro_app_tick();
-    if (pro_app_take_scene(&g_scene)) g_drawn = true;
-    const uint32_t wake = pro_app_next_wake_ms();
-    g_render_at = g_now_ms + (wake < 1 ? 1 : wake > 1000 ? 1000 : wake);   // render_task waits 1 ms .. 1 s
+    g_render_at = g_now_ms + pro_app_render_pass();
+}
+
+static uint8_t *b64_decode(const char *s, size_t *n);
+static void greet(void)
+{
+    size_t n;
+    uint8_t *bytes = b64_decode(g_greeting, &n);
+    g_greeting = NULL;
+    g_greet_at = INT64_MAX;
+    link_read(bytes, n);
+    free(bytes);
 }
 
 // Everything due before `t` (or up to it, inclusive), in time order; at one time the hello task, the link, the render.
@@ -411,9 +463,11 @@ static void run_due(int64_t t, bool inclusive)
     for (;;) {
         int64_t due = g_hello_at < g_tick_at ? g_hello_at : g_tick_at;
         if (g_render_at < due) due = g_render_at;
+        if (g_greet_at < due) due = g_greet_at;
         if (inclusive ? due > t : due >= t) return;
         if (due > g_now_ms) g_now_ms = due;
-        if (due == g_hello_at) run_hello();
+        if (due == g_greet_at) greet();
+        else if (due == g_hello_at) run_hello();
         else if (due == g_tick_at) link_read(NULL, 0);
         else render();
     }
@@ -554,7 +608,7 @@ static void answer(void)
     }
     int64_t next = g_hello_at < g_tick_at ? g_hello_at : g_tick_at;
     if (g_render_at < next) next = g_render_at;
-    fprintf(g_out, "],\"next\":%lld,\"drawn\":%s", (long long)next, g_drawn ? "true" : "false");
+    fprintf(g_out, "],\"next\":%lld,\"drawn\":%s", (long long)(next - g_zero_ms), g_drawn ? "true" : "false");
     if (g_drawn) {
         fputs(",\"screen\":", g_out);
         put_screen();
@@ -775,7 +829,7 @@ static void touch_point(const cJSON *p, int64_t at)
         !(cJSON_IsBool(down) || cJSON_IsNumber(down)))
         fail("a touch point is [down, x, y, ms]");
     // Each point at its own time, within the command: never before the clock, never after `at`.
-    int64_t t = (int64_t)ms->valuedouble;
+    int64_t t = g_zero_ms + (int64_t)ms->valuedouble;
     if (t > at) t = at;
     move_to(t);
     static pro_touch_t finger;
@@ -787,7 +841,7 @@ static void touch_point(const cJSON *p, int64_t at)
 static void timed(const cJSON *c, const cJSON *at_item)
 {
     if (!cJSON_IsNumber(at_item)) fail("a command needs \"at\"");
-    int64_t at = (int64_t)at_item->valuedouble;
+    int64_t at = g_zero_ms + (int64_t)at_item->valuedouble;
     if (at < g_now_ms) at = g_now_ms;   // the clock is monotonic
     const cJSON *touch = item(c, "touch"), *host = item(c, "host"), *rx = item(c, "rx"), *button = item(c, "button"),
                 *pcm = item(c, "pcm"), *p = NULL;
@@ -857,13 +911,24 @@ static void command(const cJSON *c)
     }
 }
 
-int main(void)
+void app_main(void);
+
+// pro_sim [dark] [greet=<base64>]: dark: the side button is held from the start. greet: a computer is on the cable and
+// answers the Pro's first hello with these bytes.
+int main(int argc, char **argv)
 {
     __sanitizer_set_death_callback(on_sanitizer_death);
-    // As app_main: the recorder, the app (its render task is the sim's), then the cable.
-    pro_voice_init();
-    pro_app_start();
-    pro_cable_start();
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "dark")) g_boot_dark = true;
+        else if (!strncmp(argv[i], "greet=", 6)) g_greeting = argv[i] + 6;
+        else fail("pro_sim [dark] [greet=<base64>]");
+    }
+    g_host = g_greeting != NULL;
+    g_booting = true;
+    app_main();
+    g_booting = false;
+    if (g_greeting) run_due(g_now_ms + 10, true);   // the greeting is in before the first command
+    g_zero_ms = g_now_ms;
     char *line = NULL;
     size_t cap = 0;
     while (getline(&line, &cap, stdin) > 0) {

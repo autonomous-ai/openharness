@@ -16,6 +16,7 @@ static const float TAU = 6.283185307f;
 static struct {
     bool pending, muted, news;
     int side, theme;
+    unsigned revision;
     uint32_t now;
     ph_motion_t motion;
     int energy;
@@ -34,6 +35,7 @@ static void light(ht_scene_t *s, int x, int y, int side, int theme, bool news, u
     ring.energy=energy;
     const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) |
         ((unsigned)theme<<21) | ((unsigned)news<<24) | ((unsigned)energy<<25);
+    ring.revision=revision;
     const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
     ht_pro_image(s,x-side/2,y-side/2,&image);
 }
@@ -166,6 +168,11 @@ void ph_light_paint(void)
     if (!ring.pending) return;
     ring.pending=false;
     const int theme=ring.theme, side=ring.side;
+    static unsigned painted;
+    static int painted_side;
+    if (side==painted_side && ring.revision==painted) return;   // a still light is painted once
+    painted=ring.revision;
+    painted_side=side;
     uint16_t *map=side==LARGE ? full : side==SMALL ? inset : tile;
     map_ring(map,side);
     bake(theme);

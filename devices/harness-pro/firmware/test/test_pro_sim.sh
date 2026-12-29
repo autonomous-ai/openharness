@@ -41,10 +41,10 @@ def frame(msg):   # one JSON frame, as cable_frame_encode writes it
 
 
 class Sim:
-    def __init__(self, name):
+    def __init__(self, name, *args):
         self.stderr = os.path.join(out, name + ".stderr")
         with open(self.stderr, "wb") as err:
-            self.p = subprocess.Popen([sim_bin], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
+            self.p = subprocess.Popen([sim_bin, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
         self.buf = b""
         self.seq = 0
         self.sent = []   # the JSON messages the Pro wrote, in order
@@ -104,7 +104,7 @@ class Sim:
 sim = Sim("pro")
 
 # 1. Hello: the Pro greets a host that drives the port, with the capabilities pro_cable.c names.
-answers = [sim.cmd({"at": 0, "host": True}), sim.cmd({"at": 0})]
+answers = [sim.cmd({"at": 0, "host": True}), sim.cmd({"at": 260})]   # its next turn is at most 251 ms away: at 260
 hello = next((m for m in sim.sent if m.get("t") == "hello"), {})
 check(hello.get("board") == "pro", f"the hello names board pro: {hello}")
 check(hello.get("chief") == "v3" and "played" not in hello, f"the hello says chief v3: {hello}")
@@ -330,6 +330,47 @@ def played(): return [(m["id"], m["ok"]) for m in sent("chief.played")]
 def heard(t):   # the computer has the words: the voice note is over
     sim.rx(t, [dict(t="voice.transcript", uploadId=upload(), text="")])
 
+
+# ---- The boot, as app_main runs it. The board needs a third of a second for its first frame, and an image that shows
+# none is rolled back: whatever greets the Pro meanwhile, the light is on the glass first. --------------------------
+def boots(what, *args, greet=None):
+    global sim
+    if greet is not None:
+        args += ("greet=" + base64.b64encode(b"".join(frame(dict(m, seq=i)) for i, m in enumerate(greet))).decode(),)
+    sim = Sim("boot-" + what.replace(" ", "-"), *args)
+    sim.seq = len(greet or [])
+    a = sim.cmd({"at": 0})
+    check(page() in ("off", "chief", "waiting") and any(r["w"] == 366 for r in sim.screen()["runs"]), what + ": the light was on the glass before the cable")
+    return a
+
+
+LOCKED = [FIXTURE[0], dict(t="sleep")]
+boots("a locked computer", greet=LOCKED)   # 0.1.6401 on the owner's Pro: no frame in 10 s, and back to 0.1.63
+check([m["t"] for m in sim.sent][:1] == ["hello"], "it greeted")
+sim.rx(400, [dict(t="wake")])
+sim.cmd({"at": 500})
+check(page() == "off" and colour() == "off", "the unlock shows the light")
+ends("a locked boot")
+boots("a locked computer with Chief", greet=[*LOCKED, *READY, dict(t="chief.light", waiting=2)])
+sim.rx(400, [dict(t="wake")])
+sim.cmd({"at": 500})
+check(page() == "chief" and colour() == "amber" and small() == [8], "the unlock shows what waits")
+ends("a locked boot with Chief")
+boots("a hand on the side button", "dark")
+sim.cmd({"at": 100, "host": True})
+sim.rx(400, [FIXTURE[0], *READY])
+sim.cmd({"at": 500, "touch": [[1, 360, 330, 450], [0, 360, 330, 500]]})
+sim.cmd({"at": 560})
+check(page() == "chief" and colour() == "blue" and not mic(), "a touch lights it, and only that")
+ends("a dark boot")
+boots("no cable")
+sim.cmd({"at": 5000})
+check(page() == "off", "and it stays")
+ends("a boot alone")
+boots("a computer that waits for it", greet=[FIXTURE[0], *READY])
+sim.cmd({"at": 100})
+check(page() == "chief" and colour() == "blue", "lit as soon as Chief is there")
+ends("a greeted boot")
 
 # A talk: the touch, the microphone, the think, the answer, the microphone again, the silence.
 boot("talk")
