@@ -331,7 +331,9 @@ Chief to devices:
   that is wrong and asked once more; after that code says the line of the page that matters most. No model reads these.
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("One moment."), as the first piece of the
-  answer's clip, so no microphone opens in between, and only where the words were surely for Chief. By the tenth, what code
+  answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
+  seconds to take their word: a send that is not over in a quarter of one is told by "Okay." at once, by "It is on its way."
+  at the fourth second, and by what came of it, all in one clip. By the tenth, what code
   knows of the agent they ask about, or that nobody has said it and whom it could ask. No look after the eighth, and two at most
   (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. At the twenty-fifth it is
   over: "I can't find that. Which one do you mean?" where it had looked, "I can't think right now." only for a model that gave

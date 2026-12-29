@@ -12,12 +12,16 @@ import { plain, saysNot, shares, tongueOf } from '../heard.js'
 import { handles, namedIn } from '../names.js'
 import { asksToLeave } from '../sound.js'
 import { asksThemAgain, behindSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
-import { MOMENTS } from '../../standby.js'
+import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
 import { standsOf, STILL_MS, type Talking, type Answering, type Words } from './talking.js'
 
 /** The model has begun to write: what it writes may be said in a moment. */
 const WRITING_MS = 1_500
+/** What an answer begins with, and need not once "Okay." was said. */
+const OKAY = /^((?:\[\w+\] )?)(?:okay|got it|all right|ừ|được|oke)[,.!] (?=\p{L})(\p{L})/iu
+/** A send that is over by then is told as it is: only a longer one gets a word before. */
+const GOT_MS = 250
 
 export interface Says {
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. */
@@ -109,6 +113,8 @@ export function openSays(talk: Talking): Says {
   const finish = async (turn: Answering, said_: string, { heardBySession = false, view, goesOn, isTold = false, ends, busy, ...stands }: { heardBySession?: boolean; view?: boolean; goesOn?: true; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     turn.spoken = true
+    // "Okay." was said a moment ago: it is not said twice.
+    if (turn.held) said_ = said_.replace(OKAY, (_, mark: string, first: string) => `${mark}${first.toUpperCase()}`)
     const on = turn.clip, became = outcome(turn)
     // Decided, and more was picked: that comes by itself.
     const isDecided = said_ === '' && turn.asked !== undefined && turn.sent.some((one) => one.ok) && !isOpen(talk.decisions.get(turn.asked.id) ?? turn.asked)
@@ -144,17 +150,30 @@ export function openSays(talk: Talking): Says {
     // A clip that ran dry while the model wrote is over: what comes after it is said by itself.
     const clip = on?.isOver && rest ? await speak({ text: rest, ...more }) : await speak({ text: on ? rest : text, answers: turn.id, ...more }, on)
   }
-  /** Nothing was said yet: a few words by code, and the answer goes on in the same clip. No microphone opens in between. */
-  const hold = (turn: Answering, isLast = false): void => {
-    // What may be for somebody else in the room gets no word before the model has said that it is for Chief.
-    if (turn.spoken || turn.clip || turn.signal.aborted || (!turn.isOurs && !turn.underway)) return
-    if (turn.isWriting && !turn.underway && !isLast) return void turn.release.push(clearing(setTimeout(() => hold(turn, true), WRITING_MS)))
-    const ways = MOMENTS[talk.tongue][turn.acting || turn.maybe ? 'told' : 'asked'], said = talk.feelings.words(turn.underway ? SAID.underway[talk.tongue] : ways[talk.moments++ % ways.length])
-    turn.code.push(turn.underway ? 'it is on its way to the agent: they are told that' : 'nothing to say yet: they hear that it takes a moment, and the answer comes in the same clip')
-    turn.clip = talk.voice.say({ text: said, more: true, answers: turn.id, from: [turn.step], decision: turn.asked?.id }).clip
+  /** A few words by code before the answer, which goes on in the same clip. No microphone opens in between. */
+  const early = (turn: Answering, text: string, why: string): void => {
+    turn.code.push(why)
+    turn.clip = talk.voice.say({ text: talk.feelings.words(text), more: true, answers: turn.id, from: [turn.step], decision: turn.asked?.id }, turn.clip).clip
     turn.held = turn.clip.text
     // It asks nothing: what they were asked still is.
     if (talk.before) talk.before = { ...talk.before, at: talk.now() }
+  }
+  /** An agent takes three seconds to take their word (the middle of 2026-12-29, 1.1 to 6.8): they hear at once that Chief has it. */
+  const got = (turn: Answering): void => {
+    if (turn.spoken || turn.clip || turn.signal.aborted || !turn.underway) return
+    turn.isGot = true
+    early(turn, GOT[talk.tongue][talk.moments++ % GOT[talk.tongue].length]!, 'their word goes to the agent: they hear at once that Chief has it')
+  }
+  /** Nothing was said yet, or no more than "Okay.": a few words by code. */
+  const hold = (turn: Answering, isLast = false): void => {
+    // What may be for somebody else in the room gets no word before the model has said that it is for Chief.
+    if (turn.spoken || turn.signal.aborted || (!turn.isOurs && !turn.underway)) return
+    if (turn.clip && !(turn.isGot && turn.underway && turn.clip.text === turn.held)) return
+    if (turn.isWriting && !turn.underway && !isLast) return void turn.release.push(clearing(setTimeout(() => hold(turn, true), WRITING_MS)))
+    turn.isGot = undefined
+    if (turn.underway) return early(turn, SAID.underway[talk.tongue], 'it is on its way to the agent: they are told that')
+    const ways = MOMENTS[talk.tongue][turn.acting || turn.maybe ? 'told' : 'asked']
+    early(turn, ways[talk.moments++ % ways.length]!, 'nothing to say yet: they hear that it takes a moment, and the answer comes in the same clip')
   }
   const clearing = (timer: NodeJS.Timeout) => (): void => clearTimeout(timer)
   /**
@@ -178,6 +197,7 @@ export function openSays(talk: Talking): Says {
       const run = async (): Promise<void> => { if (!turn.spoken && !turn.signal.aborted) await doing() }
       turn.release.push(clearing(setTimeout(() => { void run().catch((error) => talk.log(`talk: the clock of a turn failed: ${errorKind(error)}`)) }, Math.max(1, turn.from + ms - talk.now()))))
     }
+    turn.onSending = () => void turn.release.push(clearing(setTimeout(() => got(turn), GOT_MS)))
     at(talk.limits.word, () => hold(turn))
     at(talk.limits.looks, () => { turn.isLate = true })
     at(talk.limits.known, async () => {

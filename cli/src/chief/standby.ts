@@ -41,6 +41,9 @@ export const SHORT = {
 /** Which of these is said next: never the same twice in a row. */
 export const WENT: Record<'en' | 'vi', string[]> = { en: ['Sent!', 'Done, they have it.', 'They have it now.'], vi: ['Gửi rồi nhé!', 'Xong, bên đó nhận rồi.', 'Bên đó có rồi nhé.'] }
 
+/** Said at once when their word goes to an agent, which takes three seconds to take it: what came of it follows in the same clip. */
+export const GOT: Record<'en' | 'vi', string[]> = { en: ['[cheerful] Okay.', '[cheerful] Got it.', '[cheerful] All right.'], vi: ['[cheerful] Ừ.', '[cheerful] Được.', '[cheerful] Oke.'] }
+
 /** Said when the answer takes long, the first of the same clip that it comes in. Never the same twice in a row. */
 export const MOMENTS: Record<'en' | 'vi', { asked: string[]; told: string[] }> = {
   en: { asked: ['[calm] Let me look.', '[calm] One moment.', '[calm] Let me see.', '[calm] Just a second.'], told: ['[calm] One moment.', '[calm] Just a second.'] },
@@ -53,5 +56,5 @@ export const BYES: Record<'en' | 'vi', string[]> = { en: ['[cheerful] Bye!', '[h
 export const STANDBY: Record<'en' | 'vi', readonly string[]> = { en: all('en'), vi: all('vi') }
 function all(tongue: 'en' | 'vi'): string[] {
   const { asked, told } = MOMENTS[tongue]
-  return [...new Set([...[...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...WENT[tongue].map((one) => `[cheerful] ${one}`), ...asked, ...told, ...BYES[tongue]])]
+  return [...new Set([...[...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...WENT[tongue].map((one) => `[cheerful] ${one}`), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
 }

@@ -70,6 +70,8 @@ export interface Turn {
   done: Map<string, Promise<Delivered>>
   /** How many of those are still on their way. */
   underway?: number
+  /** Told as words go out to an agent. */
+  onSending?: () => void
   /** The step this turn is at: what is sent or kept in it came from that. */
   step: string
   /** The agents the talk was just about: whom "it" and "them" can mean. */
@@ -160,6 +162,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     // Listen will read these words as the person's own; they are, but not typed.
     decisions.sending(agent, text)
     const machine = reader.agent(agent)?.machine
+    turn.onSending?.()
     const answer = await devices.send({ agentId: agent, text, ...(machine && { machine }), ...(decision && { decision }) }).catch(() => ({ ok: false, reason: undefined, held: undefined, unknown: undefined, id: undefined }))
     const sent: Sent = { agent, text, ...(decision && { decision }), ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(answer.id && { id: answer.id }), ...(!answer.ok && answer.reason && { reason: answer.reason }), ...(name && { name }) }
     turn.sent.push(sent)

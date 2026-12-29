@@ -83,6 +83,49 @@ it.each(['Yes.', 'yeah', 'sure', 'okay', 'go ahead', 'what is it?', 'not now', '
   expect(asks).toBe(0)
 })
 
+describe('an agent takes two or three seconds to take their word', () => {
+  let took = (_: boolean): void => {}
+  const HEARD = /^(?:Okay|Got it|All right)\.$/
+  beforeEach(() => { devices.taking = () => new Promise((done) => { took = (ok) => done({ ok }) }) })
+  it('and they hear at once that they were heard; what came of it follows in the same clip', async () => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    const clips = devices.clips.length
+    talk.line({ heard: { id: 'theirs', text: 'yes, do it' } }); await pass(400)
+    expect(devices.pieces.at(-1)).toMatchObject({ text: expect.stringMatching(HEARD), more: true, answers: 'theirs' })
+    await pass(2_000)
+    expect(devices.clips).toHaveLength(clips)
+    took(true); await pass(50)
+    expect(last()).toMatch(/^(?:Okay|Got it|All right)\. (?:Sent!|Done, they have it\.|They have it now\.)$/)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('one that did not get there is told as that', async () => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    talk.line({ heard: { id: 'theirs', text: 'yes, do it' } }); await pass(1_000)
+    took(false); await pass(50)
+    expect(last()).toMatch(/^(?:Okay|Got it|All right)\. .*\?$/)
+    expect(last()).not.toMatch(/Sent|have it/)
+  })
+  it('and after four seconds, that it is still on its way', async () => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    talk.line({ heard: { id: 'theirs', text: 'yes, do it' } }); await pass(4_500)
+    expect(devices.pieces.at(-1)).toMatchObject({ text: 'It is on its way.', more: true })
+    took(true); await pass(50)
+    expect(last()).toMatch(/^(?:Okay|Got it|All right)\. It is on its way\. (?:Sent!|Done, they have it\.|They have it now\.)$/)
+  })
+  it('and no second "okay" comes after the first', async () => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    talk.line({ heard: { id: 'theirs', text: 'forget about it, that is not needed any more' } }); await pass(1_000)
+    took(true); await pass(50)
+    expect(devices.sends).toHaveLength(1)
+    expect(last()).toMatch(/^(?:Okay|Got it|All right)\. I'll leave it\.$/)
+  })
+  it('and nothing before what is there at once', async () => {
+    devices.taking = async () => ({ ok: true })
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    expect(await say('yes, do it')).toMatch(WENT)
+  })
+})
+
 it('"Thôi." to a question is a no, and is said back; with nothing asked they want nothing', async () => {
   const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
   expect(await say('Thôi.')).toMatch(/\?$/)

@@ -76,6 +76,8 @@ export interface Answering extends Turn {
   stands: Stands
   /** What code said while nothing else was. It is in the clip, and no part of the answer. */
   held?: string
+  /** That is "Okay." alone, for a word of theirs that is on its way. */
+  isGot?: true
   /** The model has begun to write. */
   isWriting?: boolean
   /** What Chief had offered to tell an agent, and they said no to in the same breath as this. */

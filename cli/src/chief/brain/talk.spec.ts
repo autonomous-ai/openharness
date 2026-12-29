@@ -731,7 +731,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(9_000)
     landed({ ok: false, reason: 'It has stopped.' })
     await pass(10)
-    expect(last()).toMatchObject({ text: 'It is on its way. That did not reach Docs. It has stopped. Send it again?', answers: expect.any(String) })
+    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:Okay|Got it|All right)\. It is on its way\. That did not reach Docs\. It has stopped\. Send it again\?$/), answers: expect.any(String) })
     // The very same words go again with their yes, and never by themselves.
     devices.taking = async () => ({ ok: true })
     hear('yes')
@@ -750,7 +750,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(10)
     hear('yes')
     await pass(25_100)
-    expect(last()).toMatchObject({ text: 'It is on its way.' })
+    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:Okay|Got it|All right)\. It is on its way\.$/) })
     await pass(15_000)
     landed({ ok: true })
     await pass(10)
