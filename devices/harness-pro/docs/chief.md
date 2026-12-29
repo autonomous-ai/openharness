@@ -111,10 +111,12 @@ Chief to devices:
 - **Listen** (no model). Follows every agent of the person's computers: told of each turn here (`agents_watch`), looked at
   every 3 s elsewhere, over the paired relay: each agent's state (3 to 10 KB), and the list of those that run when one moved,
   every 30 s at least. On a change it reads the new messages (`session_get`) and writes them down. What an agent says inside
-  a turn is pushed to nobody: those at work are read one after the other, each read followed by a rest 50 times as long
-  (100 elsewhere), so with a dozen at work their words come within a minute here, and no computer spends more than 2 % of a
+  a turn is pushed to nobody: those at work are read one after the other, each read followed by a rest 25 times as long
+  (100 elsewhere), so with a dozen at work their words come within a minute here, and no computer spends more than 4 % of a
   core on it. At the first start it reads each agent's newest turn first, so every agent is known in seconds, then the last
-  day before that: those come as a change marked `older`, with lower numbers, and are no news.
+  day before that, of every conversation it had: those come as a change marked `older`, with lower numbers, and are no news.
+  A message's time is when it was heard, or, of one from before that, near it: a history has no times, so it is spread
+  between what the search index knows, half of them within 42 s of the truth.
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.

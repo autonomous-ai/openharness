@@ -45,7 +45,7 @@ const LATE_LOOKS = 5
 const TURNS_MAX = 600
 /** Agents at work are read in their turn, one after the other, and after each its computer has a rest so many times as
  *  long as the read took: the page of a turn that goes on for an hour is 1 MB. */
-const REST = { here: 50, there: 100 }
+const REST = { here: 25, there: 100 }
 /** How often another computer's whole list is asked, for an agent that came and went between two looks: with the stopped
  *  ones it is up to 1.3 MB, and a relay may drop its line every minute. */
 const WHOLE_MS = 600_000
@@ -369,11 +369,12 @@ export class Computer {
     const { look, rest } = this.deps.pace, from = tick()
     this.isReadingAtWork = true
     try {
-      if (this.isHere && !this.movedAtWork().length) await this.look('live')
+      // Another computer is looked at anyway.
+      if (this.isHere && !this.movedAtWork().length && from - this.listedAt >= look) await this.look('live')
       const [f] = this.movedAtWork()
       if (f) { this.read(f); await this.settled(f) }
     } finally { this.isReadingAtWork = false }
-    if (this.isAtWork) this.arm('work', Math.min(rest, Math.max(look, (tick() - from) * REST[this.isHere ? 'here' : 'there'])))
+    if (this.isAtWork) this.arm('work', Math.min(rest, Math.max(look / 3, (tick() - from) * REST[this.isHere ? 'here' : 'there'])))
   }
   private isReadingAtWork = false
 
@@ -746,7 +747,7 @@ export class Computer {
     f.hasCalled ||= said.some(({ from }) => from === 'tool')
     f.handedTo ??= past.isFirst ? first : Date.parse(this.deps.kept.read(this.id, agent.id, { limit: 1 })[0]?.at ?? '') || first
     // None comes after its last call; and while it works, one that came a moment ago is soon enough with the next.
-    const handed = f.hasCalled ? await this.handed(f, f.handedTo, agent.state === 'working' ? startedAt - this.deps.pace.list : Math.min(startedAt, (Date.parse(string(frame.updatedAt)) || startedAt) + HANDED_LATE_MS)) : null
+    const handed = f.hasCalled ? await this.handed(f, f.handedTo, agent.state === 'working' ? startedAt - this.deps.pace.list * 4 : Math.min(startedAt, (Date.parse(string(frame.updatedAt)) || startedAt) + HANDED_LATE_MS)) : null
     if (this.isClosed || this.agents.get(agent.id) !== f) return
     const lines: Array<Omit<KeptLine, 'n'>> = inPlace(timed, handed?.lines ?? [])
     if (handed) { f.handedTo = handed.until; f.hasCalled = agent.state === 'working' }
@@ -961,7 +962,7 @@ export class Computer {
 
   private async givenSince(from: number, until: number, known: Given): Promise<Given> {
     if (known.from <= from && known.until >= until) return known
-    for (let limit = 100; ; limit *= 4) {
+    for (let limit = 25; ; limit *= 4) {
       const now = this.deps.now(), rows = await this.messages({ limit }), oldest = Number(rows[0]?.at), isAll = rows.length < limit || limit >= MESSAGES_MAX
       // As new as can be, also where the clock was set back since [until].
       if (isAll || oldest <= from) return { from: isAll ? -Infinity : oldest, until: now, rows: rows.filter((row) => givenAt(row) !== null) as unknown as Message[] }

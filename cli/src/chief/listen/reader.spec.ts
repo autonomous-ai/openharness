@@ -713,7 +713,7 @@ describe('who wrote it', () => {
     here.now += 60_000
     await open()
     const lists = (): unknown[] => here.asked('agent_messages').flatMap(({ action, tabId, limit }) => (action === 'history' && !tabId ? [limit] : []))
-    expect(lists()).toEqual([100])
+    expect(lists()).toEqual([25])
     here.prompt(agents[3], 'go on')
     here.call(agents[3], 'Bash', { command: 'pwd' })
     here.hand(agents[3], 'web', 'more news')
