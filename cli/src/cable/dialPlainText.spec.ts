@@ -128,6 +128,16 @@ describe('a dial\'s plain text (#5469)', () => {
     expect(endless.join('\n').length).toBeLessThanOrEqual(CRASH_BYTES + PLAIN_BYTES)
   })
 
+  it('holds a panic whose first line came glued to a half-sent frame, and one after a panic that was cut off (#6430)', () => {
+    const plain = fresh()
+    feed(plain, Buffer.concat([Buffer.from([0xa5, 0x5a, 0x01, 0xff]), Buffer.from(PANIC.join('\r\n') + '\r\n' + boot(120))]))
+    expect(plain.take(0)!.lines.slice(0, PANIC.length - 1)).toEqual(PANIC.slice(1))
+    // Cut off after its message: its boot text ends it, and the next panic is held in its place.
+    feed(plain, PANIC[0] + '\r\n' + Array.from({ length: 60 }, (_, i) => `I (${i}) boot: line ${i}\r\n`).join(''))
+    feed(plain, PANIC.join('\r\n') + '\r\n' + boot(120))
+    expect(plain.take(PLAIN_EVERY_MS)!.lines.slice(0, PANIC.length)).toEqual(PANIC)
+  })
+
   it('takes only registers for a panic\'s other lines, and none outside one (#6430)', () => {
     const plain = fresh()
     feed(plain, PANIC[2] + '\n')

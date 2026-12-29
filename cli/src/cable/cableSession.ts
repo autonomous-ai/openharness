@@ -247,6 +247,12 @@ const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
  *  leaves about 300 ms of the 1.5 s a service has to stop. */
 const LAST_WRITE_MS = 100
 
+/** A new session with no audio for this long before it: the recording is gone. A dial sends audio all the while it
+ *  records, and boots in about 2.5 s. */
+const VOICE_LOST_MS = 1_000
+/** How long after that new session begins the person is told: a dial that just booted goes Home as its first list lands
+ *  (ui_habitat.c ui_land_after_reload), some 20 ms after it came, and would take the words off its glass. */
+const VOICE_LOST_SAY_MS = 1_000
 /** How long an update waits for a draft to be sent or discarded, from its last recording: time to read it. */
 const DRAFT_WAIT_MS = 10 * 60_000
 /** The longest a recording's answer takes: its transcript (VOICE_RETRY_BY_MS), the window's choice of an agent
@@ -1433,6 +1439,8 @@ export class CableSession {
   /** When the dial's voice last opened and last closed, by performance.now(). Never, at first. */
   private voiceOpenedAt = -Infinity
   private voiceClosedAt = -Infinity
+  /** When its last audio came, by performance.now(). */
+  private voiceHeardAt = -Infinity
   private voiceSearch?: SelectionCommand
   private voiceForm?: FormCommand
   private voiceCarryId?: string
@@ -2211,6 +2219,7 @@ export class CableSession {
         await this.syncAgents(true)
         return
       case 'machines.list':
+        this.dropLostRecording()
         // While a dial greets, its push sends the list after the welcome this ask answers, unless it greeted again since, as
         // agents.list says.
         if (this.greeting && !this.keptAlive) return
@@ -2838,19 +2847,7 @@ export class CableSession {
       case 'voice.abort':
         // An abort queued for the previous recording must not cancel its replacement.
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
-        if (this.voiceDraftCreation?.uploadId === this.voiceUploadId) {
-          this.voiceDraft.cancelCreation(this.voiceDraftCreation.id)
-          this.voiceDraftCreation = undefined
-        }
-        this.cancelFormVoice()
-        this.cancelSearchVoice()
-        if (this.voice?.selectionId && this.voice.agentId) void this.host.selectPassage?.({
-          op: 'cancel', agentId: this.voice.agentId, selectionId: this.voice.selectionId })
-        this.dropRecording()
-        this.voiceGeneration++
-        this.abortVoiceSegments()
-        this.voice = null
-        this.voiceCarryId = undefined
+        this.abortRecording()
         return
       case 'voice.end':
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
@@ -3251,6 +3248,7 @@ export class CableSession {
   private onPcm(chunk: Buffer): void {
     if (!this.voice) return // audio outside a turn is a dial that restarted mid-capture
     this.voice.bytes += chunk.length
+    this.voiceHeardAt = performance.now()
     if (this.voice.bytes > VOICE_MAX_BYTES) {
       this.log('cable: voice over the length cap, dropped')
       this.cancelFormVoice()
@@ -3479,6 +3477,33 @@ export class CableSession {
     this.log(`cable: clarify → ${sent?.ok ? 'sent' : 'refused'}`)
     await this.rowsFirst()
     return sent?.ok ? { ok: true, agentId: sent.agentId } : { ok: false, message: dialText(sent?.message || NOT_SENT, CLARIFY_LINE_MAX) }
+  }
+
+  /** The current recording is over and its words are wanted no more: the dial's abort, or [code], why it failed. */
+  private abortRecording(code?: DialVoiceFailure): void {
+    if (this.voiceDraftCreation?.uploadId === this.voiceUploadId) {
+      this.voiceDraft.cancelCreation(this.voiceDraftCreation.id)
+      this.voiceDraftCreation = undefined
+    }
+    this.cancelFormVoice()
+    this.cancelSearchVoice()
+    if (this.voice?.selectionId && this.voice.agentId) void this.host.selectPassage?.({
+      op: 'cancel', agentId: this.voice.agentId, selectionId: this.voice.selectionId })
+    this.dropRecording(code)
+    this.voiceGeneration++
+    this.abortVoiceSegments()
+    this.voice = null
+    this.voiceCarryId = undefined
+  }
+
+  /** The dial starts a new session, which it asks its machines in: a recording it was making went with its restart, its
+   *  port open all along (#6430). Never on a hello alone, which it sends every 15 s, recording or not. */
+  private dropLostRecording(): void {
+    if (!this.voice || performance.now() - Math.max(this.voiceOpenedAt, this.voiceHeardAt) < VOICE_LOST_MS) return
+    this.log('cable: voice ended · the dial started anew while recording')
+    this.abortRecording('unlisted')
+    setTimeout(() => { void this.toast({ kind: 'voice_lost' }).catch((error: unknown) => this.fault(error)) },
+      VOICE_LOST_SAY_MS).unref()
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled

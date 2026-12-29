@@ -33,6 +33,8 @@ export const TOAST_LINES = {
   // Another computer's card on a dial host (#5597): its agent is that computer's, which nothing here opens. {name} is that
   // computer's name on this one's list.
   on_machine: 'On {name}',
+  // The device restarted while it recorded (#6430).
+  voice_lost: 'Voice not sent. Say it again.',
 } as const
 
 export type ToastKind = keyof typeof TOAST_LINES

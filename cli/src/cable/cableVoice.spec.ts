@@ -547,7 +547,11 @@ describe('each voice turn reports one end', () => {
     port.say(HELLO)
     port.say({ t: 'machines.list' })
     expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'unlisted', agentId: 'a1' }]])
-    await vi.waitFor(() => expect(toasts(port)).toEqual(['Voice not sent. Say it again.']))
+    // Not before its lists: a dial that just booted goes Home as the first one lands, whatever it shows.
+    port.say({ t: 'agents.list' })
+    await vi.waitFor(() => expect(port.sent.some((m) => m.t === 'agents.end')).toBe(true))
+    expect(toasts(port)).toEqual([])
+    await vi.waitFor(() => expect(toasts(port)).toEqual(['Voice not sent. Say it again.']), { timeout: 5_000 })
     expect(host.sendTurn).not.toHaveBeenCalled()
     // Said once: the next recording ends its own turn alone.
     speak({ agentId: 'a2' })
