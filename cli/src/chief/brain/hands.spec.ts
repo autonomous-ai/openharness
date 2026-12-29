@@ -65,6 +65,7 @@ describe('goes to the agent that asks at once, in their words', () => {
 
 it.each([
   "I'll ask Mia", 'let me ask Mia first', 'I need to talk to Mia first', "I'll check with Mia tonight", 'should I ask Mia?', "don't ask Mia", "that's not Mia's call", 'maybe Mia should decide', "I'll leave it", 'leave it to me', "that's my call", "it's up to me", 'Mia called me', 'ask Mia how her day was',
+  'Leave it to cool.', 'leave it to dry', 'leave it to rest', 'talk to mum', 'Ask Tom if he wants a coffee.', 'Let Tom take the car.', "That's Mia's turn to drive.", 'Whatever Tom wants for lunch.', 'I want Tom to see this video.',
   'I talked to Mia', 'Mia says hello', 'who is Mia?', 'để anh hỏi Mia đã', 'Mia is on the phone', 'tell Garden to ask Mia', 'ask Garden to water the roses',
 ])('and none of these does: "%s"', async (words) => {
   await say(words)

@@ -39,6 +39,8 @@ function whoIn(rest: string): { name?: string; after: string } | undefined {
     if (!/^(?:my|our)$/iu.test(first) || !words[1] || new RegExp(`^${CALL}$`, 'iu').test(words[1])) return undefined
   }
   if (SOMEBODY.test(first) && !(OF_THEIRS.test(first) && words[1] && !ENDS.test(words[1]) && !new RegExp(`^${CALL}$`, 'iu').test(words[1]))) return { after: words.slice(1).join(' ') }
+  // "Leave it to cool", "talk to mum": a name has a capital.
+  if (!OF_THEIRS.test(first) && !/^\p{Lu}/u.test(first)) return undefined
   const least = OF_THEIRS.test(first) ? 2 : 1
   let n = least
   while (n < least + 2 && words[n] && !ENDS.test(words[n]!) && !/'s$/i.test(words[n - 1]!)) n++
