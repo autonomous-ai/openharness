@@ -44,6 +44,8 @@ export interface ChiefAgent {
   answered: number
   /** The newest message from the person themselves, 0 for none. */
   person: number
+  /** When that was, ISO; empty for none. Live lists the agent they wrote to last first. */
+  personAt: string
   /** When it last changed, ISO. */
   at: string
 }
