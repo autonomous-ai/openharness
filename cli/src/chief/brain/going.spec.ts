@@ -240,6 +240,13 @@ describe('"and the shop?"', () => {
     expect(of('and the tickets?', lines, { open: [decision('d1', 'Seller', 'Ticket price')], agentOf: team(agent('Seller')) })!.text).toBe('Tickets can be bought. Waiting for you on the price.')
   })
 
+  it('reads out no line that nobody could follow by ear: without another the model says it', () => {
+    const figures = 'Glaze: sure in 103 of 186, dry in time 9 of 47', long = `The second shelf holds the ${'big and heavy '.repeat(8)}pots`
+    expect(of('and the kiln?', { Kiln: { points: [[figures], ['The second shelf holds'], [long]] } })!.text).toBe('The second shelf holds.')
+    expect(of('how is the kiln doing', { Kiln: { points: [[figures]] } })).toBeUndefined()
+    expect(of('còn lò gốm thì sao?', { 'Lò gốm': { points: [['Men: chắc 103 trên 186, khô kịp 9 trên 47']] } }, { tongue: 'vi' })).toBeUndefined()
+  })
+
   it('in Vietnamese is what was written for it, and its points where those are', () => {
     expect(of('còn shop thì sao?', SMALL, { tongue: 'vi' })!.text).toBe('Trang thực đơn đã lên, tiếp theo là ảnh.')
     const lines: Lines = { 'Tiệm bánh': { points: [['Trang đặt bánh đã lên'], ['Tiếp theo: ảnh bánh mới']] } }

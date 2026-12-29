@@ -36,6 +36,10 @@ const DAY_MS = 24 * 60 * 60_000
 export const isForComputers = (text: string): boolean => COMPUTERS.test(text) || sayable(text, 1_000) !== text.replace(/\s+/g, ' ').trim()
 const VERSION = /\bv\d|\bversions? \d|\b\d+\.\d+\.\d+|\b(?:build|release|bản) \d/iu
 const wordsIn = (text: string): number => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length
+/** "Sure in 103 of 186, in time 9 of 47": nobody follows that by ear. */
+const isFigures = (text: string): boolean => (text.match(/\d[\d.,:]*/g) ?? []).length > 2
+/** A line of the page that can be said as it stands. */
+export const isForEar = (text: string, tongue: Tongue): boolean => wordsIn(text) <= MORE[tongue][0] && text.length <= MORE[tongue][1] && !isFigures(text)
 
 const WORK = '(?:work|start|open|load|connect|answer|respond|run|build|send|reach|charge|arrive|sign|log|print|play|sync|show)'
 const BROKEN = new RegExp(`\\b(?:stuck|broken|breaks|fail(?:s|ing)?|crash(?:es|ing)|(?:is|are|went|goes) down|blocked|(?:cannot|can['’]t|do(?:es)? not|do(?:es)?n['’]t|won['’]t|will not|no longer) ${WORK}s?)\\b|(?:^|[^\\p{L}])(?:kẹt|lỗi|hỏng|sập|treo|bị chặn|thất bại|trục trặc|sự cố|(?:không|chưa) (?:chạy|vào|mở|gửi|kết nối|hoạt động) được)(?=$|[^\\p{L}])`, 'iu')
@@ -156,7 +160,7 @@ export function fromPoints({ project, lines }: Pick<Section, 'project' | 'lines'
   const stuck = lines.filter(hasFailed), isNext = (line: string): boolean => IS_NEXT.test(bare(line))
   for (const point of stuck.length ? stuck : [...lines.filter((line) => !isNext(line)), ...lines.filter(isNext)]) {
     const fact = asOf(bare(point), lineTime(point, now) ?? now, now)?.replace(/^(?:stuck|kẹt)\s*[:,–-]\s*/iu, '').replace(/^(next|tiếp theo)\s*[:–-]\s*/iu, '$1, ')
-    if (!fact || waitsForThem(fact) || tongueOf(fact, tongue) !== tongue) continue
+    if (!fact || isFigures(fact) || waitsForThem(fact) || tongueOf(fact, tongue) !== tongue) continue
     // Of a point that tells of trouble, never its good beginning alone.
     const said = beginnings(fact, tongue).find((one) => (one.length + 1 >= fact.length || !hasFailed(fact) || tellsTrouble(one)) && !faultsOf(one, { project, points: [point], tongue, now }).length)
     if (said) return sentence(said)

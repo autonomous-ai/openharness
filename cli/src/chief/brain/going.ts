@@ -12,7 +12,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { buildersWords, content, plain, tongueOf, type Tongue } from './heard.js'
 import { isUrgent } from './list.js'
 import { bare, lineTime, movedAt, sectionsOf, stamp, type Section } from './page.js'
-import { aloudOf, asOf, daysBetween, daysIn, hasFailed, HANGS, isBroken, fromPoints, isForComputers, passingOf, saidOf, sentence, STUCK, troubleOf, waitsForThem } from './passing.js'
+import { aloudOf, asOf, daysBetween, daysIn, hasFailed, HANGS, isBroken, fromPoints, isForComputers, isForEar, passingOf, saidOf, sentence, STUCK, troubleOf, waitsForThem } from './passing.js'
 import { dueToday } from './sound.js'
 import { behindSaid, COUNTS, isBehind, type Behind } from './speech.js'
 
@@ -270,7 +270,7 @@ export function project({ page, open, agentOf, heard, tongue, now }: Pick<GoingA
   if (aloud.length) return { text: [age, ...aloud, waits ? waitSaid(waits, false, false, tongue) : ''].filter(Boolean).join(' '), projects: [its.project], code: [`Said by code, as it was written of ${its.project} for them.`] }
   const points = its.lines.flatMap((line) => {
     const text = asOf(bare(line), lineTime(line, now) ?? now, now)
-    return text && tongueOf(text, tongue) === tongue && !isForComputers(text) && !buildersWords(`${text} ${text.toLowerCase()}`, heard).length && (waits > 0 || !waitsForThem(text)) ? [sentence(text)] : []
+    return text && tongueOf(text, tongue) === tongue && isForEar(text, tongue) && !isForComputers(text) && !buildersWords(`${text} ${text.toLowerCase()}`, heard).length && (waits > 0 || !waitsForThem(text)) ? [sentence(text)] : []
   })
   const some: string[] = []
   // What is broken is never what there was no room for.
