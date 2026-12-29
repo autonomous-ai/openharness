@@ -245,6 +245,24 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   }, 300_000)
 
   // Twice they said that they want to think, and twice Chief pressed them (2026-12-29).
+  // It wrote what it thought before its answer, up to all it may write: "Let me look.", and sixteen seconds of nothing (2026-12-29).
+  it('is not waited for while it thinks in writing: that is stopped, and it is told to answer', async () => {
+    failure()
+    const thoughts = `${'They ask about the garden. I was given a line for it, so I could answer from that, or call one of my tools and look first. '.repeat(36)}\n<say>[calm] That came too late.</say>`
+    const { relay } = world, pace = { ...relay.pace }, told: string[] = []
+    // A thousand tokens, seventy a second.
+    Object.assign(relay.pace, { firstMs: 300, lettersMs: 77 })
+    try {
+      const since = Date.now(), heard = await say('How does the garden look today?', (look) => { told.push(look.asked); return [/No more thoughts/.test(look.asked) ? '[calm] The beds are planted.' : thoughts] })
+      const took = Date.now() - since
+      expect(heard).toContain('The beds are planted.')
+      expect(heard).not.toMatch(/too late|I was given|my tools/)
+      expect(told).toHaveLength(2)
+      expect(took, `it took ${took} ms`).toBeLessThan(7_000)
+      console.log(`heard after ${took} ms: ${heard}`)
+    } finally { Object.assign(relay.pace, pace) }
+  })
+
   it('lets them think about it, whatever the model would say to that', async () => {
     failure()
     wrong.length = 0
