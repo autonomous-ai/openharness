@@ -196,8 +196,6 @@ describe('windowWithin', () => {
    */
   function session(gate: Promise<void> = Promise.resolve()) {
     const sent: string[] = []
-    let detach!: () => void
-    const detached = new Promise<void>((done) => { detach = done })
     let out!: () => void
     const asking = new Promise<void>((done) => { out = done })
     const send = async (method: string) => {
@@ -210,23 +208,28 @@ describe('windowWithin', () => {
       if (method === 'Browser.getWindowBounds') return { bounds: { ...size, windowState: 'normal' } }
       return {}
     }
-    return { sent, detached, asking, send, detach: async () => detach() }
+    const made = { sent, detached: false, asking, send, detach: async () => { made.detached = true } }
+    return made
   }
+  const settled = () => new Promise(done => setImmediate(done))
 
-  it('sizes the window through the session it opens, and detaches it', async () => {
+  // The session is the tab's kept one (keptSessions): detached, it would make Chrome drop letters typed after.
+  it('sizes the window through the session it opens, and detaches it not', async () => {
     const cdp = session()
     await expect(windowWithin(async () => cdp, size, 1_000)).resolves.toEqual(size)
-    await cdp.detached
+    await settled()
+    expect(cdp.detached).toBe(false)
     expect(cdp.sent).toEqual(['Browser.getWindowForTarget', 'Browser.setWindowBounds', 'Browser.getWindowBounds'])
   })
 
   // The daemon has answered it as failed, and the panel may already have asked another size (#5308).
-  it('a session that opens after its time sends Chrome nothing, and is detached', async () => {
+  it('a session that opens after its time sends Chrome nothing, and is not detached', async () => {
     const cdp = session()
     let open!: (opened: typeof cdp) => void
     await expect(windowWithin(() => new Promise((done) => { open = done }), size, 5)).rejects.toThrow('window timed out')
     open(cdp)
-    await cdp.detached
+    await settled()
+    expect(cdp.detached).toBe(false)
     expect(cdp.sent).toEqual([])
   })
 
@@ -235,7 +238,8 @@ describe('windowWithin', () => {
     const cdp = session(new Promise((done) => { answer = done }))
     await expect(windowWithin(async () => cdp, size, 5)).rejects.toThrow('window timed out')
     answer()
-    await cdp.detached
+    await settled()
+    expect(cdp.detached).toBe(false)
     expect(cdp.sent).toEqual(['Browser.getWindowForTarget'])
   })
 
@@ -249,7 +253,7 @@ describe('windowWithin', () => {
     await expect(windowWithin(async () => newer, size, 1_000)).resolves.toEqual(size)
     answer()
     await expect(asked).rejects.toThrow('window asked again')
-    await older.detached
+    expect(older.detached).toBe(false)
     expect(older.sent).toEqual(['Browser.getWindowForTarget'])
   })
 })
@@ -297,6 +301,7 @@ function chrome(ids: string[], front = ids[0]!) {
             // As in Chrome, the window's bounds are as tall as outerHeight says.
             return { windowId: windows[target], bounds: { left: 0, top: 0, width: 1000, height: view.outerHeight, windowState: 'normal' } }
           }
+          if (method === 'Browser.getWindowBounds') return { bounds: { width: 1000, height: view.outerHeight, windowState: 'normal' } }
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: `frame-${id}` } } }
           if (method === 'Page.createIsolatedWorld') return params.frameId === `frame-${id}` ? { executionContextId: 7 } : {}
           if (method === 'Runtime.evaluate') {
@@ -382,6 +387,15 @@ describe('typeWithin', () => {
     await vi.advanceTimersByTimeAsync(150)
     await expect(unanswered).resolves.toBe('refused')
     for (const c of [typed, refused, cancelled, late]) expect(c.tabs.map(tab => tab.detached)).toEqual([false, false])
+  })
+
+  it('a window then a text on the same page open one session in all, and detach none', async () => {
+    const c = chrome(['a'])
+    const open = keptSessions(c.open)
+    await expect(windowWithin(() => open(c.tabs[0]!.page), { width: 1000, height: 800 }, 1_000)).resolves.toEqual({ width: 1000, height: 800 })
+    await expect(type({ ...c, open })).resolves.toBe('typed')
+    expect(c.opens).toBe(1)
+    expect(c.tabs[0]!.detached).toBe(false)
   })
 
   it('a second text on the same tab opens no second session', async () => {
