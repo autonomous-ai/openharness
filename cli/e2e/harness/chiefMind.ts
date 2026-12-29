@@ -51,6 +51,9 @@ export const lastWords = (look: Look, agent: string): string =>
 /** Talk's words are heard only between <say> and </say>, so that is how it writes them; one that has the marks already is as it is. */
 const aloud = (answer: Answer): Answer => Array.isArray(answer) ? answer.map((block) => typeof block === 'string' && block !== '-' && !block.includes('<say>') ? `<say>${block}</say>` : block) : answer
 
+/** [text] has [when] in it, and not another number: "banner 2" is not in "banner 26". */
+const holds = (text: string, when: string): boolean => { for (let at = text.indexOf(when); at >= 0; at = text.indexOf(when, at + 1)) if (!/\d$/.test(when) || !/\d/.test(text[at + when.length] ?? '')) return true; return false }
+
 export class StoryMind {
   /** Decisions already opened, by `when`: the model brings one thing once. */
   private readonly brought = new Set<string>()
@@ -66,13 +69,13 @@ export class StoryMind {
     const prompt = JSON.stringify(look.request.system ?? '')
     if (/\bmoot\b/.test(prompt)) return this.still(look)
     if (prompt.includes('{\\"done\\":')) {
-      const { done, said } = this.comes.find(({ when }) => look.asked.includes(when)) ?? { done: 'no', said: '' }
+      const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }
       return [JSON.stringify({ done, said })]
     }
     if (prompt.includes('{\\"en\\":')) return [JSON.stringify({ en: this.writes.find(({ text }) => look.asked.includes(text))?.en ?? 'It goes on as planned.' })]
     const onScreen = /^The question open on its screen[^\n]*:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)?.[1]
     const last = onScreen ?? quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
-    const it = isEcho(last) ? undefined : this.brings.find(({ when }) => last.includes(when))
+    const it = isEcho(last) ? undefined : this.brings.find(({ when }) => holds(last, when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
     const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.' } = it.open
     return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, topic, facts })]
@@ -84,7 +87,7 @@ export class StoryMind {
     const by = (whose: string, is: (text: string) => boolean) => since.findLast(({ who, text }) => who === whose && is(text))
     const open = [JSON.stringify({ is: 'open', message: null, option: null, why: 'They wrote about something else.' })]
     for (const { when, is, option = null, question } of this.settles) {
-      const message = by(is === 'moot' ? 'the agent' : 'THE PERSON', (text) => text.includes(when))
+      const message = by(is === 'moot' ? 'the agent' : 'THE PERSON', (text) => holds(text, when))
       if (message) return question && !look.asked.includes(question) ? open : [JSON.stringify({ is, message: message.n, option, why: 'It is said here.' })]
     }
     const plain = by('THE PERSON', (text) => /^(?:yes|no)\b/i.test(text))
@@ -96,14 +99,14 @@ export class StoryMind {
     if (look.results.length) return ['Done.']
     const said = quoted(look.asked).filter(({ who, text }) => who === 'the agent' && !isEcho(text))
     const opens = this.brings.flatMap(({ when, open }) => {
-      const at = this.brought.has(when) ? undefined : said.find(({ text }) => text.includes(when))
+      const at = this.brought.has(when) ? undefined : said.find(({ text }) => holds(text, when))
       if (!at) return []
       this.brought.add(when)
       return [{ use: 'open_decision', input: { agent: at.agent, message: at.n, kind: 'ship', facts: [], pick: 0, why: 'It is ready.', ...open } }]
     })
     const now = new Date(), clock = [now.getHours(), now.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':')
     const pages = this.writes.flatMap(({ when, project, text }) => {
-      if (this.brought.has(`page: ${when}`) || !said.some((one) => one.text.includes(when))) return []
+      if (this.brought.has(`page: ${when}`) || !said.some((one) => holds(one.text, when))) return []
       this.brought.add(`page: ${when}`)
       return [{ use: 'write_page', input: { project, text: `${text} (${now.getDate()} ${now.toLocaleString('en', { month: 'short' })} ${clock})` } }]
     })
