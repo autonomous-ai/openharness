@@ -204,6 +204,10 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   messages, looks, turns, page and what it opens; Talk what it heard, answered, said and sent. Writing one makes nothing
   of Chief's slower, and a disk that is full stops nothing. A step that takes time is there from its start, with what went
   in, and what comes of it is added under the same id: a look is watched while it is taken.
+- **A talk is one block.** A `conversation` step is there from its start (`began`, and why in `code`) and is added to at its
+  end (`ended`, `ms`); every step in it names it as `talk`. For a decision that came while the person was there and began no
+  talk, a `held` step says why in one line.
+- **The list as the Pro has it** is `list.json` (`ChiefList`), in its order, each row with why it stands there.
 - **Where the time went**, from the end of the person's words to Chief's first: `spent` on what was heard and said, `waited` and
   `first` on each time the model was asked. A `heard` step is there from the moment the microphone opens.
 - **The page** is served by the command itself on 127.0.0.1, at an address only it knows, until it ends: the same one
@@ -241,6 +245,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
 | `watch.json`: the port and the secret of the page of `harness chief watch`, on the computer it is watched from | the first time it is watched | 60 bytes | when its port stays another program's |
+| `list.json`: DECISIONS as the Pro shows it, in its order | each time it is sent | under 20 KB | replaced |
 | `running.json`: that Chief runs, since when, and what it waits for | as it starts and is ready | 100 bytes | as it ends |
 | `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
 | `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |

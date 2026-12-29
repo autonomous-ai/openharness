@@ -253,7 +253,9 @@ export interface VoiceAccess {
  * `message`: an agent stopped with this. `look`: the model reasoned about one agent. `think`: the session that keeps the
  * page. `decision`: one opened, changed or ended. `touch`, `heard`: the person. `talk`: the model answered them. `said`:
  * what the Pro spoke. `sent`: words to an agent, and what became of them. `page`, `rule`: what Chief knows changed.
- * `fault`: something went wrong, and what was done instead.
+ * `fault`: something went wrong, and what was done instead. `conversation`: one talk of the two from its start to its end,
+ * there from its start, which every step in it names as [talk]. `held`: a decision came and Chief did not begin a talk about
+ * it: the reason is the last line of [code], and the step is added to while the reason changes.
  */
 export interface Step {
   id: string
@@ -264,13 +266,18 @@ export interface Step {
   spent?: Array<{ what: string; ms: number }>
   /** Of a `talk` begun on a pause, before they were done: `stood`, it was all they said; `dropped`, they went on. */
   early?: 'begun' | 'stood' | 'dropped'
-  kind: 'message' | 'look' | 'check' | 'think' | 'decision' | 'touch' | 'heard' | 'talk' | 'said' | 'sent' | 'page' | 'rule' | 'fault'
+  kind: 'message' | 'look' | 'check' | 'think' | 'decision' | 'touch' | 'heard' | 'talk' | 'said' | 'sent' | 'page' | 'rule' | 'fault' | 'conversation' | 'held'
   /** What happened, in one plain line. */
   title: string
   /** The steps it came from: a decision's looks, a look's message, an answer's question. */
   from?: string[]
   agent?: string
   decision?: string
+  /** The `conversation` it is part of. */
+  talk?: string
+  /** Of a `conversation`: who began it, and once it is over how it ended. Why it began is in [code]. */
+  began?: 'person' | 'chief'
+  ended?: 'goodbye' | 'silence' | 'touch' | 'later' | 'lost'
   /** What went in, whole: all the model was told but its standing prompt, which [prompt] names. */
   in?: string
   prompt?: string
@@ -287,6 +294,12 @@ export interface Step {
  * they land.
  */
 export type Trace = (step: (Omit<Step, 'id' | 'at'> & { at?: string; id?: undefined }) | ({ id: string } & Partial<Omit<Step, 'id' | 'at'>>)) => string
+
+/**
+ * `list.json` in Chief's folder: DECISIONS as the Pro has it, in its order, written each time it is sent. [topic]: two to
+ * four words. [why]: why it stands where it does, in one line. What is put off is not in it.
+ */
+export interface ChiefList { at: string; rows: Array<{ id: string; topic: string; agent: string; why: string }> }
 
 /**
  * What the person said of a step, a line of `marks.jsonl`: Chief is tested and trained on it. The newest line of a step
