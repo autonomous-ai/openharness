@@ -456,41 +456,43 @@ describe('ToolServers', () => {
 
     // One just started, or started again after it went, may read its line seconds later, after the keys the person
     // typed next went (an Enter before the text): until it answers once, a text goes as keys at once.
-    it('a tool server that has not answered yet refuses at once and gets nothing, but is started; again after it went', async () => {
+    // So it answers once without waiting for a window or a command, it is asked one line every image answers at once
+    // and that does nothing: a method none knows (browser-tools-lib.mjs `answer`), whose -32601 is its answer.
+    it('a tool server that has not answered yet refuses at once, is asked one line that does nothing, never the text; again after it went', async () => {
       const h = harness()
       const first = track(h.servers.typeText('a1', '你', AT))
       await settle()
       expect(first.value).toBe('refused')
       expect(h.spawn).toHaveBeenCalledTimes(1)
       const child = h.children[0]!
-      expect(child.lines).toEqual([])
-      // Asked a window and not answered yet: still refused.
-      const sized = h.servers.window('a1', 800, 600)
-      await settle()
+      expect(child.lines).toEqual([{ jsonrpc: '2.0', id: expect.any(Number), method: 'ping', params: {} }])
+      // Another text before it answers: refused, and no second line.
       const meanwhile = track(h.servers.typeText('a1', '你', AT))
       await settle()
       expect(meanwhile.value).toBe('refused')
-      expect(child.lines.map(line => line.method)).toEqual(['window'])
-      await reply(child, child.lines[0]!.id, { result: { width: 800, height: 600 } })
-      await sized
+      expect(child.lines.map(line => line.method)).toEqual(['ping'])
+      await reply(child, child.lines[0]!.id, { error: { code: -32601, message: 'Unknown method ping' } })
       const typed = h.servers.typeText('a1', '你', AT)
       await settle()
-      expect(child.lines.map(line => line.method)).toEqual(['window', 'text'])
+      expect(child.lines.map(line => line.method)).toEqual(['ping', 'text'])
       await reply(child, child.lines[1]!.id, { result: 'typed' })
       await expect(typed).resolves.toBe('typed')
 
-      // Killed or crashed after answering: the next text starts another, which refuses the same until it answers.
+      // Killed or crashed after answering, and started again by a window not answered yet: the same.
       child.emit('exit')
+      await settle()
+      void h.servers.window('a1', 800, 600)
       await settle()
       const again = track(h.servers.typeText('a1', '你', AT))
       await settle()
       expect(again.value).toBe('refused')
       expect(h.spawn).toHaveBeenCalledTimes(2)
-      expect(h.children[1]!.lines).toEqual([])
-      await answered(h)
+      const restarted = h.children[1]!
+      expect(restarted.lines.map(line => line.method)).toEqual(['window', 'ping'])
+      await reply(restarted, restarted.lines[1]!.id, { error: { code: -32601, message: 'Unknown method ping' } })
       void h.servers.typeText('a1', '你', AT)
       await settle()
-      expect(h.children[1]!.lines.map(line => line.method)).toEqual(['text'])
+      expect(restarted.lines.map(line => line.method)).toEqual(['window', 'ping', 'text'])
       expect(h.spawn).toHaveBeenCalledTimes(2)
     })
 
