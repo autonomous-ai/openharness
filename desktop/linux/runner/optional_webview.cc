@@ -4,6 +4,8 @@
 
 #include <webview_all_linux/webview_all_linux_plugin.h>
 
+#include "method_responses.h"
+
 // Keep the plugin and its WebKitGTK dependency out of the executable's DT_NEEDED.
 // Resolve beside the actual executable, independent of cwd and LD_LIBRARY_PATH.
 void webview_all_linux_plugin_register_with_registrar(
@@ -34,8 +36,7 @@ void webview_all_linux_plugin_register_with_registrar(
       [](FlMethodChannel*, FlMethodCall* call, gpointer data) {
         g_autoptr(FlMethodResponse) response = nullptr;
         if (g_strcmp0(fl_method_call_get_name(call), "isAvailable") == 0) {
-          response = FL_METHOD_RESPONSE(fl_method_success_response_new(
-              fl_value_new_bool(GPOINTER_TO_INT(data))));
+          response = success_response(fl_value_new_bool(GPOINTER_TO_INT(data)));
         } else {
           response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
         }

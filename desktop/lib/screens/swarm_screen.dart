@@ -1076,6 +1076,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
   int? _sentKeymapVersion;
   bool? _sentDaemonCommands;
   void _syncKeymap() {
+    _syncPageKeys();
     if (!_menuHost ||
         (_sentKeymap == _keymap &&
             _sentKeymapVersion == _keymap.version &&
@@ -1086,6 +1087,23 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _sentKeymapVersion = _keymap.version;
     _sentDaemonCommands = daemonCommandsActive.value;
     unawaited(_menuBus.send('keymapState', nativeKeymapSnapshot(_keymap)));
+  }
+
+  Map<String, List<String>>? _sentPageKeys;
+
+  /// A web page on Linux and Windows hands Harness these keys first: the
+  /// runner never reads the keymap, so it is told each change.
+  void _syncPageKeys() {
+    if (!RuntimePlatform.isLinux && !RuntimePlatform.isWindows) return;
+    final keys = pageKeysSnapshot(_keymap);
+    final sent = _sentPageKeys;
+    if (sent != null &&
+        listEquals(sent['ahead'], keys['ahead']) &&
+        listEquals(sent['prefixes'], keys['prefixes'])) {
+      return;
+    }
+    _sentPageKeys = keys;
+    unawaited(PageKeyboard.sendKeys(keys));
   }
 
   void _keymapChanged() {

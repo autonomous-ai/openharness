@@ -175,4 +175,216 @@ void main() {
     expect(signedOut['input'], ['cmd+w']);
     expect(signedOut['contexts'], whole['contexts']);
   });
+
+  // #6414: what a web page holding the keyboard hands to Harness first on Linux and Windows.
+  group('page keys', () {
+    MemoryKeymap keymapOn(TargetPlatform platform) {
+      debugDefaultTargetPlatformOverride = platform;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final keymap = MemoryKeymap();
+      addTearDown(keymap.dispose);
+      return keymap;
+    }
+
+    // The Ctrl keys a terminal in a page needs, as in the Browser.
+    const terminalKeys = [
+      'ctrl+c',
+      'ctrl+d',
+      'ctrl+r',
+      'ctrl+l',
+      'ctrl+z',
+      'ctrl+a',
+    ];
+
+    test('Linux\'s defaults, exactly: a new binding shows up here', () {
+      final keys = pageKeysSnapshot(keymapOn(TargetPlatform.linux));
+      expect(keys['ahead'], [
+        for (var digit = 1; digit <= 9; digit++) 'alt+$digit',
+        'alt+bracketleft',
+        'alt+bracketright',
+        'alt+comma',
+        'alt+down',
+        'alt+h',
+        'alt+i',
+        'alt+j',
+        'alt+k',
+        'alt+l',
+        'alt+left',
+        'alt+m',
+        'alt+n',
+        'alt+o',
+        'alt+r',
+        'alt+right',
+        'alt+shift+b',
+        'alt+shift+bracketleft',
+        'alt+shift+bracketright',
+        'alt+shift+d',
+        'alt+shift+down',
+        'alt+shift+e',
+        'alt+shift+enter',
+        'alt+shift+i',
+        'alt+shift+l',
+        'alt+shift+left',
+        'alt+shift+m',
+        'alt+shift+n',
+        'alt+shift+o',
+        'alt+shift+p',
+        'alt+shift+r',
+        'alt+shift+right',
+        'alt+shift+s',
+        'alt+shift+t',
+        'alt+shift+up',
+        'alt+shift+w',
+        'alt+shift+x',
+        'alt+shift+y',
+        'alt+slash',
+        'alt+up',
+        'alt+w',
+        'alt+z',
+        'ctrl+alt+f',
+        'ctrl+alt+s',
+        'ctrl+shift+p',
+        'ctrl+shift+tab',
+        'ctrl+tab',
+      ]);
+      expect(keys['prefixes'], isEmpty);
+      for (final key in terminalKeys) {
+        expect(keys['ahead'], isNot(contains(key)));
+      }
+    });
+
+    test('Windows\'s defaults, exactly: its Ctrl aliases stay the page\'s, '
+        'as they stay a terminal\'s', () {
+      final keys = pageKeysSnapshot(keymapOn(TargetPlatform.windows));
+      expect(keys['ahead'], [
+        'alt+down',
+        'alt+left',
+        'alt+right',
+        'alt+shift+d',
+        'alt+shift+down',
+        'alt+shift+f',
+        'alt+shift+i',
+        'alt+shift+l',
+        'alt+shift+left',
+        'alt+shift+m',
+        'alt+shift+n',
+        'alt+shift+o',
+        'alt+shift+p',
+        'alt+shift+r',
+        'alt+shift+right',
+        'alt+shift+s',
+        'alt+shift+t',
+        'alt+shift+up',
+        'alt+shift+w',
+        'alt+up',
+        for (var digit = 1; digit <= 9; digit++) 'ctrl+$digit',
+        'ctrl+comma',
+        'ctrl+pagedown',
+        'ctrl+pageup',
+        'ctrl+shift+b',
+        'ctrl+shift+bracketleft',
+        'ctrl+shift+bracketright',
+        'ctrl+shift+d',
+        'ctrl+shift+e',
+        'ctrl+shift+h',
+        'ctrl+shift+i',
+        'ctrl+shift+j',
+        'ctrl+shift+k',
+        'ctrl+shift+l',
+        'ctrl+shift+m',
+        'ctrl+shift+n',
+        'ctrl+shift+o',
+        'ctrl+shift+p',
+        'ctrl+shift+r',
+        'ctrl+shift+slash',
+        'ctrl+shift+t',
+        'ctrl+shift+tab',
+        'ctrl+shift+w',
+        'ctrl+shift+y',
+        'ctrl+tab',
+      ]);
+      for (final key in terminalKeys) {
+        expect(keys['ahead'], isNot(contains(key)));
+      }
+    });
+
+    // The runner names a Russian З by the key under it (page_keys_test.cc).
+    test('a person\'s Ctrl+P is Harness\'s', () {
+      final keymap = keymapOn(TargetPlatform.linux)
+        ..apply('{"bindings": [{"keys": "ctrl+p", "command": "pane.zoom"}]}');
+      expect(pageKeysSnapshot(keymap)['ahead'], contains('ctrl+p'));
+    });
+
+    test('a page keeps its edit keys, a field\'s Ctrl moves and a lone find, '
+        'even bound; Ctrl+arrows bound to leave the pane or the tab are '
+        'Harness\'s', () {
+      final keymap = keymapOn(TargetPlatform.linux)
+        ..apply('''{"bindings": [
+          {"keys": "ctrl+c", "command": "pane.zoom"},
+          {"keys": "ctrl+v", "command": "agent.new"},
+          {"keys": "ctrl+shift+z", "command": "agent.open"},
+          {"keys": "ctrl+left", "command": "pane.focus_left"},
+          {"keys": "ctrl+right", "command": "navigation.forward"},
+          {"keys": "ctrl+up", "command": "swarm.previous"},
+          {"keys": "ctrl+down", "command": "swarm.select_2"},
+          {"keys": "ctrl+home", "command": "pane.last"},
+          {"keys": "ctrl+end", "command": "pane.move_right"},
+          {"keys": "ctrl+shift+down", "command": "agent.clone"},
+          {"keys": "ctrl+shift+up", "command": "terminal.new"},
+          {"keys": "ctrl+shift+home", "command": "shared_tab.leave"},
+          {"keys": "ctrl+shift+backspace", "command": "pane.close"},
+          {"keys": "ctrl+f", "command": "terminal.find"},
+          {"keys": "ctrl+alt+left", "command": "pane.move_left"}
+        ]}''');
+      final ahead = pageKeysSnapshot(keymap)['ahead']!;
+      for (final key in [
+        'ctrl+c',
+        'ctrl+v',
+        'ctrl+shift+z',
+        'ctrl+end',
+        'ctrl+shift+home',
+        'ctrl+shift+backspace',
+        'ctrl+f',
+      ]) {
+        expect(ahead, isNot(contains(key)));
+      }
+      // Nobody is stuck in a page: a key that leaves it is Harness's.
+      for (final key in [
+        'ctrl+left',
+        'ctrl+right',
+        'ctrl+up',
+        'ctrl+down',
+        'ctrl+home',
+        'ctrl+shift+down',
+        'ctrl+shift+up',
+      ]) {
+        expect(ahead, contains(key));
+      }
+      expect(ahead, contains('ctrl+alt+left'), reason: 'no field move');
+      expect(ahead, contains('alt+left'), reason: 'a way out of every page');
+    });
+
+    test('a sequence\'s first stroke starts it from a page; an unbound one and '
+        'a plain one are not Harness\'s', () {
+      final keymap = keymapOn(TargetPlatform.linux)
+        ..apply('''{"bindings": [
+          {"keys": "ctrl+alt+k l", "command": "pane.zoom"},
+          {"keys": "g g", "command": "agent.new"},
+          {"keys": "alt+z", "command": null}
+        ]}''');
+      final keys = pageKeysSnapshot(keymap);
+      expect(keys['ahead'], contains('ctrl+alt+k'));
+      expect(keys['prefixes'], ['ctrl+alt+k']);
+      expect(keys['ahead'], isNot(contains('g')));
+      expect(keys['ahead'], isNot(contains('alt+z')));
+    });
+
+    test('the daemon\'s keys are Harness\'s only while daemons are on', () {
+      final keymap = keymapOn(TargetPlatform.linux);
+      addTearDown(() => daemonCommandsActive.value = false);
+      expect(pageKeysSnapshot(keymap)['ahead'], isNot(contains('alt+shift+a')));
+      daemonCommandsActive.value = true;
+      expect(pageKeysSnapshot(keymap)['ahead'], contains('alt+shift+a'));
+    });
+  });
 }

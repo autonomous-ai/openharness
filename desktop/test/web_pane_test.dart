@@ -663,6 +663,7 @@ void main() {
       WidgetTester tester, {
       String? dsh,
       bool shortcuts = false,
+      MemoryKeymap? keymap,
       bool nativeTabs = false,
       String url = 'http://127.0.0.1:4179/',
       Map<String, dynamic>? verdict,
@@ -672,8 +673,8 @@ void main() {
       addTearDown(app.dispose);
       app.stateOf('m')!.nodeOnline = true;
       app.adoptSessionForTest(terminal('a0', typed ?? <TerminalBinaryFrame>[]));
-      if (shortcuts) {
-        await configured.mount(tester, app, MemoryKeymap());
+      if (shortcuts || keymap != null) {
+        await configured.mount(tester, app, keymap ?? MemoryKeymap());
       } else {
         await mount(tester, app, nativeTabs: nativeTabs);
       }
@@ -1168,6 +1169,9 @@ void main() {
       /// over the page fails its hit test.
       late int refusals;
 
+      /// Each pageKeys the runner was sent.
+      late List<Map> pageKeysSent;
+
       /// While set, the native side's answer to focusPage reaches Dart only once it completes: the person's next
       /// key reaches Dart before the answer does. The native side acts on each call as it arrives, in order.
       Completer<void>? answerHeld;
@@ -1182,6 +1186,7 @@ void main() {
         asked = [];
         released = 0;
         refusals = 0;
+        pageKeysSent = [];
         answerHeld = null;
         moves = [];
         typed = [];
@@ -1234,6 +1239,9 @@ void main() {
               released++;
               moves.add(('releasePage', call.arguments, log.length));
             }
+            if (call.method == 'pageKeys') {
+              pageKeysSent.add(call.arguments as Map);
+            }
             if (call.method != 'focusPage') return null;
             asked.add(call.arguments as Map);
             final taken = refusals == 0;
@@ -1276,6 +1284,27 @@ void main() {
         await tester.pump();
       }
 
+      /// What the Linux runner sends for a stroke in [PageKeyboard]'s pageKeys that it took from the page.
+      Future<void> pageKey(
+        WidgetTester tester,
+        String stroke, {
+        bool repeat = false,
+      }) async {
+        final done = Completer<void>();
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('pageKey', {
+              'stroke': stroke,
+              'repeat': ?(repeat ? true : null),
+            }),
+          ),
+          (_) => done.complete(),
+        );
+        await done.future;
+        await tester.pump();
+      }
+
       Finder page({bool skipOffstage = true}) => find.byKey(
         const ValueKey('fake-webview'),
         skipOffstage: skipOffstage,
@@ -1295,6 +1324,7 @@ void main() {
         WidgetTester tester, {
         String? dsh,
         bool nativeTabs = false,
+        MemoryKeymap? keymap,
       }) async {
         answerFocusPage(tester);
         if (nativeTabs) {
@@ -1311,6 +1341,7 @@ void main() {
           tester,
           dsh: dsh,
           nativeTabs: nativeTabs,
+          keymap: keymap,
           typed: typed,
         );
         app.focusPane(terminalOf(app, 'a0').id);
@@ -1476,6 +1507,11 @@ void main() {
           await tester.pump();
 
           expect(app.focusedPaneId, terminal.id);
+          expect(
+            released,
+            1,
+            reason: 'the page took the keys after the frame left it: they go back where the frame is',
+          );
           expect(
             keysAt(tester),
             'input',
@@ -1870,6 +1906,237 @@ void main() {
           await tester.pump(const Duration(milliseconds: 300));
         },
       );
+
+      // Linux and Windows: a page holding the keyboard hands Harness the strokes in pageKeys (the runner eats
+      // them, so the page never sees one), and Harness runs each through the one keymap dispatch.
+      MemoryKeymap pageBindings() => MemoryKeymap()
+        ..apply('''{"bindings": [
+          {"keys": "ctrl+alt+p", "command": "pane.zoom"},
+          {"keys": "ctrl+alt+n", "command": "swarm.next"},
+          {"keys": "ctrl+alt+k l", "command": "pane.zoom"}
+        ]}''');
+
+      testWidgets(
+        'a Harness key a page hands over runs its command once, and a stroke bound to nothing runs none',
+        (tester) async {
+          final app = await withTerminalFocused(tester, keymap: pageBindings());
+          final viewer = _viewers(app).single;
+          await pageKeyboard(tester, tester.getRect(page()));
+          expect(app.zoomedPaneId, isNull);
+
+          await pageKey(tester, 'ctrl+alt+p');
+          expect(app.zoomedPaneId, viewer.id, reason: 'once: twice unzooms');
+
+          await pageKey(tester, 'ctrl+alt+q');
+          expect(app.zoomedPaneId, viewer.id);
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      testWidgets(
+        'a held Harness key repeats from a page as from a terminal: only a repeatable command',
+        (tester) async {
+          final app = await withTerminalFocused(tester, keymap: pageBindings());
+          final viewer = _viewers(app).single;
+          final pageTab = app.activeSwarm.id;
+          app.newSwarm(name: 'Second');
+          app.newSwarm(name: 'Third');
+          app.selectSwarm(pageTab);
+          await tester.pump();
+          await pageKeyboard(tester, tester.getRect(page()));
+
+          await pageKey(tester, 'ctrl+alt+p');
+          await pageKey(tester, 'ctrl+alt+p', repeat: true);
+          expect(app.zoomedPaneId, viewer.id, reason: 'zoom does not repeat');
+
+          final tabs = [for (final swarm in app.swarms) swarm.id];
+          await pageKey(tester, 'ctrl+alt+n');
+          await pageKey(tester, 'ctrl+alt+n', repeat: true);
+          expect(
+            app.activeSwarm.id,
+            tabs[(tabs.indexOf(pageTab) + 2) % tabs.length],
+          );
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      testWidgets(
+        'a prefix the runner handed over that starts no sequence here gives the page the keys back at once',
+        (tester) async {
+          final app = await withTerminalFocused(tester, keymap: pageBindings());
+          final rect = tester.getRect(page());
+          await pageKeyboard(tester, rect);
+
+          // The runner took ctrl+alt+j as a prefix from a keymap Dart has since changed.
+          await pageKey(tester, 'ctrl+alt+j');
+          for (var frame = 0; frame < 3; frame++) {
+            await tester.pump();
+          }
+
+          expect(asked, [frame(rect)]);
+          expect(app.focusedPaneId, _viewers(app).single.id);
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      testWidgets('a click back into the page ends a sequence begun there', (
+        tester,
+      ) async {
+        final app = await withTerminalFocused(tester, keymap: pageBindings());
+        await pageKeyboard(tester, tester.getRect(page()));
+        await pageKey(tester, 'ctrl+alt+k');
+        await tester.pump();
+
+        // The pending keys' hint may move the page: the press is where it is drawn now.
+        await pageKeyboard(tester, tester.getRect(page()));
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+        await tester.pump();
+
+        expect(app.zoomedPaneId, isNull);
+        await tester.pump(const Duration(milliseconds: 300));
+      });
+
+      testWidgets(
+        'a sequence begun in a page goes on with Flutter\'s keys, then the page has the keys back',
+        (tester) async {
+          final app = await withTerminalFocused(tester, keymap: pageBindings());
+          final viewer = _viewers(app).single;
+          final rect = tester.getRect(page());
+          await pageKeyboard(tester, rect);
+
+          // The runner moved the keys to Flutter for the rest of the sequence.
+          await pageKey(tester, 'ctrl+alt+k');
+          expect(app.zoomedPaneId, isNull);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(asked, isEmpty, reason: 'the sequence is not over');
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+          for (var frame = 0; frame < 3; frame++) {
+            await tester.pump();
+          }
+
+          expect(app.zoomedPaneId, viewer.id);
+          expect(asked, [frame(tester.getRect(page()))]);
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      testWidgets(
+        'the runner is told the page keys on Linux and Windows, again when the keymap changes',
+        (tester) async {
+          final keymap = pageBindings();
+          await withTerminalFocused(tester, keymap: keymap);
+          expect(pageKeysSent.last['ahead'], contains('ctrl+alt+p'));
+          expect(pageKeysSent.last['prefixes'], ['ctrl+alt+k']);
+
+          keymap.apply('{"bindings": []}');
+          await tester.pump();
+          expect(pageKeysSent.last['ahead'], isNot(contains('ctrl+alt+p')));
+          expect(pageKeysSent.last['prefixes'], isEmpty);
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+        skip: !RuntimePlatform.isLinux && !RuntimePlatform.isWindows,
+      );
+
+      testWidgets(
+        'a page the runner took the keys from by itself leaves Flutter\'s focus, and is not told to release',
+        (tester) async {
+          final app = await withTerminalFocused(tester);
+          final viewer = _viewers(app).single;
+          await pageKeyboard(tester, tester.getRect(page()));
+
+          // A prompt in the page closed and its field went: GTK left the keys with nobody, and the runner gave them
+          // to Flutter's view.
+          final done = Completer<void>();
+          tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('pageReleased'),
+            ),
+            (_) => done.complete(),
+          );
+          await done.future;
+          await tester.pump();
+
+          final focus = FocusManager.instance.primaryFocus;
+          expect(
+            focus?.context?.findAncestorWidgetOfExactType<NativeWebViewHost>(),
+            isNull,
+            reason: 'Flutter\'s focus is off the page',
+          );
+          expect(app.focusedPaneId, viewer.id, reason: 'the frame stays');
+          expect(released, 0, reason: 'the runner already took them');
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+      );
+
+      Future<void> runnerReleased(WidgetTester tester) async {
+        final done = Completer<void>();
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('pageReleased'),
+          ),
+          (_) => done.complete(),
+        );
+        await done.future;
+        await tester.pump();
+      }
+
+      testWidgets(
+        'a menu that left Flutter\'s focus on the page gives it the keyboard back as it closes',
+        (tester) async {
+          await withTerminalFocused(tester);
+          final rect = tester.getRect(page());
+          await pageKeyboard(tester, rect);
+
+          // The menu bar's History menu: the press on it gave GTK's focus to Flutter's view, and Flutter's stays
+          // on the page.
+          final closeMenu = registerTransientMenu();
+          await settle(tester);
+          expect(asked, isEmpty);
+          closeMenu();
+          await settle(tester);
+          expect(asked, [frame(rect)]);
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+        skip: !RuntimePlatform.isLinux && !RuntimePlatform.isWindows,
+      );
+
+      testWidgets(
+        'a page hidden under a menu keeps its claim when the runner takes the keys, and has them back after',
+        (tester) async {
+          final app = await withTerminalFocused(tester);
+          final viewer = _viewers(app).single;
+          final rect = tester.getRect(page());
+          await pageKeyboard(tester, rect);
+
+          final closeMenu = registerTransientMenu();
+          await settle(tester);
+          // The hidden page lost GTK's focus to nobody, and the runner gave it to Flutter's view.
+          await runnerReleased(tester);
+          final focus = FocusManager.instance.primaryFocus;
+          expect(
+            focus?.context?.findAncestorWidgetOfExactType<NativeWebViewHost>(),
+            isNotNull,
+            reason: 'the page keeps Flutter\'s focus under the menu',
+          );
+          closeMenu();
+          await settle(tester);
+          expect(asked, [frame(rect)]);
+          expect(app.focusedPaneId, viewer.id);
+          await tester.pump(const Duration(milliseconds: 300));
+        },
+        skip: !RuntimePlatform.isLinux && !RuntimePlatform.isWindows,
+      );
+
+      testWidgets('macOS keeps its keymap natively and is told no page keys', (
+        tester,
+      ) async {
+        await withTerminalFocused(tester, keymap: pageBindings());
+        expect(pageKeysSent, isEmpty);
+        await tester.pump(const Duration(milliseconds: 300));
+      }, skip: !RuntimePlatform.isMacOS);
     });
   });
 }

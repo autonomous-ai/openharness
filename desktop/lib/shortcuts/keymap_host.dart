@@ -32,6 +32,38 @@ class KeymapHost extends StatefulWidget {
   final bool Function(String)? canExecute;
   final ValueChanged<String>? onPending;
   final Widget child;
+
+  /// Runs [stroke], which a web page holding the computer's keyboard handed
+  /// over (#6414), through the dispatch of the host above the focused node, as
+  /// a key down there: a sequence it starts goes on with the next key events.
+  /// The native side eats the key's release, so none is waited for. A
+  /// [repeat] runs only a repeatable command, as a held key's does.
+  /// [afterSequence] runs once no sequence is pending: at once, or when one it
+  /// started is over, by its last key, Esc, another key or a focus move. A
+  /// repeat never calls it.
+  static void feed(
+    KeyStroke stroke, {
+    bool repeat = false,
+    required VoidCallback afterSequence,
+  }) {
+    final focus = FocusManager.instance.primaryFocus;
+    final host = focus?.context?.findAncestorStateOfType<_KeymapHostState>();
+    if (host == null) {
+      if (!repeat) afterSequence();
+      return;
+    }
+    host._feed(stroke, focus!, repeat, afterSequence);
+  }
+
+  /// Ends the sequence pending in the host above [context]: the keyboard went
+  /// into a page by a press.
+  static void cancelSequence(BuildContext context) {
+    final host = context.findAncestorStateOfType<_KeymapHostState>();
+    if (host == null) return;
+    host._dispatch.cancel();
+    host._notifyPending();
+  }
+
   @override
   State<KeymapHost> createState() => _KeymapHostState();
 }
@@ -40,6 +72,7 @@ class _KeymapHostState extends State<KeymapHost> with WidgetsBindingObserver {
   late final _dispatch = KeymapDispatch(widget.keymap.current);
   FocusNode? _owner;
   String _pending = '';
+  VoidCallback? _afterSequence;
   static final _modifiers = {
     LogicalKeyboardKey.shiftLeft,
     LogicalKeyboardKey.shiftRight,
@@ -76,6 +109,11 @@ class _KeymapHostState extends State<KeymapHost> with WidgetsBindingObserver {
   }
 
   void _notifyPending() {
+    if (!_dispatch.hasPending && _afterSequence != null) {
+      final after = _afterSequence!;
+      _afterSequence = null;
+      after();
+    }
     final next = _dispatch.pending.map(describeKeyStroke).join(' ');
     if (next == _pending) return;
     _pending = next;
@@ -189,19 +227,56 @@ class _KeymapHostState extends State<KeymapHost> with WidgetsBindingObserver {
       composing: composing,
       aliasesBlocked: aliasesBlocked,
       modifier: _modifiers.contains(event.logicalKey),
-      canExecute: (id) =>
-          (localActions?.containsKey(id) == true ||
-              widget.actions.containsKey(id)) &&
-          (localActions?.containsKey(id) == true ||
-              (widget.enabled() && widget.canExecute?.call(id) != false)),
+      canExecute: _canExecute(localActions),
       canRepeat: (id) => harnessCommandById[id]?.repeatable == true,
     );
     _notifyPending();
-    if (result.command != null) {
-      (localActions?[result.command!] ?? widget.actions[result.command!])
-          ?.call();
-    }
+    _run(result.command, localActions);
     return result.handled ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  bool Function(String) _canExecute(Map<String, VoidCallback>? localActions) =>
+      (id) =>
+          (localActions?.containsKey(id) == true ||
+              widget.actions.containsKey(id)) &&
+          (localActions?.containsKey(id) == true ||
+              (widget.enabled() && widget.canExecute?.call(id) != false));
+
+  void _run(String? command, Map<String, VoidCallback>? localActions) {
+    if (command == null) return;
+    (localActions?[command] ?? widget.actions[command])?.call();
+  }
+
+  void _feed(
+    KeyStroke stroke,
+    FocusNode focus,
+    bool repeat,
+    VoidCallback afterSequence,
+  ) {
+    if (!repeat) _afterSequence = afterSequence;
+    final context = focus.context!;
+    final region = KeymapRegion.of(context);
+    final localActions = region?.actions;
+    if (KeymapTheme.of(context, listen: false) != widget.keymap ||
+        (localActions == null && !widget.enabled())) {
+      _notifyPending();
+      return;
+    }
+    // A stroke of its own: the native side ate its release, so nothing here
+    // waits to consume one.
+    final key = Object();
+    final result = _dispatch.dispatch(
+      stroke: stroke,
+      physicalKey: key,
+      phase: repeat ? KeymapKeyPhase.repeat : KeymapKeyPhase.down,
+      context: region?.contextKind ?? KeymapContext.workspace,
+      owner: focus,
+      canExecute: _canExecute(localActions),
+      canRepeat: (id) => harnessCommandById[id]?.repeatable == true,
+    );
+    _dispatch.release(key);
+    _notifyPending();
+    _run(result.command, localActions);
   }
 
   @override

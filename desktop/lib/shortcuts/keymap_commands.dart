@@ -20,9 +20,17 @@ class HarnessCommand {
     this.repeatable = false,
     this.hidden = false,
     this.daemon = false,
+    this.leavesPane = false,
   });
   final String id, label;
   final ShortcutGroup group;
+
+  /// Moves the keys to another pane or tab, one already there or a new one
+  /// (a clone's or a new terminal's tile takes the focus).
+  /// Its key is Harness's even where a web page's field would move by it, so
+  /// nobody is stuck in a page (#6414). Closing is not a move: a field's
+  /// Ctrl+Shift+Backspace stays the field's.
+  final bool leavesPane;
   final List<String> extraKeys;
   final List<String> keywords;
 
@@ -143,6 +151,7 @@ final harnessCommands = <HarnessCommand>[
     action: ShortcutAction.newSwarm,
     nativeAction: 'new',
     keywords: ['tab'],
+    leavesPane: true,
   ),
   const HarnessCommand(
     'swarm.close',
@@ -162,6 +171,7 @@ final harnessCommands = <HarnessCommand>[
     action: ShortcutAction.reopenClosedSwarm,
     nativeAction: 'reopen',
     keywords: ['tab'],
+    leavesPane: true,
   ),
   const HarnessCommand(
     'swarm.next',
@@ -171,6 +181,7 @@ final harnessCommands = <HarnessCommand>[
     nativeAction: 'next',
     keywords: ['tab'],
     repeatable: true,
+    leavesPane: true,
   ),
   const HarnessCommand(
     'swarm.previous',
@@ -180,6 +191,7 @@ final harnessCommands = <HarnessCommand>[
     nativeAction: 'previous',
     keywords: ['tab'],
     repeatable: true,
+    leavesPane: true,
   ),
   const HarnessCommand(
     'swarm.rename',
@@ -196,6 +208,7 @@ final harnessCommands = <HarnessCommand>[
     action: ShortcutAction.previousAgent,
     nativeAction: 'historyBack',
     repeatable: true,
+    leavesPane: true,
   ),
   const HarnessCommand(
     'navigation.forward',
@@ -204,6 +217,7 @@ final harnessCommands = <HarnessCommand>[
     action: ShortcutAction.nextAgent,
     nativeAction: 'historyForward',
     repeatable: true,
+    leavesPane: true,
   ),
   const HarnessCommand(
     'navigation.history',
@@ -226,15 +240,22 @@ final harnessCommands = <HarnessCommand>[
       ShortcutGroup.navigate,
       keywords: const ['tab'],
       extraKeys: ['cmd+$i'],
+      leavesPane: true,
     ),
   for (var i = 1; i <= 9; i++)
-    HarnessCommand('pane.focus_$i', 'Focus pane $i', ShortcutGroup.panes),
+    HarnessCommand(
+      'pane.focus_$i',
+      'Focus pane $i',
+      ShortcutGroup.panes,
+      leavesPane: true,
+    ),
   const HarnessCommand(
     'pane.focus_left',
     'Focus the pane to the left',
     ShortcutGroup.panes,
     action: ShortcutAction.focusPaneLeft,
     repeatable: true,
+    leavesPane: true,
   ),
   const HarnessCommand(
     'pane.focus_right',
@@ -242,6 +263,7 @@ final harnessCommands = <HarnessCommand>[
     ShortcutGroup.panes,
     action: ShortcutAction.focusPaneRight,
     repeatable: true,
+    leavesPane: true,
   ),
   const HarnessCommand(
     'pane.focus_above',
@@ -249,6 +271,7 @@ final harnessCommands = <HarnessCommand>[
     ShortcutGroup.panes,
     action: ShortcutAction.focusPaneAbove,
     repeatable: true,
+    leavesPane: true,
   ),
   const HarnessCommand(
     'pane.focus_below',
@@ -256,6 +279,7 @@ final harnessCommands = <HarnessCommand>[
     ShortcutGroup.panes,
     action: ShortcutAction.focusPaneBelow,
     repeatable: true,
+    leavesPane: true,
   ),
   const HarnessCommand(
     'pane.move_left',
@@ -312,6 +336,7 @@ final harnessCommands = <HarnessCommand>[
     'Return to the last pane',
     ShortcutGroup.panes,
     action: ShortcutAction.lastPane,
+    leavesPane: true,
   ),
   const HarnessCommand(
     'pane.pin',
@@ -450,6 +475,7 @@ final harnessCommands = <HarnessCommand>[
     action: ShortcutAction.cloneAgent,
     nativeAction: 'cloneAgent',
     keywords: ['duplicate', 'another', 'fresh'],
+    leavesPane: true,
   ),
   const HarnessCommand(
     'agent.restart',
@@ -465,6 +491,7 @@ final harnessCommands = <HarnessCommand>[
     ShortcutGroup.actions,
     action: ShortcutAction.newTerminal,
     nativeAction: 'newTerminal',
+    leavesPane: true,
   ),
   // The id is a user's keybinding and does not move; the label is the app's name.
   const HarnessCommand(

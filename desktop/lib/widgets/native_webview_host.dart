@@ -5,21 +5,30 @@ import 'package:flutter/services.dart';
 
 import '../core/runtime_platform.dart';
 import '../logging/app_log.dart';
+import '../shortcuts/keymap.dart';
+import '../shortcuts/keymap_host.dart';
 import '../state/app_state.dart';
 import '../state/terminal_pane.dart';
 import 'transient_menus.dart';
 
 /// The computer's keyboard in a web page (#6414).
 ///
-/// A page takes the computer's keyboard only from a real press on it (macOS
-/// refuses a page's own script), and then says so: `pageKeyboard` with the
-/// web view's frame in Flutter's view, logical pixels from the top left. The
-/// page drawn there takes its pane, so the pane frame shows where the keys go,
-/// and Flutter's focus moves onto the page, where nothing types. When Flutter's
-/// focus leaves the page for what is not a page (another pane, a menu, a
-/// dialog, another tab) or the page goes, `releasePage` gives the keyboard back
-/// to Flutter; when it comes back (a menu or a dialog closed), `focusPage`
-/// gives it to the page again. Linux and Windows send nothing yet.
+/// A page takes the computer's keyboard only from a real press on it (the
+/// native side refuses a page's own script), and then says so:
+/// `pageKeyboard` with the web view's frame in Flutter's view, logical pixels
+/// from the top left. The page drawn there takes its pane, so the pane frame
+/// shows where the keys go, and Flutter's focus moves onto the page, where
+/// nothing types. When Flutter's focus leaves the page for what is not a page
+/// (another pane, a menu, a dialog, another tab) or the page goes,
+/// `releasePage` gives the keyboard back to Flutter; when it comes back (a
+/// menu or a dialog closed), `focusPage` gives it to the page again.
+///
+/// On Linux and Windows a page has Harness's keys first (`pageKeysSnapshot`
+/// in keymap_native.dart): the runner is told them with `pageKeys`, eats each
+/// one before the page sees it and hands it over with `pageKey`; one that
+/// starts a sequence also gives Flutter the keys for the rest of it, and the
+/// page has them back after. macOS keeps its own keymap natively and sends no
+/// `pageKey`.
 abstract final class PageKeyboard {
   static const channel = MethodChannel('harness/page_keyboard');
 
@@ -38,6 +47,8 @@ abstract final class PageKeyboard {
     _app = app;
     channel.setMethodCallHandler((call) async {
       if (call.method == 'pageKeyboard') _pageKeyboard(call.arguments);
+      if (call.method == 'pageKey') _pageKey(call.arguments);
+      if (call.method == 'pageReleased') _pageReleased();
       return null;
     });
     return () {
@@ -87,6 +98,61 @@ abstract final class PageKeyboard {
     }
   }
 
+  /// Tells the Linux and Windows runners [keys] (`pageKeysSnapshot` in
+  /// keymap_native.dart).
+  static Future<void> sendKeys(Map<String, List<String>> keys) async {
+    try {
+      await channel.invokeMethod<void>('pageKeys', keys);
+    } on MissingPluginException {
+      // A runner that does not hand a page's keys over yet: the page keeps them.
+    } on PlatformException catch (error) {
+      appLog.warn('page_keyboard', 'pageKeys failed', error: error);
+    }
+  }
+
+  static void _pageKey(Object? arguments) {
+    if (arguments is! Map) return;
+    final text = arguments['stroke'];
+    if (text is! String) return;
+    final KeyStroke stroke;
+    try {
+      stroke = KeyStroke.parse(text);
+    } on FormatException {
+      appLog.warn('page_keyboard', 'pageKey not a stroke');
+      return;
+    }
+    KeymapHost.feed(
+      stroke,
+      repeat: arguments['repeat'] == true,
+      // A prefix the runner took moved the keys to Flutter for the rest of
+      // the sequence: once none is pending, the page still focused in Flutter
+      // has them back. After a lone chord the page has them already, and the
+      // runner answers focusPage without moving them (a prompt in the page
+      // keeps them).
+      afterSequence: () {
+        for (final host in _hosts) {
+          if (host._holdsKeyboard && host._page.hasFocus) {
+            unawaited(host._giveBack());
+          }
+        }
+      },
+    );
+  }
+
+  /// The Linux runner gave Flutter's view the keys a page had lost by itself
+  /// (it went, or was hidden). A page still focused in Flutter lets go, or
+  /// Dart would think the keys there while they reach nothing. A page under a
+  /// menu or a dialog keeps its claim: the keys go back to it as that closes.
+  static void _pageReleased() {
+    // Hidden under a menu that left Flutter's focus on it.
+    if (transientMenusVisible.value) return;
+    for (final host in _hosts) {
+      if (!host._holdsKeyboard || !host._page.hasFocus) continue;
+      host._holdsKeyboard = false;
+      host._page.unfocus();
+    }
+  }
+
   /// The page that has the keyboard gives it back to Flutter; for an [asked]
   /// page, only if the page the last focusPage gave it to has it.
   static Future<void> _releasePage({bool asked = false}) async {
@@ -109,6 +175,8 @@ abstract final class PageKeyboard {
     ];
     // Two pages at one rect cannot be told apart, so neither takes the pane.
     if (drawn.length == 1) {
+      // A sequence begun from a page ends where a press puts the keys.
+      KeymapHost.cancelSequence(drawn.single.context);
       drawn.single._tookKeyboard(app);
     } else {
       appLog.info(
@@ -169,6 +237,10 @@ class _NativeWebViewHostState extends State<NativeWebViewHost> {
   /// the keyboard, so it asks nothing back.
   bool _focusFromPage = false;
 
+  /// A menu opened while the page had Flutter's focus, and nothing has moved
+  /// that since.
+  bool _menuLeftFocus = false;
+
   /// The route over the page that took Flutter's focus from it (a dialog):
   /// the keyboard goes back once it has faded away.
   TransitionRoute<Object?>? _over;
@@ -182,6 +254,9 @@ class _NativeWebViewHostState extends State<NativeWebViewHost> {
     super.initState();
     PageKeyboard._hosts.add(this);
     _page.addListener(_focusChanged);
+    if (RuntimePlatform.isLinux || RuntimePlatform.isWindows) {
+      transientMenusVisible.addListener(_menusChanged);
+    }
     widget.pane?.focusViewerInput = _focus;
   }
 
@@ -199,6 +274,7 @@ class _NativeWebViewHostState extends State<NativeWebViewHost> {
     // nothing draws.
     _letGo();
     PageKeyboard._hosts.remove(this);
+    transientMenusVisible.removeListener(_menusChanged);
     _release(widget.pane);
     _page.dispose();
     super.dispose();
@@ -216,7 +292,22 @@ class _NativeWebViewHostState extends State<NativeWebViewHost> {
     return true;
   }
 
+  /// A menu that takes no focus (the menu bar's) leaves Flutter's on the page,
+  /// so no focus change gives the page the keyboard back as it closes; the
+  /// press that opened it gave the computer's to Flutter's view.
+  void _menusChanged() {
+    if (transientMenusVisible.value) {
+      _menuLeftFocus = _page.hasFocus;
+      return;
+    }
+    if (_menuLeftFocus && _holdsKeyboard && _page.hasFocus) {
+      unawaited(_giveBack());
+    }
+    _menuLeftFocus = false;
+  }
+
   void _focusChanged() {
+    _menuLeftFocus = false;
     if (_page.hasFocus) {
       if (_focusFromPage) {
         _focusFromPage = false;
