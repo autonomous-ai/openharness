@@ -213,12 +213,15 @@ export function topicOf(said: string | undefined): string | undefined {
 
 const ASKING = new Set(('a an the and or but of to in on at for from by with as is are was were be been it its this that these those there here has have had do does did not no yes can could will would should may might must shall which what who when where why how if '
   + 'we you i they he she them our your my me us now still only just then than so all any some one both either instead before after until tonight today tomorrow keep put use make take go get let want need say add build change choose create cut decide delete drop fix give merge move '
-  + 'open pick publish push release remove run send set ship show start stop tell try turn wait write leave allow approve pay buy live right valid new').split(' '))
+  + 'open pick publish push release remove run send set ship show start stop tell try turn wait write leave allow approve pay buy live right valid new up down off out over away back all more').split(' '))
+/** Before the name of a thing. What stands before these, at the start of a question, is what is done with it: "hang the lamp up?" */
+const A_THING = new Set('the a an my our your their his her its this that these those it them more some any all both another cái con các những mấy chiếc'.split(' '))
 /** What a decision is about when nobody named it: the first words that name something, of its question or of what is said. */
 export function topicFrom({ question, spoken }: Pick<Decision, 'question' | 'spoken'>): string | undefined {
   for (const text of [question, spoken]) {
     const words = wordsOf(text.replace(/["'“”‘’`*]/g, '')).map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
-    const at = words.findIndex((word) => word.length > 1 && !ASKING.has(word.toLowerCase()) && !/^\d/.test(word))
+    const isDone = words.length > 1 && A_THING.has(words[1]!.toLowerCase())
+    const at = words.findIndex((word, i) => word.length > 1 && !(i === 0 && isDone) && !ASKING.has(word.toLowerCase()) && !A_THING.has(word.toLowerCase()) && !/^\d/.test(word))
     if (at < 0) continue
     const end = words.findIndex((word, i) => i > at && ASKING.has(word.toLowerCase()))
     const named = words.slice(at, end < 0 ? undefined : end).slice(0, 3)
@@ -234,7 +237,10 @@ export const topicFor = (d: Pick<Decision, 'topic' | 'question' | 'spoken'>, nam
  *  [name] is put to it; with none said, code names it. */
 export function ownTopic(said: Array<string | undefined>, d: Pick<Decision, 'question' | 'spoken'>, taken: string[], name: string): string {
   const has = new Set(taken.map(plain))
-  const named = said.flatMap((one) => topicOf(one) ?? [])
+  const several = said.flatMap((one) => topicOf(one) ?? [])
+  // One word is a name as well, where it is a thing in the question: "Lamp".
+  const asks = wordsOf(plain(`${d.question} ${d.spoken}`)), done = wordsOf(plain(d.question))[0]
+  const named = several.length ? several : said.flatMap((one) => { const word = plain((one ?? '').replace(/^\s*(?:the|an?) (?=\S)/i, '')); return /^\p{L}{3,}$/u.test(word) && asks.includes(word) && !ASKING.has(word) && !(word === done && A_THING.has(asks[1] ?? '')) ? [word.charAt(0).toUpperCase() + word.slice(1)] : [] })
   const free = named.find((one) => !has.has(plain(one)))
   if (free) return free
   const first = named[0] ?? topicFor(d, name)

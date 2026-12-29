@@ -168,3 +168,17 @@ it('a question is put so that a yes makes the thing happen', () => {
   for (const spoken of ['One lamp is missing. Hold it?', 'The banner is old. Leave it?', 'The test is slow. Should we skip it?', 'Còn thiếu một cái. Khoan gửi nhé?']) expect(stiff(spoken), spoken).toMatch(/yes to it/)
   for (const spoken of ['One lamp is missing. Ship it tonight?', 'Hold it, or ship it tonight?', 'The label is old. Keep it in?', 'Two leave requests came in. Approve them?']) expect(stiff(spoken) ?? '', spoken).not.toMatch(/yes to it/)
 })
+
+// "Hey, got a minute? It's about the hang." (chiefFirst.e2e.ts, 2026-12-29)
+it.each([
+  ['Hang the lamp up?', 'Lamp'], ['Print the poster?', 'Poster'], ['Order the part for lamp 1?', 'Part'], ['Order more paper for the printer?', 'Paper'], ['Wash all of the windows?', 'Windows'], ['Paint my fence?', 'Fence'], ['Restart Mac 5 tonight?', 'Restart Mac 5'], ['Euro prices or dollars?', 'Euro prices'], ['Blue or yellow for the door?', 'Blue'], ['Sửa cái đèn?', 'Đèn'],
+])('what nobody named is called by the thing, and not by what is done with it: "%s"', (question, topic) => { expect(topicFrom({ question, spoken: question })).toBe(topic) })
+it('one word is a name where the question has it, and it is no other one\'s', () => {
+  const lamp = { question: 'Hang the lamp up?', spoken: 'The lamp is here. Hang it up?' }
+  expect(ownTopic(['Lamp'], lamp, [], 'Site')).toBe('Lamp')
+  expect(ownTopic(['the lamp.'], lamp, [], 'Site')).toBe('Lamp')
+  expect(ownTopic(['Decision'], lamp, [], 'Site')).toBe('Lamp')
+  expect(ownTopic(['Hang'], lamp, [], 'Site')).toBe('Lamp')
+  expect(ownTopic(['Lamp'], lamp, ['Lamp'], 'Site')).toBe('Lamp, Site')
+  expect(ownTopic(['Lamp', 'Hall lamp'], lamp, [], 'Site')).toBe('Hall lamp')
+})
