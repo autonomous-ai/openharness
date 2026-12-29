@@ -71,6 +71,25 @@ it.each([
   expect(sends().filter((one) => one.startsWith('Bakery'))).toEqual([])
 })
 
+// Who is asked for something else, or handed something else, has not been handed this.
+it.each([
+  'ask Tom for the keys', 'ask Tom about the car', 'talk to Lisa about dinner', 'check with Tom if he is coming to lunch', 'ask Anna to bring the milk', 'leave the keys with Tom', 'leave the door to Tom', 'have Lisa check the door', 'get Tom to look at the sink', 'I need Tom to check the invoice',
+  'Mia has to see a doctor', 'Tom needs to check the oven', 'what he says is funny', 'what she thinks of me', "it's Tom's turn", 'let Tom see the dog', 'let her do her homework', 'ask Tom when the train goes', 'hỏi Tom chìa khoá xe', 'để Lan lo bữa tối', 'work with Tom on the garden shed', 'check with Tom about the heating', 'let Anna take the dog out', 'leave that chair to Tom',
+])('H1 of something else: "%s"', async (words) => {
+  const said = await say(words)
+  expect(`${sends().filter((one) => one.startsWith('Bakery')).join()}|${decisions.get(menu.id)!.how ?? ''}`, said).toBe('|')
+})
+it.each([
+  'ask Mia about the menu', 'ask Mia about it', 'ask Mia if it can go out tomorrow', 'talk to Mia about the prices', 'have Mia check the prices first', 'let Mia look at the menu first', 'leave the menu to Mia', 'leave the printing to Mia', 'Mia has to see it first', 'I need Mia to approve it', "ask Mia, she did the last one", 'work with Mia on the print',
+])('H2 and of this it is still: "%s"', async (words) => {
+  await say(words)
+  expect(sends()).toEqual([`Bakery: ${words}`])
+})
+it.each(['yes, but ask Mia first', 'no, leave it to Mia', 'print it, and ask Mia', 'yes, Mia knows'])('H3 with a yes or a no beside it, nothing else goes than their words: "%s"', async (words) => {
+  const said = await say(words)
+  for (const one of sends()) expect(one, said).toBe(`Bakery: ${words}`)
+})
+
 it.each(['But.', 'But', 'and', 'So.', 'Um, but', 'because', 'Nhưng mà', 'vì'])('and the head of a sentence gets nothing, and the microphone stays open: "%s"', async (words) => {
   const ends = devices.ends
   expect(await say(words)).toBe('')

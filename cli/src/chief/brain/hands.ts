@@ -3,7 +3,7 @@
  * asks, and it settles the rest: whom they name need be no agent, and Chief itself can write to nobody else. It was asked back five
  * times instead, "hold it until you have talked to her?" among them, by one who had just got rid of it (2026-12-29).
  */
-import { doubts, isOrder, isQuestion, isYesOrNo, understood, type Tongue } from './heard.js'
+import { content, doubts, isOrder, isQuestion, isYesOrNo, understood, type Tongue } from './heard.js'
 import type { Decision } from '../types.js'
 
 /** What may stand before it. "I'll ask Mia" and "let me ask Mia" are no such thing: they do that themselves, and want time for it. */
@@ -21,7 +21,7 @@ const TO: RegExp[] = [
 const [LEAVES, IS_FOR, ASKS, RUNS, AS_THEY, LETS] = TO as [RegExp, RegExp, RegExp, RegExp, RegExp, RegExp]
 /** To write to somebody may be about anything: only where it says that it is about this. */
 const WRITES = new RegExp(`^\\s*${LEAD}(?:message|text|e-?mail|mail|call|ping|write(?: to)?|dm)\\s+(?=\\p{L})`, 'iu'), ABOUT_IT = /^(?:directly|about (?:it|that|this|the)|on (?:it|that|this|the)|first|instead|for (?:it|that|this))\b/iu
-const THEIRS = new RegExp(`^\\s*${LEAD}(?:it's|that's|this is|it is|that is|that should be|it should be|it's really|that's really)\\s+(?=\\p{L})`, 'iu'), CALL = "(?:call|decision|job|choice|thing|turn|area|business|responsibility|department)"
+const THEIRS = new RegExp(`^\\s*${LEAD}(?:it's|that's|this is|it is|that is|that should be|it should be|it's really|that's really)\\s+(?=\\p{L})`, 'iu'), CALL = "(?:call|decision|job|choice|thing|area|business|responsibility|department)"
 /** Where a name is over. */
 const ENDS = /^(?:about|on|first|for|before|directly|please|then|now|today|tonight|tomorrow|and|to|again|instead|with|if|whether|when|since|because|is|has|will|can|should|would|right|okay|ok|though|too|as|at|in|from|by|says?|wants?|thinks?|likes?|prefers?|decides?|decide|choose|pick|settle|handle|sort|look|check|review|approve|sign|deal|take|do|see|say|read|test|judge|knows?|owns?|gets?|takes?|handles?|needs?|would|might)$/iu
 /** "The kitchen team" may be asked, and "the plan" may not. */
@@ -79,14 +79,21 @@ const VI = [
   `${LEAD_VI}(?:là )?(?:việc|quyết định) của ${WHO_VI}(?: (?:mà|đó|nhé|nha))*[\\s.!]*$`,
 ].map((one) => new RegExp(`^\\s*${one}`, 'iu'))
 
+/** What a clause that hands it over says beside who, and what of. */
+const HANDS = /(?<!\p{L})(?:leave|hand|ask|consult|check|talk|speak|chat|work|coordinate|align|confirm|clear|sort|settle|figure|decide|choose|pick|handle|look|review|approve|sign|deal|take|judge|read|test|run|listen|message|text|e-?mail|mail|call|ping|write|dm|says?|wants?|thinks?|likes?|prefers?|needs?|own|owner|care|charge|responsible|last|final|word|decision|job|choice|thing|area|business|responsibility|department|better|rather|simply|directly|instead|whatever|what|as|để|giao|đưa|hỏi|bàn|nói|chuyện|trao|đổi|kiểm|tra|lo|quyết|định|tính|xử|làm|xem|chọn|duyệt|chốt|tuỳ|tùy|theo|ý|việc|vụ|trước|về|luôn|nghen|ấy)(?:s|es|ed|ing)?(?!\p{L})/giu
+/** Beside who it is, [clause] names nothing that the question does not know: "ask Tom for the keys" went to the agent as its answer, and
+ *  so did "have Lisa check the door" (2026-12-29). */
+const isOfIt = (clause: string, name: string | undefined, known: ReadonlySet<string>): boolean => content((name ? clause.replace(name, ' ') : clause).replace(HANDS, ' ')).every((word) => known.has(word))
+
 /** Whom they hand [d] to. Undefined: they do not. [isOf]: whether that is the name of the agent that asks. */
-export function handsTo(words: string, d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, isOf: (name: string) => 'asker' | 'other' | undefined): { name?: string; isAsker?: boolean } | undefined {
+export function handsTo(words: string, d: Pick<Decision, 'question' | 'options' | 'spoken' | 'topic' | 'facts' | 'why' | 'yes' | 'no'>, isOf: (name: string) => 'asker' | 'other' | undefined): { name?: string; isAsker?: boolean } | undefined {
   // Not clauses(): for that "talk to Mia" is about the talk.
   const all = words.normalize('NFC').replace(/[’`]/g, '\'').split(/[.!?;…]+(?=\s|$)|,\s+|\s[–-]\s/u).map((one) => one.trim()).filter((one) => /\p{L}/u.test(one))
   if (!all.length || isQuestion(words) || doubts(words) || /\b(?:maybe|perhaps|might|don't|do not|not|never|didn't)\b|(?:^|\s)(?:đừng|không phải|có lẽ|chắc là|chưa)(?=\s)/iu.test(words)) return undefined
   const found = all.map((one) => handsIn(one) ?? VI.map((pattern) => pattern.exec(one)).flatMap((at) => (at ? [{ name: at[1]!.trim().replace(AFTER_VI, '') }] : []))[0])
-  const first = found.find(Boolean)
-  if (!first) return undefined
+  // One of them at least is of this. Another that names the same one may say more of it: "work with Mia on the release".
+  const known = new Set(content(`${d.spoken} ${d.question} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')} ${d.why}`)), first = found.find((one, at) => one && isOfIt(all[at]!, one.name, known))
+  if (!first || found.some((one, at) => one && one.name !== first.name && !isOfIt(all[at]!, one.name, known))) return undefined
   // Beside it they may say why. An order, or what they choose of it, is more than code can tell.
   if (all.some((one, at) => !found[at] && (isOrder(one) || (!isYesOrNo(one) && typeof understood(d, one) === 'object')))) return undefined
   const names = found.flatMap((one) => (one?.name ? [one.name] : [])), whose = names.map(isOf)
