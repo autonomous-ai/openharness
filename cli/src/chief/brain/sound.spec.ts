@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { prompt } from './prompts.js'
-import { amounts, asSaid, dueToday, ownTopic, readSaid, sayText, stiff, toneOf, topicFor, topicFrom, topicOf } from './sound.js'
+import { amounts, asSaid, dueToday, ownTopic, readSaid, sayText, stiff, theirTongue, toneOf, topicFor, topicFrom, topicOf } from './sound.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
 const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).toISOString()
@@ -34,6 +34,21 @@ describe('how a decision sounds', () => {
     expect(stiff('The new SDK is ready. Put it out today?', { theirs: 'get the SDK out this week' })).toBeUndefined()
   })
 
+  it('is in the language they write to that agent in, and says what it is about', () => {
+    expect(theirTongue(['Làm lại trang giá', 'ok'])).toBe('vi')
+    expect(theirTongue(['Làm lại trang giá', 'and now the shop page'])).toBe('en')
+    expect(theirTongue(['ok'])).toBeUndefined()
+    expect(stiff('The price page is ready. Put it up tonight?', { tongue: 'vi' })).toContain('not in Vietnamese')
+    expect(stiff('Trang giá mới xong rồi. Đưa lên tối nay nhé?', { tongue: 'en' })).toContain('not in English')
+    // A name in another language makes it no other.
+    expect(stiff('The Đà Lạt page is ready. Put it up tonight?', { tongue: 'en' })).toBeUndefined()
+    expect(stiff('Buy both, or just the wide one?', { topic: 'Sample lenses' })).toBe('it does not say what it is about')
+    expect(stiff('Mua cả hai hay chỉ ống rộng?', { topic: 'Mẫu ống kính' })).toBe('it does not say what it is about')
+    expect(stiff('Mua cả hai mẫu ống kính nhé?', { topic: 'Mẫu ống kính' })).toBeUndefined()
+    expect(stiff('Delete the old recordings with no backup?', { topic: 'Old recordings' })).toBeUndefined()
+    expect(stiff('Two samples are left. Buy both?', { topic: 'Camera prices' })).toBeUndefined()
+  })
+
   it('is contracted as people speak, and never where they would not', () => {
     expect(asSaid('It is ready.  That is all we are missing. Do not you want it? It cannot wait, and they will not ask.')).toBe('It\'s ready. That\'s all we\'re missing. Don\'t you want it? It can\'t wait, and they won\'t ask.')
     expect(asSaid('Cannot wait? Will not do. I know what it is. The price is nine.')).toBe('Can\'t wait? Won\'t do. I know what it is. The price is nine.')
@@ -63,7 +78,7 @@ describe('how a decision sounds', () => {
 
   it('is asked for once more with all that is known, and read back', () => {
     const text = sayText({ decision: { question: 'Free which space?', options: ['Yes, both', 'No, the copy only'], facts: ['Can it be undone? No.'], spoken: 'Too long?' }, why: 'it is 138 letters long, 110 at most', asked: '#4 · the agent:\n| The disk is full.' })
-    for (const part of ['The choice: Free which space?', '0: Yes, both\n1: No, the copy only', '- Can it be undone? No.', '| The disk is full.', 'The words so far: "Too long?"\nThey do not do: it is 138 letters long, 110 at most.']) expect(text).toContain(part)
+    for (const part of ['The choice: Free which space?', '0: Yes, both\n1: No, the copy only', '- Can it be undone? No.', '| The disk is full.', 'The words so far: "Too long?"\nThey do not do: it is 138 letters long, 110 at most.\nSay it in English.']) expect(text).toContain(part)
     expect(readSaid('```json\n{"spoken": "[concerned] It is nearly full. Clear it?", "yes": 0, "no": 1}\n```')).toEqual({ spoken: 'It\'s nearly full. Clear it?', yes: 0, no: 1 })
     expect(readSaid('{"spoken": "Blue, or white?", "yes": null, "no": null}')).toEqual({ spoken: 'Blue, or white?' })
     for (const none of ['', 'Clear it?', '{"spoken": ""}', '{"yes": 1}']) expect(readSaid(none)).toBeUndefined()
@@ -72,7 +87,7 @@ describe('how a decision sounds', () => {
 
 describe('what a decision is called', () => {
   it.each([
-    ['Camera prices', 'Camera prices'], ['  "the lamp arm." ', 'Lamp arm'], ['decision about the menu name', 'Menu name'], ['Giá máy ảnh', 'Giá máy ảnh'], ['tên cho cái menu mới', 'Tên cho cái menu mới'],
+    ['Camera prices', 'Camera prices'], ['  "the lamp arm." ', 'Lamp arm'], ['decision about the menu name', 'Menu name'], ['Giá máy ảnh', 'Giá máy ảnh'], ['tên cho cái menu mới', 'Tên cho cái menu mới'], ['Thư mời - gửi khi nào', 'Thư mời'], ['Camera prices: which list', 'Camera prices'], ['Double charge, December 27', 'Double charge, December 27'],
     ['Prices', undefined], ['Whether to put the new page up', undefined], ['Which colour?', undefined], ['feat/checkout v2', undefined], ['d12 prices', undefined], ['', undefined], [undefined, undefined],
   ])('takes %s as %s', (said, is) => expect(topicOf(said)).toBe(is))
 

@@ -4,7 +4,7 @@
  * question. All the rest is in its facts, for when they ask.
  */
 import { TONES, type Decision, type Tone } from '../types.js'
-import { buildersWords, plain, tongueOf } from './heard.js'
+import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Answer } from './look.js'
 
 /** Vietnamese writes each syllable as a word. */
@@ -47,14 +47,35 @@ export function amounts(text: string): number[] {
   })
 }
 
+export const IN: Record<Tongue, string> = { en: 'English', vi: 'Vietnamese' }
 const TESTS = /\b(?:tests?|checks?|specs?)\b[^.?!]*\b(?:pass(?:es|ed|ing)?|green|clean)\b/i
 
-/**
- * Why nobody would say it so, or undefined when a person would. [options]: a choice between two figures has to name both.
- * [theirs]: what the person wrote themselves, whose words are theirs to hear.
- */
-export function stiff(spoken: string, { options = [], theirs = '' }: { options?: string[]; theirs?: string } = {}): string | undefined {
-  const most = MOST[tongueOf(spoken)]
+/** A question that stands alone has what it is about in it: "Buy both?" says nothing to who hears it out of nowhere. */
+function saysWhat(spoken: string, topic: string): boolean {
+  if (sentences(spoken).length > 1) return true
+  const said = plain(spoken).split(' '), named = plain(topic).split(' ').filter((word) => word.length > 2 || /[^a-z\d]/.test(word))
+  // One syllable of a Vietnamese name is in many others.
+  const isIn = (word: string) => said.some((one) => (tongueOf(topic) === 'vi' ? one === word : one.slice(0, 4) === word.slice(0, 4)))
+  return named.filter(isIn).length >= (tongueOf(topic) === 'vi' ? 2 : 1)
+}
+
+/** What a sentence is held to beside its own length. */
+export interface Heard {
+  /** A choice between two figures has to name both. */
+  options?: string[]
+  /** What the person wrote themselves, whose words are theirs to hear, and the language they write to this agent in. */
+  theirs?: string
+  tongue?: Tongue
+  topic?: string
+}
+/** The language of what they wrote last, past an "ok" that is of any. Undefined when they wrote nothing that tells. */
+export const theirTongue = (said: string[]): Tongue | undefined => said.filter((one) => wordsOf(one).length > 1).reduce<Tongue | undefined>((before, one) => tongueOf(one, before), undefined)
+
+/** Why nobody would say it so, or undefined when a person would. */
+export function stiff(spoken: string, { options = [], theirs = '', tongue, topic }: Heard = {}): string | undefined {
+  const most = MOST[tongue ?? tongueOf(spoken)]
+  if (tongue && wrongTongue(spoken, tongue)) return `it is not in ${IN[tongue]}, which they write to this agent in`
+  if (topic && !saysWhat(spoken, topic)) return 'it does not say what it is about'
   const count = wordsOf(spoken).length, asks = wordsOf(questionOf(spoken)).length
   const figures = (text: string) => (text.match(DIGITS) ?? []).length + amounts(text).length
   if (spoken.length > most.letters) return `it is ${spoken.length} letters long, ${most.letters} at most`
@@ -89,7 +110,7 @@ export function toneOf(a: Pick<Answer, 'need' | 'kind' | 'tone'>): Tone {
 const NO_NAME = /https?:|[`*|{}<>[\]_#?]|\b\w+\/\w+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b|\bd\d+\b/i
 /** [said] as the name of a choice, tidied; undefined for what is none: one word, a sentence, an id. */
 export function topicOf(said: string | undefined): string | undefined {
-  const text = (said ?? '').replace(/\s+/g, ' ').replace(/^["'“”‘’ ]+|["'“”‘’ .,;:!]+$/g, '').replace(/^(?:decision (?:on|about)|about) (?=\S)/i, '').replace(/^(?:the|an?) (?=\S)/i, '')
+  const text = (said ?? '').replace(/\s+/g, ' ').replace(/(\S+ \S+.*?)(?: [-–—:] |: ).*$/, '$1').replace(/^["'“”‘’ ]+|["'“”‘’ .,;:!]+$/g, '').replace(/^(?:decision (?:on|about)|about) (?=\S)/i, '').replace(/^(?:the|an?) (?=\S)/i, '')
   const count = wordsOf(text).length
   if (count < 2 || count > MOST[tongueOf(text)].topic || text.length > TOPIC_LETTERS || NO_NAME.test(text)) return undefined
   return text.charAt(0).toUpperCase() + text.slice(1)
@@ -162,13 +183,13 @@ export function dueToday(said: string, at: string, now: number): string | undefi
 }
 
 /** What the call that says it shorter is told. */
-export function sayText({ decision: d, why, asked }: { decision: Pick<Decision, 'question' | 'options' | 'facts' | 'spoken'>; why: string; asked?: string }): string {
+export function sayText({ decision: d, why, asked, tongue = tongueOf(d.spoken) }: { decision: Pick<Decision, 'question' | 'options' | 'facts' | 'spoken'>; why: string; asked?: string; tongue?: Tongue }): string {
   return [
     `The choice: ${d.question}`,
     `The options:\n${d.options.map((o, i) => `${i}: ${o}`).join('\n')}`,
     ...(d.facts.length ? [`Known of it, for when they ask:\n${d.facts.map((f) => `- ${f}`).join('\n')}`] : []),
     ...(asked ? [`The agent's message it came from:\n${asked}`] : []),
-    `The words so far: "${d.spoken}"\nThey do not do: ${why}.`,
+    `The words so far: "${d.spoken}"\nThey do not do: ${why}.\nSay it in ${IN[tongue]}.`,
   ].join('\n\n')
 }
 

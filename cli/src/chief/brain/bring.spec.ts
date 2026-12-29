@@ -95,6 +95,25 @@ describe('a question open on a screen', () => {
   })
 })
 
+describe('the words that are chosen', () => {
+  const vi = { ...yes, topic: 'Trang giá', question: 'Đưa trang giá lên tối nay?', options: ['Đưa lên tối nay', 'Chờ thứ Hai'], spoken: 'Trang giá mới xong rồi. Đưa lên tối nay nhé?' }
+  const en = { ...yes, topic: 'Price page', question: 'Put it up?', options: ['Tonight', 'Wait for Monday'], spoken: 'The price page is ready. Put it up tonight?' }
+  const first = (looks: Answer[], more: Partial<Seen> = {}) => wordings({ name: 'shop', answers: looks, ...more })[0]!.spoken
+
+  it('are in the language they write to that agent in', () => {
+    expect(first([en, { ...en }, vi], { tongue: 'vi' })).toBe(vi.spoken)
+    expect(first([vi, { ...vi }, en], { tongue: 'en' })).toBe(en.spoken)
+    expect(first([en, { ...en }, vi])).toBe(en.spoken)
+  })
+
+  it('say what it is about before they are short, and ask what a yes answers before they are what most said', () => {
+    const bare = { ...en, topic: 'Sample lenses', spoken: 'Buy both?' }, long = { ...en, topic: 'Sample lenses', spoken: 'The two sample lenses are in the basket of the shop now and only you can pay for them. Buy both?' }
+    expect(first([bare, { ...bare, spoken: 'Both?' }, long])).toBe(long.spoken)
+    const two = { ...en, spoken: 'The price page is ready. Put it up tonight, or wait for Monday?' }
+    expect(first([two, { ...two }, en])).toBe(en.spoken)
+  })
+})
+
 describe('bringing it', () => {
   const ready = 'It is ready: 212 tests pass. Live tonight or after the sale?'
 

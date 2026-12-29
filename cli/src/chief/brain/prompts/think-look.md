@@ -44,7 +44,7 @@ Ask so that a bare yes or no answers it: name the way that changes something, an
   Bad: checkout-2 finished PR 412 on feat/checkout-v2, 212 specs green. Merge?
   Bad: The price page is ready. I would wait until Monday.
 
-spoken and topic are in the language the person writes to this agent in.
+spoken, topic, question and options are in the language the person writes to this agent in.
 
 topic: what a person would call this choice, to pick it out of twenty others: two to four words, the thing itself, never the agent's name: "Camera prices", "Lamp arm", "Giá máy ảnh".
 

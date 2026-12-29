@@ -8,7 +8,8 @@ import { alike, checkOpen, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
-import { namesTwoWays, needsWays, stiff, toneOf } from './sound.js'
+import { wrongTongue, type Tongue } from './heard.js'
+import { namesTwoWays, needsWays, questionOf, stiff, toneOf } from './sound.js'
 import { findAgent, handles } from './names.js'
 
 /** The same choice in other words. */
@@ -39,8 +40,9 @@ export interface Seen {
   upTo?: ChiefMessage
   /** The newest up to which they were shown all of it. */
   known?: ChiefMessage
-  /** What the person wrote of it: words that are theirs to hear. */
+  /** What the person wrote of it: words that are theirs to hear, and the language they use with this agent. */
   theirs?: string
+  tongue?: Tongue
 }
 
 const choice = (d: { question: string; options: string[] }) => `${d.question} ${d.options.join(' ')}`
@@ -87,13 +89,13 @@ export function onScreen(screen: string[], looked: string[]): { options: string[
 
 /** The looks' words for it, the best first: what a person would say so, then what a yes answers, then what the others would
  *  say too. With none a person would say, the shortest, until it is said better. */
-export function wordings({ name, answers: looks, numbers, theirs, screen = [] }: Pick<Seen, 'name' | 'answers' | 'numbers' | 'theirs'> & { screen?: string[] }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
+export function wordings({ name, answers: looks, numbers, theirs, tongue, screen = [] }: Pick<Seen, 'name' | 'answers' | 'numbers' | 'theirs' | 'tongue'> & { screen?: string[] }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
   const would = looks.filter((a) => a.bring)
   const near = new Map(would.map((a) => [a, would.reduce((sum, b) => sum + (a === b ? 0 : alike(choice(a), choice(b))), 0)]))
-  const rank = (a: Answer) => (unspeakable(a.spoken) ? 2 : stiff(a.spoken, { options: a.options, theirs }) ? 1 : 0)
+  const rank = (a: Answer) => (unspeakable(a.spoken) ? 2 : stiff(a.spoken, { options: a.options, theirs, tongue, topic: a.topic }) ? 1 : 0)
   const most = Math.max(...near.values())
   /** What sets [a] apart from the best, in the order it counts: another choice than the others see is worse than a longer way to say it. */
-  const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!] : []), a.spoken.length]
+  const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!] : [Number(!!tongue && wrongTongue(a.spoken, tongue)), Number(!a.spoken.replace(questionOf(a.spoken), '').trim())]), a.spoken.length]
   const best = would.toSorted((a, b) => { const [x, y] = [faults(a), faults(b)]; return x.map((n, i) => n - (y[i] ?? 0)).find((n) => n !== 0) ?? 0 })
   const waits = `${name} waits for a decision only you can make. Do you want to hear it?`
   const look = (a: Answer) => `look ${numbers?.[looks.indexOf(a)] ?? looks.indexOf(a) + 1}`

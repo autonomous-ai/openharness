@@ -11,7 +11,7 @@ Ask so that a bare yes or no answers it: name the way that changes something, an
   Bad: checkout-2 finished PR 412 on feat/checkout-v2, 212 specs green. Merge?
   Bad: The price page is ready. I would wait until Monday.
 
-Keep what the choice is, and what makes it one. Say nothing that is not in what you are given. Write in the language of the words so far.
+Keep what the choice is, and what makes it one. Say nothing that is not in what you are given. The last line says in which language.
 
 yes and no: which option a bare "yes" and a bare "no" to your question take, by its number. Both are null when it names two ways: "blue, or white?"
 

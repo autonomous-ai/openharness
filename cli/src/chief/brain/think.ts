@@ -27,6 +27,8 @@ import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOn, stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
+import type { Tongue } from './heard.js'
+import { theirTongue } from './sound.js'
 import { asks, writtenSince } from './still.js'
 import { openWaits } from './waits.js'
 import { gist, listed, lookRules, lookTitle, stopTitle, wrote } from './watched.js'
@@ -141,8 +143,9 @@ interface Looked {
   upTo?: ChiefMessage
   /** All until then was before them, with none left out for want of room. */
   known?: ChiefMessage
-  /** What the person said in it, and their rules. */
+  /** What the person said in it, and their rules; and the language they write to this agent in. */
   theirs?: string
+  tongue?: Tongue
   /** The answers so far, and which of the three each is. */
   answers: Answer[]
   numbers: number[]
@@ -419,7 +422,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     // Whether something settles it that there was no room for is asked once it is open.
     const left = messages.findIndex((m) => m.n > l.message && !isIn(m))
     l.known = messages.at(left < 0 ? -1 : left - 1)
-    l.theirs = [rules, ...read.filter((m) => m.from === 'person').map((m) => m.text)].join('\n')
+    const said = read.filter((m) => m.from === 'person').map((m) => m.text)
+    l.theirs = [rules, ...said].join('\n')
+    l.tongue = theirTongue(said)
     return { text, theirs: l.theirs }
   }
 
@@ -601,7 +606,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     clearTimeout(late)
     if (l.over || signal.aborted) return
     l.over = true
-    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', upTo: l.upTo, known: l.known, theirs: l.theirs }
+    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
     const code = [`${would(l).length} of ${l.answers.length} looks would bring it${l.isWhole ? '' : `, and ${AGREE} are enough: the third is not waited for`}, so it is theirs to decide.`]
     const write = (title: string, id: string | undefined, more: string[] = []) => trace({ kind: 'decision', title, agent: agent.id, ...(id && { decision: id }), ...from(l.step, found?.step), code: [...code, ...more] })
     try {
@@ -624,7 +629,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       log(`[chief] think: ${d.id} opened, ${d.kind}`)
       const step = write(`Opened ${d.id} for ${it.name}: ${d.question}`, d.id, [...rules, `They hear, ${d.tone}: "${d.spoken}"`, `It is called "${d.topic}" in the list.${d.due ? ` It has to be settled by ${stamp(d.due)}.` : ''}`, `They can answer: ${d.options.join(' / ')}`, `Chief would choose "${d.options[d.pick]}": ${d.why}`])
       waits.weigh(d.id, agent.id, true)
-      better.begin(d, step, l.theirs)
+      better.begin(d, step, l)
       // One that opened while this was checked was held against nothing: two agents that stop together ask the same thing.
       // Of the two, this is the one that sees the other.
       const isNewer = decisions.all().some((o) => isOpen(o) && o.id !== d.id && !against.has(o.id))

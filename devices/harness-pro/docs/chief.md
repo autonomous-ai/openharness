@@ -194,7 +194,8 @@ Chief to devices:
   a question is open there. No session stands in the way.
 - **How a decision sounds** (`brain/sound.ts`), in five seconds: at most 110 letters and 20 words, who or what, the one thing
   that matters, and a question of eight words at most, one that yes or no answers wherever it can be. One figure in a
-  sentence, none of builders' words but those the person used. The rest is in its facts, for when they ask. Code holds the
+  sentence, none of builders' words but those the person used, and in the language they write to that agent in. The rest is
+  in its facts, for when they ask. Code holds the
   looks' words to that; with none that fit it opens in the shortest of the three, and one more call says it better within
   seconds, unless the person has heard it by then. `tone` (`curious`, `concerned`, `cheerful`) is given to the voice alone.
 - **What it is called, and its place in the list** (`brain/list.ts`). `topic`: two to four words, its own among those that

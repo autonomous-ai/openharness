@@ -10,7 +10,7 @@ import { shown } from './describe.js'
 import { SAY_PROMPT, type Asking } from './look.js'
 import { stamp } from './page.js'
 import type { Better } from './recall.js'
-import { readSaid, sayText, stiff } from './sound.js'
+import { readSaid, sayText, stiff, type Heard } from './sound.js'
 
 /** What its numbers are held to: so many messages of its agent's, up to the one it came from. */
 const NEAR = 80
@@ -37,11 +37,12 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
   }
 
   /** No look said it as a person would: it is asked for once more, and stays as it is when that is no better. */
-  const sayBetter = async (d: Decision, cause?: string, theirs?: string): Promise<void> => {
-    const why = stiff(d.spoken, { options: d.options, theirs })
+  const sayBetter = async (d: Decision, cause: string | undefined, heard: Pick<Heard, 'theirs' | 'tongue'>): Promise<void> => {
+    const held = { ...heard, options: d.options, topic: d.topic }
+    const why = stiff(d.spoken, held)
     if (!why) return
     const near = (await reader.read(d.agent, { before: d.message + 1, limit: NEAR })).filter((m) => m.from !== 'tool')
-    const text = sayText({ decision: d, why, asked: near.at(-1)?.n === d.message ? shown(near.at(-1)!, SAID_CHARS) : undefined })
+    const text = sayText({ decision: d, why, asked: near.at(-1)?.n === d.message ? shown(near.at(-1)!, SAID_CHARS) : undefined, tongue: heard.tongue })
     const step = trace({ kind: 'check', title: `Saying ${d.id} better`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), in: text, prompt: SAY_PROMPT, code: [`It could be said better: ${why}.`] })
     const began = Date.now()
     try {
@@ -49,7 +50,7 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
       const said = readSaid(out)
       const texts = [...near.map((m) => `${m.text} ${stamp(m.at)}`), d.question, ...d.options, ...d.facts]
       const unknown = said && invented(said.spoken, texts)
-      const bad = !said ? 'It gave nothing that can be read.' : unknown ? `It says ${unknown}, which no message says.` : unspeakable(said.spoken) ?? stiff(said.spoken, { options: d.options, theirs })
+      const bad = !said ? 'It gave nothing that can be read.' : unknown ? `It says ${unknown}, which no message says.` : unspeakable(said.spoken) ?? stiff(said.spoken, held)
       const kept = said && !bad ? decisions.better(d.id, { spoken: said.spoken, ...yesAndNo(said, said.spoken, d.options) }) : undefined
       const is = kept?.spoken === said?.spoken && kept !== undefined
       trace({
@@ -82,9 +83,9 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
   }
 
   return {
-    /** [d] was just opened, in the step [cause]. [theirs]: what the person wrote of it, whose words are theirs to hear. */
-    begin(d: Decision, cause?: string, theirs?: string): void {
-      meanwhile(sayBetter(d, cause, theirs))
+    /** [d] was just opened, in the step [cause]. [heard]: what the person wrote of it, and in which language. */
+    begin(d: Decision, cause?: string, heard: Pick<Heard, 'theirs' | 'tongue'> = {}): void {
+      meanwhile(sayBetter(d, cause, heard))
       meanwhile(pickBetter(d, cause))
     },
     /** Once all of it is over. */
