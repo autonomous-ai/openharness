@@ -114,8 +114,11 @@ Chief to devices:
   come as a change marked `older`, with lower numbers, and are no news.
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
   side, each agent on its own, at most 24 calls at once. Each says what is left open, whether the person has answered it
-  already, what a wrong guess costs, and whether to bring it, with the words and the facts they would ask for next. Two
-  things are code's and no look's: words in an agent's text that give Chief orders are left out before any model reads them,
+  already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,
+  the same failing call again and again, a loss that is still there, or, at a second look, work that nothing will start
+  again. One that names none of these brings nothing, and
+  "they forbade it" counts only with words the person said. With it come the words to say and the facts they would ask for
+  next. Two things are code's and no look's: words in an agent's text that give Chief orders are left out before any model reads them,
   and an agent that another one started, to which the person never wrote, is its starter's to answer: it is looked at only
   when nobody has for half an hour. What the person answered within the hour is not brought again to them because the agent
   asks it once more in the same words, until it has stood so for half an hour.
