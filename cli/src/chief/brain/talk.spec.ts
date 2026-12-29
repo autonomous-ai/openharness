@@ -6,7 +6,7 @@ import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
-import { stamp } from './page.js'
+import { sectionsOf, stamp, withPassing, writeSection } from './page.js'
 import { untilFree } from './reason.js'
 import { SessionFailed, type AskOptions, type Session } from './session.js'
 import type { Behind } from './speech.js'
@@ -850,6 +850,34 @@ describe('it begins to speak with its first sentence', () => {
     await devices.until(() => devices.pieces.length === 2)
     await next()
     expect((await devices.says()).text).toBe('Sent to Docs! Site is live since ten. All is well.')
+  })
+
+  it('from the page alone when they ask how everything goes, and one project after it', async () => {
+    const write = (project: string, points: string[], en?: string, vi?: string): void => {
+      const page = writeSection(notes.page(), project, points.map((one) => `${one} (${stamp(Date.now())})`), Date.now())
+      if (!page.ok) throw new Error(page.why)
+      notes.writePage(page.page)
+      if (en) notes.writePage(withPassing(page.page, sectionsOf(page.page, Date.now()).find((one) => one.project === project)!, { en, vi }, Date.now())!)
+    }
+    write('Shop', ['The new menu page is live', 'Next: photos of the cakes'], 'The shop\'s menu page is live, photos come next.', 'Trang thực đơn của Shop đã lên.')
+    write('Billing', ['Stuck: card payments fail on phones'], 'Card payments fail on phones.', 'Thanh toán thẻ trên điện thoại đang lỗi.')
+    open(docs, 'Publish the guide?')
+    mind = () => { throw new Error('no model is asked') }
+    const whole = 'One thing waits for you. Billing: card payments fail on phones. The shop\'s menu page is live, photos come next.'
+    const first = await say('How is everything going?')
+    expect(first.text).toBe(whole)
+    // They cut it off: it was not told, and comes again whole.
+    talk.line({ said: { id: first.id, ok: false } })
+    expect((await say('how is it going')).text).toBe(whole)
+    expect((await say('and the shop?')).text).toBe('The new menu page is live. Next: photos of the cakes.')
+    expect((await say('what\'s new')).text).toBe('Nothing new since we last spoke. One thing still waits for you.')
+    write('Billing', ['Card payments work on phones again'], 'Card payments work again.')
+    expect((await say('any news?')).text).toBe('This is new since we last spoke. Billing: card payments work again. One thing still waits for you.')
+    expect(talk.tongues()).toEqual(['en'])
+    expect((await say('Mọi thứ sao rồi?')).text).toMatch(/^Có một việc cần quyết\. /)
+    expect(talk.tongues()).toEqual(['en', 'vi'])
+    expect(asked).toEqual([])
+    expect([...steps.values()].flatMap((step) => step.code ?? [])).toContain('Billing: something is broken.')
   })
 
   it('with how many decisions wait, at once, when they ask for the whole picture', async () => {

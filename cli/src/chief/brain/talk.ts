@@ -27,6 +27,7 @@ import {
 } from './heard.js'
 import { openFeelings } from './feeling.js'
 import { handles, mentioned, named, namedIn, type Mention } from './names.js'
+import { everything, project } from './going.js'
 import type { Notes } from './notes.js'
 import { BUSY_MS, busyUntil, greetSaid, isBusy, isGreeting, isNear, isWait, newsAndSaid, openingSaid, quietSaid, openOpening, restMs, wantsIt, type Begun, type Raised } from './opening.js'
 import { asksLimits, limitsSaid } from './limits.js'
@@ -55,6 +56,8 @@ export interface Talk {
   talking(): string | undefined
   /** What waits for them has changed: Chief may begin a talk with it. */
   changed(): void
+  /** The languages they lately spoke with Chief in. */
+  tongues(): Tongue[]
   /** The session is a new one: it is told everything again. */
   fresh(): void
   close(): Promise<void>
@@ -287,6 +290,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let current: Answering | undefined
   const feelings = openFeelings()
   const voice = openVoice({ devices, trace, feelings })
+  /** When what they did not hear to its end was said: that was not told. */
+  const halfHeard = new Set<string>()
   /** Which way "sent" is said next: never twice the same in a row. */
   let way = 0
   /** The step of what they are saying now, there from the moment the microphone opened. */
@@ -1029,6 +1034,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const last = decisions.all().filter((d) => (d.how === 'said' || d.how === 'typed') && d.words && d.called).sort((a, b) => (a.called! < b.called! ? -1 : 1)).at(-1)
       if (last) return did('they ask what they decided: their last call, and what it was to', () => finish(turn, decidedSaid(inWords(last.topic ?? `${nameOf(last.agent)}'s question`, tongue), last.words!, tongue), { asks: asked?.id }))
     }
+    // How everything goes, and how one project stands: from the page and what is open, where that has words for it (going.ts).
+    const around = { page: notes.page(), open: decisions.open(), agentOf: (id: string) => reader.agent(id), tongue, now: now() }
+    const isAll = asksPicture(heard), going = isAll ? everything({ ...around, heard, behind: behind(), before: past.filter((one) => !halfHeard.has(one.t)) }) : asked ? undefined : project({ ...around, heard })
+    if (going) {
+      turn.code.push(...going.code)
+      return did(isAll ? 'they ask how everything goes' : `they ask how ${going.projects[0]} stands`, () => finish(turn, going.text, { asks: asked?.id }))
+    }
     const loud = loudness(heard, asked, named.length > 0 || isOrder(heard))
     if (loud) return did('they speak of how loud Chief is: it is set, then said', () => turnUp(turn, loud))
     const sent = asksSent(heard, named.map((one) => one.heard))
@@ -1548,7 +1560,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     line(line) {
       if (closed) return
       if ('said' in line || 'speaks' in line) {
-        if ('said' in line) second?.played(line.said.id, line.said.ok)
+        if ('said' in line) {
+          second?.played(line.said.id, line.said.ok)
+          const last = past.at(-1)
+          if (!line.said.ok && last) halfHeard.add(last.t)
+        }
         voice.line(line)
       }
       else if ('pro' in line) {
@@ -1625,6 +1641,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn: () => current,
     talking: () => talking?.step,
     changed() { opening.changed() },
+    tongues: () => [...new Set(past.filter((one) => one.heard).map((one) => tongueOf(one.heard)))],
     shared() { unheard = [...unheard, ...readOn()].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-EXCHANGES) },
     fresh() {
       brief.fresh()
