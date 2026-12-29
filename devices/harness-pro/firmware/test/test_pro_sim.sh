@@ -230,7 +230,8 @@ def page(): return sim.screen()["page"]
 def mic(): return sim.screen()["mic"]
 def sent(kind): return [m for m in sim.sent if m["t"] == kind]
 def count(kind): return len(sent(kind))
-def ops(): return [m["op"] for m in sent("chief.control")]
+def ops(): return [m["op"] for m in sent("chief.control") if m["op"] not in ("pause", "resume")]   # what touches asked of Chief
+def hushes(): return [m["op"] for m in sent("chief.control") if m["op"] in ("pause", "resume")]   # the pauses in what they say
 def upload(): return sent("voice.begin")[-1]["uploadId"]
 def small(): return sorted(h["arg"] for h in sim.screen()["hits"] if h["action"] == "chief" and h["y"] > 576)
 
@@ -402,11 +403,17 @@ check(pixels() != still and colour() == "blue", "the light moves as it listens")
 wordless("listening")
 capture("02-listening")
 sound(1310, 2100, 4000)
-sound(2100, 2900, 0)
-check(mic() and not count("voice.end"), "a short pause is still the person's")
+sound(2100, 2500, 0)
+check(not hushes(), "a breath is no pause")
+sound(2500, 2900, 0)
+check(mic() and not count("voice.end") and hushes() == ["pause"], "a short pause is still the person's, but the computer may begin on it")
 sound(2900, 3400, 4000)
-sound(3400, 4600, 0)
+check(hushes() == ["pause", "resume"], "they go on: told once")
+sound(3400, 4200, 0)
+check(mic() and hushes() == ["pause", "resume", "pause"], "again")
+sound(4200, 4600, 0)
 check(count("voice.end") == 1 and not mic() and light() == "thinks", "a full pause ends the words once, and the light thinks")
+check(hushes() == ["pause", "resume", "pause"], "what was begun on the last pause stands")
 wordless("thinking")
 capture("03-thinking")
 heard(4700)
@@ -1237,6 +1244,7 @@ check(mic(), "and listens for the answer")
 slide(19700, True)
 check(page() == "live" and not mic() and count("voice.end") == 4, "a swipe leaves it, and discards the turn")
 check([m["agentId"] for m in sent("agent.open")] == ["w4"], "only the closer look moved the computer's screen")
+check(not hushes(), "a note to an agent waits for its second tap, pauses or not")
 ends("notes")
 
 # A sideways swipe is the way to Live also from an open microphone; the other side of the light is empty.

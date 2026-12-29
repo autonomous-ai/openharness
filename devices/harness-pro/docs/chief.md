@@ -69,7 +69,7 @@ Pro to computer:
 | `voice.begin {agentId:"@chief"}`, bytes, `voice.end`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. |
 | `chief.ack {id, offset}` | The bytes it holds of that clip: the next frame starts there, also when that is less than was sent. -1 refuses it. |
 | `chief.played {id, ok}` | The clip reached its end, or did not. |
-| `chief.control {op, id, agentId}` | `next` (tell me: `id` 0 is the big light, 1 to 5 a small one; `agentId`, only from a waiting tile on Live, the agent it is about), `later`, `stop` (a touch cut Chief off), `quiet`, `voice` (quiet off), `wakeDisplay`. A Pro set quiet says `quiet` again after each `chief.ready`: the computer keeps nothing of it. |
+| `chief.control {op, id, agentId}` | `next` (tell me: `id` 0 is the big light, 1 to 5 a small one; `agentId`, only from a waiting tile on Live, the agent it is about), `later`, `stop` (a touch cut Chief off), `quiet`, `voice` (quiet off), `pause` (0.45 s without a word in what the person says to Chief: every word so far has been sent, so begin on it; `voice.end` follows at 1.05 s, or sooner by a tap) and `resume` (they go on: drop what was begun), `wakeDisplay`. A Pro set quiet says `quiet` again after each `chief.ready`: the computer keeps nothing of it. |
 
 No frame carries text for the screen. The Pro draws no words on the light.
 

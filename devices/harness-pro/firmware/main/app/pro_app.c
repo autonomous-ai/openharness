@@ -59,6 +59,7 @@ static const char *TAG = "pro";
 #define CHIEF "@chief"              // the agent id of what the person says to Chief
 #define CHIEF_LISTEN_MS 20000u      // the open microphone closes after this much silence
 #define CHIEF_PAUSE_MS 1050u        // a pause this long ends what the person says to Chief
+#define CHIEF_HUSH_MS 450u          // one this long may: the computer begins on it, and drops that if they go on
 #define CHIEF_THINK_MS 60000u       // a think nobody answered ends
 #define CHIEF_TURN_MS 180u          // from the end of a clip to the microphone
 #define CHIEF_LATE_MS 5000u         // a microphone that could not open for this long stays shut
@@ -1691,14 +1692,20 @@ void pro_app_tick(void)
         clip_end(false);
     }
     const bool to_chief = chief->recording && !chief->direct[0];   // a Live note waits for its second tap
+    const char *hush = NULL;   // told after the lock
     // The meter's long fade is only visual. A fresh word starts the pause timer.
     if (chief->recording && !chief->sending && voice_open && !voice_waiting && !s_begin_pending && !s_result_arriving) {
         if (pro_rec_speaking()) {
             if (!chief->first_sound) chief->first_sound = now;
             chief->last_sound = now;
+            if (chief->hushed) hush = "resume";
+            chief->hushed = false;
         } else if (to_chief && chief->first_sound && now - chief->last_sound >= CHIEF_PAUSE_MS && !s_pod.down) {
             settle(pod_ui_said(&s_pod, now));
             change();
+        } else if (to_chief && chief->first_sound && now - chief->last_sound >= CHIEF_HUSH_MS && !chief->hushed) {
+            chief->hushed = true;
+            hush = "pause";
         }
     }
     // Silence closes the microphone, a touch opened or Chief's words did. One 100 ms detector attack and a tick more, for
@@ -1775,6 +1782,7 @@ void pro_app_tick(void)
     leave();
     if (unheard) ESP_LOGW(TAG, "ask: failed (no answer)");
     if (orphan) voice_abort();
+    chief_control(hush, 0, NULL);
 }
 
 uint32_t pro_app_next_wake_ms(void)

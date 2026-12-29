@@ -150,6 +150,7 @@ typedef struct {
         char direct[ID_MAX];             // Live: whom the note goes to; "" for Chief
         uint32_t started;                // when the recording or the think began
         uint32_t first_sound, last_sound;
+        bool hushed;                     // the computer was told of a pause in what they say
         uint32_t listen_at;              // when the microphone opens by itself, 0 never
         bool again;                      // it opens again, for the rest of the silence it had
         uint32_t sent_until;             // Live: the note's tile says Sent until then

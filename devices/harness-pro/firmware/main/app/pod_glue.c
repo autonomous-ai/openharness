@@ -477,6 +477,7 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
         c->direct[0] = 0;
         c->sent_at = 0;   // the green would hide the open microphone
         c->first_sound = c->last_sound = 0;
+        c->hushed = false;
         c->started = now;
         return out_of(POD_FX_VOICE_BEGIN, "@chief", "");
     case CHIEF_SEND:
