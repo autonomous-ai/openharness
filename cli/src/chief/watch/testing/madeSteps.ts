@@ -60,6 +60,9 @@ export function makeSteps({ count = 300, now = Date.now(), over = 10 * 3_600_000
     if (chance() > 0.995) put({ kind: 'fault', title: 'The model did not answer in time', agent: agent.id, from: [look], code: ['It is asked again in 5 seconds.'] }, 30_000)
   }
   while (n < count) { clock += over / (count / 2.9); if (clock > now - 20_000) clock = now - 20_000; round() }
+  // One is put off, so that the page has one to show.
+  const later = decisions.at(-1)
+  if (later) { decisions[decisions.length - 1] = { ...later, call: undefined, words: undefined, called: undefined, sent: undefined, outcome: undefined, how: 'later', until: new Date(now + 2 * 3_600_000).toISOString() } }
   steps.sort((a, b) => a.at.localeCompare(b.at))
   mkdirSync(stepsFolder(folder), { recursive: true, mode: 0o700 })
   const lines = (all: unknown[]): string => all.map((one) => `${JSON.stringify(one)}\n`).join('')

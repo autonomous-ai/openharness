@@ -103,7 +103,7 @@ main { display: grid; grid-template-columns: minmax(400px, 5fr) minmax(0, 7fr); 
 .head .meta { display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--soft); font-size: 15px; margin-bottom: 4px; }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; }
 .acts input { flex: 1 1 14rem; min-width: 0; height: 34px; background: var(--card); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 10px; }
-.part { margin-top: 26px; }
+.part { margin-top: 26px; } .part.first { margin-top: 0; }
 .part > h3, .part > header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; font-size: 17px; font-weight: 650; }
 .part > header h3 { font-size: inherit; font-weight: inherit; }
 .part > header > .soft, .part > h3 > .soft { font-weight: 400; font-size: 14.5px; }

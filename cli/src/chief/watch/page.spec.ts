@@ -31,6 +31,10 @@ describe.skipIf(!path)('the page', () => {
 
   it('says how all stands, and folds the looks that left something alone', async () => {
     expect(await text('#now')).toMatch(/agents, 2 computers\n24/)
+    // One is put off: it waits under its own name, and the head says the same.
+    expect(await text('#now')).toMatch(/Nothing waits for you\n+Chief has run since [\d:]+ · 1 put off/)
+    expect(await text('#detail')).toMatch(/^Put off\n[\s\S]*until (\w+ )?\d\d:\d\d/)
+    expect(await text('#detail')).not.toContain('Waits for you')
     expect(await text('.row.fold')).toMatch(/Looked at \d+ agents?, nothing for you/)
     const count = (): Promise<number> => page.run("document.querySelectorAll('#rows .row').length")
     const folded = await count()

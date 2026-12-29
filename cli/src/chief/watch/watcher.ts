@@ -55,6 +55,9 @@ export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & 
   return brief
 }
 
+/** The person said later, and it is not later yet. */
+const isPutOff = (d: Decision): boolean => d.how === 'later' && d.until !== undefined && Date.parse(d.until) > Date.now()
+
 export const bringing = (brief: Brief): number => brief.runs?.filter((run) => run.bring).length ?? 0
 const heardBack = (brief: Brief): boolean => brief.runs?.some((run) => run.bring !== undefined) ?? false
 const middle = (sorted: number[]): number => sorted[Math.floor(sorted.length / 2)]!
@@ -62,6 +65,7 @@ const middle = (sorted: number[]): number => sorted[Math.floor(sorted.length / 2
 /** Why an agent's last message is where it is. [look]: the last look at it. [became]: the last decision step about it. */
 export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decision | undefined, running: boolean, became?: Brief): Why {
   const step = look?.id
+  if (waits && isPutOff(waits)) return { is: 'later', text: waits.question, until: waits.until, step }
   if (waits) return { is: 'waits', text: `Waits for you: ${waits.question}`, step }
   const current = look && Date.parse(look.at) >= Date.parse(agent.at) - 60_000 ? look : undefined
   if (current && !current.runs) {

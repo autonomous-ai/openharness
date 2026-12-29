@@ -61,6 +61,9 @@ function since(iso) {
   return minutes < 1 ? 'now' : minutes < 60 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`
 }
 
+const minute = (iso) => (dayOf(iso) === new Date().toDateString() ? clock(iso).slice(0, 5) : `${new Date(iso).toLocaleDateString(undefined, { weekday: 'long' })} ${clock(iso).slice(0, 5)}`)
+const isPutOff = (one) => !!one.until && Date.parse(one.until) > Date.now()
+
 // --- What is known ---
 
 let now = null
@@ -156,19 +159,19 @@ function toldNow(was) {
 function drawNow() {
   const top = $('now')
   if (!now) { top.replaceChildren(h('.state', h('.light.off'), h('div', h('h1', link === 'over' ? 'The monitor has ended' : 'Opening Chief')))); return }
-  const waits = now.waiting.filter((one) => !one.until || Date.parse(one.until) <= Date.now()).length, put = now.waiting.length - waits
+  const waits = now.waiting.filter((one) => !isPutOff(one)), put = now.waiting.length - waits.length
   const say = link === 'over' ? ['fault', 'The monitor has ended', 'Run harness chief watch again. What is below stays as it was.']
     : now.chief === 'away' ? ['fault', `${now.on} does not answer`, 'Chief runs there. It is asked again until it does.']
     : now.chief === 'off' ? ['off', `Chief is not running${now.on ? ` on ${now.on}` : ' here'}`, `It starts with a Harness Pro on the cable.${now.steps ? ' What it did before is below.' : ''}`]
       : now.chief === 'no-model' ? ['fault', 'Chief has no model', 'It waits for its key or the Harness server, and looks again every minute.']
         : now.chief === 'starting' ? ['off', 'Chief is reading your agents', `It started ${since(now.since)} ago.`.replace('now ago', 'just now')]
-          : waits ? ['waits', `${count(waits, 'decision waits', 'decisions wait')} for you`, now.waiting.find((one) => !one.until || Date.parse(one.until) <= Date.now()).question]
+          : waits.length ? ['waits', `${count(waits.length, 'decision waits', 'decisions wait')} for you`, waits[0].question]
             : ['well', 'Nothing waits for you', `Chief has run ${now.on ? `on ${now.on} ` : ''}since ${when(now.since)}`]
   const here = now.computers.filter((one) => one.reachable).length, away = now.computers.length - here
   const figure = (value, name, title, bad) => h(bad ? 'div.bad' : 'div', { title }, h('dt', name), h('dd', value))
-  document.title = waits && now.chief === 'ready' ? `(${waits}) Chief` : 'Chief'
+  document.title = waits.length && now.chief === 'ready' ? `(${waits.length}) Chief` : 'Chief'
   top.replaceChildren(
-    h('.state', h(`.light.${say[0]}`), h('div', h('h1', say[1]), h('p', say[2], put ? ` ${count(put, 'more is', 'more are')} put off.` : ''))),
+    h('.state', h(`.light.${say[0]}`), h('div', h('h1', say[1]), h('p', say[2], put > 0 && ` · ${number(put)} put off`))),
     h('dl.figures',
       figure(number(now.agents.length), `${now.agents.length === 1 ? 'agent' : 'agents'}, ${count(here, 'computer')}`, away ? `Not reachable: ${now.computers.filter((one) => !one.reachable).map((one) => one.name).join(', ')}` : now.computers.map((one) => one.name).join(', ')),
       figure(number(now.looking), 'being looked at'),
@@ -442,7 +445,7 @@ function decisionCard(d) {
     h('ol.choice', d.options.map((one, i) => h(d.call === i ? 'li.called' : 'li', h('span', one), d.call === i && h('span.tag', 'your call'), d.pick === i && h('span.tag', "Chief's pick")))),
     d.words && h('p.part', `You said: “${d.words}”`), d.why && h('p.soft', { style: { 'margin-top': '10px' } }, `Why Chief picked that: ${d.why}`),
     d.facts?.length > 0 && h('ul.facts', d.facts.map((one) => h('li', one))),
-    h('p', { style: { 'margin-top': '12px' } }, h('b', open ? (d.until ? `Put off until ${when(d.until)}` : 'Waits for you') : `${HOW[d.how] ?? d.how}${d.called ? `, ${when(d.called)}` : ''}`), d.outcome && ` · What came of it: ${d.outcome}`))
+    h('p', { style: { 'margin-top': '12px' } }, h('b', open ? (isPutOff(d) ? `Put off until ${minute(d.until)}` : 'Waits for you') : `${HOW[d.how] ?? d.how}${d.called ? `, ${when(d.called)}` : ''}`), d.outcome && ` · What came of it: ${d.outcome}`))
 }
 const whys = (runs) => h('ul.whys', runs.map(judged).map((run) => h('li', run.failed !== undefined ? h('span.pip.failed', '×') : h(run.bring ? 'span.pip.bring' : 'span.pip'), h('span', run.failed !== undefined ? `No answer: ${run.failed}` : run.said?.why || run.said?.asks || (run.bring ? 'Bring it' : 'Leave it')))))
 
@@ -478,16 +481,18 @@ async function agentView(id) {
   return [
     h('.head', h('.meta', h('span', agent.engine), h('span', agent.machine), h('span', `${agent.state}, ${since(agent.at)}${since(agent.at) === 'now' ? '' : ' ago'}`)), h('h2', agent.name),
       h('.acts', h('button.button', { onclick: () => choose({ agent: id, kinds: [], decision: '', words: '' }) }, 'Only its steps'), look && h('button.button', { onclick: () => go('step', look.id) }, 'The last look'))),
-    h(`.big-why.${agent.why.is}`, agent.why.text, look?.runs && agent.why.step && agent.why.is !== 'working' && agent.why.is !== 'unseen' && whys(look.runs)),
+    h(`.big-why.${agent.why.is}`, whySaid({ ...agent.why, because: undefined }), look?.runs && agent.why.step && agent.why.is !== 'working' && agent.why.is !== 'unseen' && whys(look.runs)),
     look?.code?.length > 0 && part('What code did with it', `the look at ${when(look.at)}`, h('.card', codeLines(look.code))),
     part('Its last words', null, wrote ?? h('p.soft', 'It has written nothing yet.')),
     story.steps.length > 0 && part('Its steps', null, h('.list', story.steps.map((step) => row(step, { date: dayOf(step.at) !== new Date().toDateString() })))),
   ]
 }
 
+const whySaid = (why) => [why.is === 'later' && `Put off until ${minute(why.until)}:`, why.text, why.because].filter(Boolean).join(' ')
+
 // --- Every agent ---
 
-const RANK = ['waits', 'held', 'fault', 'looking', 'left', 'unseen', 'answered', 'working']
+const RANK = ['waits', 'later', 'held', 'fault', 'looking', 'left', 'unseen', 'answered', 'working']
 let finding = ''
 function allView() {
   if (!now) return [h('.empty', 'Opening')]
@@ -496,13 +501,16 @@ function allView() {
     const words = finding.toLowerCase().split(/\s+/).filter(Boolean)
     const all = now.agents.filter((agent) => words.every((word) => `${agent.name} ${agent.machine} ${agent.engine} ${agent.why.text} ${agent.why.because ?? ''}`.toLowerCase().includes(word)))
       .sort((a, b) => RANK.indexOf(a.why.is) - RANK.indexOf(b.why.is) || b.at.localeCompare(a.at))
-    list.replaceChildren(...all.map((agent) => h('li', h(`button.${agent.why.is}`, { onclick: () => go('agent', agent.id), title: `${agent.engine} on ${agent.machine}` }, h('span.name', agent.name), h('span.is', [agent.why.text, agent.why.because].filter(Boolean).join(' ')), h('span.faint.small', since(agent.at))))))
+    list.replaceChildren(...all.map((agent) => h('li', h(`button.${agent.why.is}`, { onclick: () => go('agent', agent.id), title: `${agent.engine} on ${agent.machine}` }, h('span.name', agent.name), h('span.is', whySaid(agent.why)), h('span.faint.small', since(agent.at))))))
     list.hidden = !all.length
   }
   draw()
+  const put = now.waiting.filter(isPutOff), waits = now.waiting.filter((one) => !isPutOff(one))
+  const line = (d, is, said, at) => h('li', h(`button.${is}`, { onclick: () => go('story', d.id) }, h('span.name', d.agent), h('span.is', said), h('span.faint.small', at)))
   return [
-    now.waiting.length > 0 && h('section.part', { style: { 'margin-top': 0 } }, h('h3', 'Waits for you'), h('ul.agents', now.waiting.map((d) => h('li', h('button.waits', { onclick: () => go('story', d.id) }, h('span.name', d.agent), h('span.is', d.question), h('span.faint.small', d.until && Date.parse(d.until) > Date.now() ? `at ${clock(d.until).slice(0, 5)}` : since(d.t))))))),
-    h('section.part', { style: now.waiting.length ? {} : { 'margin-top': 0 } }, h('header', h('h3', 'What Chief made of each agent'), now.agents.length > 8 && h('input.find', { id: 'find', type: 'search', placeholder: 'Find an agent', 'aria-label': 'Find an agent', value: finding, oninput: (event) => { finding = event.target.value; draw() } })),
+    waits.length > 0 && h('section.part.first', h('h3', 'Waits for you'), h('ul.agents', waits.map((d) => line(d, 'waits', d.question, since(d.t))))),
+    put.length > 0 && h('section.part', { className: waits.length ? 'part' : 'part first' }, h('h3', 'Put off'), h('ul.agents', put.map((d) => line(d, 'later', d.question, `until ${minute(d.until)}`)))),
+    h('section.part', { className: now.waiting.length ? 'part' : 'part first' }, h('header', h('h3', 'What Chief made of each agent'), now.agents.length > 8 && h('input.find', { id: 'find', type: 'search', placeholder: 'Find an agent', 'aria-label': 'Find an agent', value: finding, oninput: (event) => { finding = event.target.value; draw() } })),
       now.agents.length ? list : h('p.soft', 'Chief knows of no agent yet.')),
     now.page.trim() && part("Chief's page", 'what it holds in mind between its turns', h('.card', whole(now.page, 'page'))),
   ]

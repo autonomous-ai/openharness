@@ -99,6 +99,8 @@ describe('why not', () => {
   const look = (runs: Array<ReturnType<typeof run>> | undefined, more = {}) => ({ id: 'l', at: now(), kind: 'look' as const, title: '', runs: runs?.map(({ ms, out, ...rest }) => ({ ms, ...rest, ...(out ? { bring: (JSON.parse(out) as { bring: boolean }).bring } : {}) })), ...more })
   it.each<[string, Partial<ChiefAgent>, ReturnType<typeof look> | undefined, Partial<Decision> | undefined, string, RegExp]>([
     ['with the person', {}, look([run(true)]), { question: 'Now?' }, 'waits', /Now\?/],
+    ['put off', {}, look([run(true)]), { question: 'Now?', how: 'later', until: '2999-01-01T00:00:00.000Z' }, 'later', /Now\?/],
+    ['put off until a while ago', {}, look([run(true)]), { question: 'Now?', how: 'later', until: '2026-01-01T00:00:00.000Z' }, 'waits', /Now\?/],
     ['under way', {}, look(undefined), undefined, 'looking', /looking at it now/],
     ['left by all', {}, look([run(false), run(false), run(false)]), undefined, 'left', /None of 3/],
     ['left by two', {}, look([run(false), run(true), run(false)]), undefined, 'left', /Only 1 of 3/],

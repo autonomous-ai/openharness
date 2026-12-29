@@ -28,11 +28,13 @@ export interface Filter { agent?: string; kinds?: StepKind[]; decision?: string;
 
 /** Why an agent's last message is where it is, in words made by code from what is on disk. */
 export interface Why {
-  /** `waits`: it is with the person. `held`: the looks would bring it and it is not open. `fault`: no look came through. */
-  is: 'waits' | 'looking' | 'left' | 'held' | 'answered' | 'working' | 'fault' | 'unseen'
+  /** `waits`: it is with the person. `later`: they put it off. `held`: the looks would bring it and it is not open. `fault`: no look came through. */
+  is: 'waits' | 'later' | 'looking' | 'left' | 'held' | 'answered' | 'working' | 'fault' | 'unseen'
   text: string
   /** One look's own words for leaving it. */
   because?: string
+  /** Put off: when it comes back. */
+  until?: string
   /** The step that tells more. */
   step?: string
 }
