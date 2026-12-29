@@ -377,12 +377,17 @@ export class RfbShaper {
     })
   }
 
-  private shut(violation: string): void {
+  /** The stream ended: nothing it holds is sent, a text waiting is dropped, and an answer after this does nothing. */
+  dispose(): void {
     this.closed = true
     this.heldRequest = undefined
     this.encodings = undefined
     this.waiting = undefined
     this.pending = new Uint8Array(0)
+  }
+
+  private shut(violation: string): void {
+    this.dispose()
     this.close('closed', violation)
   }
 }

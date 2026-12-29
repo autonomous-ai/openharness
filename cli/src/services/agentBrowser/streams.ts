@@ -338,6 +338,7 @@ export class BrowserStreamManager {
     if (this.streams.get(stream.id) !== stream) return
     this.streams.delete(stream.id)
     this.turns.delete(stream)
+    stream.shaper.dispose()
     stream.waiting = []
     if (stream.stallTimer) clearTimeout(stream.stallTimer)
     if (stream.answerTimer) clearTimeout(stream.answerTimer)

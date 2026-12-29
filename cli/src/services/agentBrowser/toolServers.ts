@@ -51,6 +51,8 @@ export const WINDOW_MS = TOOL_MS + 5_000
 export const TEXT_MS = 1_500
 /** Past this much the tool server has not read, a text is refused unwritten: one that stopped reading holds no more. */
 const TEXT_BACKLOG_BYTES = 1024 * 1024
+/** How long texts are refused after a tool server exited without ever answering, rather than each starting another. */
+const TEXT_REST_MS = 5_000
 const OWN_MS: Record<string, number> = { browser_navigate: 60_000, browser_wait: 30_000 }
 const GRACE_MS = 10_000
 
@@ -82,6 +84,8 @@ interface Call {
 
 interface Server {
   child: Child | null
+  /** Until when texts start no tool server: the last one could not start. */
+  restUntil: number
   running: { call: Call; timer: NodeJS.Timeout } | null
   waiting: Call[]
 }
@@ -141,7 +145,8 @@ export class ToolServers {
    */
   typeText(agentId: string, text: string, at: TextAt): Promise<TextOutcome> {
     return new Promise((resolve) => {
-      const child = this.childOf(agentId, this.serverOf(agentId))
+      const server = this.serverOf(agentId)
+      const child = server.child ?? (Date.now() < server.restUntil ? null : this.childOf(agentId, server))
       if (!child || child.process.stdin.writableLength > TEXT_BACKLOG_BYTES) return resolve('refused')
       const timer = setTimeout(() => {
         child.pending.delete(id)
@@ -186,7 +191,7 @@ export class ToolServers {
   private serverOf(agentId: string): Server {
     let server = this.servers.get(agentId)
     if (!server) {
-      server = { child: null, running: null, waiting: [] }
+      server = { child: null, restUntil: 0, running: null, waiting: [] }
       this.servers.set(agentId, server)
     }
     return server
@@ -213,6 +218,7 @@ export class ToolServers {
     const exited = () => {
       if (child.gone) return
       this.deps.log(`agent browser ${agentId}: its tool server exited`)
+      if (!child.answered) server.restUntil = Date.now() + TEXT_REST_MS
       this.forget(server, child)
     }
     process.once('exit', exited)
