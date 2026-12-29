@@ -41,8 +41,13 @@ export class ChiefPro {
   readonly refused: Array<{ id: number; why: string }> = []
   /** What broke the contract: a frame no firmware would take. A test ends by finding this empty. */
   readonly broken: string[] = []
-  /** `hold`: a clip that has landed is still being spoken until `finish` or `touch`. */
+  /** A clip that has landed is still being spoken, until `finish` or `cut`. */
   hold = false
+  /** Why the light thinks: a voice note went out, or a touch asked to be told. It stops at a clip or `chief.end`. */
+  thinking: 'voice' | 'touch' | null = null
+  /** How often it was told there is nothing to say, and how many of those were words nobody made out. */
+  ends = 0
+  missed = 0
   private quiet = false
   private recording = false
   private clip: { id: number; total: number; parts: Buffer[]; held: number; answer: boolean; listen: boolean; landed: boolean } | null = null
@@ -53,23 +58,29 @@ export class ChiefPro {
   readonly refusedUpdates: string[] = []
   private image: { version: string; size: number; sha256: string; parts: Buffer[]; held: number } | null = null
 
+  /** The cable it is on: a new one each time it is plugged in. */
+  dial!: FakeDial
+
   /** [greeting]: what it says of itself, which an update changes. */
-  private constructor(readonly dial: FakeDial, private readonly greeting: Record<string, string>) {}
+  private constructor(private readonly mac: string, private readonly greeting: Record<string, string>) {}
 
   /** `chief: null` is a Pro of before Chief. `fw`: the release it runs, and so it takes updates. */
   static async open(options: { mac?: string; chief?: string | null; fw?: string } = {}): Promise<ChiefPro> {
-    let pro: ChiefPro | undefined
     const { chief, ...board } = PRO
-    const greeting: Record<string, string> = {
+    const pro = new ChiefPro(options.mac ?? 'e2:e0:00:00:00:0c', {
       ...board, ...(options.chief === null ? {} : { chief: options.chief ?? chief }),
       ...(options.fw ? { fw: options.fw, hw: 'harness-pro', ota: 'v1' } : {}),
-    }
-    const dial = await FakeDial.open({
-      mac: options.mac ?? 'e2:e0:00:00:00:0c', settings: SETTINGS, capabilities: greeting,
-      bytes: (type, payload) => pro?.bytes(type, payload),
-      json: (message) => pro?.told(message),
     })
-    return pro = new ChiefPro(dial, greeting)
+    await pro.plugIn()
+    return pro
+  }
+  /** On a new cable, knowing nothing of the last one but whether it was set quiet. */
+  async plugIn(): Promise<void> {
+    this.dial = await FakeDial.open({
+      mac: this.mac, settings: SETTINGS, capabilities: this.greeting,
+      bytes: (type, payload) => this.bytes(type, payload),
+      json: (message) => this.told(message),
+    })
   }
 
   get path(): string { return this.dial.path }
@@ -85,8 +96,11 @@ export class ChiefPro {
   async light(waiting: number, ms = 45_000): Promise<void> {
     await until(`the light to say ${waiting} (it says ${this.waiting})`, () => this.waiting === waiting || null, ms, 50)
   }
-  /** A touch of the light: 0 the big one, 1 to 5 a small one. */
-  tap(light = 0): void { this.dial.send({ t: 'chief.control', op: 'next', id: light }) }
+  /** A touch of a light that waits: 0 the big one, 1 to 5 a small one. With [agentId], of a tile that waits on Live. */
+  tap(light = 0, agentId?: string): void {
+    this.thinking = 'touch'
+    this.dial.send({ t: 'chief.control', op: 'next', id: light, ...(agentId ? { agentId } : {}) })
+  }
   later(): void { this.dial.send({ t: 'chief.control', op: 'later', id: 0 }) }
   setQuiet(quiet: boolean): void {
     this.quiet = quiet
@@ -124,6 +138,7 @@ export class ChiefPro {
   }
   release(uploadId: string): void {
     this.recording = false
+    this.thinking = 'voice'
     this.dial.send({ t: 'voice.end', uploadId })
   }
 
@@ -132,6 +147,13 @@ export class ChiefPro {
     return until(`${what} (played: ${JSON.stringify(this.heard.map((h) => h.text))}, refused: ${JSON.stringify(this.refused)})`, () => this.heard[since] ?? null, ms, 50)
   }
 
+  /** The cable is pulled: what it was hearing and saying is gone, and so is its light. Its next port is a new one. */
+  async lose(): Promise<void> {
+    this.clip = null
+    this.recording = false
+    this.thinking = null
+    await this.dial.close()
+  }
   close(): Promise<void> { return this.dial.close() }
 
   private told(message: DialMessage): void {
@@ -142,6 +164,16 @@ export class ChiefPro {
     }
     // Words for the glass are in no frame of Chief's.
     if (typeof message.t === 'string' && message.t.startsWith('chief.') && ['text', 'say', 'question'].some((key) => key in message)) this.broken.push(`${message.t} carries text`)
+    // A note to Chief is over when its words are in: no text comes back, and no error.
+    if (message.t === 'voice.error') this.broken.push(`voice.error ${JSON.stringify(message)}`)
+    if (message.t === 'voice.transcript' && message.agentId === '@chief' && message.text) this.broken.push('voice.transcript carries what was said')
+    // The computer keeps nothing of it, so a quiet Pro says so to each session.
+    if (message.t === 'chief.ready' && this.quiet) this.dial.send({ t: 'chief.control', op: 'quiet', id: 0 })
+    if (message.t === 'chief.end') {
+      this.ends++
+      if (message.missed === true) this.missed++
+      this.thinking = null
+    }
     if (message.t !== 'chief.say') return
     const { id, answer, listen } = message
     if (!Number.isSafeInteger(id) || (id as number) <= 0) { this.broken.push(`chief.say id ${JSON.stringify(id)}`); return }
@@ -151,7 +183,9 @@ export class ChiefPro {
     }
     if (this.clip) return refuse('already speaking')
     if (this.recording) return refuse('the person is talking')
-    if (this.quiet && !answer) return refuse('quiet')
+    if (answer && !this.thinking) return refuse('an answer to nothing')
+    if (this.quiet && !answer && this.thinking !== 'touch') return refuse('quiet')
+    this.thinking = null
     this.clip = { id: id as number, total: 0, parts: [], held: 0, answer: answer === true, listen: listen === true, landed: false }
   }
 

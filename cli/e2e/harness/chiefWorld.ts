@@ -1,0 +1,198 @@
+/**
+ * A person with Chief, for the end-to-end stories: their computer (or two), signed in to the fake backend, with the real
+ * daemon, the real devices process and the real Chief process on it; agents in real panes; a Harness Pro on a fake cable
+ * (harness/chiefPro.ts); and Chief's model and voice (harness/chiefRelay.ts), which the real Claude Code speaks to.
+ *
+ * Claude Code is the one real program Chief needs, so the stories run where it is installed, and are skipped elsewhere.
+ * Its sign-in is not used: Chief has its own settings folder and its own model, here on 127.0.0.1.
+ */
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { newIdentity } from '../../src/lib/e2ee/core.js'
+import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
+import type { Decision } from '../../src/chief/types.js'
+import { ChiefPro } from './chiefPro.js'
+import { ChiefRelay } from './chiefRelay.js'
+import { LocalClient, type Frame } from './client.js'
+import { until, type DaemonOptions, type IsolatedDaemon } from './daemon.js'
+import { FakeBackend } from './fakeBackend.js'
+import { signedInDaemon, startFleet, type Fleet } from './fleet.js'
+
+/** The person's own Claude Code, by the worker's PATH; a developer's Mac keeps it in ~/.local/bin. */
+export const REAL_CLAUDE = resolveBinaryOnPath('claude', { ...process.env, PATH: `${process.env.PATH}:${join(homedir(), '.local', 'bin')}` })
+
+const MACHINE = { machineId: 'a1'.repeat(16), computerId: 'e2e-computer-0000-0000-00000000000a', name: 'studio', token: 'e2e-token-machine-a', identity: newIdentity() }
+
+export interface WorldOptions {
+  /** A second computer of the person's, paired with the first. */
+  second?: boolean
+  /** The tester's key file, in place of the fake relay's: null for none. */
+  key?: string | null
+  env?: DaemonOptions['env']
+}
+
+/** One of the person's computers. */
+export interface Desk { daemon: IsolatedDaemon; machineId: string; window: LocalClient }
+
+export class ChiefWorld {
+  private words = 0
+  private unplugged = false
+  private constructor(
+    readonly backend: FakeBackend, readonly relay: ChiefRelay, readonly pro: ChiefPro,
+    readonly desk: Desk, readonly second: Desk | null, private readonly dials: string, private readonly fleet: Fleet | null,
+  ) {}
+
+  static async start(options: WorldOptions = {}): Promise<ChiefWorld> {
+    const folder = mkdtempSync(join(tmpdir(), 'chief-'))
+    const dials = join(folder, 'dials.json')
+    writeFileSync(dials, '[]')
+    const relay = await ChiefRelay.start()
+    const env: DaemonOptions['env'] = { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dials, HARNESSD_TEST_CHIEF_CLAUDE: REAL_CLAUDE ?? '', ...options.env }
+    const keep = (daemon: IsolatedDaemon) => {
+      if (options.key === null) return
+      const config = join(daemon.env.HOME!, '.config', 'harness')
+      mkdirSync(config, { recursive: true, mode: 0o700 })
+      writeFileSync(join(config, 'pro-relay.key'), options.key ?? relay.keyFile, { mode: 0o600 })
+    }
+    let backend: FakeBackend | undefined, fleet: Fleet | null = null, pro: ChiefPro | undefined
+    const daemons: IsolatedDaemon[] = []
+    try {
+      let desks: Array<{ daemon: IsolatedDaemon; machineId: string }>
+      if (options.second) {
+        fleet = await startFleet({ mutual: true, envA: env as Record<string, string> })
+        backend = fleet.backend
+        desks = [fleet.a, fleet.b]
+        keep(fleet.a.daemon)
+      } else {
+        backend = await FakeBackend.start()
+        backend.addMachine(MACHINE)
+        const daemon = await signedInDaemon(backend, MACHINE, env)
+        daemons.push(daemon)
+        keep(daemon)
+        await daemon.start()
+        desks = [{ daemon, machineId: MACHINE.machineId }]
+      }
+      const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }) => ({ daemon, machineId, window: await LocalClient.connect(daemon, { machineId }) })))
+      pro = await ChiefPro.open()
+      return new ChiefWorld(backend, relay, pro, desk, second ?? null, dials, fleet)
+    } catch (error) {
+      await pro?.close()
+      await Promise.allSettled(daemons.map((daemon) => daemon.close()))
+      await (fleet ?? backend)?.close()
+      await relay.close()
+      throw error
+    }
+  }
+
+  get daemon(): IsolatedDaemon { return this.desk.daemon }
+  get log(): string { return this.daemon.log() }
+
+  /** The Pro goes on the cable, and Chief is there: the light. */
+  async plug(): Promise<void> {
+    if (this.unplugged) await this.pro.plugIn()
+    this.unplugged = false
+    writeFileSync(this.dials, JSON.stringify([{ serial: 'E2E-PRO', path: this.pro.path }]))
+    this.pro.dial.keepGreeting()
+    await this.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready')
+  }
+  async unplug(): Promise<void> {
+    this.unplugged = true
+    writeFileSync(this.dials, '[]')
+    await this.pro.lose()
+  }
+
+  /** An agent in a pane of [desk]'s, on a conversation of its own. */
+  async agent(name: string, desk: Desk = this.desk): Promise<string> {
+    const cwd = join(desk.daemon.projectsDir, name)
+    mkdirSync(cwd, { recursive: true })
+    const created = await desk.window.request('agent_create', { engine: 'claude', cwd, bypassPermission: true, name }, 90_000)
+    if (created.error) throw new Error(`${name}: ${JSON.stringify(created)}`)
+    await until(`${name} to have its conversation`, async () => {
+      const { agents } = await desk.window.request<{ agents: Array<Record<string, any>> }>('agents_list', {}, 30_000)
+      const agent = agents.find(({ id }) => id === created.agent.id)
+      return agent?.sessionId && agent.status === 'active' ? agent : null
+    }, 60_000, 250)
+    return created.agent.id
+  }
+
+  /** The agent's turn ends with exactly [text]. Whoever is at its keyboard started it, with [ask]. */
+  async says(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
+    const gate = `says-${++this.words}`
+    const since = desk.window.frames.length
+    desk.window.send('message', { agentId, content: `!until ${gate}` })
+    await desk.window.waitFor(isTurn('turn_started', agentId), 45_000, `${agentId}'s turn`, since)
+    writeFileSync(join(desk.daemon.root, `${gate}.release`), text)
+    await desk.window.waitFor(isTurn('turn_ended', agentId), 45_000, `${agentId} to say it`, since)
+  }
+
+  /** Waits for a turn of the agent's that was started by words holding [words]: what it was really given. */
+  async given(agentId: string, words: string, desk: Desk = this.desk, ms = 45_000): Promise<string> {
+    const frame = await desk.window.waitFor((f) => isTurn('turn_started', agentId)(f) && String(f.payload?.userMessage).includes(words), ms, `the agent to be given “${words}”`)
+    return String(frame.payload!.userMessage)
+  }
+  /** Every message the agent was given, `says`'s own aside. */
+  allGiven(agentId: string, desk: Desk = this.desk): string[] {
+    return desk.window.frames.filter(isTurn('turn_started', agentId)).map((f) => String(f.payload?.userMessage)).filter((text) => !text.startsWith('!until says-'))
+  }
+
+  /** What the person says to Chief, heard as [words]. */
+  tell(words: string): string {
+    this.backend.speech = words
+    return this.pro.speak()
+  }
+
+  /** Chief's own folder, whatever the account's is called. */
+  get folder(): string {
+    const root = join(this.daemon.dataDir, 'chief')
+    const accounts = readdirSync(root).filter((name) => statSync(join(root, name)).isDirectory())
+    if (accounts.length !== 1) throw new Error(`Chief's folder holds ${accounts.join(', ') || 'nothing'}`)
+    return join(root, accounts[0])
+  }
+  /** Each decision as it stands: the last line of its id. */
+  decisions(): Decision[] {
+    let text = ''
+    try { text = readFileSync(join(this.folder, 'decisions.jsonl'), 'utf8') } catch { return [] }
+    const last = new Map<string, Decision>()
+    for (const line of text.split('\n')) if (line) { const one = JSON.parse(line) as Decision; last.set(one.id, one) }
+    return [...last.values()]
+  }
+  /** Every file Chief keeps, and its mode: name, permissions, text. */
+  files(): Array<{ path: string; mode: number; text: string }> {
+    const all: Array<{ path: string; mode: number; text: string }> = []
+    const walk = (path: string) => {
+      const stat = statSync(path)
+      if (stat.isDirectory()) {
+        all.push({ path, mode: stat.mode & 0o777, text: '' })
+        for (const name of readdirSync(path)) walk(join(path, name))
+      } else if (stat.isFile()) all.push({ path, mode: stat.mode & 0o777, text: readFileSync(path, 'utf8') })
+    }
+    walk(join(this.daemon.dataDir, 'chief'))
+    return all
+  }
+
+  /** Chief's process, and the Claude Codes it runs: by whose child each is, never by name. */
+  chiefPids(): { chief: number[]; sessions: number[] } {
+    const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\n')
+      .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter((row) => row !== null).map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }))
+    const devices = new Set(this.daemon.servicePids('devices'))
+    const chief = rows.filter((row) => devices.has(row.ppid) && row.command.includes('__chief')).map((row) => row.pid)
+    return { chief, sessions: rows.filter((row) => chief.includes(row.ppid)).map((row) => row.pid) }
+  }
+
+  async close(): Promise<void> {
+    this.desk.window.close()
+    this.second?.window.close()
+    await this.pro.close()
+    if (this.fleet) await this.fleet.close()
+    else {
+      await this.daemon.close()
+      await this.backend.close()
+    }
+    await this.relay.close()
+    rmSync(join(this.dials, '..'), { recursive: true, force: true })
+  }
+}
+
+const isTurn = (type: string, agentId: string) => (frame: Frame) => frame.type === type && frame.agentId === agentId
