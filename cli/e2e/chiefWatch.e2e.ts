@@ -49,16 +49,46 @@ describe('harness chief watch, on another computer', () => {
     expect(await ask({ get: 'step', id: look.id })).toEqual(look)
   })
 
-  it('shows what comes there as it comes, and keeps a mark there', async () => {
-    const over = new AbortController()
-    const news: News[] = []
+  /** What the page is told, from now on. */
+  const listen = async (): Promise<{ news: News[]; stop: () => void }> => {
+    const over = new AbortController(), news: News[] = []
     const reader = (await fetch(`${url}events`, { signal: over.signal })).body!.pipeThrough(new TextDecoderStream()).getReader()
-    void (async () => { let text = ''; for (;;) { const { value, done } = await reader.read(); if (done) return; text += value; const parts = text.split('\n\n'); text = parts.pop()!; for (const part of parts) if (part.startsWith('data:')) news.push(JSON.parse(part.slice(5)) as News) } })().catch(() => {})
+    void (async () => {
+      let text = ''
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) return
+        text += value
+        const parts = text.split('\n\n')
+        text = parts.pop()!
+        for (const part of parts) if (part.startsWith('data:')) news.push(JSON.parse(part.slice(5)) as News)
+      }
+    })().catch(() => {})
+    return { news, stop: () => over.abort() }
+  }
+  const writes = (id: string): void => appendFileSync(join(made.folder, 'steps', `${new Date().toISOString().slice(0, 10)}.jsonl`), `${JSON.stringify({ id, at: new Date().toISOString(), kind: 'said', title: 'Said: hello' })}\n`)
+
+  it('shows what comes there as it comes, and keeps a mark there', async () => {
+    const { news, stop } = await listen()
     await until('how it stands', () => news.some((one) => one.now?.chief === 'ready' && one.now.on), 20_000)
-    appendFileSync(join(made.folder, 'steps', `${new Date().toISOString().slice(0, 10)}.jsonl`), `${JSON.stringify({ id: 'live', at: new Date().toISOString(), kind: 'said', title: 'Said: hello' })}\n`)
+    writes('live')
     await until('the step', () => news.some((one) => one.steps?.some((step) => step.id === 'live')), 10_000)
-    over.abort()
+    stop()
     expect(await ask({ mark: { step: 'live', right: false, note: 'too short' } })).toEqual({ ok: true })
     expect(readFileSync(join(made.folder, 'marks.jsonl'), 'utf8')).toContain('too short')
   })
+
+  it.each([['where Chief runs', 'a'], ['where it is watched', 'b']] as const)('goes on by itself after Harness started again %s', async (_, which) => {
+    const { news, stop } = await listen()
+    await until('how it stands', () => news.some((one) => one.now?.chief === 'ready'), 20_000)
+    const before = news.length
+    await fleet[which].daemon.restart()
+    await until('that it does not answer', () => news.slice(before).some((one) => one.now?.chief === 'away'), 40_000)
+    await until('all of it again', () => news.slice(before).some((one) => one.again && one.now?.chief === 'ready'), 60_000)
+    writes(`after ${which}`)
+    await until('what comes then', () => news.some((one) => one.steps?.some((step) => step.id === `after ${which}`)), 20_000)
+    expect((await ask<'steps'>({ get: 'steps' })).steps[0]?.id).toBe(`after ${which}`)
+    expect(command.exitCode).toBeNull()
+    stop()
+  }, 150_000)
 })
