@@ -64,6 +64,7 @@ describe.skipIf(!path)('the page', () => {
   })
 
   it('shows a talk as one block: who began it and why, each turn with its times, and how it ended', async () => {
+    await page.until("document.querySelector('#rows .row.conversation') && document.querySelector('#rows .row.fold')")
     expect(await text('#rows .row.conversation')).toMatch(/You began: “Are you online\?”[\s\S]*4 turns, nobody spoke for 20 s[\s\S]*1:12 min/)
     await page.click('#rows .row.conversation', 'Chief began')
     await page.until("document.querySelector('.head h2')?.textContent === 'Chief began a talk'")
