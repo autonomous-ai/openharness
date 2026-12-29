@@ -8,6 +8,7 @@ import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { isGreeting } from '../opening.js'
 import { inWords, stuckSaid, wantsTopic } from '../picking.js'
+import { othersNamed } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { questionOf } from '../sound.js'
 import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
@@ -239,7 +240,7 @@ export function openByModel(talk: Talking): ByModel {
       }
     } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken && !(turn.words && !acting && !maybe)) {
       // Nothing goes to an agent because the model did nothing with it: they are asked whether it is for that one.
-      if (asked && !turn.question && !isOrder(heard) && !turnsAway(heard, talk.nameOf(asked.agent)) && mentioned(talk.reader.agents(), heard).every((one) => one.agent.id === asked.agent) && !turn.isRefused && !questionsIn(reply.text) && (readsAsAnswer(heard, '') === 'plain' || saysWhen(heard)) && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
+      if (asked && !turn.question && !isOrder(heard) && !turnsAway(heard, talk.nameOf(asked.agent)) && othersNamed(heard, asked, talk.reader.agents()).every((one) => one.agent.id === asked.agent) && !turn.isRefused && !questionsIn(reply.text) && (readsAsAnswer(heard, '') === 'plain' || saysWhen(heard)) && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
         code.push('the model did nothing with what reads as their answer: they are asked, and nothing is sent')
         return await talk.askWhether(turn, asked)
       }

@@ -85,3 +85,14 @@ it.each([['main', 'tell Docs to delete the main branch'], ['production', 'tell D
   expect(await say(words)).toMatch(/\?$/)
   expect(sends()).toEqual([])
 })
+
+it('an agent that is called as the thing they are asked about takes no answer to it', async () => {
+  for (const name of ['beta', 'launch']) reader.add(name)
+  const d = decisions.add({ kind: 'other', agent: web[0]!.id, message: reader.write(web[0]!, 'agent', 'Open the beta tonight?').n, question: 'Open the beta tonight?', options: ['Yes, open it', 'No, keep it closed'], facts: [], spoken: 'The beta launch is ready. Open it tonight?', pick: 0, why: 'It is ready.', topic: 'Beta launch', yes: 0, no: 1 })
+  talk.line({ touch: 'next', decision: d.id })
+  await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open it tonight?')))
+  await say('hold the beta launch until Friday')
+  expect(sends()).toEqual(['web-shop: hold the beta launch until Friday'])
+  await say('tell beta to stop')
+  expect(sends().at(-1)).toBe('beta-0000-4000: Stop.')
+})

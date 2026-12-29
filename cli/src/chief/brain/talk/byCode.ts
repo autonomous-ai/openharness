@@ -18,7 +18,7 @@ import { type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../name
 import { nearTo } from '../near.js'
 import { afterPutOff, asksOfItself, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isGreeting, isWait, ofItselfSaid, quietSaid, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
-import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
+import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '../other.js'
 import { inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
 import { anotherSaid, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
@@ -79,7 +79,7 @@ export function openByCode(talk: Talking): ByCode {
   const holdsIt = (turn: Answering, asked: Decision): boolean => holdsBack(plain(turn.heard)) && readsAsAnswer(turn.heard, '') === 'plain' && isAt(turn, asked) === 'said'
   /** Their words say by themselves what they want of [asked], and speak of no other agent. */
   const isTheirAnswer = (turn: Answering, asked: Decision): boolean => !turn.question && answersIt(turn.heard, asked) === true && (holdsIt(turn, asked) || isOwnAnswer(turn.heard, `${asked.question} ${asked.options.join(' ')} ${asked.spoken}`)) && !asksBeside(turn.heard) && !isOrder(turn.heard) && !turnsAway(turn.heard, talk.nameOf(asked.agent)) && misheard(asked.options, turn.heard) === undefined
-    && !loudness(turn.heard, asked) && mentioned(talk.reader.agents(), turn.heard).every((one) => one.agent.id === asked.agent)
+    && !loudness(turn.heard, asked) && othersNamed(turn.heard, asked, talk.reader.agents()).every((one) => one.agent.id === asked.agent)
 
   /** The decision they name, though another or none was put to them, and what they choose of it: "for the docs page, use the
    *  pictures" sent nothing, and they were told that Docs would. */
@@ -500,7 +500,7 @@ export function openByCode(talk: Talking): ByCode {
     if (!asked && await comesBack(turn, did)) return true
     // An order with a clear name for another agent is no answer to what is before them, whatever is in it: "tell Docs to stop" was asked back as
     // the end of what Site had asked about.
-    const ordered = order(heard, talk.reader.agents()), others = mentioned(talk.reader.agents(), heard)
+    const ordered = order(heard, talk.reader.agents()), others = othersNamed(heard, asked, talk.reader.agents())
     const isForOther = asked !== undefined && (ordered?.agents ? !ordered.agents.includes(asked.agent) : others.length > 0 && others.every((one) => one.score >= NAMED && one.agent.id !== asked.agent) && ordersIt(heard, others.map((one) => one.heard)))
     if (asked && !isForOther) {
       const at = laterAt(heard, talk.now(), LATER_MS, turn.stands.later !== undefined)

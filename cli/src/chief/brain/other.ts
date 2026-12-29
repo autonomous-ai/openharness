@@ -5,7 +5,7 @@
  */
 import type { ChiefAgent, Decision } from '../types.js'
 import { clauses, content, isNo, isYes } from './heard.js'
-import { mentioned, NAMED } from './names.js'
+import { type Mention, mentioned, NAMED, SURE } from './names.js'
 import { order } from './plain.js'
 
 /** What of [heard] can be an answer: not what they ask Chief, nor a whole order for an agent it names. */
@@ -23,6 +23,12 @@ export const CHANGE_MS = 2 * 60_000
 /** Those they just answered, by what they could choose there: "the white one was what I wanted" is about that, and not about what
  *  is before them since. */
 export const answeredLately = (all: Decision[], at: number): Decision[] => all.filter((d) => d.how === 'said' && d.called !== undefined && at - Date.parse(d.called) < CHANGE_MS).map((d) => ({ ...d, topic: `${d.topic ?? ''} ${d.options.join(' ')}` }))
+/** The agents they name, but for one whose name is a word of the question itself, where no name stands: "hold the beta launch until Friday", to
+ *  "Open the beta tonight?", speaks of no agent called "beta". */
+export function othersNamed(heard: string, asked: Pick<Decision, 'spoken' | 'question' | 'options' | 'topic'> | undefined, agents: ChiefAgent[]): Mention[] {
+  const its = new Set(asked ? content(`${asked.spoken} ${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`) : [])
+  return mentioned(agents, heard).filter((one) => one.score >= SURE || !content(one.heard).length || !content(one.heard).every((word) => its.has(word)))
+}
 /** They name another agent than [asked] is of, or another of what waits. */
 export function namesOther(heard: string, asked: Decision, open: Decision[], agents: ChiefAgent[]): boolean {
   const said = answering(heard, agents).join(', '), about = `${asked.spoken} ${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`
