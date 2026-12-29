@@ -478,6 +478,12 @@ export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken'
   // "Wait until Monday", and not "the meeting moved to Tuesday".
   return typeof yes === 'object' && yes.sure && (LED_BY.test(said) || isNo(clauses(words)[0] ?? '') || ONLY.test(said) || (TIME.test(said) && said.replace(new RegExp(TIME, 'gu'), ' ').replace(AROUND_TIME, ' ').trim() === ''))
 }
+/** Beside when, and that they are to be asked, [words] name something, and none of it is of [about]. */
+export function namesElse(words: string, about: string): boolean {
+  const known = new Set(content(about)), things = meant(plain(words).replace(new RegExp(TIME, 'gu'), ' ')).filter((word) => !BEGINS.has(word) && !ASKED_FOR.has(word) && !/^\d+$/.test(word) && content(word).length > 0)
+  return things.length > 0 && !things.some((word) => known.has(content(word)[0]!))
+}
+const ASKED_FOR = set('remind come back bring later again minute minutes hour hours second seconds half one two three four five six seven eight nine ten fifteen twenty thirty phút tiếng giờ nữa sau lát chút tí nhắc hỏi tới đến quay hoãn dời tạm bây')
 /** They begin as what somebody wants does, whatever it is about. */
 export const readsAsWish = (words: string): boolean => readsAsAnswer(words, '') === 'plain' || ONLY.test(plain(words))
 /** Words that say by themselves what they want of the open question ([about] it): they go as they are, and no model is asked. */

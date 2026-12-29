@@ -87,6 +87,12 @@ it.each(['at nine tonight', 'tomorrow morning', 'in ten minutes'])('"%s" right a
   expect(decisions.get(d!.id)).toMatchObject({ how: 'later', until })
 })
 
+it.each([['ask me about the page order on Friday', 'later'], ['come back to me in ten minutes', 'later'], ['ask me about the beta launch on Friday', undefined], ['remind me of the beta launch tomorrow', undefined], ['hoãn ra mắt beta tới thứ sáu', undefined]] as const)('with nothing before them and the page order waiting, "%s" leaves that %s', async (words, how) => {
+  const [d] = await there('Page order'); mind = () => '<say>[calm] I see.</say>'
+  talk.line({ touch: 'talk' }); await say(words)
+  expect(decisions.get(d!.id)!.how).toBe(how)
+})
+
 describe('they begin', () => {
   it('with a tap: Chief says nothing, and brings the first that waits when they say nothing', async () => {
     const [first] = await there('Phone prices', 'Button edges')

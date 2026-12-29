@@ -10,7 +10,7 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
-import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, shares, shortOf, stopsShort, takenBack, tongueOf, understood, wantsAsked } from '../heard.js'
+import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, shares, shortOf, stopsShort, takenBack, tongueOf, understood, wantsAsked } from '../heard.js'
 import { agrees_, leaving, letsGo } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { mentioned, NAMED, named, namedIn, type Mention } from '../names.js'
@@ -469,6 +469,8 @@ export function openByCode(talk: Talking): ByCode {
     const last = talk.past.findLast((one) => one.heard !== ''), isSince = off !== undefined && last !== undefined && took(last).length > 0 && last.t > (off.called ?? off.t)
     if (!asks && !(off && !isSince && ONLY_WHEN.test(plain(heard)))) return false
     const d = off ?? talk.decisions.open()[0]
+    // "Ask me about the beta on Friday" is that one: the page order was put off for it, as it was the first that waited.
+    if (d && (!off || /(?:^| )(?:about|of|for|về|cho)(?= )/u.test(plain(heard))) && namesElse(heard, `${d.topic ?? ''} ${d.question} ${d.spoken} ${talk.nameOf(d.agent)}`)) return false
     if (!d) return did('they want Chief back then, and nothing waits', () => talk.finish(turn, `${nothingSaid(talk.behind(), talk.tongue)} ${SAID.speaksUp[talk.tongue]}`))
     const rows = talk.waits()
     talk.decisions.close(d.id, 'later', { until: talk.iso(at) }, 'they said when')
