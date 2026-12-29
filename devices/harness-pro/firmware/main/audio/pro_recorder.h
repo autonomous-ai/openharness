@@ -33,6 +33,7 @@ bool pro_rec_recording(void);   // the mic is (being) captured; false once the c
 bool pro_rec_mic_tried(void);   // the capture task has finished its attempt to open the mic (it worked or failed)
 bool pro_rec_heard(void);       // a voice was in it, by its hum or 320 ms of loudness; never used to discard audio
 bool pro_rec_speaking(void);  // sustained mic activity, independent of the meter's decay
+void pro_rec_word(void);      // the computer made out a word in it: from here on `speaking` is that voice, in a loud room too
 unsigned pro_rec_level(void);   // 0..4 mic envelope, for visual feedback
 unsigned pro_rec_loudness(void);   // 0..100, how far it is over the room: there at once, and gone within a fifth of a second
 uint32_t pro_rec_envelope(void);   // the same meter's envelope, peak to peak of 16-bit PCM: the Max's finer wave (#5448)

@@ -116,9 +116,22 @@ static bool hums(const int16_t *low)
     return false;
 }
 
+// A full office hums without end: 1,189 rms of it, and 3,350 with a sentence in it (2026-12-29), and no pause was heard after that
+// for 12 s. Who speaks to the Pro is nearer than who is heard in it. Ten sentences in a crowd of seven others, in seven rooms, three
+// times each: their end is heard 1.2 s after the last word, 2.2 at the latest, and none is cut; without this, never in that office.
+enum { OTHERS = 100, LATELY = 80 };   // the least of a room where others are heard; and how many blocks half of "lately" is
+
+void voice_activity_word(voice_activity_t *state)
+{
+    const unsigned most = state->loudest[0] > state->loudest[1] ? state->loudest[0] : state->loudest[1], before = state->theirs * 7 / 8;
+    state->theirs = most > before ? most : before;
+}
+
 void voice_activity_start(voice_activity_t *state, unsigned room)
 {
-    *state = (voice_activity_t){.room = room ? room : ROOM_FIRST * 16, .lowest = UINT32_MAX};
+    voice_activity_t next = {.room = room ? room : ROOM_FIRST * 16, .lowest = UINT32_MAX, .windows = state->windows};
+    memcpy(next.floors, state->floors, sizeof next.floors);   // of the last recording, as the room is
+    *state = next;
 }
 
 bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples)
@@ -148,6 +161,7 @@ bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t sam
     if (now < state->room) state->room -= (state->room - now) / 8;
     if (++state->blocks == VALLEY) {
         if (state->lowest > state->room) state->room = state->lowest;
+        state->floors[state->windows++ % 4] = state->lowest;
         state->lowest = UINT32_MAX;
         state->blocks = 0;
     }
@@ -162,6 +176,13 @@ bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t sam
     } else if (++state->gap > HUM_GAP) {
         state->hum = 0;
     }
+    if (++state->lately == LATELY) {
+        state->lately = 0;
+        state->loudest[1] = state->loudest[0];
+        state->loudest[0] = 0;
+    }
+    if (hum && state->level > state->loudest[0]) state->loudest[0] = state->level;
+    state->away = hum && state->level * 2 >= state->theirs ? 0 : state->away + 1;
     // Nothing to see up to a fifth over the room, all of it at eight times the room.
     const float times = (float)level / (float)(room > 40 ? room : 40), over = times > 1.2f ? 38.f * log2f(times / 1.2f) : 0.f;
     const unsigned shows = over > 100.f ? 100 : (unsigned)over, falls = state->loudness * 6 / 7;
@@ -172,7 +193,10 @@ bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t sam
         if (state->energy > 16 * 120) state->energy = 16 * 120;
     } else state->energy = state->energy > samples ? state->energy - (unsigned)samples : 0;
     // After a voice only what is within 300 ms of its hum is of it: keys and paper right after the words do not go on for them.
-    return state->energy >= 16 * 100 && (!state->heard || state->gap <= VOICE_TAIL);
+    // Others are heard where it was never quiet for five seconds: whoever speaks alone takes a breath in that time.
+    bool others = state->theirs;
+    for (int i = 0; i < 4; i++) others = others && state->floors[i] >= OTHERS * 16;
+    return state->energy >= 16 * 100 && (!state->heard || (others ? state->away <= VOICE_TAIL / 2 : state->gap <= VOICE_TAIL));
 }
 
 unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t samples)

@@ -7,9 +7,21 @@
 #include "audio/voice_buffer.h"
 #include "desk.h"
 
+static double desk_crowd(int t)   // of rms 1: seven people at once, each at a pitch and a pace of their own. It hums, and is never quiet
+{
+    static const double pitch[] = {98, 117, 131, 152, 176, 203, 221}, pace[] = {3.3, 4.1, 3.7, 4.6, 3.1, 4.9, 4.3};
+    const double s = (double)t / FS;
+    double sum = 0;
+    for (int i = 0; i < 7; i++) {
+        const double p = pitch[i] * s - .8 * cos(6.2832 * (1.1 + .1 * i) * s);
+        sum += (.5 - .5 * cos(6.2832 * pace[i] * s + i)) * (sin(6.2832 * p) + .7 * sin(6.2832 * 3 * p + 1) + .5 * sin(6.2832 * 7 * p));
+    }
+    return sum / 1.51;
+}
+
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d (room %d, voice %d): %s\n", __LINE__, room_rms, voice_rms, #c); abort(); } checks++; } while (0)
-static int room_rms, voice_rms;
+static int room_rms, voice_rms, crowd_rms;
 static unsigned learnt;
 static voice_activity_t V;
 static double hum;
@@ -17,7 +29,7 @@ static int t;
 static bool feed(double (*sound)(int), double level)   // 10 ms of the room, and of that in it
 {
     int16_t pcm[BLOCK];
-    for (int i = 0; i < BLOCK; i++, t++) pcm[i] = desk_sample(desk_room(t) * room_rms + (sound ? sound(t) * level : 0) + hum);
+    for (int i = 0; i < BLOCK; i++, t++) pcm[i] = desk_sample(desk_room(t) * room_rms + (crowd_rms ? desk_crowd(t) * crowd_rms : 0) + (sound ? sound(t) * level : 0) + hum);
     return voice_activity_feed(&V, pcm, BLOCK);
 }
 static bool block(bool speaks) { return feed(speaks ? desk_voice : NULL, voice_rms); }
@@ -118,6 +130,33 @@ int main(void)
     int16_t full[BLOCK];
     for (int i = 0; i < BLOCK; i++) full[i] = 32767;
     for (int n = 0; n < 200; n++) CHECK(voice_start_feed(&broken, full, BLOCK) == (n < 100));
+    // A full office, as loud as the owner's (2026-12-29: 1,189 rms of it, 3,350 with a sentence in it): the ear hears no end of the
+    // words until it knows whose they are. The computer makes them out a second's at a time, 0.25 s behind.
+    for (int knows = 0; knows < 2; knows++) {
+        static const int crowds[] = {300, 800, 1190};
+        for (unsigned c = 0; c < 3; c++) {
+            room_rms = 100; voice_rms = 3150; learnt = 0;
+            start();
+            crowd_rms = crowds[c]; t = 0;
+            for (int i = 0; i < 500; i++) (void)block(false);
+            int last = 0, longest = 0;
+            for (int i = 0; i < 900; i++) {   // three seconds of theirs, and six of the others
+                if (knows && i % 100 == 25 && i >= 100 && i <= 400) voice_activity_word(&V);
+                if (block(i < 300)) { if (i < 300 && i > 130 && i - last > longest) longest = i - last; last = i; }
+            }
+            if (knows) CHECK(longest < 80 && last >= 270 && last < 340);   // no gap in their words, and their end is known at once
+            else if (crowds[c] > 1000) CHECK(last > 850);                   // or never
+            crowd_rms = 0;
+        }
+    }
+    // In a quiet room they may go on as low as they like.
+    room_rms = 60; voice_rms = 2600; learnt = 0;
+    start();
+    for (int i = 0; i < 200; i++) (void)block(false);
+    for (int i = 0; i < 150; i++) (void)block(true);
+    voice_activity_word(&V);
+    voice_rms = 500;
+    for (int i = 0, last = 0; i < 300; i++) if (block(true)) { CHECK(i - last < 80); last = i; } else CHECK(i - last < 80);
     printf("test_voice_activity: %d checks passed\n", checks);
     return 0;
 }

@@ -301,7 +301,7 @@ class Day:
             c["begun"] = True
             self.rule(held == c["sent"] + n, f"clip {c['id']} holds {held}, not {c['sent'] + n}")
             c["sent"] = held
-            if held >= 8000 or end:   # he begins to speak, and with that a talk, if none was on
+            if held >= 8000 or end:   # he begins to speak, now or a tenth of a second on, and with that a talk, if none was on
                 self.talk = c["begun_talk"] = True
             if end:
                 c["whole"] = True
@@ -453,6 +453,8 @@ class Day:
         elif u["to"] == "@chief" and not self.held and R.random() < .001:   # the computer made out what the Pro did not
             u["spoken"] = True
             self.rx({"t": "chief.heard"})
+            if R.random() < .5:   # and no more after it
+                self.at(R.randint(300, 2400), self.rx, {"t": "chief.heard", "over": True})
         hums = self.loud or not self.noise   # as a voice does
         for i in range(5):
             block = struct.pack("<40h", *[-level] * 20 + [level] * 20) * 4 if hums else struct.pack("<160h", *(R.randint(-level, level) for _ in range(160)))

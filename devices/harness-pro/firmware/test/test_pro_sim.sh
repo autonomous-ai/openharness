@@ -222,9 +222,9 @@ def scroll(t, start, end):   # one stroke in the grid, or in the list
     sim.cmd({"at": t + 240})
 
 
-def sound(t, until, level):   # what the room and the person sound like to the microphone, as 10 ms blocks
-    block = base64.b64encode(struct.pack("<40h", *[-level] * 20 + [level] * 20) * 4).decode()   # it hums, as a voice does
-    for at in range(t, until, 10):
+def sound(t, until, level, step=10):   # what the room and the person sound like to the microphone, as 10 ms blocks
+    block = base64.b64encode(struct.pack("<40h", *[-level] * 20 + [level] * 20) * 4 * (step // 10)).decode()   # it hums, as a voice does
+    for at in range(t, until, step):
         sim.cmd({"at": at, "pcm": block})
 
 
@@ -236,6 +236,31 @@ def rattle(t, until, level, every=1):   # keys, paper, a chair: as loud as a voi
         some = [R.randint(-level, level) for _ in range(160)] if (at - t) // 100 % every == 0 else [R.randint(-60, 60) for _ in range(160)]
         sim.cmd({"at": at, "pcm": base64.b64encode(struct.pack("<160h", *some)).decode()})
         if (at - t) % 4000 == 0:
+            sim.rx(at, [dict(t="ping")])
+
+
+def voices(seed, seconds, rms, who=1, speaks=lambda t: True):
+    """People who speak: each hums at a pitch that moves, syllable by syllable, with the hiss of their breath. As loud as [rms] while they do."""
+    r, out = random.Random(seed), [0.0] * int(16000 * seconds)
+    for _ in range(who):
+        pitch, pace, shift, phase = r.uniform(95, 230), r.uniform(3.2, 5), r.uniform(0, 6), 0.0
+        for i in range(len(out)):
+            t = i / 16000
+            phase += pitch * (1 + .12 * math.sin(2.1 * t + shift)) / 16000
+            loud = max(0.0, math.sin(6.2832 * pace * t + shift) + .35) if speaks(t) else 0.0
+            if loud:
+                a = 6.2832 * phase
+                out[i] += loud * (math.sin(a) + .7 * math.sin(3 * a + 1) + .5 * math.sin(7 * a) + .25 * r.gauss(0, 1))
+    heard = [x for i, x in enumerate(out) if speaks(i / 16000)]
+    much = rms / math.sqrt(sum(x * x for x in heard) / len(heard))
+    return [x * much for x in out]
+CROWD = voices(3, 6, 1190, who=7)   # a full office as the owner's: it never goes quiet, and it hums all the time
+def hear(t, until, said=(), since=0, room=CROWD):   # the room, and over it what they say from [since] on; every 10 ms, as the microphone gives it
+    for at in range(t, until, 10):
+        i = (at - since) * 16
+        block = [room[(at * 16 + k) % len(room)] + (said[i + k] if 0 <= i + k < len(said) else 0) for k in range(160)]
+        sim.cmd({"at": at, "pcm": base64.b64encode(struct.pack("<160h", *(max(-32768, min(32767, int(x))) for x in block))).decode()})
+        if at % 4000 == 0:
             sim.rx(at, [dict(t="ping")])
 
 
@@ -576,7 +601,7 @@ def office(name, hums, renews=False, words=()):
     at, listened, answered, words = 1100, 0, 0, list(words)
     while talk() and at < 301000:
         sim.rx(at, [dict(t="ping")])
-        sound(at, at + 100, 4000 if hums(at - 1000) else 0)
+        sound(at, at + 100, 4000 if hums(at - 1000) else 0, 50)
         at += 100
         listened += 100 * mic()
         if words and at - 1000 >= words[0]:
@@ -597,9 +622,9 @@ for name, hums in (("sentences", lambda ms: ms % 3100 < 1700), ("one long murmur
         listened = office(name, hums, renews)
         check(12000 < listened <= 22700, f"{name}: it listened for {listened} ms")
 listened = office("a word for somebody else", lambda ms: True, words=[3000])
-check(22000 < listened <= 23400, f"twenty seconds from the last word made out: {listened} ms")
+check(12000 < listened <= 22700, f"nor does a word for somebody else begin them anew: {listened} ms")
 listened = office("sentences for somebody else", lambda ms: ms % 3100 < 1700, words=range(500, 300000, 3100))
-check(12000 < listened <= 23400, f"nor do words for somebody else begin them anew: {listened} ms")
+check(12000 < listened <= 23400, f"nor do sentences for somebody else: {listened} ms")
 
 # Noise: a desk is as loud as who sits at it. It ends no recording, as nobody is heard while the microphone is shut for it.
 boot("noise")
@@ -653,9 +678,9 @@ press(50000)
 rattle(50200, 50500, 3000)
 rattle(50500, 50700, 60)
 sim.rx(50700, [dict(t="chief.heard")])
-rattle(50700, 51500, 60)
+rattle(50700, 51200, 60)
 check(mic() and hushes() == ["pause"] * 2, "it was a word: its pause counts")
-rattle(51500, 51700, 60)
+rattle(51200, 51700, 60)
 check(light() == "thinks" and count("voice.end") == 4, "and ends it")
 heard(51800)
 sim.rx(51900, [dict(t="chief.heard")])   # late: that recording is over
@@ -717,7 +742,87 @@ sound(155500, 158000, 700)
 check(mic(), "with which it is let finish")
 ends("noise")
 
-# One tap stops the listening for good in such an office, at whatever moment the finger comes down: while they talk, as a pause
+# The owner's office (2026-12-29, 16:29) never goes quiet, so the Pro's own ear heard no pause in it: they said five words, and the
+# microphone stayed open for 12 s after them. The computer makes out the words, a second's at a time and 0.25 s behind. The first tells
+# the ear whose voice it is, and it hears where that ends. With somebody as loud beside them the words end it: the computer says
+# when it has listened on and there were no more, and if its stream hangs, the last word it told of is the end.
+SAID = voices(5, 2, 3150, speaks=lambda t: t < .4 or t >= .8)   # "Sure. What is the issue?"
+NEIGHBOUR = [x * 2.4 for x in CROWD]   # somebody at the next desk, as loud as they are
+for ends_by in ("the ear", "the words", "neither"):
+    boot("a crowd")
+    check(say(1000, 230, answer=False, ms=600), "Chief asks")
+    hear(1900, 6000)
+    room, at = CROWD if ends_by == "the ear" else NEIGHBOUR, 6000
+    for word in (7000, 8000, *(() if ends_by == "the ear" else (9000,))):   # the last of them is said by 8000
+        hear(at, word, SAID, 6000, room)
+        sim.rx(word, [dict(t="chief.heard")])
+        at = word
+    if ends_by == "the ear":
+        hear(at, 8700)
+        check(mic() and hushes()[-1:] == ["pause"], f"0.7 s after them the computer begins on it: {hushes()}")
+        hear(8700, 9350)
+        at = 9350
+    else:
+        hear(at, 10000, room=room)
+        check(mic() and light() == "listens" and count("voice.end") == 0, "nothing in the room is quieter than they were")
+        at = 10000
+    if ends_by == "the words":
+        sim.rx(10000, [dict(t="chief.heard", over=True)])
+        sim.cmd({"at": 10020})
+    elif ends_by == "neither":
+        hear(10000, 11450, room=room)
+        check(mic(), "a stream that hangs is waited for")
+        hear(11450, 11600, room=room)
+    check(not mic() and light() == "thinks" and count("voice.end") == 1, f"{ends_by} ends it")
+    if ends_by == "neither":
+        ends("a crowd")
+        continue
+    heard(at + 100)
+    check(say(at + 200, 231, answer=True, ms=400), "an answer")
+    sim.cmd({"at": at + 450})
+    check(light() == "speaks" and at + 450 < 8000 + 3000, "which begins within three seconds of their last word")
+    hear(at + 900, at + 2000)
+    sim.rx(at + 2000, [dict(t="chief.heard", over=True)])   # of the recording before
+    hear(at + 2000, at + 2500)
+    check(mic() and count("voice.end") == 1, "one that comes late ends nothing that is said now")
+    ends("a crowd")
+# Half a minute in that room, with a breath of 0.8 s every three seconds: nobody is cut off.
+boot("a long speech")
+press(1000)
+LONG, at = voices(6, 6.2, 3150, speaks=lambda t: t % 3.1 < 2.3) * 6, 1100
+for gap in (1000, 1300, 2300) * 7:
+    hear(at, at + gap, LONG, 1100)
+    at += gap
+    sim.rx(at, [dict(t="chief.heard")])
+    if not mic(): break
+check(at > 31000 and mic() and count("voice.end") == 0, f"who speaks for half a minute is heard to the end: {at}")
+hear(at, at + 1700)
+sim.rx(at + 1700, [dict(t="chief.heard", over=True)])
+sim.cmd({"at": at + 1750})
+check(not mic() and count("voice.end") == 1, "and then it is over")
+ends("a long speech")
+# One tap there, with words said and without: nothing opens the microphone again but an answer.
+for said in (False, True):
+    for answered in (False, True):
+        boot("a tap in the crowd")
+        press(1000)
+        hear(1100, 3000)
+        if said:
+            hear(3000, 4000, SAID, 3000)
+            sim.rx(4000, [dict(t="chief.heard")])
+            hear(4000, 5000, SAID, 3000)
+        press(5000)
+        check(not mic() and light() == "thinks" and [m.get("op", m["t"]) for m in sim.sent if m["t"] == "voice.end" or m.get("op") == "last"] == ["last", "voice.end"], "it is sent, and the microphone is shut")
+        heard(5300)
+        if answered:
+            check(say(5500, 232, answer=True, ms=400), "an answer")
+        else:
+            sim.rx(5500, [dict(t="chief.end", renews=said)])
+        hear(6300, 9000)
+        check(mic() == talk() == answered and overs() == ([] if answered else ["tap"]) and count("voice.begin") == 1 + answered, f"only an answer opens it: said {said}, answered {answered}: {overs()}, {count('voice.begin')}")
+        ends("a tap in the crowd")
+
+# And at whatever moment the finger comes down, where others speak in turns: while they talk, as a pause
 # ends that, while the computer looks for a word, and as the microphone is about to open again.
 boot("a tap stops it")
 t = 1000

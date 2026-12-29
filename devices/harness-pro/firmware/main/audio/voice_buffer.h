@@ -38,9 +38,13 @@ bool voice_start_feed(voice_start_t *start, const int16_t *pcm, size_t samples);
 enum { VOICE_HUM = 160 };   // 40 ms at 4 kHz
 typedef struct {
     unsigned energy, level, room, lowest, blocks, hum, gap, longest, loudness;   // loudness: 0..100 over the room, for the eye
+    unsigned loudest[2], lately, floors[4], windows, theirs, away;   // see voice_activity_word
     int x, y;
     bool heard;
     int16_t low[VOICE_HUM];
 } voice_activity_t;
 void voice_activity_start(voice_activity_t *state, unsigned room);   // the last recording's, 0 before the first
 bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples);   // 10 ms at 16 kHz
+// The computer made out a word just now: the loudest hum of the last second is theirs. In a room where others are heard, what is
+// not half as loud is somebody else from here on.
+void voice_activity_word(voice_activity_t *state);

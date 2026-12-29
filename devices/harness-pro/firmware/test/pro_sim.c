@@ -323,6 +323,7 @@ bool pro_rec_active(void) { return g_rec.active; }
 bool pro_rec_recording(void) { return g_rec.recording; }
 bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
+void pro_rec_word(void) { voice_activity_word(&g_rec.activity); }
 bool pro_rec_heard(void) { return g_rec.activity.heard; }
 unsigned pro_rec_level(void) { return g_rec.level; }
 unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }

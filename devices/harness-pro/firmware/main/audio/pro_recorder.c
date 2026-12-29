@@ -36,7 +36,7 @@ static uint8_t *s_storage;
 static voice_buffer_t s_buffer;
 static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_done, s_mic_tried, s_heard;
 static atomic_uint s_level;
-static atomic_bool s_speaking;
+static atomic_bool s_speaking, s_word;
 static atomic_bool s_settled;   // the microphone's own start is over: what is in the ring may go
 static atomic_uint s_loudness;
 static atomic_uint s_envelope;   // the meter's, beside its 0..4 level: one read, both published
@@ -103,6 +103,7 @@ static void capture(void *unused)
                 }
                 for (int i = 0; i < n / 2; i++) s_start.clipped += pcm[i] >= 32000 || pcm[i] <= -32000;
                 voice_gate_feed(&gate, pcm, (size_t)n / 2, AUDIO_SAMPLE_RATE);
+                if (atomic_exchange(&s_word, false)) voice_activity_word(&s_activity);
                 atomic_store(&s_speaking, voice_activity_feed(&s_activity, pcm, (size_t)n / 2));
                 atomic_store_explicit(&s_level, voice_level_feed(&meter, pcm, (size_t)n / 2), memory_order_relaxed);
                 atomic_store_explicit(&s_envelope, meter.envelope, memory_order_relaxed);
@@ -258,6 +259,7 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
     voice_buffer_init(&s_buffer, s_storage, BUFFER_BYTES);
     atomic_store(&s_heard, false);
     atomic_store(&s_speaking, false);
+    atomic_store(&s_word, false);
     atomic_store(&s_settled, false);
     atomic_store(&s_level, 0);
     atomic_store(&s_loudness, 0);
@@ -310,6 +312,7 @@ bool pro_rec_recording(void) { return atomic_load(&s_recording); }
 bool pro_rec_mic_tried(void) { return atomic_load(&s_mic_tried); }
 bool pro_rec_heard(void) { return atomic_load(&s_heard); }
 bool pro_rec_speaking(void) { return atomic_load(&s_speaking); }
+void pro_rec_word(void) { atomic_store(&s_word, true); }
 unsigned pro_rec_loudness(void) { return atomic_load_explicit(&s_loudness, memory_order_relaxed); }
 unsigned pro_rec_level(void) { return atomic_load_explicit(&s_level, memory_order_relaxed); }
 uint32_t pro_rec_envelope(void) { return atomic_load_explicit(&s_envelope, memory_order_relaxed); }

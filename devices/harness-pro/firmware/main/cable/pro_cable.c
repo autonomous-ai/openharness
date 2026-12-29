@@ -1332,7 +1332,7 @@ static void handle_chief(const char *t, const cJSON *p)
     } else if (!strcmp(t, "chief.end")) {
         pro_app_chief_end(flag(p, "renews"));
     } else if (!strcmp(t, "chief.heard")) {
-        pro_app_chief_heard();
+        pro_app_chief_heard(flag(p, "over"));
     } else if (!strcmp(t, "chief.sent")) {
         const char *id = str_of(p, "id");
         pro_app_chief_sent(id ? id : "");

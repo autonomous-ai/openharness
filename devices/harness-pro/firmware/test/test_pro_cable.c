@@ -188,7 +188,7 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
     snprintf(chief_about, sizeof chief_about, "%s", about);
 }
 void pro_app_chief_end(bool renews) { chief("end")->n1 = renews; }
-void pro_app_chief_heard(void) { chief("heard"); }
+void pro_app_chief_heard(bool over) { chief(over ? "heard over" : "heard"); }
 void pro_app_chief_sent(const char *decision) { chief("sent"); snprintf(chief_took, sizeof chief_took, "%s", decision); }
 void pro_app_chief_over(void) { chief("over"); }
 static decision_t chief_rows[12];

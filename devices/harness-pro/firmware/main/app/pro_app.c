@@ -62,6 +62,7 @@ static const char *TAG = "pro";
 #define CHIEF_ASKED_MS 10000u       // a tap that found him gone may be answered for so long
 #define CHIEF_THINK_MS 60000u       // a think nobody answers ends the talk
 #define CHIEF_DOUBT_MS 1000u        // a sound this old and still no voice is noise
+#define CHIEF_WORDS_MS 2500u         // a word was made out, and for this long none: they are done, whatever hums. The computer knows it sooner
 #define CHIEF_FIRST_WORD_MS 2500u   // from a voice to its first word made out: one that began at the very end has so long
 #define CHIEF_WORD_MS 500u          // from a word to when the computer has made it out
 #define CHIEF_NOISE_MS 300u         // and so is one that is over for as long
@@ -614,20 +615,25 @@ void pro_app_chief_end(bool renews)
     leave();
 }
 
-void pro_app_chief_heard(void)
+void pro_app_chief_heard(bool over)
 {
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
-    if (to_chief()) {
+    if (over) {   // one that comes late finds the next recording, in which there was no word yet
+        if (to_chief() && c->word_at) pod_ui_said(&s_pod, ms());
+        settle();
+    } else if (to_chief()) {
+        pro_rec_word();
         if (!c->heard_at) c->heard_at = stamp();
+        // Each says that they still speak, for a voice too low for the Pro's own ear. The word is half a second old by now. The first
+        // tells the ear whose voice it is: what it took for one before may have been the room.
+        const uint32_t said = ms() - CHIEF_WORD_MS;
+        if (!c->word_at || !c->last_sound || (int32_t)(said - c->last_sound) > 0) c->last_sound = said;
         c->word_at = stamp();
         c->led = false;
-        // Each says that they still speak, for a voice too low for the Pro's own ear. The word is half a second old by now.
-        const uint32_t said = ms() - CHIEF_WORD_MS;
-        if (!c->last_sound || (int32_t)(said - c->last_sound) > 0) c->last_sound = said;
         if (!c->first_sound) c->first_sound = c->last_sound;
     }
-    pro_app_unlock();
+    leave();
 }
 
 void pro_app_chief_sent(const char *decision)
@@ -1658,13 +1664,13 @@ void pro_app_tick(void)
             tell = "pause";
         }
     }
+    // A full office never goes quiet for the ear.
+    if (open && to_chief() && chief->word_at && now - chief->word_at >= CHIEF_WORDS_MS) pod_ui_said(&s_pod, now);
     // Twenty seconds without a word made out end the talk, whatever hums meanwhile: somebody further away, music, a full office.
     // A voice that began in the last of them has CHIEF_FIRST_WORD_MS for its first.
-    if (to_chief() && !doubt(now)) {
-        const uint32_t since = chief->word_at ? chief->word_at : chief->turn_at;
-        const bool begins = !chief->word_at && chief->heard_at && now - chief->heard_at < CHIEF_FIRST_WORD_MS;
+    if (to_chief() && !chief->word_at && !doubt(now)) {
         // One 100 ms detector attack and a tick more, for a word that began just before the end.
-        if (now - since >= POD_LISTEN_MS + 150 && !begins) {
+        if (now - chief->turn_at >= POD_LISTEN_MS + 150 && (!chief->heard_at || now - chief->heard_at >= CHIEF_FIRST_WORD_MS)) {
             // There may have been a word all the same: the computer looks before the talk is over.
             if (open && (chief->noise || chief->heard_at)) pod_ui_shut_for_good(&s_pod, "silence", now);
             else pod_ui_talk_over(&s_pod, "silence");
