@@ -271,6 +271,11 @@ const HAS_IT = whole([
   `(?:(?:is|was) there |do we have |(?:(?:did|have) you )?(?:get|got|hear|heard) )?(?:(?:(?:any|an|a|no) (?:answer|reply|response|word|news|reaction)|anything|something|nothing|back)${YET} )?from ${IT}${YET}`, `what (?:did|does|has|is) ${IT} (?:say|said|saying|answer|answered|reply|replied|write|written)(?: (?:to (?:me|it|that)|about it))?${YET}`,
   `${NÓ} (?:đã |có )?(?:nhận|nhận được|biết|nghe|nghe được|hiểu|thấy|đọc)(?: (?:tin|được|nó|tin nhắn|cái đó|chuyện đó))* ${CHƯA}`, `(?:${NÓ} (?:đã |có )?(?:nhắn|viết|nói|báo)|(?:${NÓ} )?(?:đã |có )?(?:trả lời|phản hồi))(?: (?:gì|lại|được|cho anh|anh))* ${CHƯA}`, `${NÓ} (?:vẫn )?(?:chưa|không) (?:nhận|nhận được|trả lời|phản hồi|nghe)(?: (?:gì|lại|được))* (?:hả|à|sao)`, `${NÓ} (?:trả lời|viết|nói|nhắn)(?: lại)? (?:gì|sao|thế nào)`,
 ].join('|'))
+/** Of these, what it says by itself, whether or not it was told anything. */
+const WROTE_IT = whole([
+  `what (?:did|does|has|is) ${IT} (?:say|said|saying|write|written)(?: (?:to (?:me|it|that)|about it))?${YET}`, `(?:has|have|did|does) ${IT} (?:write|written|say|said)(?: (?:anything|something|back|to (?:me|it|that)|about it))*${YET}`,
+  `(?:(?:is|was) there |do we have |(?:(?:did|have) you )?(?:get|got|hear|heard) )?(?:(?:any|a|no) (?:word|news)|anything|something|nothing)${YET} from ${IT}${YET}`, `${NÓ} (?:viết|nói|nhắn)(?: lại)? (?:gì|sao|thế nào)`,
+].join('|'))
 /** They ask whether it was told, and the last of it is what. */
 const TOLD_IT = new RegExp(`^(?:(?:did|have) you (?:tell|told|ask|asked|message|messaged|write|written)(?: to)? ${IT}(?: (?:not )?(?:to|that) (?<en>.+?))?${YET}|(?:em |đã |em đã )?(?:bảo|nhắn|nói|báo|kêu|dặn)(?: cho| với)? ${NÓ}(?: (?:là )?(?<vi>.+?))? ${CHƯA})$`, 'u')
 /** They ask whether it did something, the last of it being what. */
@@ -307,7 +312,8 @@ export function whetherDone(heard: string, agents: ChiefAgent[], sent: readonly 
   // "It" beside a name is what was said to it.
   const whom = ids.length ? ids : last ? sent.filter(({ at }) => at === last.at).map(({ agent }) => agent) : []
   if (!whom.length) return undefined
-  if (HAS_IT.test(one)) return { whom, isDid: false }
+  // What it wrote is no answer of an order that it never had: "what did Docs say?" "Docs wasn't told."
+  if (HAS_IT.test(one)) return WROTE_IT.test(one) && whom.some((id) => !sent.some(({ agent }) => agent === id)) ? undefined : { whom, isDid: false }
   const told = TOLD_IT.exec(one)?.groups, did = told ? undefined : DID_IT.exec(one)?.groups
   if (!told && !did) return undefined
   const what = told ? told.en ?? told.vi ?? '' : did!.en ?? did!.vi ?? did!.no ?? 'done'

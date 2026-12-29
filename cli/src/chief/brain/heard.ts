@@ -697,7 +697,9 @@ const PICTURE = new RegExp([
 ].map((one) => `(?:^| )(?:${one})(?= |$)`).join('|'), 'u')
 const BYE = whole('(?:(?:ok|okay|alright|all right|great|good|cool|perfect|well|thanks|thank you|yeah|yes|no|nope|ừ|rồi|cảm ơn|được rồi) )*(?:that s (?:all|it)(?: (?:for now|then|thanks|for today))?|that will be all|that ll be all|we re done|i m done|(?:good ?)?bye(?: bye)?|goodbye|see you(?: later| soon)?|talk (?:to you )?(?:later|soon)|have a good (?:one|day|night)|good night|cheers|thanks bye|thế thôi|vậy thôi|thế là xong|xong rồi|hết rồi|tạm biệt|chào nhé|bye nhé|hẹn gặp lại)(?: (?:chief|thanks|thank you|bye|then|nhé|nha|cảm ơn|đó))*')
 const HUSH = '(?:stop|stop it|stop talking|be quiet|quiet|shut up|hush|enough|that s enough|im đi|im lặng|dừng|dừng lại|thôi đi)'
-const TO_HUSH = whole(`${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'])}(?:chief(?: ơi)? (?:please )?${HUSH}|${HUSH} chief|stop talking|be quiet|shut up|hush|im đi|im lặng)(?: (?:please|now|thanks|đi|nhé|nha))*`)
+/** That it hears nothing more, and lets them be. */
+const DEAF = '(?:stop|quit) (?:listening|recording|hearing)(?: (?:to )?(?:me|us|this))?|(?:don t|do not) (?:listen|record)(?: (?:to )?(?:me|us|this))?|(?:turn|switch|shut) (?:off )?(?:the |your )?(?:mic|microphone)(?: off)?|mute(?: yourself| the (?:mic|microphone))?|(?:go|get) away|leave (?:me|us)(?: alone)?|let me be|(?:đừng|thôi|ngừng|ngưng) (?:nghe|ghi âm|thu âm)(?: (?:nữa|anh|chị|tôi|mình))*|tắt (?:mic|micro|míc)|đi chỗ khác|để (?:anh|chị|tôi|mình) yên'
+const TO_HUSH = whole(`${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'])}(?:chief(?: ơi)? (?:please )?${HUSH}|${HUSH} chief|stop talking|be quiet|shut up|hush|im đi|im lặng|${DEAF})(?: (?:please|now|thanks|đi|nhé|nha))*`)
 /** They tell Chief itself to stop: by its name, or by what nobody says to an agent. "Stop." alone may be for one. */
 export const wantsQuiet = (text: string): boolean => TO_HUSH.test(plain(text))
 /** They end the talk. */

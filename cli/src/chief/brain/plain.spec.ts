@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
 import { handles } from './names.js'
-import { asksDone, order, sinceSaid, type SentTo, type Since } from './plain.js'
+import { asksDone, order, sinceSaid, type SentTo, type Since, whetherDone } from './plain.js'
 
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({ id: name, machine: 'm', machineName: 'Studio', name, engine: 'Claude Code', folder: `/work/${name}`, state: 'idle', last: 1, answered: 0, person: 0, personAt: '', at: '2026-12-29T11:40:00.000Z', ...more })
 const TEAM = ['Site', 'Docs', 'Mail', 'Cleaner', 'Pumps', 'Shop planner', 'Low mountain bakery business model', 'chief-cable', 'Desk plants', 'Painter 2B'].map((name) => agent(name))
@@ -293,6 +293,15 @@ describe('what became of it', () => {
     ['two alike', [one(), one({ who: 'Docs' })], "Site and Docs have it, and haven't written since.", 'Site và Docs nhận rồi, chưa viết gì thêm.'],
     ['two apart', [one(), one({ who: 'Docs', wrote: 'Held.' })], "Site has it, and hasn't written since. Docs has it, and wrote: Held.", 'Site nhận rồi, chưa viết gì thêm. Docs nhận rồi, và viết: Held.'],
   ])('%s', (_, all, en, vi) => { expect([sinceSaid(all, 'en'), sinceSaid(all, 'vi')]).toEqual([en, vi]) })
+  // "What did Docs say?" "Docs wasn't told. It is not at work.": nobody had asked that. What it wrote is another question.
+  it('is no answer to what an agent wrote that was never told anything', () => {
+    const agents = [agent('Docs'), agent('Site')], none: SentTo[] = [], told: SentTo[] = [{ agent: agents[0]!.id, at: '2026-12-29T10:00:00.000Z', words: 'use the short title', ok: true }]
+    for (const words of ['What did Docs say?', 'what has Docs written', 'did Docs say anything', 'any news from Docs?', 'anything from Docs?', 'what is Docs saying', 'Docs nói gì?', 'Docs viết gì']) {
+      expect(whetherDone(words, agents, none), words).toBeUndefined()
+      expect(whetherDone(words, agents, told), words).toMatchObject({ whom: [agents[0]!.id] })
+    }
+    for (const words of ['did Docs get it', 'was Docs told', 'did Docs answer', 'any answer from Docs?', 'Docs nhận được chưa']) expect(whetherDone(words, agents, none), words).toMatchObject({ whom: [agents[0]!.id] })
+  })
   it('and says whether it did it where that is what they ask', () => {
     expect([sinceSaid([one({ state: 'working' })], 'en', true), sinceSaid([one({ state: 'working' })], 'vi', true)]).toEqual([expect.stringMatching(/^\S+ has your word, and is still at work\.$/), expect.stringMatching(/^\S+ nhận rồi, vẫn đang làm\.$/)])
     expect(sinceSaid([one({ state: 'idle' })], 'en', true)).toMatch(/^Not that I know\. .+ has your word, and hasn't written since\.$/)

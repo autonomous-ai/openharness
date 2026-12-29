@@ -361,8 +361,9 @@ export function openByCode(talk: Talking): ByCode {
     if (wantsQuiet(heard)) return did('they tell Chief to stop: the talk is over, and it begins none for ten minutes', () => talk.finish(turn, SAID.okay[talk.tongue], { ends: true, busy: talk.now() + TABLE_MS }))
     if (saysBye(heard) || (!turn.isFresh && turn.before && !turn.stands.opens && /^(?:(?:thôi|em|rồi|ừ) )*chào(?: (?:nhé|nha|em|chief|bạn))*$/u.test(plain(heard)))) return did('they end the talk', () => talk.finish(turn, BYES[talk.tongue][talk.byes++ % BYES[talk.tongue].length], { ends: true }))
     const ofItself = asked && (asksBackground(heard) || asksWhatFor(heard)) ? undefined : asksOfItself(heard)
-    if (ofItself && !(ofItself === 'there' && (turn.stands.opens || talk.intro()))) return did('they ask what Chief is, how to use it, or whether and when it listens', () => talk.finish(turn, ofItselfSaid(ofItself, talk.tongue), { asks: asked?.id }))
-    const intro = isGreeting(heard) && !turn.stands.opens ? talk.intro() : undefined
+    const isTest = ofItself === 'there' || ofItself === 'test'
+    if (ofItself && !(isTest && (turn.stands.opens || talk.intro())) && !(asked && (ofItself === 'test' || ofItself === 'this'))) return did('they ask what Chief is, how to use it, or whether and when it listens', () => talk.finish(turn, ofItselfSaid(ofItself, talk.tongue), { asks: asked?.id }))
+    const intro = (isGreeting(heard) || (isTest && !asked)) && !turn.stands.opens ? talk.intro() : undefined
     if (intro) {
       const open = talk.decisions.open()
       turn.spoken = true

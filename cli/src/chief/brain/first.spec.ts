@@ -221,3 +221,32 @@ it.each(['what can Site do?', 'who are you talking about?', 'what are you talkin
   talk.line({ touch: 'talk' })
   expect(await say(words)).not.toMatch(/I'm Chief\. I read along/)
 })
+
+// What somebody new says in their first minutes, with no question before them (2026-12-30).
+describe('the first words of somebody new', () => {
+  const says = async (words: string): Promise<string> => { talk.line({ touch: 'talk' }); await pass(50); return say(words) }
+  it.each(['Is this thing on?', 'is it working?', 'does this work?', 'Testing, testing.', 'Test.', 'One two three.', 'Mic check.', 'Hello? Is anybody there?', 'Alo alo.', 'Một hai ba.', 'Nghe không?'])('"%s": it hears them, and says so at once', async (words) => {
+    expect(await says(words)).toMatch(/^(?:Loud and clear\.|Nghe rõ nhé\.|Hi, I'm Chief\.|Chào, Chief đây\.)/)
+    expect(asked).toEqual([])
+  })
+  it.each(["What's your name?", 'What are you?', 'What is this?', 'Who am I talking to?', 'Are you a robot?', 'Are you Siri?', 'Are you ChatGPT?', 'Em tên gì?'])('"%s": who it is', async (words) => {
+    expect(await says(words)).toMatch(/^(?:I'm Chief\.|Chief đây\.)/)
+  })
+  it.each(['Stop listening.', "Don't listen.", 'Stop recording me.', 'Turn the microphone off.', 'Mute yourself.', 'Go away.', 'Leave me alone.', 'Đừng nghe nữa.', 'Tắt mic đi.'])('"%s": the microphone is shut at once, and Chief says nothing of itself for a while', async (words) => {
+    await says(words)
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true })
+    expect([asked, devices.sends]).toEqual([[], []])
+  })
+  it('and none of that is taken from words that are for an agent, or for an answer', async () => {
+    const d = decisions.add({ kind: 'design', agent: agents[0]!.id, message: reader.write(agents[0]!, 'agent', 'Live, or testing?').n, question: 'Is the beta live, or testing?', options: ['Live', 'Testing'], facts: [], spoken: 'The beta is up. Call it live, or testing?', pick: 0, why: 'x', topic: 'Beta' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    expect(await say('What is this?')).not.toMatch(/I'm Chief/)
+    await say('Testing.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 1, how: 'said' })
+    for (const words of ['tell Agent 3 to stop listening on that port', 'the test is on', 'leave the photo alone', 'turn the microphone icon off on the page']) {
+      const from = devices.clips.length
+      await say(words)
+      expect(devices.clips.slice(from).some((clip) => clip.ends === true || /^(?:Loud and clear|I'm Chief)/.test(clip.text)), words).toBe(false)
+    }
+  })
+})
