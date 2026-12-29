@@ -1,13 +1,49 @@
 # Chief's training
 
-Each night a person's own model learns from the decisions they made with [Chief](../docs/chief.md#learning), and is used
-only once it is right more often than what it replaces. It is a LoRA adapter on a small Qwen, made with Hugging Face TRL and
-PEFT. In no Harness build.
+A model of one person's calls. Each night it learns from the decisions they made with [Chief](../docs/chief.md#learning),
+and it is used only once it is right more often than what it replaces. It is a LoRA adapter for each person on an open
+Qwen, made with Hugging Face TRL and PEFT. In no Harness build.
 
 ```sh
-python nightly.py people/dee --zone Asia/Ho_Chi_Minh < decisions.jsonl   # learn, score, keep the better one
-python score.py decisions.jsonl                                          # how often Chief's own pick is the person's call
-python dataset.py decisions.jsonl                                        # how many decisions there are, and how they divide
+./setup.sh                                          # once: all it installs is in home/
+home/venv/bin/python sweep.py --quick               # does it all work here
+home/venv/bin/python nightly.py people/dee --zone Asia/Ho_Chi_Minh < decisions.jsonl
+home/venv/bin/python score.py decisions.jsonl       # how often Chief's own pick is their call; needs no card
+home/venv/bin/python dataset.py decisions.jsonl     # how many there are, and how they divide
 ```
 
-The tests need no model: `python -m unittest`. `made_up.py` writes the decisions of a person who does not exist.
+`--zone` is where the person lives: a habit of a Friday is one of their Fridays, and the log's times are UTC.
+
+## A night
+
+1. The decisions come in on standard input. The run works on a copy in the person's folder, which only its owner can open,
+   and removes it when it ends, also when it fails or is stopped. It has no way out to the network.
+2. The newest fifth of their calls is held out. Under 20 of those (100 calls) it says "not enough yet" and trains nothing.
+3. It trains a new adapter on the newest 400 of the rest. It asks that, the adapter in use, and three things that need no
+   model (Chief's pick, always the first option, the most common one) for the held-out calls.
+4. The new adapter takes the place of the one in use only when it is right more often than each of them.
+5. It writes a line to `runs.jsonl`: numbers, and none of their words. The same decisions again are "nothing new".
+
+One night at a time on a computer, three hours at most, one adapter a person. With 40 held out, a new adapter that is truly
+10 points worse than what it replaces gets through 1 night in 25, and one 10 points better 9 in 10.
+
+## What the model is asked
+
+Kind, day and hour, question, options, facts and what Chief said, as they stood before the person answered. It answers with
+one letter. `dataset.py` lists the fields that go in, so a field added to a decision later stays out until someone puts it
+in. Chief's `pick` stays out: shown it, the model would copy it. The tests change every other field and compare the prompts,
+and let a simple reader look for the answer in them where a coin decided it.
+
+## Which model
+
+| | Where it trains | |
+|---|---|---|
+| Qwen3.8 27B | A Mac Studio of 192 GB, in 16 bits: 31 minutes for 160 decisions, 93 GB. | What a Mac uses. |
+| Qwen3.5 9B | A card of 24 GB, in 16 bits. | What such a card uses. |
+| Qwen4 35B A3B, which Chief runs | Not with TRL, PEFT and bitsandbytes on 24 GB: bitsandbytes makes [linear layers](https://github.com/huggingface/transformers/blob/v5.27.1/src/transformers/integrations/bitsandbytes.py) small, and its experts are not among them: 64 GB. [Unsloth](https://unsloth.ai/docs/models/qwen4/train) trains it there by moving layers in and out. | No SGLang release serves its adapter: 1.0.1 stops on one, [mended](https://github.com/sgl-project/sglang/pull/59505) on 26 December. When one does, it is the one to try. |
+
+In 16 bits where it fits: Unsloth [advises against](https://unsloth.ai/docs/models/qwen3.5/fine-tune) 4 bits for Qwen3.5. PyTorch is
+the last built for CUDA 12.6, which runs on any NVIDIA driver from 525; PyPI's own needs 580.
+
+`sweep.py` compares models and methods on made-up people, and on a person's own decisions as they stood before their newest
+fifth.

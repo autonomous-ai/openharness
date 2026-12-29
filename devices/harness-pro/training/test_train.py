@@ -1,5 +1,8 @@
 """What the model is taught is what the person said, and a Mac's shortcuts change nothing but the time."""
 
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -47,6 +50,28 @@ class WhatIsTaught(unittest.TestCase):
         self.assertEqual(METHODS["sft"][1](row, "<end>"), {"prompt": "?", "completion": "B<end>"})
         self.assertEqual(METHODS["dpo"][1](row, "<end>"), {"prompt": "?", "chosen": "B<end>", "rejected": "A<end>"})
         self.assertEqual(is_right(["B", " B", "A", "", "Because"], ["B", "B", "B", "B", "A"]), [1, 1, 0, 0, 0])
+
+
+class WithoutTheNetwork(unittest.TestCase):
+    def test_a_step_of_training_fetches_nothing_whatever_the_environment_says(self):
+        """In a process and a cache of its own: what is fetched once would be found by the next."""
+        step = """
+import train, model, torch
+from transformers import AutoModelForCausalLM
+from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig
+kinds = ["linear_attention", "full_attention"]
+tiny = Qwen3_5TextConfig(vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2, num_key_value_heads=1,
+    head_dim=16, linear_num_key_heads=2, linear_num_value_heads=4, linear_key_head_dim=8, linear_value_head_dim=8, layer_types=kinds)
+learning = AutoModelForCausalLM.from_config(tiny).to(model.device())
+words = torch.randint(0, 64, (2, 70), device=model.device())
+learning(input_ids=words, labels=words).loss.backward()
+from transformers.integrations import hub_kernels
+print("fetches" if hub_kernels._kernels_enabled() else "fetches nothing")
+"""
+        with tempfile.TemporaryDirectory() as cache:
+            env = {**os.environ, "HF_HOME": cache, "HF_HUB_OFFLINE": "1", "USE_HUB_KERNELS": "YES"}
+            told = subprocess.run([sys.executable, "-c", step], cwd=Path(__file__).parent, env=env, capture_output=True, text=True)
+        self.assertEqual((told.returncode, told.stdout.strip()), (0, "fetches nothing"), told.stderr[-2000:])
 
 
 @unittest.skipUnless(torch.backends.mps.is_available(), "a Mac's")

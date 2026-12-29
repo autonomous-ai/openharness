@@ -81,7 +81,8 @@ class Sweep(unittest.TestCase):
             return self.result()
 
         with path.open("rb") as theirs:
-            self.sweep(run, zone=ZONE, theirs=theirs)
+            tried, *_ = self.sweep(run, zone=ZONE, theirs=theirs)
+        self.assertEqual({method for _, method in tried}, {"sft"})
         train, newest = split(read(path)[0])
         self.assertEqual(len({name for name, _ in seen}), 3)
         for _, text in seen:

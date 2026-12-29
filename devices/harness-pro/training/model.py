@@ -13,8 +13,12 @@ HERE = Path(__file__).parent
 os.environ.setdefault("HF_HOME", str(HERE / "home" / "models"))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+# On a card Transformers would fetch a compiled kernel at the first step, whichever is newest: all else here is pinned.
+os.environ["USE_HUB_KERNELS"] = "NO"
 # A run is for one card: these take minutes, and TRL refuses to begin where it sees two.
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
+# Prompts differ in length: without this a card's memory breaks into pieces too small to use.
+os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import torch
 from huggingface_hub import snapshot_download

@@ -39,12 +39,14 @@ MINUTES, ALL_MINUTES = 30, 120
 RUNNING = set()
 
 
-def candidates(quick):
-    """One thing changed at a time: the size with one method, and the method with one size."""
+def candidates(quick, theirs):
+    """One thing changed at a time: the size with one method, and the method with one size. Made-up people are as many as
+    it takes to tell methods apart, but their habits are plain to any size; a person's own calls are few, and tell sizes."""
     if quick:
         return [(SMALLEST, method) for method in METHODS]
     largest = TWENTY_SEVEN if room() > 120 else TWENTY_SEVEN + IN_4_BITS
-    return [(base, "sft") for base in (FOUR, NINE, largest)] + [(FOUR, method) for method in METHODS if method != "sft"]
+    sizes = [(base, "sft") for base in (FOUR, NINE, largest)]
+    return sizes if theirs else sizes + [(FOUR, method) for method in METHODS if method != "sft"]
 
 
 def run(base, method, person, zone, card):
@@ -109,7 +111,7 @@ def is_of(line, ids):
 
 def sweep(quick=False, zone=None, theirs=None):
     os.umask(0o077)
-    tried = candidates(quick)
+    tried = candidates(quick, theirs)
     with alone():
         shutil.rmtree(FOLDER, ignore_errors=True)
         FOLDER.mkdir(parents=True)
