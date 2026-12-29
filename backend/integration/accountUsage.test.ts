@@ -60,14 +60,35 @@ it('writes nothing with the backend\'s switch off, not even a start day', async 
   expect(await left()).toEqual([0, 0])
 })
 
-it('starts an account on the next whole UTC day, once, and takes no day from before it', async () => {
+it('starts an account on the day it first asks, once, and takes no day from before it', async () => {
   const who = await account()
-  expect(await send(who, [aDay(0), aDay(1)])).toEqual({ accepted: true, from: day(-1), taken: [] })
-  expect(await left()).toEqual([0, 0])
+  expect(await send(who, [aDay(0), aDay(1)])).toEqual({ accepted: true, from: day(0), taken: [day(0)] })
   const later = new Date(NOW.getTime() + 2 * DAY)
-  expect(await send(who, [aDay(0), aDay(-1), aDay(-2)], 0, later)).toEqual({ accepted: true, from: day(-1), taken: [day(-1), day(-2)] })
-  expect(await left(who.id)).toEqual([2, 1])
+  expect(await send(who, [aDay(1), aDay(-1), aDay(-2)], 0, later)).toEqual({ accepted: true, from: day(0), taken: [day(-1), day(-2)] })
+  expect(await left(who.id)).toEqual([3, 1])
   expect(await product.productUsageChoice(who.id)).toEqual({ enabled: true, revision: 0 })
+})
+
+it('a sharing choice saved on before the first question starts that day too', async () => {
+  const who = await account(), { revision } = await product.setProductUsageChoice(who.id, true)
+  expect(await send(who, [aDay(0)], revision)).toEqual({ accepted: true, from: day(0), taken: [day(0)] })
+})
+
+it('off and on again on the first day starts on the next one', async () => {
+  const who = await account()
+  await send(who, [aDay(0)])
+  await product.setProductUsageChoice(who.id, false)
+  const { revision } = await product.setProductUsageChoice(who.id, true)
+  expect(await send(who, [aDay(0)], revision)).toEqual({ accepted: true, from: day(-1), taken: [] })
+  expect(await left(who.id)).toEqual([0, 0])
+})
+
+it('rows erased with sharing left on do not come back from a computer that still holds the day', async () => {
+  const who = await account()
+  await send(who, [aDay(0)])
+  await usage.eraseAccountUsage(who.id)
+  expect(await send(who, [aDay(0)])).toEqual({ accepted: true, from: day(-1), taken: [] })
+  expect(await left(who.id)).toEqual([0, 0])
 })
 
 it('keeps the larger of two numbers, so a day sent twice or late counts once', async () => {
