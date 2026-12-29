@@ -1,4 +1,4 @@
-import { activity, backgroundCommands, ownTurn } from './activity.js'
+import { activity, backgroundCommands, backgroundTasks, ownTurn } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
 import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi, stripColours } from '../kit/pane.js'
 import { approves, askBar, cells, claudeTop, heldCard, isApprovalDialog, leastCells, locateQuestionPane, mostCells, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
@@ -480,7 +480,7 @@ export const screen: EngineScreen = {
     // First: it is known by its own footer at the end, while the readers of any dialog take in the conversation over it.
     const resume = personDialogOf(modal) ? null : resumeQuestion(capture)
     const reading = assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : resume ?? questionPane(capture, cols),
-      modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
+      modal, composerState(capture), activity(capture), false, policy.typesWhileBusy, backgroundTasks(capture))
     // No turn runs there, whatever the conversation drawn right over it says: a Stop's key would resume it.
     if (resume) return { ...reading, activity: null, busy: false, turn: { drawn: false }, messageHold: 'resume_open', pane: { ...reading.pane, draft: false } }
     // Busy, a turn or a sub-agent is at work, and what runs beside it is not all that goes on (#6127).

@@ -1457,7 +1457,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     composerRows = 0
   }
   // `composer.hide` in the test's root: the next paste goes in with the composer not drawn, as one caught between two frames, until
-  // a key that stops the turn, or a Ctrl-C. Harness holds its Enter back meanwhile. The working line stays (`composerLines`).
+  // a key that stops the turn, a Ctrl-C, or `composer.show` there, for a test that presses none. Harness holds its Enter back
+  // meanwhile. The working line stays (`composerLines`).
   let hidden = false
   const drawComposer = () => {
     if (bottom?.pager) { process.stdout.write(bottom.pager); composerRows = 0; return }
@@ -3345,7 +3346,15 @@ export async function run(engine, config = {}, { native = false } = {}) {
         pasting = false
         buffer += placeholder(pasted)
         const hide = config.root && join(config.root, 'composer.hide')
-        if (hide && existsSync(hide)) { rmSync(hide); hidden = true }
+        if (hide && existsSync(hide)) {
+          rmSync(hide)
+          hidden = true
+          const show = join(config.root, 'composer.show'), shown = setInterval(() => {
+            if (hidden && !existsSync(show)) return
+            clearInterval(shown)
+            if (hidden) { rmSync(show); hidden = false; draw() }
+          }, 20)
+        }
         draw()
         askOnPaste()
         // What follows the paste goes to the request, once it is up.

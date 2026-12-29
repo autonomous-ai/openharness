@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:f
 import { dirname, join } from 'node:path'
 import { format } from 'node:util'
 import { env } from './config/env.js'
+import { accountFoldersLine } from './config/loadEnv.js'
 import { processExecve, probeMaster, runMaster, type Execve, type MasterConfig } from './harnessd/master.js'
 import { baseNode, namedNode } from './harnessd/processName.js'
 import { PROBE_ANSWER, PROBE_TIMEOUT_MS } from './harnessd/reexec.js'
@@ -249,6 +250,7 @@ export function startMaster(
   const masterLog = (line: string) => console.log(`${ts()} ${line}`)
   // Once the Windows log is in place: before it, this line would reach no one there.
   if (homeLine) masterLog(homeLine)
+  if (platform === 'win32' && accountFoldersLine) masterLog(accountFoldersLine)
   const installed = isInstalledCopy(start.scriptPath, env.ADAPTER_CLI_DIR)
   return runMaster({
     env: masterEnv(process.env, unixSocketPath(env.ADAPTER_DATA_DIR, env.PORT), undefined, platform),

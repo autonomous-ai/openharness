@@ -104,6 +104,68 @@ describe('claude: a prompt its box wraps, to the letter', () => {
   })
 })
 
+// In shell mode the same words would run as a command (#6394).
+it('claude: the words of its shell mode are never a prompt, and are one in its own box', () => {
+  const read = (name: string) => claude.read(fixture('claude', name), 'ls -la')
+  expect(read('shell-draft-2.1.358-80x24.txt')).toMatchObject({ box: 'unreadable', pictures: null })
+  expect(read('shell-draft-2.1.358-80x24.txt').exact).toBeUndefined()
+  expect(read('draft-shell-words-2.1.358-80x24.txt')).toMatchObject({ box: 'own', exact: true })
+})
+
+// What a message is typed behind as ever, after a restart too: letters it happens to hold, and Claude Code's label for as many
+// lines, which the same paste opens (#6394). Never where the box may hold more than it shows.
+it('a box that shows a part of the prompt alone, or Claude Code\'s label for it, is a draft; what may be the whole prompt is not said to be', () => {
+  const lines = 'Fix the login page:\nkeep the old link\nshow the error under the field\nand run the tests'
+  const label = fixture('claude', 'pasted-lines-2.1.358-80x24.txt'), short = fixture('claude', 'draft-shell-words-2.1.358-80x24.txt')
+  expect(claude.read(label, lines)).toMatchObject({ box: 'maybe', unsure: 'draft' })
+  expect(claude.read(fixture('claude', 'pasted-lines-again-2.1.358-80x24.txt'), lines)).toMatchObject({ box: 'own', exact: true })
+  expect(claude.read(label, `${lines}\nand more`)).toMatchObject({ box: 'other' })
+  expect(claude.read(short, 'run ls -la there')).toMatchObject({ box: 'maybe', unsure: 'draft' })
+  expect(claude.read(short, 'ls  -la').unsure).toBeUndefined()
+  const cut = fixture('claude', 'capped-draft-2.1.339-100x27.txt'), rows = stripVTControlCharacters(cut).split('\n'), top = rows.findIndex((row) => /↑ \d+ more/.test(row))
+  const shown = rows.slice(top + 1, rows.findIndex((row, i) => i > top && row.startsWith('───'))).map((row) => row.trim()).join(' ')
+  expect(claude.read(cut, `so ${shown}`)).toMatchObject({ box: 'maybe' })
+  expect(claude.read(cut, `so ${shown}`).unsure).toBeUndefined()
+  const box = (text: string) => `${short.slice(0, short.lastIndexOf('ls -la'))}${text}${short.slice(short.lastIndexOf('ls -la') + 'ls -la'.length)}`
+  // A label in the middle, or a mark, stands for what is not in sight.
+  expect(claude.read(box('Fix the [...Truncated text #1 +2 lines...] the tests'), lines)).toMatchObject({ box: 'maybe' })
+  expect(claude.read(box('Fix the [...Truncated text #1 +2 lines...] the tests'), lines).unsure).toBeUndefined()
+  expect(claude.read(box('[Image #1]'), '[Image #1] look').unsure).toBeUndefined()
+  // A box scrolled to its top, more of it below.
+  const again = fixture('claude', 'pasted-lines-again-2.1.358-80x24.txt').split('\n'), end = again.findLastIndex((row) => stripVTControlCharacters(row).startsWith('───'))
+  const scrolled = claude.read(again.with(end, `──── ↓ 12 more ${'─'.repeat(64)}`).join('\n'), `${lines}\nand twelve more`)
+  expect([scrolled.box, scrolled.unsure]).toEqual(['maybe', undefined])
+})
+
+// Codex 0.180 shades its box and rules it no more: a blank row of the shade stands under the words, and the pane's width says
+// where they wrap (#6394).
+describe('codex: a shaded box, to the letter', () => {
+  const SENT = 'From lead: the cleanup leaves workers running.\n\nSee 3f2a9c1, cli/src/workers.ts.\n\nAnswer with harness send lead.'
+  const exact = (capture: string, prompt: string, columns?: number) => codex.read(capture, prompt, columns).exact === true
+  const one = fixture('codex', 'codex-0.180.0-draft-40x24.txt'), many = fixture('codex', 'codex-0.180.0-draft-paragraphs-40x24.txt')
+  it.each([['with the shade kept to the pane\'s edge', (capture: string) => capture], ['as tmux leaves off a row\'s blanks', (capture: string) => capture.replace(/ +$/gm, '')]] as const)('%s', (_how, cut) => {
+    expect(exact(cut(one), 'fix the login bug')).toBe(true)
+    for (const near of ['fix the login bug\n', 'fix the  login bug', 'fix the login bugs', 'fix the login', 'fix the login bugfix the login bug']) expect(exact(cut(one), near, 40), near).toBe(false)
+    expect(exact(cut(many), SENT, 40)).toBe(true)
+    for (const columns of [undefined, 50, 80]) expect(exact(cut(many), SENT, columns), String(columns)).toBe(false)
+    for (const near of [SENT.replace('the cleanup', 'the  cleanup'), SENT.replace('the cleanup', 'thecleanup'), SENT.replace('\n\n', '\n'), SENT.replace('\n\n', ' '), `${SENT}\n`]) expect(exact(cut(many), near, 40), near).toBe(false)
+  })
+  // With neither shade nor rule (0.172, 0.174 on Windows) nothing says where the box ends but its footer's one row.
+  it('never with neither shade nor rule, and more than a footer\'s row under it', () => {
+    const bare = (...rows: string[]) => ['• Done.', '', '\u001b[1m›\u001b[22m hello', '', ...rows].join('\n')
+    expect(exact(bare('  gpt-5.2 default · ~/work'), 'hello', 60)).toBe(true)
+    for (const foot of ['  ? for shortcuts', '  gpt-5.2 default · ~/work']) expect(exact(bare('  1. foo · bar', '', foot), 'hello', 60), foot).toBe(false)
+  })
+  it.each([0, 3])('a pane told %d columns wide says nothing of a wrap', (columns) => {
+    expect(exact(many, SENT, columns)).toBe(false)
+  })
+  it('its hint is none', () => {
+    const hint = fixture('codex', 'codex-0.180.0-titled-40x24.txt')
+    expect(codex.read(hint, 'Ask Codex to do anything', 40)).toMatchObject({ box: 'empty', draft: false })
+    expect(exact(hint, 'Ask Codex to do anything', 40)).toBe(false)
+  })
+})
+
 /** What the box holds against the words Harness typed into it (#5716): its Enter is pressed later on `own` alone. */
 describe.each(['claude', 'codex'] as const)('%s: the box against the words typed', (engine) => {
   const read = (capture: string, prompt: string) => engines[engine].read(capture, prompt).box
@@ -135,6 +197,17 @@ describe.each(['claude', 'codex'] as const)('%s: the box against the words typed
     }
     expect(exact(box('fix the login bug'), 'fix the login bug ')).toBe(false)
     expect(exact('no box here', 'no box here')).toBe(false)
+  })
+
+  // A suggestion drawn in an empty box reads like words typed there; Enter on it sends none, or what nobody asked (#6394).
+  it('is never exactly them where they are drawn as a hint, over two rows too, or in part', () => {
+    const exact = (capture: string, prompt: string) => engines[engine].read(capture, prompt).exact === true
+    for (const hint of [box('\u001b[2mfix the login bug\u001b[22m'), box('\u001b[7mf\u001b[0;2mix the login bug\u001b[0m'), box('fix the \u001b[2mlogin bug\u001b[0m')]) {
+      expect(exact(hint, 'fix the login bug')).toBe(false)
+    }
+    for (const hint of [box('\u001b[2mfix the login', 'bug\u001b[22m'), box('\u001b[7mf\u001b[0;2mix the login\u001b[0m', '\u001b[2mbug\u001b[0m')]) {
+      expect(exact(hint, 'fix the login\nbug')).toBe(false)
+    }
   })
 
   it('is empty with nothing typed', () => {
@@ -641,6 +714,8 @@ describe('Codex\'s box taller than the pane', () => {
   it('is read as before for a message without pictures', () => {
     const tall = fixture('codex', 'pictures-two-tall-0.180.0-40x24.txt')
     expect(holding(codex.read(tall, `${LONG} the last`))).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'maybe' })
+    // Rows of it are out of sight, so it is not said to be a part of the prompt alone (#6394).
+    expect(codex.read(tall, `${LONG} the last`).unsure).toBeUndefined()
     expect(holding(codex.read(tall, 'another message'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
   })
 

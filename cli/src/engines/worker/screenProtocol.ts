@@ -113,13 +113,14 @@ function queuedReading(value: unknown): value is QueuedReading | undefined {
 
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'refusesConversation', 'queued', 'waiting', 'background', 'commandRunning', 'turn']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'limitWait', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'refusesConversation', 'queued', 'waiting', 'background', 'commandRunning', 'turn']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
     && (value.activity === null || (record(value.activity) && fields(value.activity, ['label', 'indicator']) && text(value.activity.label, 100) && text(value.activity.indicator)))
     && questionView(value.question) && (value.messageHold === null || HOLDS.includes(value.messageHold as string))
     && (value.teamHold === null || TEAM_HOLDS.includes(value.teamHold as string))
+    && (value.limitWait === undefined || (value.limitWait === true && value.teamHold === 'team_waiting_draft'))
     && !(value.pane.idle && (value.pane.dialog || value.pane.draft))
     && !(value.question && value.messageHold === null)
     // A dialog is named only as the pane draws one and holds a message, and never beside a question (#5479).

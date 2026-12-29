@@ -109,8 +109,10 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane is reached only on its own
   })
 
   const pidIn = async (pane: string) => Number(await tmux.run('display-message', '-p', '-t', pane, '#{pane_pid}'))
-  /** A read of the process list that was under way when [pid] started does not have it. */
-  const processOf = (pid: number) => vi.waitFor(async () => processIdentityOf((await processRows())!.find((row) => row.pid === pid)!))
+  /** A read of the process list that was under way when [pid] started does not have it, and on a busy computer one read takes
+   *  longer than `waitFor`'s own second. */
+  const processOf = (pid: number) =>
+    vi.waitFor(async () => processIdentityOf((await processRows())!.find((row) => row.pid === pid)!), { timeout: 15_000, interval: 50 })
 
   /** An agent whose pane runs its engine, confirmed; a plain terminal has none. */
   async function agent(engine: AgentEngine = 'claude'): Promise<RegisteredSession> {
@@ -624,10 +626,16 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane is reached only on its own
       paneServers.keep([])
       await reconciler.trigger()
       const before = await panes(), pid = row.processIdentity!.pid
+      const named = registry.list().flatMap((one) => one.processIdentity?.pid === pid ? [one.agentId === row.agentId ? 'the row' : 'another'] : [])
+      const signals = vi.spyOn(process, 'kill')
       await stop(row.agentId)
+      const sent = signals.mock.calls.filter(([, signal]) => signal !== 0)
       expect([registry.byAgent(row.agentId), registry.byAgent(other.agentId)?.agentId]).toEqual([undefined, other.agentId])
-      expect([runs(pid), await panes()]).toEqual([true, before])
+      // Its own signals first: a process that ended with none of them was ended by something else (#6307).
+      const said = `process ${pid}, named before the stop by ${named.join(' and ') || 'no row'} · ${left().join(' · ') || 'no [stop] line'}`
+      expect(sent, said).toEqual([])
       expect(kill).not.toHaveBeenCalled()
+      expect([runs(pid), await panes()], `${said} · no signal from this stop`).toEqual([true, before])
     }, 30_000)
   })
 

@@ -44,6 +44,8 @@ vi.mock('./lib/log.js', async (real) => ({ ...await real<object>(), exitOnFatal 
 // No test moves the worker's folder.
 const enterHome = vi.hoisted(() => vi.fn((): string | null => null))
 vi.mock('./lib/workingFolder.js', () => ({ enterHome }))
+const accountFolders = vi.hoisted(() => ({ line: null as string | null }))
+vi.mock('./config/loadEnv.js', async (real) => ({ ...await real<object>(), get accountFoldersLine() { return accountFolders.line } }))
 vi.mock('./lib/daemonSpawnLock.js', async (real) => ({
   ...await real<object>(),
   acquireSpawnLock: (...args: unknown[]) => spawnLock.acquire(...args),
@@ -430,6 +432,19 @@ describe('the master on Windows', () => {
       expect(order).toEqual(['enterHome', 'redirect', 'said'])
       expect(log).toHaveBeenCalledWith(expect.stringMatching(/ \[start\] sentinel line$/))
     } finally { log.mockRestore() }
+  })
+
+  // Elsewhere config/loadEnv.ts said it as this process started, on an output that is the log (#6416).
+  it('says in the log that a start left out an added account\'s folder', () => {
+    const order: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { if (line.includes('[env]')) order.push(line.slice(line.indexOf('[env]'))) })
+    accountFolders.line = '[env] sentinel line'
+    try {
+      startMaster({ scriptPath: '/cli/cli.js' }, () => {}, 'win32', () => { order.push('redirect'); return {} })
+      expect(order).toEqual(['redirect', '[env] sentinel line'])
+      startMaster({ scriptPath: '/cli/cli.js' }, () => {}, 'linux')
+      expect(order).toHaveLength(2)
+    } finally { log.mockRestore(); accountFolders.line = null }
   })
 
   describe('as this process runs it', () => {

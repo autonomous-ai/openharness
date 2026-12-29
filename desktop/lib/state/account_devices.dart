@@ -337,6 +337,16 @@ LinkWords linkWords(
   );
 }
 
+/// The question before a key goes that is not the one trusted for its computer here ([AccountDevice.otherKey]).
+/// Which of the two the computer uses is not known here.
+({String title, String text}) removeKeyQuestion(String name) {
+  name = _computerName(name);
+  return (
+    title: 'Remove this key?',
+    text: 'Only this key goes. If $name still uses it, $name is signed out.',
+  );
+}
+
 String _computerName(String name) => _plainName(name) ?? 'Unnamed computer';
 
 const _nameMax = 40;
