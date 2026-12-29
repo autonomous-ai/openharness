@@ -71,7 +71,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | Line | Meaning |
 |---|---|
 | `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not. Sent as the stream opens and on each change. |
-| `{"heard":{"id":"<voice>","text":"…"}}` | What the person said. Empty text: nothing was made out. |
+| `{"heard":{"id":"<voice>","text":"…"}}` | What the person said. Empty text: nothing was made out, and the devices have ended it on the Pro (`missed`): a `chiefSay` for it is 409. |
 | `{"touch":"next","light":0}`, `{"touch":"later"}`, `{"touch":"stop"}` | The controls above. `next` has `agent` when it is about one. |
 | `{"said":{"id":7,"ok":true}}` | What came of a `chiefSay`. |
 
@@ -82,6 +82,7 @@ Chief to devices:
 | `{"type":"chiefLight","waiting":2}` | |
 | `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","listen":true}` | 200 taken, and one `said` line tells what came of it; 409 no Pro, asleep or already speaking. No `answers`: Chief speaks first, and 409 while quiet, unless it follows a `next`. With it, 409 once the person said something newer. `id` from 1 to 2147483647. |
 | `{"type":"chiefEnd"}` | |
+| `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
 | `{"type":"chiefSend","agentId":"…","text":"…"}` | `{"ok":true,"held":false}` once the agent took it (the green light follows), `held` when it waits for the agent's turn to end; `{"ok":false,"reason":"…"}`. |
 
 ## Chief's process
