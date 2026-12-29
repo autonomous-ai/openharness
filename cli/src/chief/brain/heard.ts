@@ -63,7 +63,7 @@ export function within(text: string, source: string): boolean {
   return content(text).every((word) => known.has(word)) && numbers(text).every((n) => counted.has(n))
 }
 
-const ASKS = /^(?:how|what|why|when|who|whom|where|which|whose|is|are|was|were|does|did|has|have (?:you|they|we)|do (?:you|we|they|i)|can (?:you|we|i|it|they)|could (?:you|we|i|it|they)|will (?:it|they|that|this)|would (?:it|you|they|that)|should (?:we|i|it|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
+const ASKS = /^(?:how|what|why(?! not(?= |$))|when|who|whom|where|which|whose|is|are|was|were|does|did|has|have (?:you|they|we)|do (?:you|we|they|i)|can (?:you|we|i|it|they)|could (?:you|we|i|it|they)|will (?:it|they|that|this)|would (?:it|you|they|that)|should (?:we|i|it|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
 const ENDS_ASKING = /(?: (?:không|chưa|gì|sao|nào|thế nào|bao nhiêu|mấy|đâu|hả|nhỉ|right|correct))$/u
 /** They ask something. "Can you open it" is one too: it gets an answer, or a question back, before anything is sent. */
 export function isQuestion(text: string): boolean {
@@ -312,6 +312,22 @@ const saysNot = (text: string): boolean => NEGATES.test(plain(bared(text)))
 export const isSameWay = (text: string, words: string): boolean => saysNot(text) === saysNot(words)
 /** [option] can be what [words] want: "don't run it" is "No, leave it", and never "Yes, run it". */
 export const agrees = (option: string, words: string): boolean => isSameWay(option, words) || (NO_OPTION.test(plain(option)) && saysNot(words) && !shares(bared(option), words))
+/** [words] clause by clause, without those that ask Chief something: "open it, and how are the docs". */
+export function clauses(words: string): string[] {
+  const all = words.split(/(?<=[.;!?…])\s+|,\s+(?:and |then |và |rồi )*|\s+(?:and then|and|và|rồi)\s+(?=(?:how|what|is|are|when|where|why|who|tell|ask|show)(?= ))/iu).map((one) => one.trim()).filter((one) => plain(one) !== '')
+  const own = all.filter((one) => !isQuestion(one) && !isForChief(one))
+  return own.length ? own : all
+}
+/**
+ * Every word they said that carries a meaning stands in [text], or in what they were asked ([asked]): only then is it their order
+ * in other words. "Open the beta tomorrow" is no "Open the beta tonight", and "tell Docs to avoid the deploy" no "Deploy."
+ * [names]: words that only say to whom. [others]: what the choices they did not take say.
+ */
+export function saysAll(text: string, words: string, asked: string, names: string[] = [], others: string[] = []): boolean {
+  const its = new Set(content(text)), other = new Set(others.flatMap((one) => content(one)).filter((word) => !its.has(word)))
+  const known = new Set([...its, ...content(asked).filter((word) => !other.has(word)), ...names.flatMap((name) => content(name))])
+  return content(words).every((word) => known.has(word) || PASSING.has(word))
+}
 const NOT_TOLD = /^(?:(?:no|please|ok|okay|wait|hey|chief|and|but|just|thôi|à|này) )*(?:don t|do not|never|no need to|(?:you )?(?:don t|do not) (?:need|have) to|đừng|khỏi|không cần|chưa cần|khoan(?: hãy)?) (?:tell|ask|message|notify|remind|warn|inform|bảo|nhắn|báo|nhờ|dặn|hỏi|nói (?:với|cho|gì))(?! (?:me|us|tôi|anh|em|chị|mình)(?= |$))(?= |$)/u
 /** What in [words] says not to tell somebody something, and the rest of them. Undefined when nothing does. */
 export function forbidden(words: string): { not: string; rest: string } | undefined {
@@ -335,7 +351,7 @@ const TO_CHIEF = /^(?:(?:please|ok|okay|hey|chief|can you|could you|and|so|now) 
 /** Said to Chief itself, though it begins as an order does: "show me what Docs did". */
 export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words))
 /** Verbs that only say to pass something on, and words that only say to whom. */
-const PASSING = new Set(['tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
+const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 'tất', 'cả', 'mọi', 'người', 'tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
 /**
  * There is something to do in [words] for an agent that heard nothing of the talk: said to it ("tell Docs to wait"), or begun as
  * an order is ("stop Lamps until tomorrow", "Site should wait"). [names]: the words that only name whom. A question to Chief,

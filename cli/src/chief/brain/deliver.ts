@@ -6,7 +6,7 @@
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { against, agrees, chooses, content, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
+import { against, agrees, chooses, clauses, content, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
@@ -257,8 +257,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         if (isYesOrNo(words)) return no(`"${words}" does not say which, so nothing was sent. ${back}`)
         if (!chooses(d, picked, words)) return no(`"${words}" does not choose anything, so nothing was sent. Answer what they said. If they did choose, ${back.charAt(0).toLowerCase()}${back.slice(1)}`)
       }
-      // "Don't open it tonight" is no "Open it tonight", whatever the model took it for: then what they said goes as it is.
-      const isTurned = picked !== null && exact === undefined && !agrees(d.options[picked], words)
+      // "Don't open it tonight" and "open it tomorrow" are no "Open it tonight", whatever the model took them for: then what they
+      // said goes as it is, all of it.
+      const theirs_ = clauses(said.turn.heard).join(', ')
+      const isTurned = picked !== null && exact === undefined && (!agrees(d.options[picked], theirs_) || !saysAll(d.options[picked], theirs_, `${d.spoken} ${d.question} ${name}`, [], d.options.filter((_, index) => index !== picked)))
       if (picked !== null && !(isTurned && saysWhat(words)) && against(d.options[picked], words)) return no(`They said "${words}", which is not "${d.options[picked]}". Nothing was sent. If you are not sure what they want, ask.`)
       // An option may say more than they were told ("Yes, and drop the old tables"). Then their own words go, when they say it.
       const option = picked === null || isTurned ? undefined : d.options[picked]
@@ -267,7 +269,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const all = { heard: said.turn.heard, words, why: input.reason }
       if (isTold && option !== undefined) return give(said.turn, d, picked, { first: option, ...all })
       if (!saysWhat(words) || (option !== undefined && onScreen(d.agent))) return no(`"${option ?? words}" is more than they were told, or tells the agent nothing. Nothing was sent. ${back}`)
-      return give(said.turn, d, isTurned ? null : picked, { first: words, ...all })
+      return give(said.turn, d, isTurned ? null : picked, { first: isTurned ? theirs_ : words, ...all })
     },
     async tell(turn, input) {
       const said = theirs(turn, input.words)
@@ -323,10 +325,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const message = input.message.trim()
       const asked = said.turn.table ? decisions.get(said.turn.table) : undefined
       const aloud = aloudOf(earlier, heard)
-      const isTheirs = isOffered || isSameWay(message, isAgreed ? questionsIn(before) : aloud)
+      // What of it is for them: not what they asked Chief beside it, nor what is for another.
+      const toThem = new Set(to.map((agent) => agent.id))
+      const its = clauses(earlier ?? heard).filter((one, _, all) => { const whom = mentioned(reader.agents(), one); return all.length === 1 || !whom.length || whom.some(({ agent }) => toThem.has(agent.id)) }).join(', ') || (earlier ?? heard)
+      const isTheirs = isOffered || (isAgreed ? isSameWay(message, questionsIn(before)) : isSameWay(message, its) && saysAll(message, its, questionsIn(before), named))
       const faithful = message !== '' && isTheirs && (isOffered || tellsWhat(message, named)) && message.length <= 2_000 && within(message, `${heard} ${before} ${earlier ?? ''} ${asked?.spoken ?? ''} ${to.map((agent) => `${agent.name} ${nameOf(agent)}`).join(' ')}`)
       // "Site" only says who gets it: the order is in what they had said before.
-      const own = faithful ? message : isSameWay(earlier ?? words, aloud) ? earlier ?? words : aloud
+      const own = faithful ? message : its
       if (!input.isSure && to.length > A_FEW) {
         said.turn.onCrowd?.({ agents: to.map((agent) => agent.id), message: own, words: aloud })
         return no(`That is for ${to.length} agents. Nothing was sent: they are asked first whether all of them should have it.`)

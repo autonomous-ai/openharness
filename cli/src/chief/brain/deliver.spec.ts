@@ -28,8 +28,8 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   it('sends the choice, the question and all they said', async () => {
     const said = turn("yes open it but watch the errors", { table: beta.id })
     expect(await delivery.decide(said, { decision: beta.id, option: 'Yes', words: 'yes open it' })).toMatchObject({ ok: true })
-    expect(devices.sends).toEqual([{ agentId: site.id, text: 'Yes\n\nThat is my answer to "Open the beta to everyone tonight?" What I said aloud to Chief: "yes open it but watch the errors"' }])
-    expect(decisions.get(beta.id)).toMatchObject({ call: 0, how: 'said', words: 'yes open it but watch the errors', sent: [{ agent: site.id, ok: true }] })
+    expect(devices.sends).toEqual([{ agentId: site.id, text: 'yes open it but watch the errors\n\nThat is my answer to "Open the beta to everyone tonight?"' }])
+    expect(decisions.get(beta.id)).toMatchObject({ call: null, how: 'said', words: 'yes open it but watch the errors', sent: [{ agent: site.id, ok: true }] })
   })
 
   it('refuses with nobody talking, after a cut-in, and on words they did not say', async () => {
@@ -167,7 +167,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     // More than the choice is not lost: it is typed whole.
     const again = decisions.add({ kind: 'design', agent: docs.id, message: n, question: 'Which logo?', options: screen.question.options, facts: [], spoken: 'Shall the logo be blue, or white?', pick: 0, why: 'x' })
     await delivery.decide(turn('blue, but darker than the old one', { table: again.id }), { decision: again.id, option: 'Blue', words: 'blue, but darker than the old one' })
-    expect(devices.sends[1].text).toBe('Blue\n\nThat is my answer to "Shall the logo be blue, or white?" What I said aloud to Chief: "blue, but darker than the old one"')
+    expect(devices.sends[1].text).toBe('blue, but darker than the old one\n\nThat is my answer to "Shall the logo be blue, or white?"')
   })
 
   it('chooses nothing from words that choose nothing, whatever the model makes of them', async () => {
