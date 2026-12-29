@@ -1187,6 +1187,8 @@ export const CHIEF_KEYS_MAX = 100
 const PRO_AGENT_ID_BYTES = 48
 /** That many ids, each quoted with a comma after it. */
 export const CHIEF_KEYS_MAX_BYTES = CHIEF_KEYS_MAX * (PRO_AGENT_ID_BYTES + 3) + 64
+/** How long until what Chief begins a talk with sounds, or cannot: the voice's first sound, and the Pro that takes it. */
+export const CHIEF_SAY_MS = 12_000
 /** How long a send may take to be answered: past its own bound (cable/chiefSend.ts SEND_MS), so its answer is the one
  *  heard. devices/chiefClient.ts waits a little longer. */
 export const CHIEF_SEND_MS = 45_000
@@ -1206,8 +1208,8 @@ export const CHIEF_MESSAGES_PER_SECOND = 10
 /** What the devices do for Chief (cable/chiefPro.ts, cable/chiefSend.ts). */
 export interface ChiefActs {
   list(rows: ChiefRow[]): void
-  /** False: no Pro to say it now. */
-  say(clip: ChiefClip): boolean
+  /** False: no Pro to say it now. Of what begins a talk that is known once it sounds. */
+  say(clip: ChiefClip): boolean | Promise<boolean>
   /** [renews]: what was heard was for Chief, and is not answered. */
   end(renews: boolean): void
   keys(ids: string[]): void
@@ -1256,12 +1258,15 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
     chiefSay: {
       maxBytes: CHIEF_TEXT_MAX_BYTES,
       perSecond,
+      answerMs: CHIEF_SAY_MS,
       handle: ({ id, text, answers, about, ends, more }) => {
         // The last piece of a clip may have no text.
         if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > CHIEF_CLIP_ID_MAX || (text !== '' && !isChiefText(text))
           || (answers !== undefined && (typeof answers !== 'string' || answers === '')) || (about !== undefined && !isDecisionId(about))
           || (ends !== undefined && ends !== true) || (more !== undefined && more !== true)) return REFUSED
-        return chief.say({ id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }) }) ? { ok: true } : NOT_NOW
+        const taken = chief.say({ id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }) })
+        const answer = (is: boolean) => is ? { ok: true } : NOT_NOW
+        return typeof taken === 'boolean' ? answer(taken) : taken.then(answer)
       },
     },
     chiefEnd: {

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import type { ChiefLine } from '../chief/types.js'
 import { listenLocalSocket, type LocalSocketServer } from '../lib/localSocket.js'
-import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SEND_WAIT_MS, TAKE_WAIT_MS } from './chiefClient.js'
+import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SAY_WAIT_MS, SEND_WAIT_MS, TAKE_WAIT_MS } from './chiefClient.js'
 import type { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 import { devicesListenerPath } from './listenerPath.js'
 
@@ -217,6 +217,14 @@ describe('what Chief sends', () => {
       { type: 'chiefSay', id: 8, text: 'The beta is ready.' },
       { type: 'chiefEnd' },
     ])
+  })
+
+  it('waits for one that may begin a talk until it sounds, and for an answer no longer than for any message', async () => {
+    const waits: Array<number | undefined> = []
+    const client = createChiefClient('/data', { tell: async (_dir, _message, options) => { waits.push(options?.timeoutMs); return true } })
+    await client.say({ id: 7, text: 'Two things need you.' })
+    await client.say({ id: 8, text: 'Yes.', answers: 'v1' })
+    expect(waits).toEqual([SAY_WAIT_MS, undefined])
   })
 
   it('an older list never lands last', async () => {

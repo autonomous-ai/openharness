@@ -15,6 +15,8 @@ const RETRY_MAX_MS = 30_000
 const LINE_MAX = 256 * 1024
 /** Past the devices' own bound on a delivery (services/devicesListener.ts CHIEF_SEND_MS), so its answer is the one heard. */
 export const SEND_WAIT_MS = 50_000
+/** Past the devices' own bound (services/devicesListener.ts CHIEF_SAY_MS) for what may begin a talk, which is answered once it sounds. */
+export const SAY_WAIT_MS = 15_000
 /** The person is waiting for their words to go: past what the devices give the other computers (chief/shared/share.ts
  *  TAKE_MS), and no more. */
 export const TAKE_WAIT_MS = 1_000
@@ -168,7 +170,8 @@ export function createChiefClient(dataDir: string, deps: {
       const adds = saying.has(id)
       // Before it is asked: a clip that fails at once is told on the stream before this answer is read.
       saying.add(id)
-      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }) })
+      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }) },
+        { timeoutMs: answers === undefined ? SAY_WAIT_MS : undefined })
       // What came of one that was taken is told, whatever becomes of what adds to it.
       if (!taken && !adds) saying.delete(id)
       return taken

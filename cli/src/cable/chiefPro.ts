@@ -230,6 +230,14 @@ export class ChiefDesk {
   }
   private newest: number | undefined
 
+  /** As `say`; but of what Chief begins a talk with, once it sounds, or never will: taken alone it had counted as said, and the voice or the
+   *  cable failed before anybody heard a word of it. */
+  begin(clip: ChiefClip): boolean | Promise<boolean> {
+    const isOn = [...this.pros].some((pro) => pro.talks)
+    if (!this.say(clip)) return false
+    return isOn || clip.answers !== undefined || [...this.pros].find((pro) => pro.says === clip.id)!.sounds
+  }
+
   /** How loud Chief speaks on the Pro the person spoke to, or on each when they spoke to none. [level]: from the next clip
    *  on, and kept. None with no Pro. */
   volume(level?: number): number | undefined {
@@ -338,6 +346,9 @@ interface Clip {
   isWhole: boolean
   /** The Pro speaks it already. */
   sounds?: true
+  /** Whether it ever did, once that is known. */
+  begun: Promise<boolean>
+  begins(is: boolean): void
   /** The frame of it that is on its way goes again. */
   lost?(): void
   after?(): void
@@ -419,8 +430,9 @@ export class ChiefPro {
   /** It has the cable to itself: in a talk, and while anything is said. */
   get hasCable(): boolean { return this.talks || this.clip !== undefined }
   get about(): string | undefined { return this.talk?.about }
-  /** The clip it says, by its id. */
+  /** The clip it says, by its id, and whether that is heard. */
   get says(): number | undefined { return this.clip?.id }
+  get sounds(): Promise<boolean> { return this.clip!.begun }
 
   // ── what the Pro shows ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -875,10 +887,13 @@ export class ChiefPro {
   say(clip: ChiefClip, own?: Clip['own']): boolean {
     if (!clip.text || !this.takes(clip)) return false
     const pieces: Array<[text: string, isLast: boolean]> = []
-    const mine: Clip = { id: clip.id, stop: new AbortController(), ends: false, isWhole: false, own,
+    let begins = (_is: boolean): void => {}
+    const begun = new Promise<boolean>((resolve) => { begins = resolve })
+    const mine: Clip = { begun, begins, id: clip.id, stop: new AbortController(), ends: false, isWhole: false, own,
       waits: clip.answers !== undefined && clip.answers === this.perhaps?.id ? 'words' : undefined, go: () => { mine.waits = undefined }, hush: () => {}, over: Promise.resolve(),
       add: (...piece) => { pieces.push(piece) }, acked: () => {}, played: () => {}, told: (ok) => {
         mine.told = () => {}
+        begins(false)
         if (this.clip === mine) {
           this.clip = undefined
           // An answer that was not heard leaves the light thinking, or holding half a clip: both end with this.
@@ -961,6 +976,7 @@ export class ChiefPro {
       const played = await this.play(clip, speech, about, (more) => { grew = more }, () => {
         first = performance.now()
         clip.sounds = true
+        clip.begins(true)
         if (clip.own?.isOut) return
         const talk = this.goes('Chief')
         talk.turns++

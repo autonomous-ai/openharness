@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefLine, ChiefRow } from '../chief/types.js'
-import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SEND_WAIT_MS } from '../devices/chiefClient.js'
+import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SAY_WAIT_MS, SEND_WAIT_MS } from '../devices/chiefClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import {
   CHIEF_CLIP_ID_MAX, CHIEF_FORGET_MS, CHIEF_OPTION_MAX, CHIEF_OPTIONS_MAX, CHIEF_ROW_TEXT_MAX, CHIEF_ROWS_MAX, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
@@ -190,6 +190,14 @@ describe('Chief\'s messages', () => {
       [{ id: 7, text: 'Open it?', more: true }], [{ id: 7, text: '' }]])
     did.say.mockReturnValue(false)
     expect(handle(handlers.chiefSay, CLIP)).toBe(NOT_NOW)
+  })
+
+  it('one that begins a talk is answered once it sounds, or never will', async () => {
+    const { did, handlers } = acts()
+    did.say.mockReturnValueOnce(Promise.resolve(true) as never).mockReturnValueOnce(Promise.resolve(false) as never)
+    expect(await handle(handlers.chiefSay, CLIP)).toEqual({ ok: true })
+    expect(await handle(handlers.chiefSay, CLIP)).toBe(NOT_NOW)
+    expect(handlers.chiefSay.answerMs).toBeLessThan(SAY_WAIT_MS)
   })
 
   it.each<[string, Record<string, unknown>]>([

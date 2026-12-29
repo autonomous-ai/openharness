@@ -1629,6 +1629,50 @@ describe('a room that is never quiet', () => {
   })
 })
 
+// "The new version is on. And two things need you" was taken as they plugged the Pro in, no byte of it was heard, and it was never said again.
+describe('what Chief begins a talk with counts as said', () => {
+  const slow = async (): Promise<VoiceAccess> => ({ async *speak() { await new Promise((resolve) => setTimeout(resolve, 300)); yield soundOf(1) } })
+  const begin = (over: Parameters<typeof deskOf>[0] = { voice: vi.fn(slow) }) => {
+    const all = deskOf(over), pro = all.plug(), told: boolean[] = []
+    const taken = all.desk.begin(clip())
+    void Promise.resolve(taken).then((is) => told.push(is))
+    return { ...all, pro, taken, told }
+  }
+
+  it('once it sounds', async () => {
+    const { told } = begin()
+    await pass(290)
+    expect(told).toEqual([])
+    await pass(50)
+    expect(told).toEqual([true])
+  })
+
+  it.each<[string, (made: ReturnType<typeof begin>) => void, Parameters<typeof deskOf>[0]?]>([
+    ['the voice fails', () => {}, { voice: vi.fn(async (): Promise<VoiceAccess> => ({ async *speak() { throw new Error('refused') } })) }],
+    ['the cable goes before', ({ pro }) => pro.pro.close()],
+    ['they tap before', ({ pro }) => pro.control('talk')],
+  ])('and not where %s', async (_what, act, over) => {
+    const made = begin(over)
+    act(made)
+    await pass(3_000)
+    expect(made.told).toEqual([false])
+  })
+
+  it('in a talk that is on, or as an answer, it is taken at once as before, and never where no Pro takes it', async () => {
+    const { desk, lines, plug } = deskOf({ voice: vi.fn(slow) }), pro = plug()
+    pro.pro.begun()
+    pro.thinking = true
+    pro.pro.recorded(true)
+    pro.pro.heard('What waits?', 300)
+    const { heard } = lines.find((line) => 'heard' in line) as { heard: { id: string } }
+    expect(desk.begin(clip({ answers: heard.id }))).toBe(true)
+    await pass(1_000)
+    expect(desk.begin(clip({ id: 8 }))).toBe(true)
+    pro.pro.close()
+    expect(desk.begin(clip({ id: 9 }))).toBe(false)
+  })
+})
+
 // Somebody said one word, it was made out a second or two later, and by then an office was in the microphone again.
 describe('an answer to a word that was made out late', () => {
   /** The microphone opened before "Hello?" was made out, and the next recording is under way. */
