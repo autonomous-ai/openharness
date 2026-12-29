@@ -87,9 +87,18 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
     run it once more; refused the same way, it is any other refusal. Any other refusal but the workflow refusal (above):
     take the label off, comment its words, and tell the user. Ring the leader of each PR sent back. The rest of the
     batch goes on.
-  - After the batch: one summary line in its own chat, rung to `all` when the batch took a PR. It releases and deploys
-    only on the user's word, through the make targets the validation doc names, and comments the version on the issue
-    of each PR the release carries.
+  - After the batch: one summary line in its own chat, rung to `all` when the batch took a PR.
+  - **Then the releases, on its own,** Monday to Friday from 07:00 to 16:00 Vietnam time (00:00 to 09:00 UTC); a run
+    outside those hours leaves them to the first run inside. Each part (the backend, the CLI, Desktop, Harness Device,
+    the web) whose code `main` took since its last release goes out on this run, with no time set ahead: through the
+    make targets the validation doc names (`make release-backend` deploys too), one at a time, in the order merged, a
+    part another needs first (the backend before the CLI and Desktop that use it). The checks a batch passed at its
+    closed SHA hold for its release; when another pull request that changes the same part merged beside it, one CLI end
+    to end run by hand on `main` first (`gh workflow run cli-e2e.yml --ref main`), and the release goes on its green.
+    No wait for the nightly run, but a part with an open `nightly-failure` issue in its code waits for its fix. What it
+    says of the next releases names what each waits on (`CLI: after batch m`), never a time. The phone's builds, and a
+    release outside those hours, go only on the user's word. It comments the version on the issue of each PR the
+    release carries.
 -  **Asking the user:** only what the product rules cannot settle, in its own chat, as the leader asks (leader.md), with
   a one-shot CronCreate job 5 minutes out: "Team PM: if the user has not answered <question>, act on its
   recommendation."; an answer deletes it. A signed comment on the issue says the question waits on the user, and the
