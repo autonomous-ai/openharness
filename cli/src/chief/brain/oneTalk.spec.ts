@@ -1481,6 +1481,15 @@ describe('they wanted a moment, and are back', () => {
   })
 })
 
+// With half of a clip the Pro waits for the rest of it, up to 25 seconds, and takes no other.
+it('what waits comes in the clip that "Sent!" has begun', async () => {
+  await there('Phone prices')
+  talk.line({ touch: 'talk' })
+  expect(await say('Tell Docs to use euros. What waits?')).toMatch(/^Sent to Docs! .*phone prices/i)
+  expect(new Set(devices.pieces.map(({ id }) => id)).size).toBe(1)
+  expect(devices.pieces.at(-1)!.more ?? false).toBe(false)
+})
+
 // Two wait. They say yes to the first, and hear "Sent! …" and the second in one clip. "Not yet." asked whether to tell the first to wait, and a
 // yes to that went to the wrong agent, while the question they had said no to stayed open (chiefTalk.e2e.ts, 2026-12-29).
 describe('what only holds back, right after "Sent!" and the next question in one clip, is to that question', () => {

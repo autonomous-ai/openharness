@@ -27,6 +27,8 @@ const OKAY = /^((?:\[\w+\] )?)(?:okay|got it|all right|ừ|được|oke)[,.!] (?
 const GOT_MS = 250
 
 export interface Says {
+  /** What was begun in this turn, and waits for its rest. */
+  openClip(): Clip | undefined
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. */
   speak(words: Words, on?: Clip): Promise<number | undefined>
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
@@ -79,8 +81,10 @@ export function openSays(talk: Talking): Says {
     if (asking.has(step)) takeOff(step)
     else if (talk.before?.step === step) talk.before = undefined
   }
+  /** What was begun in this turn, and waits for its rest: what waits had come in a clip of its own behind "Sent!", and the Pro took none (2026-12-30). */
+  const openClip = (): Clip | undefined => { const { clip, signal } = talk.current ?? {}; return clip && !signal!.aborted && !clip.isOver && !clip.isWhole ? clip : undefined }
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. [laid]: the question that is before them with it. */
-  const speak = async (words: Words, on?: Clip, laid?: Talking['table'], kept?: { one: Exchange; was?: Raised }): Promise<number | undefined> => {
+  const speak = async (words: Words, on: Clip | undefined = openClip(), laid?: Talking['table'], kept?: { one: Exchange; was?: Raised }): Promise<number | undefined> => {
     if (talk.talking?.isShut) {
       if (asks(words.text || on?.text)) talk.talking.isShut = undefined
       else words = { ...words, ends: true }
@@ -324,5 +328,5 @@ export function openSays(talk: Talking): Says {
     await bring([...mine, ...open.slice(at + 1).filter((d) => !mine.includes(d))], at >= 0 ? [SAID.noMore[talk.tongue], behindSaid(left, talk.tongue)].filter(Boolean).join(' ') : nothingSaid(left, talk.tongue), { answers: turn.id, from: turn.step })
   }
 
-  return { speak, finish, bring, next, outcome, begin, exchange, hold, watch, cutOff }
+  return { speak, openClip, finish, bring, next, outcome, begin, exchange, hold, watch, cutOff }
 }

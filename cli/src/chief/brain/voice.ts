@@ -15,6 +15,8 @@ export interface Clip {
   text: string
   /** Nothing more of it is heard: cut off, not taken, or it ran dry. */
   isOver: boolean
+  /** Its last piece is there. Until then the Pro waits for the rest of it, and takes no other. */
+  isWhole: boolean
   /** Resolves once it was heard to its end, or is over. */
   readonly ended: Promise<void>
 }
@@ -61,7 +63,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
         const step = trace({ kind: 'said', title: `Said: ${felt.text}`, in: felt.text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
         let end = (): void => {}
         const ended = new Promise<void>((done) => { end = done })
-        one = { clip: { id: number, step, text: words, isOver: false, ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end, felt: felt.text }
+        one = { clip: { id: number, step, text: words, isOver: false, isWhole: false, ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end, felt: felt.text }
         going.set(number, one)
       } else {
         one.clip.text = [one.clip.text, words].filter(Boolean).join(' ')
@@ -70,6 +72,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
         trace({ id: one.clip.step, title: `Said: ${one.felt}`, in: one.felt, ...(one.code.length && { code: one.code }) })
       }
       one.feeling = felt.feeling
+      one.clip.isWhole = !more
       const { clip } = one, its = one
       const give = async (): Promise<boolean> => {
         if (clip.isOver) return false

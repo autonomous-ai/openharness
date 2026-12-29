@@ -323,6 +323,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   let renewedAfter: Before | undefined
   talk.listenOn = async (renews, answers = talk.current?.id) => {
+    // What was begun is said to its end, and they are listened to after it.
+    const begun = answers === talk.current?.id ? talk.openClip() : undefined
+    if (begun) return void await talk.speak({ text: '', answers, from: [talk.current!.step], ...(talk.before && { keeps: talk.before }) }, begun)
     const isFirst = renewedAfter === undefined || renewedAfter !== talk.before
     if (renews) renewedAfter = talk.before
     await talk.devices.end((renews && isFirst) || undefined, answers)

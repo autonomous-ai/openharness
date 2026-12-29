@@ -275,6 +275,9 @@ it('they take it back in the same breath', () => {
   expect(takenBack('ừ, bỏ đi', old)).toBe(false)
   for (const words of ['yes, never mind', 'yes, no wait', 'cancel it, no wait', 'yes, forget it', 'yes, just kidding']) expect(takenBack(words, late), words).toBe(true)
   expect(isQuestion('have Docs run yet')).toBe(true)
+  // "Right" at the end asks only where it stands beside the sentence.
+  for (const words of ['it is ready to go, right', 'you sent it, correct']) expect(isQuestion(words), words).toBe(true)
+  for (const words of ['Van is right', 'yeah, Van is right', "I don't have time right now", 'that sounds right', "that's quite right"]) expect(isQuestion(words), words).toBe(false)
 })
 
 it('one that is named and was not asked just now is chosen of by its own words alone', () => {
