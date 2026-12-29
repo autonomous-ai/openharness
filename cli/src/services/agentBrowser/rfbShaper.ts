@@ -16,9 +16,10 @@ import { TEXT_MS } from './toolServers.js'
 export type TextOutcome = 'typed' | 'refused' | 'unknown'
 
 /** Where a text goes, as the person's own input tells it: the screen point of their last press, whether a Tab
- *  moved the focus since (the tool server then inserts only into a field), and whether Chrome's find box is open (a
- *  press where it stands is in the box, not the page). */
-export interface TextAt { x: number; y: number; tabbed: boolean; findOpen?: true }
+ *  moved the focus since (the tool server then inserts only into a field), whether Chrome's find box is open (a
+ *  press where it stands is in the box, not the page), and the press before the last (one in Chrome's bars may have
+ *  opened a menu or bubble over the page, which the last press was in). */
+export interface TextAt { x: number; y: number; tabbed: boolean; findOpen?: true; previous?: { x: number; y: number } }
 
 export interface StreamProfile {
   quality: number
@@ -70,7 +71,7 @@ const KEY_NAMES = new Map([
   [0xff61, 'print'], [0x1008ff1b, 'search'], [0x1008ff56, 'close'], [0x1008ff68, 'new'],
 ])
 /**
- * Chrome's keys (Linux, chrome/browser/ui/views/accelerator_table.cc) that take the focus out of the page: into its
+ * Chrome's keys (Linux, chrome/browser/ui/accelerator_table.cc) that take the focus out of the page: into its
  * address bar, find box, menus, a bubble, a dialog or DevTools, or into another tab or window, whose own focus may be
  * on Chrome's bar. After one, a text goes as keys into whatever has the focus, until the person presses in the page.
  */
@@ -82,6 +83,7 @@ const LEAVES_PAGE = new Set([
   'ctrl+shift+tab', 'ctrl+page_up', 'ctrl+page_down', ...'123456789'.split('').flatMap(n => [`ctrl+${n}`, `alt+${n}`]),
   'ctrl+u', 'ctrl+f4', 'alt+f4', 'f7', 'ctrl+f7', 'print', 'search', 'close', 'new', 'ctrl+shift+d', 'ctrl+shift+p',
   'ctrl+shift+m', 'alt+shift+a', 'alt+shift+b', 'alt+shift+d', 'alt+shift+i', 'alt+shift+n', 'alt+shift+r',
+  'alt+shift+c', 'alt+shift+p', 'alt+shift+x', 'alt+shift+z', 'alt+shift+w',
 ])
 
 /** A key as LEAVES_PAGE names it: the held modifiers, then the key. */
@@ -193,6 +195,8 @@ export class RfbShaper {
   private waiting: Waiting | undefined
   /** Where the person's typing goes, while it may be the page; the pointer's buttons and the modifiers held. */
   private at: TextAt | undefined
+  /** The last press, kept through keys that leave the page. */
+  private pressed: { x: number; y: number } | undefined
   private buttons = 0
   private readonly held = new Set<number>()
   /** Alt is down with no other key since: let go so, it is Chrome's menu key (IDC_FOCUS_MENU_BAR). */
@@ -294,7 +298,9 @@ export class RfbShaper {
     if (message[0] === 5) {
       // The left, middle or right button pressed; the wheel's buttons (4 to 7) move no focus.
       if (message[1] & 7 && !(this.buttons & 7)) {
-        this.at = { x: view.getUint16(2), y: view.getUint16(4), tabbed: false }
+        const previous = this.pressed
+        this.pressed = { x: view.getUint16(2), y: view.getUint16(4) }
+        this.at = { ...this.pressed, tabbed: false, ...(previous && { previous }) }
         this.altAlone = false
       }
       this.buttons = message[1]
