@@ -335,12 +335,13 @@ Chief to devices:
 - **A second reader of every answer** (`brain/reads.ts`). One word of the model, two seconds at most, says which way they chose, or
   that they want something of their own, want time, call it over, or said nothing to it at all. An answer goes to an agent only where
   that and code, or that and the model that talks, take their words the same; else Chief says back what it would send, and their yes
-  sends it. A plain yes or no and the option's own words wait for nobody. How often it reads as a person would:
+  sends it, or the same words again: of an answer to what Chief itself has just asked no reader is asked, or it would come back for
+  ever. A plain yes or no and the option's own words wait for nobody. How often it reads as a person would:
   `brain/testing/readsScore.ts`.
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
-  the beta") closes nothing.
+  the beta") closes nothing, nor does "nobody did it"; "she told him yesterday" may be of anything, so the second reader is asked.
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("One moment."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
@@ -362,12 +363,16 @@ Chief to devices:
 - **What a pause cut in the middle** ("tell Docs to") is not answered: the microphone opens with its 20 s anew, and what comes
   within 12 s is heard as one with it.
 - **For whom the words are** (`brain/room.ts`, `brain/toWhom.ts`). What is plainly somebody else's in the room gets no model, no
-  answer and no 20 s anew. What is plainly for Chief (the first words after a tap, an agent or what waits by its name, an answer to
-  what it had asked) is answered. For all else the model is asked first, for one word, "chief" or "room", and how sure it is of it:
+  answer and no 20 s anew. What is plainly for Chief (the first words after a tap, an agent or what waits by its very name, an answer to
+  what it had asked with nothing else in it) is answered. What a colleague may say too ("how is it going", "no, she told me", a word
+  that sounds like a name) is answered at home, and asked about in a full office. For all else the model is asked first, for one word, "chief" or "room", and how sure it is of it:
   0.3 s. Three things go with that: what code saw in the words; how loud the voice was against how loud theirs mostly is (`loud` of
   the exchanges code was sure of, a number and no sound); and what else was heard within ten minutes, so that at home all that may
-  be for Chief is, and in a full office little. Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?" alone, and what else was asked
-  is asked once more in a few words.
+  be for Chief is, and in a full office little. The model may be wrong: who says the same again is heard at home, and who stopped
+  Chief with a touch or says it twice is likelier meant in an office. Until it has answered nothing is said, no "Let me look." either.
+  In a full office a yes or an order from much farther away than theirs mostly come from is said back before it sends anything; the
+  yes to that is one from anywhere. Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?"
+  alone, and what else was asked is asked once more in a few words.
 - **A decision is put in its own words alone**, by code (`brain/near.ts`). Where the model's answer comes near one that waits and
   nothing is before them, that one is put whole; but a plain question of theirs is answered, and never met with one they did not
   bring up. An answer that names something else as well is asked back: "No to the welcome letter?" (`brain/other.ts`).
