@@ -13,6 +13,8 @@ export interface Clip {
   text: string
   /** Nothing more of it is heard: cut off, not taken, or it ran dry. */
   isOver: boolean
+  /** Resolves once it was heard to its end, or is over. */
+  readonly ended: Promise<void>
 }
 export interface Piece {
   text: string
@@ -37,7 +39,7 @@ export function openVoice({ devices, trace }: { devices: Devices; trace: Trace }
   // Anywhere: a Pro still holds the clips of a Chief that ended a moment ago, and refuses another by one of their numbers.
   let number = randomInt(2_000_000_000)
   /** Those that are not over: what code did for each, and whether all of it so far is with the Pro. */
-  const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean> }>()
+  const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean>; end: () => void }>()
 
   return {
     say({ text, listen, answers, from, decision, code = [], more }, on) {
@@ -47,7 +49,9 @@ export function openVoice({ devices, trace }: { devices: Devices; trace: Trace }
       if (!one) {
         number = (number % 2_147_483_647) + 1
         const step = trace({ kind: 'said', title: `Said: ${text}`, in: text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
-        one = { clip: { id: number, step, text, isOver: false }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true) }
+        let end = (): void => {}
+        const ended = new Promise<void>((done) => { end = done })
+        one = { clip: { id: number, step, text, isOver: false, ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end }
         going.set(number, one)
       } else {
         one.clip.text = [one.clip.text, text].filter(Boolean).join(' ')
@@ -60,6 +64,7 @@ export function openVoice({ devices, trace }: { devices: Devices; trace: Trace }
         const took = await devices.say({ id: clip.id, text, listen, ...(its.answers !== undefined && { answers: its.answers }), ...(more && { more }) })
         if (took) return true
         clip.isOver = true
+        its.end()
         going.delete(clip.id)
         trace({ id: clip.step, ...(on ? {} : { title: `Not said: ${text}` }), code: [...its.code, on ? 'what came after was not taken: the clip was over' : NOT_TAKEN] })
         return false
@@ -76,6 +81,7 @@ export function openVoice({ devices, trace }: { devices: Devices; trace: Trace }
         return void trace({ id: one.clip.step, spent: [{ what: 'Its voice made', ms: voice }, { what: 'Sent to the Pro', ms: Math.max(0, began - voice) }] })
       }
       one.clip.isOver = true
+      one.end()
       going.delete(one.clip.id)
       trace({ id: one.clip.step, ms: Date.now() - one.at, code: [...one.code, line.said.ok ? 'they heard it to its end' : 'it did not come to its end: they cut it off, or the voice failed'] })
     },

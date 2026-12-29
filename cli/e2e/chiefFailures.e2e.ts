@@ -227,8 +227,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const since = it.pro.heard.length
     it.tell('Tell Lamp to put the old banner back.')
     // It is not said to be sent, as it is not.
-    const { text } = await it.pro.says(since)
-    expect(text).toMatch(/lamp is busy/i)
+    // Harness takes its time to know that it is held: until then it is on its way.
+    await until('what became of it', () => it.pro.heard.slice(since).some(({ text }) => /lamp is busy/i.test(text)) || null, 60_000, 100)
+    expect(it.pro.heard.slice(since).map(({ text }) => text).join(' ')).not.toMatch(/\bsent\b|once more/i)
     expect(it.pro.greens).toBe(0)
     const seen = it.pro.dial.messages.length
     await it.daemon.stop()

@@ -25,7 +25,7 @@ const session: Session = {
   ask: async (text, options = {}) => {
     asked.push(text)
     const { signal } = options
-    const cut = new Promise<never>((_, reject) => { signal?.addEventListener('abort', () => reject(new SessionFailed('cancelled', true)), { once: true }) })
+    const cut = new Promise<never>((_, reject) => { signal?.addEventListener('abort', () => queueMicrotask(() => reject(new SessionFailed('cancelled', true))), { once: true }) })
     cut.catch(() => { /* heard below, unless the mind failed first */ })
     const wrote = await Promise.race([Promise.resolve(mind(text, options)), cut])
     // What a mind here answers is what it means to be heard, unless it says that this is all it wrote.
@@ -145,7 +145,7 @@ describe('a decision', () => {
     expect(await say('let us open it then')).toMatchObject({ text: 'Sent.' })
     expect(asked[0]).toContain(`They were just asked ${beta.id}: "${beta.spoken}"`)
     expect(asked[0]).toContain('What is known about it: 31 of 31 checks pass.')
-    expect(asked[0]).toMatch(/They said: "let us open it then"\nAnswer in English, in one short sentence, between <say> and <\/say>\.$/)
+    expect(asked[0]).toMatch(/They said: "let us open it then"\nAnswer in English, in one short sentence, as <say>…<\/say>\.$/)
   })
 
   it('never says "sent" when it was not, whatever the model says', async () => {
@@ -620,11 +620,11 @@ describe('the questions a chief of staff is asked', () => {
   it('are answered in the language of what was just said, every turn', async () => {
     mind = () => 'Site xong trang giá rồi.'
     expect((await say('Site tới đâu rồi')).text).toBe('Site xong trang giá rồi.')
-    expect(asked[0]).toMatch(/\nAnswer in Vietnamese, in (?:one|two) short sentences?, between <say> and <\/say>\.$/)
+    expect(asked[0]).toMatch(/\nAnswer in Vietnamese, in (?:one|two) short sentences?, as <say>…<\/say>\.$/)
     const said = ['Site đã xong trang giá từ sáng nay.', 'Site finished the price page this morning.']
     mind = () => said.shift()!
     expect((await say('where is Site now')).text).toBe('Site finished the price page this morning.')
-    expect(asked[1]).toMatch(/\nAnswer in English, in one short sentence, between <say> and <\/say>\.$/)
+    expect(asked[1]).toMatch(/\nAnswer in English, in one short sentence, as <say>…<\/say>\.$/)
   })
 })
 
@@ -690,6 +690,40 @@ describe('an answer is over within twelve seconds of their last word: ten are th
       await pass(12_000)
       expect(devices.clips.at(-1), words).toMatchObject({ text, listen: false })
     }
+  })
+
+  it('says that their word is on its way when an agent is slow to take it, and then what came of it (it was sent twice)', async () => {
+    let landed = (_: { ok: boolean; reason?: string }): void => {}
+    devices.taking = () => new Promise((done) => { landed = done })
+    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes', 'Keep it closed'] })
+    mind = async () => { await decide(beta.id, 'yes, but keep the old one too', 'Yes'); return '-' }
+    talk.line({ touch: 'next', light: 0 })
+    await pass(10)
+    hear('yes, but keep the old one too')
+    await pass(5_100)
+    expect(devices.clips.at(-1)).toMatchObject({ text: 'It is on its way.', listen: false })
+    // Said again meanwhile: once is enough.
+    hear('yes')
+    await pass(100)
+    expect(devices.clips.at(-1)).toMatchObject({ text: 'It is on its way.' })
+    expect(devices.sends).toHaveLength(1)
+    landed({ ok: true })
+    await pass(5_000)
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'said' })
+    expect(asked).toHaveLength(1)
+    expect(devices.sends).toHaveLength(1)
+
+    const docsNext = open(docs, 'Publish the guide?', { options: ['Yes', 'No'] })
+    mind = async () => { await decide(docsNext.id, 'yes, but without the video', 'Yes'); return '-' }
+    talk.line({ touch: 'next', light: 0 })
+    await pass(10)
+    hear('yes, but without the video')
+    await pass(5_100)
+    landed({ ok: false, reason: 'It has stopped.' })
+    await pass(5_000)
+    expect(devices.clips.slice(-2)).toMatchObject([{ text: 'It is on its way.' }, { text: 'That did not reach Docs. It has stopped.' }])
+    expect(devices.clips.at(-1)).not.toHaveProperty('answers')
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toMatch(/say it once more/i)
   })
 
   it('leaves it be when a word came in time, and takes what it says when it is told to', async () => {
@@ -877,7 +911,7 @@ describe('only what is meant to be heard is spoken', () => {
     mind = () => `${RAW}${thinking}`
     expect((await say('how is Site')).text).toBe('Say that once more?')
     expect(asked).toHaveLength(2)
-    expect(asked[1]).toMatch(/^They heard nothing: only what stands between <say> and <\/say> is spoken\./)
+    expect(asked[1]).toMatch(/^They heard nothing: only what is written as <say>…<\/say> is spoken\./)
     const answers = [`${RAW}${thinking}`, `${RAW}<say>It is live.</say>`]
     mind = () => answers.shift()!
     expect((await say('and Docs')).text).toBe('It is live.')
@@ -887,6 +921,7 @@ describe('only what is meant to be heard is spoken', () => {
   it('is what stands there though it forgot to close it, and never its talk to itself', async () => {
     for (const [wrote, heard] of [
       ['<say>Site is live since ten.', 'Site is live since ten.'], ['<SAY> Site is live. </SAY>', 'Site is live.'], ['<say>Site is live.</say> <say>Docs is not.</say>', 'Site is live. Docs is not.'],
+      ['I should put it between <say> and </say>. <say>Site is live.</say>', 'Site is live.'], ['<say>…</say><say>Yes</say>', 'Yes'],
       ['<say>The user wants to know about Site. Let me check. Site is live.</say>', 'Site is live.'], ['<say>I need to ask a clarifying question. Which one, Site or Docs?</say>', 'Which one, Site or Docs?'],
     ]) {
       mind = () => `${RAW}${wrote}`

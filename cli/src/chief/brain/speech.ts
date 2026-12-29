@@ -47,12 +47,15 @@ const SAY = /<\s*say\s*>([^]*?)(?:<\s*\/\s*say\s*>|$)/giu
 const TAG = /<\s*\/?\s*say\s*\/?\s*>/giu
 /** A sentence that tells what to do, or what they may have meant: the model talks to itself. */
 const TO_ITSELF = /^(?:(?:ok(?:ay)?|so|hmm|well|wait|now)[,.]? )?(?:(?:i|we) (?:need|have|want|ought) to (?:ask|clarify|check|call|find|look|respond|answer|confirm|say|decide|determine|use)|(?:i|we) (?:should|must|could|can|will|['’]ll) (?:ask|clarify|call|respond|answer|use|probably|just|not)|let me (?:ask|check|look|think|see|clarify|call|search|find|confirm|try)|the (?:user|person|human)\b)|\bthe (?:user|person) (?:is|said|says|asked|asks|wants?|means?|might|may|could|seems)\b|\b(?:could|might|may) (?:just )?mean\b|\bclarifying question\b|\b(?:call|calling|use|using) (?:the )?(?:tool|decide|tell|search|read_agent|later|remember)\b|người dùng|(?:mình|tôi|em) (?:cần|phải|nên) (?:hỏi|kiểm tra|xem|gọi|trả lời)|^để (?:tôi|mình|em) (?:hỏi|kiểm tra|xem|tìm|nghĩ)/iu
+/** It can be said by itself: a word or two only when they end as a sentence does, or mean something ("Yes", "Docs"). */
+const isSentence = (words: string): boolean => /\p{L}/u.test(words) && (/[.!?…]["'”)]*$/.test(words) || words.split(/\s+/).length >= 3 || !/^(?:and|or|then|so|but|the|a|an|to|of|in|on|with|if|as|is|it|và|hay|hoặc|rồi|thì|là|để)$/iu.test(words))
 /**
  * What of the model's words is meant to be heard: only what stands between <say> and </say>. Undefined when it marked nothing.
  * [aside]: all the rest, its own thinking, for whoever watches. It once read twelve seconds of that aloud (2026-12-29).
  */
 export function aloud(text: string): { said?: string; aside: string } {
-  const marked = [...text.matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim())
+  // Its thinking may name the marks themselves ("between <say> and </say>"): what stands between those is no sentence.
+  const marked = [...text.replace(/(?:between|inside|in|within|giữa) <\s*say\s*>[^<]{0,12}<\s*\/\s*say\s*>/giu, ' ').matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim()).filter((words) => words === '' || isSentence(words))
   const all = sentences(marked.join(' '))
   const itself = all.filter((one) => TO_ITSELF.test(one) && !one.endsWith('?'))
   return { ...(marked.length > 0 && { said: itself.length ? all.filter((one) => !itself.includes(one)).join(' ') : marked.join(' ').trim() }), aside: [text.replace(SAY, '\n').replace(TAG, ' ').trim(), ...itself].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n') }
@@ -62,7 +65,8 @@ export function aloud(text: string): { said?: string; aside: string } {
 export function wholeSoFar(text: string): string[] {
   const at = text.search(/<\s*say\s*>/iu)
   if (at < 0) return []
-  const isClosed = /<\s*\/\s*say\s*>/iu.test(text.slice(at))
+  // The last of them: its thinking may have named the marks before that.
+  const isClosed = text.search(/<\s*\/\s*say\s*>(?![^]*<\s*say\s*>)/iu) >= 0
   const all = sentences(sayable(aloud(text.replace(/<[^<>]*$/, '')).said ?? '', 1_000))
   return isClosed ? all : all.slice(0, -1)
 }
@@ -234,9 +238,25 @@ export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' }
   return last.how === 'has' ? `Yes, ${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `Not yet: ${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `No, it did not reach ${who}.`
 }
 
+const COUNTS = { en: ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'], vi: ['', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín', 'mười', 'mười một', 'mười hai'] }
+/** Which of a few they mean; with none to name, only that. */
+export function whichSaid(names: string[], tongue: Tongue): string {
+  if (names.length < 2 || names.length > 3) return tongue === 'vi' ? 'Agent nào?' : 'Which one?'
+  const all = list(names, tongue === 'vi' ? 'hay' : 'or')
+  return tongue === 'vi' ? `${all}?` : `Which one, ${all}?`
+}
+/** An order for many, said back once with how many get it. */
+export function crowdSaid(n: number, order: string, tongue: Tongue): string {
+  const what = order.trim().replace(/[.!?…]+$/, '').replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase()), count = COUNTS[tongue][n] ?? String(n)
+  const short = what.length <= 80 ? what : ''
+  return tongue === 'vi' ? `Cả ${count}, ${short || 'gửi luôn'} nhé?` : `All ${count}, ${short || 'send it'}?`
+}
 /** The agent that may know, offered: a yes to this asks it. */
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
 const OFFERS = /\b(?:shall|should|can|could|want me to|like me to) (?:I )?(?:go (?:and )?)?ask\b|(?:^|[^\p{L}])hỏi (?=.*(?:nhé|nha|không|chứ)\?$)/iu
+const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|come back to (?:it|this)|another time)\b|(?:để sau|lát nữa|hoãn|để mai|khi khác)/iu
+/** [question] offers to put a decision off, and nothing else. */
+export const offersLater = (question: string): boolean => LATER.test(question) && takesYes(question)
 /** [question] offers to ask an agent. */
 export const offersToAsk = (question: string): boolean => OFFERS.test(question)
 const UNSEEN = /^(?:(?:I|we) (?:have not|haven['’]t|have) (?:seen|heard|read) (?:anything|nothing)|(?:nobody|no one) has (?:said|told|written)|(?:em |tôi |mình )?(?:chưa|không) (?:thấy|nghe) (?:gì|ai|có gì)|chưa (?:có )?ai (?:nói|báo|viết))/iu
@@ -279,6 +299,7 @@ export const SAID = {
   sorry: { en: 'Say that once more?', vi: 'Nói lại giúp nhé?' },
   okay: { en: 'Okay.', vi: 'Rồi nhé.' },
   unseen: { en: 'I have not seen anything about that.', vi: 'Chưa thấy gì về việc đó.' },
+  underway: { en: 'It is on its way.', vi: 'Đang gửi rồi.' },
   /** After what one agent does, and only then. */
   calm: { en: 'It needs nothing from you.', vi: 'Không cần làm gì thêm.' },
   unknown: { en: 'I do not know that agent yet.', vi: 'Chưa biết agent đó.' },

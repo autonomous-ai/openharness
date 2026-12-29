@@ -114,9 +114,14 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   /** Whose answer is waited for, and who waits for a second thought. */
   let voice: string | undefined
   let thought: (clip: ChiefClip) => void = () => {}
+  let said: ChiefClip | undefined
   const devices: Devices = {
     light: async () => {},
-    say: async (clip) => {
+    say: async (piece) => {
+      // An answer comes a sentence at a time: it is heard whole here.
+      const clip = { ...piece, text: [said?.id === piece.id ? said.text : '', piece.text].filter(Boolean).join(' ') }
+      said = piece.more ? clip : undefined
+      if (piece.more) return true
       if (clip.answers === voice) heard(clip); else thought(clip)
       setImmediate(() => talk?.line({ said: { id: clip.id, ok: true } }))
       return true

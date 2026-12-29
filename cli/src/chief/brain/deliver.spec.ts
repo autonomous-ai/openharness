@@ -78,7 +78,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 
   it('passes on an order in the model\'s words only when each of them was said', async () => {
     const said = async (heard: string, message: string, before = '') => {
-      await delivery.tell(turn(heard, { before }), { agents: ['Docs'], message, words: heard })
+      await delivery.tell(turn(heard, { before, ...(before && { about: [docs.id] }) }), { agents: ['Docs'], message, words: heard })
       return devices.sends.at(-1)!.text
     }
     expect(await said('tell docs to use the blue picture', 'Use the blue picture.')).toBe('Use the blue picture.\n\nWhat I said aloud to Chief: "tell docs to use the blue picture"')
@@ -132,7 +132,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 
   it('takes a bare yes for an order only when Chief had asked', async () => {
     expect(await delivery.tell(turn('yes', { before: 'Docs is done.' }), { agents: ['Docs'], message: 'Go on.', words: 'yes' })).toMatchObject({ ok: false })
-    expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?' }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: true })
+    expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?', about: [docs.id] }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: true })
     expect(devices.sends).toHaveLength(1)
   })
 

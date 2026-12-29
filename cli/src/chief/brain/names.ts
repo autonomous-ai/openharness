@@ -244,6 +244,8 @@ export interface Mention {
   score: number
 }
 export const SURE = 0.8
+/** The name itself was said, where a name need not stand. */
+export const NAMED = 0.7
 
 /**
  * The agents that run and are named in [text], as a transcriber may have written them, the surest first. Several with the same
@@ -295,6 +297,13 @@ export function mentioned(agents: ChiefAgent[], text: string): Mention[] {
   // A name inside another's ("Site" in "Site monitor") is not said when the longer one is.
   return [...best.values()].sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
+}
+
+/** Those that run and are named in what Chief said itself, in that order: its names are written as they are, so nothing is matched
+ *  by sound ("said" is no Site). */
+export function namedIn(agents: ChiefAgent[], text: string): ChiefAgent[] {
+  const said = ` ${tokens(text).join(' ')} `, names = namesOf(agents)
+  return agents.filter(runs).map((agent) => ({ agent, at: said.indexOf(` ${tokens(names.get(agent.id)!.say).join(' ')} `) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at).map(({ agent }) => agent)
 }
 
 /** Whom they name for sure: [one] each, or [either] of a few that their words fit about equally. */

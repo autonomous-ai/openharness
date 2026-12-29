@@ -73,7 +73,7 @@ export function isQuestion(text: string): boolean {
 }
 
 const YES = HUM_YES + '|yes|yeah|yep|yup|sure|sure thing|ok|okay|oke|absolutely|definitely|please do|do it|do that|go|go ahead|go for it|approve|approved|approve it|agreed|sounds good|let s do it|let s go|có|có chứ|vâng|được|được rồi|đồng ý|duyệt|duyệt đi|chốt|làm đi|làm luôn(?: đi)?|ok đi'
-const NO = 'no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|dạ không|đừng|đừng làm|chưa|chưa được|khoan|khoan đã|hold off|not yet'
+const NO = 'no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|dạ không|đừng|đừng làm|chưa|chưa được|hold off|not yet'
 const SAID_YES = new RegExp(`^(?:(?:${YES}) ?)+$`, 'u')
 const SAID_NO = whole(NO)
 const HAS_YES = has(YES)
@@ -101,17 +101,38 @@ const only = (options: string[], is: (option: string) => boolean): number | unde
 export const optionOf = (options: string[], words: string): number | undefined => { const said = plain(words); return only(options, (option) => said !== '' && option === said) }
 
 const forms = (words: string): string[] => { const said = plain(words).replace(/(?:^| )let us(?= )/g, " let s").trim(), bare = said.replace(BEFORE, ''); return [said, bare, bare.replace(AFTER, '')] }
-const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.test(form) || ASSENT.test(form))
+export const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.test(form) || ASSENT.test(form))
 export const isNo = (words: string): boolean => HUM_NO.test(words) || forms(words).some((form) => SAID_NO.test(form))
 const ASK_IT = whole('(?:(?:yes|yeah|yep|ok|okay|sure|please|ừ|ờ|vâng|được|có) )*(?:go ahead (?:and )?)?(?:(?:do )?ask(?: (?:it|them|him|her|that|away))?|hỏi(?: (?:đi|nó|giúp|hộ|luôn|xem|thử))*)(?: (?:please|then|now|nhé|nha))*')
 /** Yes, ask it: to "Shall I ask Site?". */
 export const wantsAsked = (words: string): boolean => !isQuestion(words) && (isYes(words) || ASK_IT.test(plain(words)))
+/** "That one", "your idea": a yes only where Chief has just put something forward. */
+const TO_WHAT = whole('(?:(?:ok|okay|yes|yeah|alright|sure|right|good|let s|go with|take|go for) )*(?:that one|the same|yours|your (?:pick|idea|choice|suggestion|advice|way|plan|recommendation)|what you (?:said|say|suggest|suggested|think|would do|d do)|as you (?:say|said|suggest|think)|do as you (?:say|said|suggest)|theo (?:ý )?(?:đó|vậy|thế|em|chief)|cái đó)(?: (?:then|please|now|đi|nhé|luôn|nha))*')
+/** A yes that says nothing of what to: "that one" does. */
+export const isPlainYes = (words: string): boolean => isYes(words) && !forms(words).some((form) => TO_WHAT.test(form))
+/** They do not know, or need a moment. That is no answer, whatever comes with it: a model once sent "I don't know" as one. */
+const DOUBTS = whole('(?:(?:h+m+|u+m+|u+h+|well|so|ok|okay|oh|ah|ờ|ừm|à|ừ|thì) )*(?:' + [
+  '(?:(?:i|we) )?(?:really |honestly |just |still )*(?:don t|do not|dunno|didn t)(?: really)?(?: know)(?: .*)?', 'dunno(?: .*)?', '(?:i have |i ve )?(?:got )?no (?:idea|clue)(?: .*)?', '(?:(?:i m|i am|we re|im) )?(?:still |really |honestly )*(?:not|un) ?(?:so |really |too |quite |entirely |yet )?(?:sure|certain|decided)(?: .*)?', '(?:i m |i am )?(?:still )?(?:undecided|unsure|torn|thinking)(?: .*)?',
+  'maybe(?: .*)?', 'perhaps(?: .*)?', 'possibly(?: .*)?', 'probably(?: .*)?', '(?:i )?(?:guess|suppose)(?: .*)?', '(?:it )?(?:might|could) be(?: .*)?', '(?:it |that )?(?:all )?depends(?: .*)?', '(?:let me|i (?:need|have|want|ve got|got) to|i ll have to|gotta|i ll) think(?: .*)?', '(?:just )?(?:give me |gimme )?(?:a|one|another|two) (?:sec|secs|second|seconds|moment|minute|minutes)(?: .*)?',
+  '(?:hold on|hang on|wait|wait up)(?: (?:a|one) (?:sec|second|moment|minute|bit))?', '(?:that s |it s )?(?:hard|difficult|tough|tricky) to (?:say|tell|decide|choose)(?: .*)?', '(?:that s a )?(?:good question|tough one|tough call|hard one)', 'what do you think(?: .*)?', 'i can(?:t| t| not|not) (?:decide|say|tell|choose)(?: .*)?',
+  '(?:(?:anh|em|chị|tôi|mình|mình cũng|anh cũng) )?(?:cũng )?(?:chưa|không|chẳng|ko|hổng) (?:biết|chắc|rõ|nghĩ ra|quyết được|quyết)(?: .*)?', '(?:để|cho) (?:(?:anh|em|chị|tôi|mình) )?(?:nghĩ|coi|xem|tính|suy nghĩ|cân nhắc)(?: .*)?', '(?:có lẽ|chắc là|hình như|có thể|có khi)(?: .*)?', 'chắc (?:vậy|thế|được|ok)', 'khoan(?: đã| khoan)?', '(?:chờ|đợi)(?: (?:chút|tí|xíu|một chút|một tí|đã|anh|em|tí đã|chút đã))*', 'khó (?:nói|nghĩ|quyết|chọn)(?: .*)?', '(?:em|chief) (?:nghĩ|thấy) (?:sao|thế nào)(?: .*)?', 'tính sao(?: .*)?',
+].join('|') + ')')
+export const doubts = (words: string): boolean => DOUBTS.test(plain(words))
 /** Nothing but a yes or a no: it is about what was just put to them, and says nothing by itself. */
 export const isYesOrNo = (words: string): boolean => !isQuestion(words) && (isYes(words) || isNo(words))
+/** When: an answer by itself. "Thứ hai" is Monday, and the second one after "cái". */
+const TIME = /(?:^| )(?:today|tonight|tomorrow|(?:next |this )?(?:morning|evening|noon|night|week|weekend|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|january|february|march|april|june|july|august|september|october|november|december|hôm nay|tối nay|sáng mai|ngày mai|mai|tuần sau|tháng sau|chủ nhật|(?<!cái |phương án |cái số |lựa chọn )thứ (?:hai|ba|tư|năm|sáu|bảy))(?= |$)/u
 /** Words about the talk itself: "your idea", "the other one". Who did not hear it cannot follow them. */
 const TALK = new Set(content('idea pick choice suggestion suggested advice view plan way option other others same else instead recommendation recommend opinion ý kiến gợi khác kia').concat(['other', 'same', 'else']))
+/** [question] says again what stands in [source], a wish of theirs or the choice itself, and nothing about the talk: only then is
+ *  a yes to it something that an agent can carry out. A name in capitals counts, whatever word it looks like ("US"). */
+export function restates(question: string, source: string): boolean {
+  const capitals = (text: string): string[] => text.match(/\b\p{Lu}{2,}\b/gu) ?? []
+  const own = [...content(question).filter((word) => !/^(?:only|excep|just)$/.test(word)), ...capitals(question)], known = new Set([...content(source), ...capitals(source)])
+  return own.length > 0 && own.every((word) => known.has(word))
+}
 /** The words say what is wanted by themselves, to one who knows only the question. */
-export const saysWhat = (words: string): boolean => content(words).some((word) => !TALK.has(word))
+export const saysWhat = (words: string): boolean => content(words).some((word) => !TALK.has(word)) || TIME.test(plain(words))
 
 /** What Chief put forward last of a decision: its own `view`, when they had asked for that; an option it said `back` to them; the
  *  `other` one, after their no to the first. */
@@ -160,7 +181,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
   }
-  if (isQuestion(words)) return undefined
+  if (isQuestion(words) || doubts(words) || (!put && forms(words).some((form) => TO_WHAT.test(form)))) return undefined
   const offered = offers(d.spoken)
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
   const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
@@ -215,9 +236,13 @@ export function nearest(options: string[], words: string): number | undefined {
 /** How an answer or an order in one's own words begins, and what it may be alone: a time, a number, "the green one". */
 const BEGINS = new Set(('add allow always ask before begin bring build buy call cancel change check choose clean close come continue copy create cut delay delete deploy do don double drop finish fix follow get give go hide hold increase just keep leave let limit '
   + 'lower make merge move never not only open pause pay pick play post publish put raise reduce release remove rename replace restart return roll run save say send set share ship show skip start stop swap switch take tell test try turn undo update use wait write yes no but if when once until unless after with without for '
-  + 'instead rather maybe either neither both all none half i we you they '
+  + 'instead rather either neither both all none half '
   + 'để đợi chờ làm dùng bỏ giữ chỉ không đừng mở đóng xoá xóa thêm sửa đổi chuyển gửi bật tắt dừng chạy thử nhưng nếu khi sau trước cho cả lấy chọn hoãn dời viết đăng tạm cứ thôi').split(' '))
-const ALONE = /(?:^| )(?:today|tonight|tomorrow|now|later|morning|evening|noon|night|week|weekend|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|hundred|thousand|percent|euros?|dollars?|hôm nay|tối nay|ngày mai|mai|tuần|tháng|năm|sáng|trưa|chiều|tối|thứ)(?= |$)/u
+/** "I'd rather wait", "we should keep it": said of oneself, and a choice all the same. */
+const WANTS = /^(?:(?:i|we) (?:want|d rather|would rather|rather|d prefer|prefer|need|d like|would like|say|choose|pick|ll take|vote for|should|d (?:keep|wait|leave|open|go|do))|let s|(?:anh|em|chị|tôi|mình) (?:muốn|chọn|thích)) /u
+/** It says how something is, and not what should be done with it. */
+const TELLS_HOW = /(?:^| )(?:is|are|was|were|am|s|looks?|seems?|sounds?|feels?|has|have|had|does|did|works?|broke|came|went|love|like|hate|think|là|đang|đã|bị|trông|nhìn|có vẻ|hình như|thấy|thích|nghĩ)(?= |$)/u
+const NUMBER = /(?:^| )(?:\d+|two|three|four|five|six|seven|eight|nine|ten|twenty|half|hundred|thousand|percent|euros?|dollars?)(?= |$)/u
 /**
  * Whether these words can be an answer to the question in one's own words. `plain`: they begin as an answer or an order does
  * ("open it, but not in Europe"). `maybe`: they have a word in common with [about] (the question, its options, its facts, what its
@@ -225,8 +250,9 @@ const ALONE = /(?:^| )(?:today|tonight|tomorrow|now|later|morning|evening|noon|n
  */
 export function readsAsAnswer(words: string, about: string): 'plain' | 'maybe' | undefined {
   const said = meant(words)
-  if (!said.length) return undefined
-  return BEGINS.has(said[0]) ? 'plain' : shares(words, about) || ALONE.test(` ${said.join(' ')}`) ? 'maybe' : undefined
+  if (!said.length || doubts(words) || isQuestion(words) || !saysWhat(words)) return undefined
+  if (BEGINS.has(said[0]) || WANTS.test(`${said.join(' ')} `)) return 'plain'
+  return !TELLS_HOW.test(said.join(' ')) && (shares(words, about) || TIME.test(said.join(' ')) || NUMBER.test(said.join(' '))) ? 'maybe' : undefined
 }
 const FINAL = /(?:^| )(?:delete|drop|remove|erase|wipe|destroy|discard|overwrite|reset|pay|buy|spend|order|charge|refund|publish|ship|release|deploy|launch|merge|push|send|email|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/u
 /** It cannot be taken back, by its kind or by what the option says: it is done only when they heard all of it. */
@@ -278,6 +304,33 @@ export const isBare = (words: string): boolean => content(words).length === 0
 const ORDER = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to )?(?:tell|ask|have|get|make|remind|order|message|send|notify|let)(?! (?:me|us|you)(?= |$))(?= )|^(?:bảo|nhắn|nói với|nói cho|kêu|nhờ|gửi|báo|yêu cầu|dặn)(?! (?:tôi|em|anh|chị|mình)(?= |$))(?= )/u
 /** They give an order for an agent. */
 export const isOrder = (text: string): boolean => ORDER.test(meant(text).join(' '))
+const SHOULD = /(?:^| )(?:should|must|shall|(?:need|needs|has|have|had better) to|can (?:go|start|stop|continue|proceed)|(?:cần|phải|nên|cứ|hãy|được phép))(?= )/u
+/** Verbs that only say to pass something on, and words that only say to whom. */
+const PASSING = new Set(['tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
+/**
+ * There is something to do in [words] for an agent that heard nothing of the talk: said to it ("tell Docs to wait"), or begun as
+ * an order is ("stop Lamps until tomorrow", "Site should wait"). [names]: the words that only name whom. A question to Chief,
+ * how something looks, a doubt and a bare name are nothing to carry out.
+ */
+export function ordersIt(words: string, names: string[]): boolean {
+  if (doubts(words)) return false
+  const isTold = isOrder(words), said = meant(words)
+  if (!isTold && (isQuestion(words) || !(BEGINS.has(said[0]) || SHOULD.test(plain(words)) || WANTS.test(`${said.join(' ')} `)))) return false
+  return tellsWhat(words, names)
+}
+const ONLY_YES_NO = /^(?:yes|yeah|yep|yup|no|nope|nah|sure|ok|okay|oke|m+h+m+|không|có|ừ+m*|ừa|dạ|vâng|được)$/u
+/** More is said than whom it is for. */
+export function tellsWhat(words: string, names: string[]): boolean {
+  const only = new Set(names.flatMap((name) => plain(name).split(' ')).flatMap((word) => [word, stem(word)]))
+  return meant(words).some((word) => word.length > 1 && !COMMON.has(word) && !PASSING.has(word) && !ONLY_YES_NO.test(word) && !only.has(word) && !only.has(stem(word)) && !TALK.has(stem(word)))
+}
+/** Every agent there is; those of a few just spoken of; and somebody who has to be known already. */
+const EVERYONE = /(?:^| )(?:everyone|everybody|every (?:single )?(?:one|agent|harness)|all (?:of )?(?:my |the |your |our )?(?:agents|harnesses|sessions|teams?|guys|bots)|the whole (?:team|lot)|all of (?:them|you)|tất cả|mọi (?:agent|người|đứa|con)|cả (?:đội|nhóm|team|đám)|toàn bộ|hết cả)(?= |$)/u
+const EACH_OF = /(?:^| )(?:both|all of them|all (?:two|three|four)|the two(?: of them)?|cả hai|cả ba|hai đứa|hai con)(?= |$)/u
+const THE_REST = /(?:^| )(?:the (?:others?|rest)|còn lại|mấy (?:đứa|con) (?:kia|khác))(?= |$)/u
+export const saysEveryone = (words: string): boolean => EVERYONE.test(plain(words))
+export const saysEachOf = (words: string): boolean => EACH_OF.test(plain(words))
+export const saysTheRest = (words: string): boolean => THE_REST.test(plain(words))
 
 /** The part of [heard] that [words] are, in the person's own spelling. When the model got a few words of a quote wrong, all of it. */
 export function theirWords(heard: string, words: string): string | undefined {
@@ -310,10 +363,12 @@ const LEFT = whole([
   '(?:(?:it s|that s|it is|that is) )?(?:all |entirely )?up to you', 'you (?:decide|tell me|choose|pick)(?: one)?(?: for me)?', '(?:i ll |i will |i )?leave (?:it|that|this) (?:up )?to you', 'i trust you(?: (?:on|with) (?:this|that|it)(?: one)?)?',
   '(?:either|any|both)(?: (?:one|way|of (?:them|these|those)))? (?:is|are|works?|will do|would be)(?: (?:fine|good|ok|okay|great|for me|with me|by me))*', '(?:whatever|whichever)(?: one)?(?: (?:works|is best|is better|you (?:like|want|prefer|think)))?', 'which(?: one)? (?:is|s) (?:better|best)',
   '(?:tùy|tuỳ)(?: (?:em|chief|bạn|cậu|anh|chị|mày))?(?: (?:quyết|chọn|thôi|đó|hết|cả))*', '(?:em|chief|bạn|cậu) (?:(?:tự|cứ) )?(?:quyết|chọn|quyết định|lo)(?: (?:đi|giùm|giúp|hộ|cho|thay))*(?: (?:anh|chị|tôi|mình))?(?: đi)?', '(?:sao|gì|cái nào|kiểu nào|thế nào|phương án nào) cũng (?:được|ok|tốt)',
-  '(?:(?:anh|chị|tôi|mình) )?(?:chưa|không|chẳng) (?:biết|chắc|rõ)(?: (?:nữa|luôn|lắm|sao))*', '(?:cái nào|phương án nào) (?:tốt|hay|ổn)(?: hơn| nhất)?',
+  '(?:(?:anh|chị|tôi|mình) )?(?:chưa|không|chẳng) (?:biết|chắc|rõ)(?: (?:nữa|luôn|lắm|sao))*(?: (?:em|chief) (?:tự |cứ )?(?:quyết|chọn).*)?', '(?:cái nào|phương án nào) (?:tốt|hay|ổn)(?: hơn| nhất)?',
 ].join('|'))
 /** They leave what they were just asked to Chief. It never decides: they hear its view, and their next yes takes that. */
-export const leavesIt = (text: string): boolean => LEFT.test(meant(text).join(' ')) || LEFT.test(plain(text))
+export const leavesIt = (text: string): boolean => (LEFT.test(meant(text).join(' ')) || LEFT.test(plain(text))) && (!doubts(text) || TO_YOU.test(plain(text)))
+/** "I don't know" alone is a doubt; with "you decide" it is left to Chief. */
+const TO_YOU = /(?:^| )(?:you (?:tell me|decide|choose|pick)|up to you|(?:em|chief) (?:tự |cứ )?(?:quyết|chọn))(?= |$)/u
 
 const THOUGHT = [
   /\bwhy\b|\bhow come\b|\bwhat(?:['’]s| is| was) (?:the |your )?(?:reason|root cause|cause|risk|catch|downside|difference|problem|matter|issue)|\bwhat(?:['’]s| is| went) wrong\b/i,

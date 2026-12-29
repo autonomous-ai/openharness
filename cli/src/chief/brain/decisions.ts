@@ -24,6 +24,8 @@ export interface Decisions {
   add(decision: NewDecision): Decision
   /** The person has answered it, and it is on its way: until `called` it stays as it is, whatever Listen sees. Then call what this returns. */
   answering(id: string): () => void
+  /** Its answer is on its way to the agent. */
+  isAnswering(id: string): boolean
   /** Words Chief is about to send [agent] for the person: when Listen reads them there, the person did not type them. */
   sending(agent: string, text: string): void
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on it. */
@@ -391,6 +393,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     all: () => [...decisions.values()],
     get: (id) => decisions.get(id),
     add: (decision) => add(decision),
+    isAnswering: (id) => answering.has(id),
     answering(id) {
       answering.add(id)
       return () => {
